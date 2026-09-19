@@ -1,0 +1,17 @@
+{
+  "name": "cine-gestion",
+  "version": "1.0.0",
+  "description": "App de gestion de tareas por area (tipo Asana) para Cines Dino - Ruta 20",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "seed": "node src/seed.js"
+  },
+  "dependencies": {},
+  "optionalDependencies": {
+    "pg": "^8.12.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

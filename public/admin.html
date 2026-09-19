@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Administración · Cine Gestión</title>
+<link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+<div class="topbar" id="topbar"></div>
+<div class="container">
+  <h1>Administración</h1>
+
+  <div class="grid-2">
+    <div class="card-panel">
+      <h2>Áreas</h2>
+      <table id="areasTable"><thead><tr><th>Nombre</th><th></th></tr></thead><tbody></tbody></table>
+      <div style="display:flex; gap:8px; margin-top:12px;">
+        <input id="newAreaName" placeholder="Nombre del área (ej: Mantenimiento)" style="flex:1" />
+        <button class="btn" id="addAreaBtn">Agregar</button>
+      </div>
+    </div>
+
+    <div class="card-panel">
+      <h2>Respaldo de datos</h2>
+      <p style="color:var(--muted); font-size:13px;">
+        Descargá una copia completa de todos los datos (tareas, usuarios, objetivos) en un archivo.
+        Recomendado hacerlo cada tanto, sobre todo si la app corre en un hosting gratuito.
+      </p>
+      <button class="btn secondary" id="backupBtn">Descargar respaldo (JSON)</button>
+    </div>
+  </div>
+
+  <div class="card-panel">
+    <h2>Usuarios</h2>
+    <table id="usersTable">
+      <thead><tr><th>Nombre</th><th>Usuario</th><th>Rol</th><th>Áreas</th><th>Activo</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <div class="card-panel">
+    <h2>Nuevo usuario</h2>
+    <div class="grid-2">
+      <div class="field"><label>Nombre completo</label><input id="newUserName" /></div>
+      <div class="field"><label>Usuario (para iniciar sesión)</label><input id="newUserUsername" /></div>
+      <div class="field"><label>Contraseña</label><input id="newUserPassword" type="text" /></div>
+      <div class="field"><label>Rol</label>
+        <select id="newUserRole">
+          <option value="staff">Staff</option>
+          <option value="supervisor">Supervisor</option>
+          <option value="gerente">Gerente</option>
+        </select>
+      </div>
+    </div>
+    <div class="field"><label>Áreas</label><div class="tag-select" id="newUserAreas"></div></div>
+    <div class="error-msg" id="newUserError"></div>
+    <button class="btn" id="createUserBtn">Crear usuario</button>
+  </div>
+</div>
+
+<script src="/js/api.js"></script>
+<script>
+let areas = [];
+(async () => {
+  const user = await requireSession();
+  if (!user) return;
+  if (user.role !== 'gerente') { window.location.href = '/board.html'; return; }
+  renderTopbar(user, '/admin.html');
+
+  await loadAreas();
+  await loadUsers();
+
+  document.getElementById('addAreaBtn').addEventListener('click', addArea);
+  document.getElementById('createUserBtn').addEventListener('click', createUser);
+  document.getElementById('backupBtn').addEventListener('click', () => { window.location.href = '/api/backup'; });
+})();
+
+async function loadAreas() {
+  areas = await Api.areas();
+  document.querySelector('#areasTable tbody').innerHTML = areas.map((a) => `
+    <tr>
+      <td>${escapeHtml(a.name)}</td>
+      <td><button class="btn danger small" data-id="${a.id}">Borrar</button></td>
+    </tr>
+  `).join('') || '<tr><td colspan="2" style="color:var(--muted)">Sin áreas</td></tr>';
+  document.querySelectorAll('#areasTable button').forEach((btn) => btn.addEventListener('click', async () => {
+    if (!confirm('¿Borrar esta área? Se perderán sus tareas asociadas.')) return;
+    await Api.deleteArea(btn.dataset.id);
+    await loadAreas();
+    await loadUsers();
+  }));
+  document.getElementById('newUserAreas').innerHTML = areas.map((a) => `
+    <label><input type="checkbox" value="${a.id}" /> ${escapeHtml(a.name)}</label>
+  `).join('');
+}
+
+async function addArea() {
+  const input = document.getElementById('newAreaName');
+  const name = input.value.trim();
+  if (!name) return;
+  try {
+    await Api.createArea(name);
+    input.value = '';
+    await loadAreas();
+  } catch (err) { alert(err.message); }
+}
+
+async function loadUsers() {
+  const users = await Api.users();
+  document.querySelector('#usersTable tbody').innerHTML = users.map((u) => `
+    <tr>
+      <td>${escapeHtml(u.name)}</td>
+      <td>${escapeHtml(u.username)}</td>
+      <td><span class="pill">${u.role}</span></td>
+      <td>${u.areas.map((a) => `<span class="pill">${escapeHtml(a.name)}</span>`).join(' ') || '—'}</td>
+      <td>${u.active ? 'Sí' : 'No'}</td>
+      <td>
+        <button class="btn secondary small toggleActiveBtn" data-id="${u.id}" data-active="${u.active}">${u.active ? 'Desactivar' : 'Activar'}</button>
+      </td>
+    </tr>
+  `).join('');
+  document.querySelectorAll('.toggleActiveBtn').forEach((btn) => btn.addEventListener('click', async () => {
+    await Api.updateUser(btn.dataset.id, { active: btn.dataset.active === 'true' ? false : true });
+    await loadUsers();
+  }));
+}
+
+async function createUser() {
+  const name = document.getElementById('newUserName').value.trim();
+  const username = document.getElementById('newUserUsername').value.trim();
+  const password = document.getElementById('newUserPassword').value;
+  const role = document.getElementById('newUserRole').value;
+  const area_ids = [...document.querySelectorAll('#newUserAreas input:checked')].map((el) => Number(el.value));
+  const errorMsg = document.getElementById('newUserError');
+  errorMsg.textContent = '';
+  if (!name || !username || !password) { errorMsg.textContent = 'Completá nombre, usuario y contraseña'; return; }
+  try {
+    await Api.createUser({ name, username, password, role, area_ids });
+    document.getElementById('newUserName').value = '';
+    document.getElementById('newUserUsername').value = '';
+    document.getElementById('newUserPassword').value = '';
+    document.querySelectorAll('#newUserAreas input').forEach((el) => el.checked = false);
+    await loadUsers();
+  } catch (err) {
+    errorMsg.textContent = err.message;
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Tableros · Cine Gestión</title>
+<link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+<div class="topbar" id="topbar"></div>
+<div class="container">
+  <div class="area-tabs" id="areaTabs"></div>
+  <div class="board-toolbar">
+    <h1 id="areaTitle" style="margin:0"></h1>
+    <div>
+      <label style="font-size:13px; color: var(--muted); margin-right:8px;">
+        <input type="checkbox" id="hideCompleted" /> Ocultar completadas
+      </label>
+      <button class="btn" id="newTaskBtn">+ Nueva tarea</button>
+    </div>
+  </div>
+  <div class="board" id="board"></div>
+</div>
+
+<div class="modal-backdrop" id="modalBackdrop" style="display:none;">
+  <div class="modal">
+    <h3>Nueva tarea</h3>
+    <div class="field">
+      <label>Título</label>
+      <input type="text" id="taskTitle" />
+    </div>
+    <div class="field">
+      <label>Descripción (opcional)</label>
+      <textarea id="taskDesc"></textarea>
+    </div>
+    <div class="field">
+      <label>Asignar a</label>
+      <select id="taskAssignee"><option value="">Sin asignar</option></select>
+    </div>
+    <div class="field">
+      <label>Fecha límite (opcional)</label>
+      <input type="date" id="taskDue" />
+    </div>
+    <div class="error-msg" id="taskError"></div>
+    <div class="modal-actions">
+      <button class="btn secondary" id="cancelTaskBtn">Cancelar</button>
+      <button class="btn" id="saveTaskBtn">Crear</button>
+    </div>
+  </div>
+</div>
+
+<script src="/js/api.js"></script>
+<script>
+let currentUser = null;
+let currentAreaId = null;
+let areas = [];
+let people = [];
+let tasks = [];
+let hideCompleted = false;
+
+const STATUS_CYCLE = { pendiente: 'en_progreso', en_progreso: 'completada', completada: 'pendiente' };
+const STATUS_LABEL = { pendiente: 'Pendiente', en_progreso: 'En progreso', completada: 'Completada' };
+
+(async () => {
+  currentUser = await requireSession();
+  if (!currentUser) return;
+  renderTopbar(currentUser, '/board.html');
+
+  areas = await Api.areas();
+  if (areas.length === 0) {
+    document.getElementById('board').innerHTML = '<div class="empty-state">Todavía no hay áreas creadas. Pedile al gerente que cree una en Administración.</div>';
+    return;
+  }
+  currentAreaId = areas[0].id;
+  renderAreaTabs();
+  await loadAreaData();
+
+  document.getElementById('hideCompleted').addEventListener('change', (e) => {
+    hideCompleted = e.target.checked;
+    renderBoard();
+  });
+  document.getElementById('newTaskBtn').addEventListener('click', openNewTaskModal);
+  document.getElementById('cancelTaskBtn').addEventListener('click', closeModal);
+  document.getElementById('saveTaskBtn').addEventListener('click', saveNewTask);
+})();
+
+function renderAreaTabs() {
+  const tabs = document.getElementById('areaTabs');
+  tabs.innerHTML = areas.map((a) =>
+    `<button data-id="${a.id}" class="${a.id === currentAreaId ? 'active' : ''}">${escapeHtml(a.name)}</button>`
+  ).join('');
+  tabs.querySelectorAll('button').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      currentAreaId = Number(btn.dataset.id);
+      renderAreaTabs();
+      await loadAreaData();
+    });
+  });
+}
+
+async function loadAreaData() {
+  const area = areas.find((a) => a.id === currentAreaId);
+  document.getElementById('areaTitle').textContent = area ? area.name : '';
+  const allUsers = await Api.users();
+  people = allUsers.filter((u) => u.active && u.areas.some((a) => a.id === currentAreaId));
+  tasks = await Api.tasks({ area_id: currentAreaId });
+  renderBoard();
+}
+
+function renderBoard() {
+  const board = document.getElementById('board');
+  const canManage = currentUser.role === 'gerente' || currentUser.role === 'supervisor';
+
+  if (people.length === 0) {
+    board.innerHTML = '<div class="empty-state">No hay personas asignadas a esta área todavía.<br>El gerente puede agregarlas en Administración.</div>';
+    return;
+  }
+
+  board.innerHTML = people.map((person) => {
+    let personTasks = tasks.filter((t) => t.assignee_id === person.id);
+    if (hideCompleted) personTasks = personTasks.filter((t) => t.status !== 'completada');
+    const cards = personTasks.map(renderCard).join('') || '<div class="empty-state" style="padding:16px">Sin tareas</div>';
+    return `
+      <div class="column" data-person-id="${person.id}">
+        <div class="column-header">
+          <span>${escapeHtml(person.name)}</span>
+          <span class="count">${personTasks.length}</span>
+        </div>
+        <div class="column-body" data-person-id="${person.id}">${cards}</div>
+      </div>
+    `;
+  }).join('');
+
+  // Columna "Sin asignar"
+  let unassigned = tasks.filter((t) => !t.assignee_id);
+  if (hideCompleted) unassigned = unassigned.filter((t) => t.status !== 'completada');
+  board.insertAdjacentHTML('beforeend', `
+    <div class="column" data-person-id="">
+      <div class="column-header"><span>Sin asignar</span><span class="count">${unassigned.length}</span></div>
+      <div class="column-body" data-person-id="">${unassigned.map(renderCard).join('') || '<div class="empty-state" style="padding:16px">Vacío</div>'}</div>
+    </div>
+  `);
+
+  if (canManage) attachDragAndDrop();
+  attachCardClicks();
+}
+
+function renderCard(t) {
+  const overdue = t.status !== 'completada' && isOverdue(t.due_date);
+  return `
+    <div class="card ${t.status}" draggable="true" data-task-id="${t.id}" data-status="${t.status}">
+      <div class="title">${escapeHtml(t.title)}</div>
+      ${t.description ? `<div style="color:var(--muted); font-size:12px; margin-bottom:6px;">${escapeHtml(t.description)}</div>` : ''}
+      <div class="meta">
+        <span><span class="status-dot status-${t.status}"></span>${STATUS_LABEL[t.status]}</span>
+        ${t.due_date ? `<span class="due ${overdue ? 'overdue' : ''}">${fmtDate(t.due_date)}</span>` : ''}
+      </div>
+    </div>
+  `;
+}
+
+function attachCardClicks() {
+  document.querySelectorAll('.card').forEach((card) => {
+    card.addEventListener('click', async () => {
+      const id = Number(card.dataset.taskId);
+      const task = tasks.find((t) => t.id === id);
+      const canTouch = currentUser.role !== 'staff' || task.assignee_id === currentUser.id;
+      if (!canTouch) return;
+      const next = STATUS_CYCLE[task.status];
+      await Api.updateTask(id, { status: next });
+      task.status = next;
+      renderBoard();
+    });
+  });
+}
+
+function attachDragAndDrop() {
+  document.querySelectorAll('.card').forEach((card) => {
+    card.addEventListener('dragstart', (e) => {
+      e.dataTransfer.setData('text/plain', card.dataset.taskId);
+    });
+  });
+  document.querySelectorAll('.column-body').forEach((col) => {
+    col.addEventListener('dragover', (e) => { e.preventDefault(); col.classList.add('drag-over'); });
+    col.addEventListener('dragleave', () => col.classList.remove('drag-over'));
+    col.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      col.classList.remove('drag-over');
+      const taskId = Number(e.dataTransfer.getData('text/plain'));
+      const personId = col.dataset.personId ? Number(col.dataset.personId) : null;
+      const task = tasks.find((t) => t.id === taskId);
+      if (!task || task.assignee_id === personId) return;
+      await Api.updateTask(taskId, { assignee_id: personId });
+      task.assignee_id = personId;
+      renderBoard();
+    });
+  });
+}
+
+function openNewTaskModal() {
+  const sel = document.getElementById('taskAssignee');
+  sel.innerHTML = '<option value="">Sin asignar</option>' + people.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');
+  document.getElementById('taskTitle').value = '';
+  document.getElementById('taskDesc').value = '';
+  document.getElementById('taskDue').value = '';
+  document.getElementById('taskError').textContent = '';
+  document.getElementById('modalBackdrop').style.display = 'flex';
+}
+function closeModal() { document.getElementById('modalBackdrop').style.display = 'none'; }
+
+async function saveNewTask() {
+  const title = document.getElementById('taskTitle').value.trim();
+  const errorMsg = document.getElementById('taskError');
+  if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
+  try {
+    await Api.createTask({
+      area_id: currentAreaId,
+      title,
+      description: document.getElementById('taskDesc').value.trim() || null,
+      assignee_id: document.getElementById('taskAssignee').value || null,
+      due_date: document.getElementById('taskDue').value || null,
+    });
+    closeModal();
+    await loadAreaData();
+  } catch (err) {
+    errorMsg.textContent = err.message;
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Ingresar · Cine Gestión</title>
+<link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+<div class="login-wrap">
+  <div class="login-card">
+    <h1>🎬 Cine Gestión</h1>
+    <form id="loginForm">
+      <div class="field">
+        <label>Usuario</label>
+        <input type="text" id="username" autocomplete="username" required />
+      </div>
+      <div class="field">
+        <label>Contraseña</label>
+        <input type="password" id="password" autocomplete="current-password" required />
+      </div>
+      <button class="btn" type="submit">Ingresar</button>
+      <div class="error-msg" id="errorMsg"></div>
+    </form>
+  </div>
+</div>
+<script src="/js/api.js"></script>
+<script>
+(async () => {
+  // Si ya hay sesión activa, saltar directo al tablero.
+  try { await Api.me(); window.location.href = '/board.html'; } catch {}
+})();
+
+document.getElementById('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const username = document.getElementById('username').value.trim();
+  const password = document.getElementById('password').value;
+  const errorMsg = document.getElementById('errorMsg');
+  errorMsg.textContent = '';
+  try {
+    await Api.login(username, password);
+    window.location.href = '/board.html';
+  } catch (err) {
+    errorMsg.textContent = err.message;
+  }
+});
+</script>
+</body>
+</html>

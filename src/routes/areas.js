@@ -1,0 +1,47 @@
+const db = require('../db');
+const { requireAuth, requireRole } = require('../middleware/auth');
+
+function register(router) {
+  // Lista de áreas: gerente ve todas, supervisor/staff solo las suyas
+  router.get('/api/areas', async (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    if (user.role === 'gerente') {
+      const areas = await db.all('SELECT * FROM areas ORDER BY name');
+      res.json(areas);
+      return;
+    }
+    const areas = await db.all(
+      `SELECT a.* FROM areas a
+       JOIN user_areas ua ON ua.area_id = a.id
+       WHERE ua.user_id = ? ORDER BY a.name`,
+      [user.id]
+    );
+    res.json(areas);
+  });
+
+  router.post('/api/areas', async (req, res) => {
+    const user = requireRole(req, res, ['gerente']);
+    if (!user) return;
+    const { name } = req.body || {};
+    if (!name || !name.trim()) {
+      res.json({ error: 'El nombre del área es obligatorio' }, 400);
+      return;
+    }
+    try {
+      const result = await db.run('INSERT INTO areas (name) VALUES (?)', [name.trim()]);
+      res.json({ id: result.lastInsertRowid, name: name.trim() });
+    } catch (e) {
+      res.json({ error: 'Ya existe un área con ese nombre' }, 400);
+    }
+  });
+
+  router.delete('/api/areas/:id', async (req, res) => {
+    const user = requireRole(req, res, ['gerente']);
+    if (!user) return;
+    await db.run('DELETE FROM areas WHERE id = ?', [req.params.id]);
+    res.json({ ok: true });
+  });
+}
+
+module.exports = { register };
