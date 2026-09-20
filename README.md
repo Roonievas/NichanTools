@@ -12,6 +12,18 @@ instalado. Guarda los datos en SQLite (un archivo) por defecto, y también
 puede usar una base PostgreSQL gratuita (Supabase) si querés que los datos
 persistan sí o sí en un hosting gratuito.
 
+## Novedades de esta versión
+
+- Se puede asignar una misma tarea a **varias personas**.
+- **Subtareas** con checklist y **barra de progreso** con color (rojo/naranja/amarillo/verde), en todas las tareas tengan o no subtareas.
+- **Fotos** por tarea (se comprimen automáticamente antes de guardarse).
+- **Comentarios** en cada tarea.
+- **Prioridad** (Baja/Media/Alta/Urgente) y **turno** (Mañana/Tarde/Noche).
+- El estado de una tarea ahora se cambia con un botón **dentro del detalle de la tarea** (ya no al hacer clic en la tarjeta — eso ahora abre el detalle).
+- Vista de **Tablero** (columnas por persona) y vista de **Lista** (tabla), con filtros por prioridad, turno, persona, progreso y rango de fechas.
+- Permisos: Staff solo puede tocar el progreso, las subtareas y comentar en sus propias tareas; crear/editar/borrar tareas, asignar personas y subir fotos queda para Supervisor/Gerente.
+- Login: botón para mostrar/ocultar la contraseña, y opción de recordar el usuario.
+
 ## 1. Probarla en tu computadora
 
 Necesitás tener [Node.js](https://nodejs.org) versión 22 o superior instalado.

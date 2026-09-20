@@ -12,7 +12,7 @@
   <h1>Calendario de tareas y eventos</h1>
   <div class="card-panel">
     <table id="calTable">
-      <thead><tr><th>Fecha</th><th>Área</th><th>Tarea</th><th>Asignado a</th><th>Estado</th></tr></thead>
+      <thead><tr><th>Fecha</th><th>Turno</th><th>Área</th><th>Tarea</th><th>Prioridad</th><th>Asignado a</th><th>Progreso</th></tr></thead>
       <tbody></tbody>
     </table>
     <div class="empty-state" id="emptyState" style="display:none">No hay tareas con fecha cargada todavía.</div>
@@ -20,7 +20,6 @@
 </div>
 <script src="/js/api.js"></script>
 <script>
-const STATUS_LABEL = { pendiente: 'Pendiente', en_progreso: 'En progreso', completada: 'Completada' };
 (async () => {
   const user = await requireSession();
   if (!user) return;
@@ -34,12 +33,18 @@ const STATUS_LABEL = { pendiente: 'Pendiente', en_progreso: 'En progreso', compl
   }
   tbody.innerHTML = tasks.map((t) => {
     const overdue = t.status !== 'completada' && isOverdue(t.due_date);
+    const color = progressColor(t.progress);
     return `<tr>
       <td class="${overdue ? 'overdue' : ''}" style="${overdue ? 'color:var(--danger);font-weight:700' : ''}">${fmtDate(t.due_date)}</td>
+      <td>${t.shift ? SHIFT_LABEL[t.shift] : '—'}</td>
       <td>${escapeHtml(t.area_name || '')}</td>
       <td>${escapeHtml(t.title)}</td>
-      <td>${escapeHtml(t.assignee_name || 'Sin asignar')}</td>
-      <td><span class="pill">${STATUS_LABEL[t.status]}</span></td>
+      <td><span class="priority-badge priority-${t.priority}">${PRIORITY_LABEL[t.priority] || t.priority}</span></td>
+      <td>${t.assignees.map((a) => escapeHtml(a.name)).join(', ') || 'Sin asignar'}</td>
+      <td style="min-width:110px;">
+        <div class="task-progress"><div class="fill ${color}" style="width:${t.progress}%"></div></div>
+        <div class="progress-label"><span>${t.progress}%</span></div>
+      </td>
     </tr>`;
   }).join('');
 })();

@@ -31,9 +31,19 @@ const Api = {
     const qs = new URLSearchParams(params).toString();
     return api(`/api/tasks${qs ? `?${qs}` : ''}`);
   },
+  task: (id) => api(`/api/tasks/${id}`),
   createTask: (t) => api('/api/tasks', { method: 'POST', body: JSON.stringify(t) }),
   updateTask: (id, t) => api(`/api/tasks/${id}`, { method: 'PATCH', body: JSON.stringify(t) }),
   deleteTask: (id) => api(`/api/tasks/${id}`, { method: 'DELETE' }),
+
+  addSubtask: (taskId, title) => api(`/api/tasks/${taskId}/subtasks`, { method: 'POST', body: JSON.stringify({ title }) }),
+  updateSubtask: (id, s) => api(`/api/subtasks/${id}`, { method: 'PATCH', body: JSON.stringify(s) }),
+  deleteSubtask: (id) => api(`/api/subtasks/${id}`, { method: 'DELETE' }),
+
+  addImage: (taskId, dataUrl) => api(`/api/tasks/${taskId}/images`, { method: 'POST', body: JSON.stringify({ data_url: dataUrl }) }),
+  deleteImage: (id) => api(`/api/images/${id}`, { method: 'DELETE' }),
+
+  addComment: (taskId, body) => api(`/api/tasks/${taskId}/comments`, { method: 'POST', body: JSON.stringify({ body }) }),
 
   objectives: () => api('/api/objectives'),
   createObjective: (o) => api('/api/objectives', { method: 'POST', body: JSON.stringify(o) }),
@@ -60,6 +70,43 @@ function isOverdue(iso) {
 
 function escapeHtml(str) {
   return String(str ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+const PRIORITIES = ['baja', 'media', 'alta', 'urgente'];
+const PRIORITY_LABEL = { baja: 'Baja', media: 'Media', alta: 'Alta', urgente: 'Urgente' };
+const SHIFTS = ['mañana', 'tarde', 'noche'];
+const SHIFT_LABEL = { 'mañana': 'Mañana', tarde: 'Tarde', noche: 'Noche' };
+
+function progressColor(pct) {
+  if (pct >= 100) return 'green';
+  if (pct >= 50) return 'yellow';
+  if (pct >= 1) return 'orange';
+  return 'red';
+}
+
+// Redimensiona y comprime una foto en el navegador antes de subirla, para
+// no llenar la base de datos con fotos pesadas de celular. Devuelve un
+// data URL (base64) listo para mandar a la API.
+function compressImage(file, maxWidth = 1000, quality = 0.6) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('No se pudo leer la imagen'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Archivo de imagen inválido'));
+      img.onload = () => {
+        const scale = Math.min(1, maxWidth / img.width);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 // Redirige a /login.html si no hay sesión. Devuelve el usuario logueado.

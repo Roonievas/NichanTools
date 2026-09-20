@@ -10,18 +10,27 @@
 <div class="login-wrap">
   <div class="login-card">
     <h1>🎬 Cine Gestión</h1>
-    <form id="loginForm">
+    <form id="loginForm" autocomplete="on">
       <div class="field">
         <label>Usuario</label>
-        <input type="text" id="username" autocomplete="username" required />
+        <input type="text" id="username" name="username" autocomplete="username" required />
       </div>
       <div class="field">
         <label>Contraseña</label>
-        <input type="password" id="password" autocomplete="current-password" required />
+        <div class="password-field-wrap">
+          <input type="password" id="password" name="password" autocomplete="current-password" required />
+          <button type="button" class="toggle-eye" id="toggleEyeBtn" title="Mostrar/ocultar contraseña">👁</button>
+        </div>
       </div>
+      <label class="remember-row">
+        <input type="checkbox" id="rememberMe" /> Recordar mi usuario en esta computadora
+      </label>
       <button class="btn" type="submit">Ingresar</button>
       <div class="error-msg" id="errorMsg"></div>
     </form>
+    <p style="color:var(--muted); font-size:11px; text-align:center; margin-top:14px;">
+      Tip: cuando el navegador te ofrezca "Guardar contraseña", aceptalo — así la próxima vez se completa sola.
+    </p>
   </div>
 </div>
 <script src="/js/api.js"></script>
@@ -31,6 +40,24 @@
   try { await Api.me(); window.location.href = '/board.html'; } catch {}
 })();
 
+// Recordar el usuario (no la contraseña: esa la guarda el navegador de forma
+// segura si el usuario acepta el cartel nativo de "guardar contraseña").
+const REMEMBER_KEY = 'cineGestionRememberedUsername';
+const rememberedUsername = localStorage.getItem(REMEMBER_KEY);
+if (rememberedUsername) {
+  document.getElementById('username').value = rememberedUsername;
+  document.getElementById('rememberMe').checked = true;
+  document.getElementById('password').focus();
+}
+
+document.getElementById('toggleEyeBtn').addEventListener('click', () => {
+  const input = document.getElementById('password');
+  const btn = document.getElementById('toggleEyeBtn');
+  const showing = input.type === 'text';
+  input.type = showing ? 'password' : 'text';
+  btn.textContent = showing ? '👁' : '🙈';
+});
+
 document.getElementById('loginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const username = document.getElementById('username').value.trim();
@@ -39,6 +66,11 @@ document.getElementById('loginForm').addEventListener('submit', async (e) => {
   errorMsg.textContent = '';
   try {
     await Api.login(username, password);
+    if (document.getElementById('rememberMe').checked) {
+      localStorage.setItem(REMEMBER_KEY, username);
+    } else {
+      localStorage.removeItem(REMEMBER_KEY);
+    }
     window.location.href = '/board.html';
   } catch (err) {
     errorMsg.textContent = err.message;

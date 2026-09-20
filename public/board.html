@@ -10,18 +10,71 @@
 <div class="topbar" id="topbar"></div>
 <div class="container">
   <div class="area-tabs" id="areaTabs"></div>
+
   <div class="board-toolbar">
     <h1 id="areaTitle" style="margin:0"></h1>
-    <div>
-      <label style="font-size:13px; color: var(--muted); margin-right:8px;">
-        <input type="checkbox" id="hideCompleted" /> Ocultar completadas
-      </label>
+    <div style="display:flex; gap:10px; align-items:center;">
+      <div class="view-toggle">
+        <button id="viewBoardBtn" class="active">Tablero</button>
+        <button id="viewListBtn">Lista</button>
+      </div>
       <button class="btn" id="newTaskBtn">+ Nueva tarea</button>
     </div>
   </div>
+
+  <div class="filter-bar">
+    <div class="field">
+      <label>Prioridad</label>
+      <select id="fPriority"><option value="">Todas</option></select>
+    </div>
+    <div class="field">
+      <label>Turno</label>
+      <select id="fShift"><option value="">Todos</option></select>
+    </div>
+    <div class="field">
+      <label>Asignado a</label>
+      <select id="fAssignee"><option value="">Todos</option></select>
+    </div>
+    <div class="field">
+      <label>Progreso</label>
+      <select id="fProgress">
+        <option value="">Todos</option>
+        <option value="none">Sin empezar</option>
+        <option value="partial">En curso</option>
+        <option value="done">Completo</option>
+      </select>
+    </div>
+    <div class="field">
+      <label>Vencimiento desde</label>
+      <input type="date" id="fDueFrom" />
+    </div>
+    <div class="field">
+      <label>Vencimiento hasta</label>
+      <input type="date" id="fDueTo" />
+    </div>
+    <div class="field">
+      <label>&nbsp;</label>
+      <label style="display:flex; align-items:center; gap:6px; font-size:13px; color:var(--muted); white-space:nowrap;">
+        <input type="checkbox" id="hideCompleted" /> Ocultar completadas
+      </label>
+    </div>
+    <div class="field">
+      <label>&nbsp;</label>
+      <button class="btn secondary small" id="clearFiltersBtn">Limpiar filtros</button>
+    </div>
+  </div>
+
   <div class="board" id="board"></div>
+  <div class="card-panel" id="listViewWrap" style="display:none;">
+    <table class="list-table">
+      <thead><tr><th>Tarea</th><th>Asignados</th><th>Prioridad</th><th>Turno</th><th>Vencimiento</th><th>Progreso</th></tr></thead>
+      <tbody id="listBody"></tbody>
+    </table>
+    <div class="empty-state" id="listEmpty" style="display:none">No hay tareas que coincidan con los filtros.</div>
+  </div>
 </div>
 
+<!-- Modal: nueva tarea -->
 <div class="modal-backdrop" id="modalBackdrop" style="display:none;">
   <div class="modal">
     <h3>Nueva tarea</h3>
@@ -33,13 +86,23 @@
       <label>Descripción (opcional)</label>
       <textarea id="taskDesc"></textarea>
     </div>
-    <div class="field">
-      <label>Asignar a</label>
-      <select id="taskAssignee"><option value="">Sin asignar</option></select>
+    <div class="grid-2">
+      <div class="field">
+        <label>Prioridad</label>
+        <select id="taskPriority"></select>
+      </div>
+      <div class="field">
+        <label>Turno (opcional)</label>
+        <select id="taskShift"><option value="">Sin turno</option></select>
+      </div>
     </div>
     <div class="field">
       <label>Fecha límite (opcional)</label>
       <input type="date" id="taskDue" />
+    </div>
+    <div class="field">
+      <label>Asignar a (podés elegir varios)</label>
+      <div class="tag-select" id="taskAssignees"></div>
     </div>
     <div class="error-msg" id="taskError"></div>
     <div class="modal-actions">
@@ -56,15 +119,18 @@ let currentAreaId = null;
 let areas = [];
 let people = [];
 let tasks = [];
-let hideCompleted = false;
-
-const STATUS_CYCLE = { pendiente: 'en_progreso', en_progreso: 'completada', completada: 'pendiente' };
-const STATUS_LABEL = { pendiente: 'Pendiente', en_progreso: 'En progreso', completada: 'Completada' };
+let currentView = 'board';
+let draggingDisabled = false;
 
 (async () => {
   currentUser = await requireSession();
   if (!currentUser) return;
   renderTopbar(currentUser, '/board.html');
+
+  document.getElementById('fPriority').innerHTML += PRIORITIES.map((p) => `<option value="${p}">${PRIORITY_LABEL[p]}</option>`).join('');
+  document.getElementById('fShift').innerHTML += SHIFTS.map((s) => `<option value="${s}">${SHIFT_LABEL[s]}</option>`).join('');
+  document.getElementById('taskPriority').innerHTML = PRIORITIES.map((p) => `<option value="${p}" ${p === 'media' ? 'selected' : ''}>${PRIORITY_LABEL[p]}</option>`).join('');
+  document.getElementById('taskShift').innerHTML += SHIFTS.map((s) => `<option value="${s}">${SHIFT_LABEL[s]}</option>`).join('');
 
   areas = await Api.areas();
   if (areas.length === 0) {
@@ -75,14 +141,29 @@ const STATUS_LABEL = { pendiente: 'Pendiente', en_progreso: 'En progreso', compl
   renderAreaTabs();
   await loadAreaData();
 
-  document.getElementById('hideCompleted').addEventListener('change', (e) => {
-    hideCompleted = e.target.checked;
-    renderBoard();
+  ['fPriority', 'fShift', 'fAssignee', 'fProgress', 'fDueFrom', 'fDueTo', 'hideCompleted'].forEach((id) => {
+    document.getElementById(id).addEventListener('change', renderCurrentView);
   });
+  document.getElementById('clearFiltersBtn').addEventListener('click', () => {
+    ['fPriority', 'fShift', 'fAssignee', 'fProgress', 'fDueFrom', 'fDueTo'].forEach((id) => document.getElementById(id).value = '');
+    document.getElementById('hideCompleted').checked = false;
+    renderCurrentView();
+  });
+  document.getElementById('viewBoardBtn').addEventListener('click', () => switchView('board'));
+  document.getElementById('viewListBtn').addEventListener('click', () => switchView('list'));
   document.getElementById('newTaskBtn').addEventListener('click', openNewTaskModal);
   document.getElementById('cancelTaskBtn').addEventListener('click', closeModal);
   document.getElementById('saveTaskBtn').addEventListener('click', saveNewTask);
 })();
+
+function switchView(view) {
+  currentView = view;
+  document.getElementById('viewBoardBtn').classList.toggle('active', view === 'board');
+  document.getElementById('viewListBtn').classList.toggle('active', view === 'list');
+  document.getElementById('board').style.display = view === 'board' ? 'flex' : 'none';
+  document.getElementById('listViewWrap').style.display = view === 'list' ? 'block' : 'none';
+  renderCurrentView();
+}
 
 function renderAreaTabs() {
   const tabs = document.getElementById('areaTabs');
@@ -103,13 +184,42 @@ async function loadAreaData() {
   document.getElementById('areaTitle').textContent = area ? area.name : '';
   const allUsers = await Api.users();
   people = allUsers.filter((u) => u.active && u.areas.some((a) => a.id === currentAreaId));
+  document.getElementById('fAssignee').innerHTML = '<option value="">Todos</option>' + people.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');
   tasks = await Api.tasks({ area_id: currentAreaId });
-  renderBoard();
+  renderCurrentView();
 }
 
-function renderBoard() {
+function matchesFilters(t) {
+  const priority = document.getElementById('fPriority').value;
+  const shift = document.getElementById('fShift').value;
+  const assigneeId = document.getElementById('fAssignee').value;
+  const progress = document.getElementById('fProgress').value;
+  const dueFrom = document.getElementById('fDueFrom').value;
+  const dueTo = document.getElementById('fDueTo').value;
+  const hideCompleted = document.getElementById('hideCompleted').checked;
+
+  if (hideCompleted && t.status === 'completada') return false;
+  if (priority && t.priority !== priority) return false;
+  if (shift && t.shift !== shift) return false;
+  if (assigneeId && !t.assignees.some((a) => a.id === Number(assigneeId))) return false;
+  if (progress === 'none' && t.progress !== 0) return false;
+  if (progress === 'partial' && (t.progress === 0 || t.progress === 100)) return false;
+  if (progress === 'done' && t.progress !== 100) return false;
+  if ((dueFrom || dueTo) && !t.due_date) return false;
+  if (dueFrom && t.due_date < dueFrom) return false;
+  if (dueTo && t.due_date > dueTo) return false;
+  return true;
+}
+
+function renderCurrentView() {
+  const filtered = tasks.filter(matchesFilters);
+  if (currentView === 'board') renderBoard(filtered);
+  else renderList(filtered);
+}
+
+function renderBoard(filtered) {
   const board = document.getElementById('board');
-  const canManage = currentUser.role === 'gerente' || currentUser.role === 'supervisor';
+  const canDrag = currentUser.role === 'gerente' || currentUser.role === 'supervisor';
 
   if (people.length === 0) {
     board.innerHTML = '<div class="empty-state">No hay personas asignadas a esta área todavía.<br>El gerente puede agregarlas en Administración.</div>';
@@ -117,8 +227,7 @@ function renderBoard() {
   }
 
   board.innerHTML = people.map((person) => {
-    let personTasks = tasks.filter((t) => t.assignee_id === person.id);
-    if (hideCompleted) personTasks = personTasks.filter((t) => t.status !== 'completada');
+    const personTasks = filtered.filter((t) => t.assignees.some((a) => a.id === person.id));
     const cards = personTasks.map(renderCard).join('') || '<div class="empty-state" style="padding:16px">Sin tareas</div>';
     return `
       <div class="column" data-person-id="${person.id}">
@@ -131,9 +240,7 @@ function renderBoard() {
     `;
   }).join('');
 
-  // Columna "Sin asignar"
-  let unassigned = tasks.filter((t) => !t.assignee_id);
-  if (hideCompleted) unassigned = unassigned.filter((t) => t.status !== 'completada');
+  const unassigned = filtered.filter((t) => t.assignees.length === 0);
   board.insertAdjacentHTML('beforeend', `
     <div class="column" data-person-id="">
       <div class="column-header"><span>Sin asignar</span><span class="count">${unassigned.length}</span></div>
@@ -141,36 +248,58 @@ function renderBoard() {
     </div>
   `);
 
-  if (canManage) attachDragAndDrop();
+  if (canDrag) attachDragAndDrop();
   attachCardClicks();
 }
 
 function renderCard(t) {
   const overdue = t.status !== 'completada' && isOverdue(t.due_date);
+  const color = progressColor(t.progress);
   return `
-    <div class="card ${t.status}" draggable="true" data-task-id="${t.id}" data-status="${t.status}">
-      <div class="title">${escapeHtml(t.title)}</div>
-      ${t.description ? `<div style="color:var(--muted); font-size:12px; margin-bottom:6px;">${escapeHtml(t.description)}</div>` : ''}
+    <div class="card ${t.status}" draggable="true" data-task-id="${t.id}">
+      <div class="title card-title-clamp">${escapeHtml(t.title)}</div>
       <div class="meta">
-        <span><span class="status-dot status-${t.status}"></span>${STATUS_LABEL[t.status]}</span>
+        <span class="priority-badge priority-${t.priority}">${PRIORITY_LABEL[t.priority] || t.priority}</span>
         ${t.due_date ? `<span class="due ${overdue ? 'overdue' : ''}">${fmtDate(t.due_date)}</span>` : ''}
+      </div>
+      ${t.assignees.length > 1 ? `<div class="meta" style="margin-top:4px;">👥 ${t.assignees.map((a) => escapeHtml(a.name)).join(', ')}</div>` : ''}
+      <div class="task-progress"><div class="fill ${color}" style="width:${t.progress}%"></div></div>
+      <div class="progress-label">
+        <span>${t.subtask_total > 0 ? `${t.subtask_done}/${t.subtask_total} subtareas` : (t.status === 'completada' ? 'Completada' : t.status === 'en_progreso' ? 'En progreso' : 'Pendiente')}</span>
+        <span>${t.progress}%</span>
       </div>
     </div>
   `;
 }
 
+function renderList(filtered) {
+  const tbody = document.getElementById('listBody');
+  document.getElementById('listEmpty').style.display = filtered.length === 0 ? 'block' : 'none';
+  tbody.innerHTML = filtered.map((t) => {
+    const overdue = t.status !== 'completada' && isOverdue(t.due_date);
+    const color = progressColor(t.progress);
+    return `
+      <tr data-task-id="${t.id}">
+        <td>${escapeHtml(t.title)}</td>
+        <td>${t.assignees.map((a) => escapeHtml(a.name)).join(', ') || '<span style="color:var(--muted)">Sin asignar</span>'}</td>
+        <td><span class="priority-badge priority-${t.priority}">${PRIORITY_LABEL[t.priority] || t.priority}</span></td>
+        <td>${t.shift ? SHIFT_LABEL[t.shift] : '—'}</td>
+        <td class="${overdue ? 'overdue' : ''}" style="${overdue ? 'color:var(--danger);font-weight:700' : ''}">${t.due_date ? fmtDate(t.due_date) : '—'}</td>
+        <td style="min-width:120px;">
+          <div class="task-progress"><div class="fill ${color}" style="width:${t.progress}%"></div></div>
+          <div class="progress-label"><span>${t.progress}%</span></div>
+        </td>
+      </tr>
+    `;
+  }).join('');
+  tbody.querySelectorAll('tr').forEach((row) => {
+    row.addEventListener('click', () => openTaskDetail(Number(row.dataset.taskId)));
+  });
+}
+
 function attachCardClicks() {
   document.querySelectorAll('.card').forEach((card) => {
-    card.addEventListener('click', async () => {
-      const id = Number(card.dataset.taskId);
-      const task = tasks.find((t) => t.id === id);
-      const canTouch = currentUser.role !== 'staff' || task.assignee_id === currentUser.id;
-      if (!canTouch) return;
-      const next = STATUS_CYCLE[task.status];
-      await Api.updateTask(id, { status: next });
-      task.status = next;
-      renderBoard();
-    });
+    card.addEventListener('click', () => openTaskDetail(Number(card.dataset.taskId)));
   });
 }
 
@@ -189,20 +318,24 @@ function attachDragAndDrop() {
       const taskId = Number(e.dataTransfer.getData('text/plain'));
       const personId = col.dataset.personId ? Number(col.dataset.personId) : null;
       const task = tasks.find((t) => t.id === taskId);
-      if (!task || task.assignee_id === personId) return;
-      await Api.updateTask(taskId, { assignee_id: personId });
-      task.assignee_id = personId;
-      renderBoard();
+      if (!task) return;
+      const newIds = personId ? [personId] : [];
+      await Api.updateTask(taskId, { assignee_ids: newIds });
+      task.assignees = personId ? [people.find((p) => p.id === personId)].map((p) => ({ id: p.id, name: p.name })) : [];
+      renderCurrentView();
     });
   });
 }
 
 function openNewTaskModal() {
-  const sel = document.getElementById('taskAssignee');
-  sel.innerHTML = '<option value="">Sin asignar</option>' + people.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');
+  document.getElementById('taskAssignees').innerHTML = people.map((p) => `
+    <label><input type="checkbox" value="${p.id}" /> ${escapeHtml(p.name)}</label>
+  `).join('');
   document.getElementById('taskTitle').value = '';
   document.getElementById('taskDesc').value = '';
   document.getElementById('taskDue').value = '';
+  document.getElementById('taskPriority').value = 'media';
+  document.getElementById('taskShift').value = '';
   document.getElementById('taskError').textContent = '';
   document.getElementById('modalBackdrop').style.display = 'flex';
 }
@@ -212,19 +345,287 @@ async function saveNewTask() {
   const title = document.getElementById('taskTitle').value.trim();
   const errorMsg = document.getElementById('taskError');
   if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
+  const assignee_ids = [...document.querySelectorAll('#taskAssignees input:checked')].map((el) => Number(el.value));
   try {
     await Api.createTask({
       area_id: currentAreaId,
       title,
       description: document.getElementById('taskDesc').value.trim() || null,
-      assignee_id: document.getElementById('taskAssignee').value || null,
       due_date: document.getElementById('taskDue').value || null,
+      priority: document.getElementById('taskPriority').value,
+      shift: document.getElementById('taskShift').value || null,
+      assignee_ids,
     });
     closeModal();
     await loadAreaData();
   } catch (err) {
     errorMsg.textContent = err.message;
   }
+}
+
+// ---------------------------------------------------------------------
+// Panel de detalle de tarea
+// ---------------------------------------------------------------------
+const STATUS_CYCLE = { pendiente: 'en_progreso', en_progreso: 'completada', completada: 'pendiente' };
+const STATUS_LABEL = { pendiente: 'Pendiente', en_progreso: 'En progreso', completada: 'Completada' };
+
+// Espeja la lógica del servidor: si hay subtareas, el progreso sale de
+// ellas; si no, sale del estado general (0/50/100).
+function calcProgress(status, subtasks) {
+  if (subtasks && subtasks.length > 0) {
+    return Math.round((subtasks.filter((s) => s.completed).length / subtasks.length) * 100);
+  }
+  if (status === 'completada') return 100;
+  if (status === 'en_progreso') return 50;
+  return 0;
+}
+
+async function openTaskDetail(taskId) {
+  let task;
+  try { task = await Api.task(taskId); } catch (err) { alert(err.message); return; }
+  const isStaff = currentUser.role === 'staff';
+  const isAssignee = task.assignees.some((a) => a.id === currentUser.id);
+  const canManage = !isStaff; // gerente/supervisor (el backend valida el área igual)
+  const canTouchProgress = canManage || isAssignee;
+
+  const backdrop = document.createElement('div');
+  backdrop.className = 'drawer-backdrop';
+  backdrop.innerHTML = `
+    <div class="drawer">
+      <div class="drawer-header">
+        <h2>${escapeHtml(task.title)}</h2>
+        <button class="drawer-close">&times;</button>
+      </div>
+
+      <button class="status-btn ${task.status}" id="statusBtn" ${canTouchProgress ? '' : 'disabled'}>${STATUS_LABEL[task.status]}</button>
+
+      <div class="task-progress" style="margin-top:12px;"><div class="fill ${progressColor(task.progress)}" style="width:${task.progress}%"></div></div>
+      <div class="progress-label"><span>Progreso</span><span>${task.progress}%</span></div>
+
+      <div class="drawer-section">
+        <h3>Descripción</h3>
+        <div class="desc-readonly">${task.description ? escapeHtml(task.description) : '<span style="color:var(--muted)">Sin descripción</span>'}</div>
+      </div>
+
+      <div class="drawer-section">
+        <h3>Detalles</h3>
+        <div class="meta-grid">
+          <div class="field"><label>Área</label><div>${escapeHtml(task.area_name)}</div></div>
+          <div class="field"><label>Vencimiento</label><div>${task.due_date ? fmtDate(task.due_date) : '—'}</div></div>
+          <div class="field"><label>Prioridad</label><div><span class="priority-badge priority-${task.priority}">${PRIORITY_LABEL[task.priority]}</span></div></div>
+          <div class="field"><label>Turno</label><div>${task.shift ? SHIFT_LABEL[task.shift] : '—'}</div></div>
+        </div>
+      </div>
+
+      <div class="drawer-section">
+        <h3>Asignados</h3>
+        <div class="assignee-list">${task.assignees.map((a) => `<span class="pill">${escapeHtml(a.name)}</span>`).join('') || '<span style="color:var(--muted)">Sin asignar</span>'}</div>
+      </div>
+
+      <div class="drawer-section">
+        <h3>Subtareas</h3>
+        <div id="subtaskList"></div>
+        ${canManage ? `
+          <div style="display:flex; gap:8px; margin-top:8px;">
+            <input type="text" id="newSubtaskInput" placeholder="Nueva subtarea" style="flex:1" />
+            <button class="btn small" id="addSubtaskBtn">Agregar</button>
+          </div>
+        ` : ''}
+      </div>
+
+      <div class="drawer-section">
+        <h3>Fotos</h3>
+        <div class="image-grid" id="imageGrid"></div>
+        ${canManage ? `<input type="file" accept="image/*" id="imageInput" style="margin-top:10px;" />` : ''}
+      </div>
+
+      <div class="drawer-section">
+        <h3>Comentarios</h3>
+        <div id="commentList"></div>
+        ${(canManage || isAssignee) ? `
+          <div style="display:flex; gap:8px; margin-top:10px;">
+            <input type="text" id="newCommentInput" placeholder="Escribir un comentario..." style="flex:1" />
+            <button class="btn small" id="addCommentBtn">Enviar</button>
+          </div>
+        ` : ''}
+      </div>
+
+      ${canManage ? `<button class="btn danger small" id="deleteTaskBtn" style="margin-top:20px;">Eliminar tarea</button>` : ''}
+    </div>
+  `;
+  document.body.appendChild(backdrop);
+
+  function close() { backdrop.remove(); }
+  backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
+  backdrop.querySelector('.drawer-close').addEventListener('click', close);
+
+  backdrop.querySelector('#statusBtn').addEventListener('click', async () => {
+    if (!canTouchProgress) return;
+    try {
+      const next = STATUS_CYCLE[task.status];
+      await Api.updateTask(taskId, { status: next });
+      task.status = next;
+      task.progress = calcProgress(task.status, task.subtasks);
+      const btn = backdrop.querySelector('#statusBtn');
+      btn.textContent = STATUS_LABEL[next];
+      btn.className = `status-btn ${next}`;
+      updateProgressUI();
+      const idx = tasks.findIndex((t) => t.id === taskId);
+      if (idx !== -1) { tasks[idx].status = next; tasks[idx].progress = task.progress; }
+      renderCurrentView();
+    } catch (err) { alert(err.message); }
+  });
+
+  function renderSubtasks() {
+    const el = backdrop.querySelector('#subtaskList');
+    el.innerHTML = task.subtasks.map((s) => `
+      <div class="subtask-row ${s.completed ? 'completed' : ''}" data-id="${s.id}">
+        <input type="checkbox" ${s.completed ? 'checked' : ''} ${canTouchProgress ? '' : 'disabled'} />
+        <span class="subtask-title">${escapeHtml(s.title)}</span>
+        ${canManage ? '<button class="delSubBtn" title="Borrar">🗑</button>' : ''}
+      </div>
+    `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin subtareas todavía</div>';
+
+    el.querySelectorAll('.subtask-row input[type=checkbox]').forEach((cb) => {
+      cb.addEventListener('change', async () => {
+        const row = cb.closest('.subtask-row');
+        const id = Number(row.dataset.id);
+        try {
+          await Api.updateSubtask(id, { completed: cb.checked });
+          const sub = task.subtasks.find((s) => s.id === id);
+          sub.completed = cb.checked;
+          task.progress = Math.round((task.subtasks.filter((s) => s.completed).length / task.subtasks.length) * 100);
+          row.classList.toggle('completed', cb.checked);
+          updateProgressUI();
+          const idx = tasks.findIndex((t) => t.id === taskId);
+          if (idx !== -1) { tasks[idx].progress = task.progress; tasks[idx].subtask_done = task.subtasks.filter((s) => s.completed).length; }
+          renderCurrentView();
+        } catch (err) { alert(err.message); cb.checked = !cb.checked; }
+      });
+    });
+    el.querySelectorAll('.delSubBtn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const row = btn.closest('.subtask-row');
+        const id = Number(row.dataset.id);
+        await Api.deleteSubtask(id);
+        task.subtasks = task.subtasks.filter((s) => s.id !== id);
+        task.progress = task.subtasks.length ? Math.round((task.subtasks.filter((s) => s.completed).length / task.subtasks.length) * 100) : (task.status === 'completada' ? 100 : task.status === 'en_progreso' ? 50 : 0);
+        renderSubtasks();
+        updateProgressUI();
+        await refreshTaskInList();
+      });
+    });
+  }
+
+  function updateProgressUI() {
+    const fill = backdrop.querySelector('.task-progress .fill');
+    fill.className = `fill ${progressColor(task.progress)}`;
+    fill.style.width = `${task.progress}%`;
+    backdrop.querySelector('.progress-label span:last-child').textContent = `${task.progress}%`;
+  }
+
+  async function refreshTaskInList() {
+    const idx = tasks.findIndex((t) => t.id === taskId);
+    if (idx !== -1) {
+      tasks[idx].progress = task.progress;
+      tasks[idx].subtask_total = task.subtasks.length;
+      tasks[idx].subtask_done = task.subtasks.filter((s) => s.completed).length;
+    }
+    renderCurrentView();
+  }
+
+  if (canManage) {
+    backdrop.querySelector('#addSubtaskBtn').addEventListener('click', async () => {
+      const input = backdrop.querySelector('#newSubtaskInput');
+      const title = input.value.trim();
+      if (!title) return;
+      const { id } = await Api.addSubtask(taskId, title);
+      task.subtasks.push({ id, title, completed: 0 });
+      task.progress = Math.round((task.subtasks.filter((s) => s.completed).length / task.subtasks.length) * 100);
+      input.value = '';
+      renderSubtasks();
+      updateProgressUI();
+      await refreshTaskInList();
+    });
+  }
+
+  function renderImages() {
+    const grid = backdrop.querySelector('#imageGrid');
+    grid.innerHTML = task.images.map((img) => `
+      <div class="thumb" data-id="${img.id}">
+        <img src="${img.data_url}" />
+        ${canManage ? '<button class="remove-img">&times;</button>' : ''}
+      </div>
+    `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin fotos todavía</div>';
+
+    grid.querySelectorAll('.thumb img').forEach((imgEl) => {
+      imgEl.addEventListener('click', () => {
+        const lb = document.createElement('div');
+        lb.className = 'lightbox-backdrop';
+        lb.innerHTML = `<img src="${imgEl.src}" />`;
+        lb.addEventListener('click', () => lb.remove());
+        document.body.appendChild(lb);
+      });
+    });
+    grid.querySelectorAll('.remove-img').forEach((btn) => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const id = Number(btn.closest('.thumb').dataset.id);
+        await Api.deleteImage(id);
+        task.images = task.images.filter((i) => i.id !== id);
+        renderImages();
+      });
+    });
+  }
+
+  if (canManage) {
+    backdrop.querySelector('#imageInput').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      try {
+        const dataUrl = await compressImage(file);
+        const { id } = await Api.addImage(taskId, dataUrl);
+        task.images.push({ id, data_url: dataUrl });
+        renderImages();
+      } catch (err) { alert(err.message); }
+      e.target.value = '';
+    });
+  }
+
+  function renderComments() {
+    const list = backdrop.querySelector('#commentList');
+    list.innerHTML = task.comments.map((c) => `
+      <div class="comment">
+        <div class="comment-meta">${escapeHtml(c.user_name || 'Usuario')} · ${fmtDate(c.created_at)}</div>
+        <div>${escapeHtml(c.body)}</div>
+      </div>
+    `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin comentarios todavía</div>';
+  }
+
+  if (canManage || isAssignee) {
+    backdrop.querySelector('#addCommentBtn').addEventListener('click', async () => {
+      const input = backdrop.querySelector('#newCommentInput');
+      const body = input.value.trim();
+      if (!body) return;
+      await Api.addComment(taskId, body);
+      task.comments.push({ body, user_name: currentUser.name, created_at: new Date().toISOString() });
+      input.value = '';
+      renderComments();
+    });
+  }
+
+  if (canManage) {
+    backdrop.querySelector('#deleteTaskBtn').addEventListener('click', async () => {
+      if (!confirm('¿Seguro que querés eliminar esta tarea?')) return;
+      await Api.deleteTask(taskId);
+      close();
+      await loadAreaData();
+    });
+  }
+
+  renderSubtasks();
+  renderImages();
+  renderComments();
 }
 </script>
 </body>

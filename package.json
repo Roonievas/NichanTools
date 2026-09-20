@@ -7,7 +7,6 @@
     "start": "node src/server.js",
     "seed": "node src/seed.js"
   },
-  "dependencies": {},
   "optionalDependencies": {
     "pg": "^8.12.0"
   },

@@ -43,6 +43,37 @@ async function init() {
       completed_at ${ts}
     );
 
+    CREATE TABLE IF NOT EXISTS task_assignees (
+      task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      PRIMARY KEY (task_id, user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS subtasks (
+      id ${idType},
+      task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      completed INTEGER NOT NULL DEFAULT 0,
+      position INTEGER NOT NULL DEFAULT 0,
+      created_at ${ts} DEFAULT ${now}
+    );
+
+    CREATE TABLE IF NOT EXISTS task_images (
+      id ${idType},
+      task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      data_url TEXT NOT NULL,
+      uploaded_by INTEGER REFERENCES users(id),
+      created_at ${ts} DEFAULT ${now}
+    );
+
+    CREATE TABLE IF NOT EXISTS task_comments (
+      id ${idType},
+      task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      user_id INTEGER REFERENCES users(id),
+      body TEXT NOT NULL,
+      created_at ${ts} DEFAULT ${now}
+    );
+
     CREATE TABLE IF NOT EXISTS objectives (
       id ${idType},
       period_label TEXT NOT NULL,
@@ -73,6 +104,48 @@ async function init() {
       created_at ${ts} DEFAULT ${now}
     );
   `);
+
+  await migrateNewTaskColumns(isPg);
+  await backfillTaskAssignees();
+}
+
+// Agrega columnas nuevas a "tasks" si vienen de una versión anterior de la
+// app (bases ya existentes en Supabase u otro Postgres, o un data/cine.db
+// viejo). Es seguro correrlo siempre: si la columna ya existe, no hace nada.
+async function migrateNewTaskColumns(isPg) {
+  const newColumns = [
+    { name: 'priority', ddl: "TEXT NOT NULL DEFAULT 'media'" },
+    { name: 'shift', ddl: 'TEXT' },
+  ];
+
+  for (const col of newColumns) {
+    const exists = isPg
+      ? await db.get(
+          `SELECT 1 FROM information_schema.columns WHERE table_name = 'tasks' AND column_name = ?`,
+          [col.name]
+        )
+      : await db.get(`SELECT 1 FROM pragma_table_info('tasks') WHERE name = ?`, [col.name]);
+    if (!exists) {
+      await db.exec(`ALTER TABLE tasks ADD COLUMN ${col.name} ${col.ddl}`);
+    }
+  }
+}
+
+// Las tareas creadas antes de la multi-asignación tienen su persona en
+// tasks.assignee_id. Las copiamos a task_assignees una sola vez (si ya
+// están copiadas, no duplica nada).
+async function backfillTaskAssignees() {
+  const pending = await db.all(
+    `SELECT id, assignee_id FROM tasks
+     WHERE assignee_id IS NOT NULL
+       AND id NOT IN (SELECT task_id FROM task_assignees)`
+  );
+  for (const t of pending) {
+    await db.run(
+      `INSERT INTO task_assignees (task_id, user_id) VALUES (?, ?)`,
+      [t.id, t.assignee_id]
+    );
+  }
 }
 
 module.exports = { init };

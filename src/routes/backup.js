@@ -8,16 +8,24 @@ function register(router) {
   router.get('/api/backup', async (req, res) => {
     const user = requireRole(req, res, ['gerente']);
     if (!user) return;
-    const [areas, users, tasks, objectives, sub_objectives, evaluations, user_areas] = await Promise.all([
+    const [areas, users, tasks, task_assignees, subtasks, task_images, task_comments, objectives, sub_objectives, evaluations, user_areas] = await Promise.all([
       db.all('SELECT * FROM areas'),
       db.all('SELECT id, name, username, role, active FROM users'),
       db.all('SELECT * FROM tasks'),
+      db.all('SELECT * FROM task_assignees'),
+      db.all('SELECT * FROM subtasks'),
+      db.all('SELECT * FROM task_images'),
+      db.all('SELECT * FROM task_comments'),
       db.all('SELECT * FROM objectives'),
       db.all('SELECT * FROM sub_objectives'),
       db.all('SELECT * FROM evaluations'),
       db.all('SELECT * FROM user_areas'),
     ]);
-    const dump = { exported_at: new Date().toISOString(), areas, users, tasks, objectives, sub_objectives, evaluations, user_areas };
+    const dump = {
+      exported_at: new Date().toISOString(),
+      areas, users, tasks, task_assignees, subtasks, task_images, task_comments,
+      objectives, sub_objectives, evaluations, user_areas,
+    };
     res.writeHead(200, {
       'Content-Type': 'application/json; charset=utf-8',
       'Content-Disposition': `attachment; filename="backup-${Date.now()}.json"`,
