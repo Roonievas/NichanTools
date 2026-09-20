@@ -23,6 +23,10 @@ const Api = {
   createArea: (name) => api('/api/areas', { method: 'POST', body: JSON.stringify({ name }) }),
   deleteArea: (id) => api(`/api/areas/${id}`, { method: 'DELETE' }),
 
+  sucursales: () => api('/api/sucursales'),
+  createSucursal: (name) => api('/api/sucursales', { method: 'POST', body: JSON.stringify({ name }) }),
+  deleteSucursal: (id) => api(`/api/sucursales/${id}`, { method: 'DELETE' }),
+
   users: () => api('/api/users'),
   createUser: (u) => api('/api/users', { method: 'POST', body: JSON.stringify(u) }),
   updateUser: (id, u) => api(`/api/users/${id}`, { method: 'PATCH', body: JSON.stringify(u) }),
@@ -53,19 +57,62 @@ const Api = {
 
   evaluations: () => api('/api/evaluations'),
   createEvaluation: (e) => api('/api/evaluations', { method: 'POST', body: JSON.stringify(e) }),
+
+  personalTasks: () => api('/api/personal-tasks'),
+  createPersonalTask: (t) => api('/api/personal-tasks', { method: 'POST', body: JSON.stringify(t) }),
+  updatePersonalTask: (id, t) => api(`/api/personal-tasks/${id}`, { method: 'PATCH', body: JSON.stringify(t) }),
+  deletePersonalTask: (id) => api(`/api/personal-tasks/${id}`, { method: 'DELETE' }),
+
+  notifications: () => api('/api/notifications'),
+  markNotificationRead: (id) => api(`/api/notifications/${id}/read`, { method: 'POST' }),
+  sentNotifications: () => api('/api/notifications/sent'),
+  notificationRecipientOptions: () => api('/api/notifications/recipients-options'),
+  sendNotification: (n) => api('/api/notifications', { method: 'POST', body: JSON.stringify(n) }),
+
+  settings: () => api('/api/settings'),
+  updateSettings: (s) => api('/api/settings', { method: 'PATCH', body: JSON.stringify(s) }),
 };
 
-function fmtDate(iso) {
-  if (!iso) return '';
-  const d = new Date(iso.length <= 10 ? `${iso}T00:00:00` : iso);
-  if (isNaN(d)) return iso;
+// Las columnas de fecha/hora llegan distinto según el motor: en SQLite
+// siempre son texto ("2026-09-20" o "2026-09-20 15:26:52"); en Postgres,
+// las columnas TIMESTAMP llegan ya convertidas a objetos Date de JS. Esta
+// función normaliza cualquiera de los dos casos.
+function toJsDate(value) {
+  if (value instanceof Date) return value;
+  if (typeof value === 'string') {
+    return new Date(value.length <= 10 ? `${value}T00:00:00` : value.replace(' ', 'T'));
+  }
+  return new Date(value);
+}
+
+function fmtDate(value) {
+  if (!value) return '';
+  const d = toJsDate(value);
+  if (isNaN(d)) return String(value);
   return d.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
+// Igual que fmtDate pero agrega la hora (para comentarios, notificaciones, etc).
+function fmtDateTime(value) {
+  if (!value) return '';
+  const d = toJsDate(value);
+  if (isNaN(d)) return String(value);
+  return d.toLocaleString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
 function isOverdue(iso) {
   if (!iso) return false;
   const d = new Date(iso.length <= 10 ? `${iso}T23:59:59` : iso);
   return d < new Date() && d.toDateString() !== new Date().toDateString();
+}
+
+// ¿Vence en las próximas 48hs (o ya venció) y no está completada? Se usa
+// para las alertas de prioridad al entrar a la app.
+function isDueSoon(iso, hoursAhead = 48) {
+  if (!iso) return false;
+  const d = new Date(`${iso}T23:59:59`);
+  const limit = new Date(Date.now() + hoursAhead * 60 * 60 * 1000);
+  return d <= limit;
 }
 
 function escapeHtml(str) {
@@ -76,6 +123,9 @@ const PRIORITIES = ['baja', 'media', 'alta', 'urgente'];
 const PRIORITY_LABEL = { baja: 'Baja', media: 'Media', alta: 'Alta', urgente: 'Urgente' };
 const SHIFTS = ['mañana', 'tarde', 'noche'];
 const SHIFT_LABEL = { 'mañana': 'Mañana', tarde: 'Tarde', noche: 'Noche' };
+const RECURRENCE_FREQS = ['diaria', 'semanal', 'mensual', 'anual'];
+const RECURRENCE_LABEL = { diaria: 'Diaria', semanal: 'Semanal', mensual: 'Mensual', anual: 'Anual' };
+const WEEKDAY_LABEL = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 
 function progressColor(pct) {
   if (pct >= 100) return 'green';
@@ -119,18 +169,81 @@ async function requireSession() {
   }
 }
 
+// ---------------------------------------------------------------------
+// Selector múltiple tipo "lista desplegable" (para asignar personas a una
+// tarea, destinatarios de notificaciones, etc). Reemplaza a los checkbox
+// sueltos: un botón que muestra cuántos elegiste y un panel que se abre.
+// ---------------------------------------------------------------------
+function renderMultiSelect(container, items, selectedIds, opts = {}) {
+  const placeholder = opts.placeholder || 'Elegí una o más personas';
+  let selected = new Set((selectedIds || []).map(Number));
+
+  container.innerHTML = `
+    <div class="multiselect">
+      <button type="button" class="multiselect-toggle"></button>
+      <div class="multiselect-panel">
+        ${items.map((it) => `<label><input type="checkbox" value="${it.id}" ${selected.has(Number(it.id)) ? 'checked' : ''}/> ${escapeHtml(it.name)}</label>`).join('') || '<div class="empty-state" style="padding:8px 4px;">Sin opciones</div>'}
+      </div>
+    </div>
+  `;
+  const root = container.querySelector('.multiselect');
+  const toggle = root.querySelector('.multiselect-toggle');
+  const panel = root.querySelector('.multiselect-panel');
+
+  function updateLabel() {
+    if (selected.size === 0) {
+      toggle.textContent = `${placeholder} ▾`;
+    } else {
+      const names = items.filter((it) => selected.has(Number(it.id))).map((it) => it.name);
+      toggle.textContent = `${names.length} seleccionado${names.length > 1 ? 's' : ''} ▾`;
+      toggle.title = names.join(', ');
+    }
+  }
+  updateLabel();
+
+  toggle.addEventListener('click', (e) => {
+    e.stopPropagation();
+    document.querySelectorAll('.multiselect-panel.open').forEach((p) => { if (p !== panel) p.classList.remove('open'); });
+    panel.classList.toggle('open');
+  });
+  panel.addEventListener('click', (e) => e.stopPropagation());
+  panel.querySelectorAll('input[type=checkbox]').forEach((cb) => {
+    cb.addEventListener('change', () => {
+      const id = Number(cb.value);
+      if (cb.checked) selected.add(id); else selected.delete(id);
+      updateLabel();
+    });
+  });
+  document.addEventListener('click', () => panel.classList.remove('open'));
+
+  return {
+    getSelected: () => [...selected],
+    setSelected: (ids) => {
+      selected = new Set((ids || []).map(Number));
+      panel.querySelectorAll('input[type=checkbox]').forEach((cb) => { cb.checked = selected.has(Number(cb.value)); });
+      updateLabel();
+    },
+  };
+}
+
+// ---------------------------------------------------------------------
+// Barra superior, común a todas las páginas. Incluye el logo (si el
+// gerente configuró uno) y la campanita de notificaciones.
+// ---------------------------------------------------------------------
 function renderTopbar(user, activePage) {
   const links = [
     { href: '/board.html', label: 'Tableros', roles: ['gerente', 'supervisor', 'staff'] },
+    { href: '/mi-tablero.html', label: 'Mi Tablero', roles: ['gerente', 'supervisor'] },
     { href: '/calendario.html', label: 'Calendario', roles: ['gerente', 'supervisor', 'staff'] },
     { href: '/objetivos.html', label: 'Objetivos', roles: ['gerente', 'supervisor', 'staff'] },
+    { href: '/notificaciones.html', label: 'Notificaciones', roles: ['gerente', 'supervisor', 'staff'] },
     { href: '/admin.html', label: 'Administración', roles: ['gerente'] },
   ].filter((l) => l.roles.includes(user.role));
 
-  const nav = links.map((l) => `<a href="${l.href}" class="${activePage === l.href ? 'active' : ''}">${l.label}</a>`).join('');
+  const nav = links.map((l) => `<a href="${l.href}" class="${activePage === l.href ? 'active' : ''}">${l.label}${l.href === '/notificaciones.html' ? '<span class="notif-badge" id="notifBadge" style="display:none"></span>' : ''}</a>`).join('');
 
   document.getElementById('topbar').innerHTML = `
-    <div class="brand">🎬 Cine Gestión</div>
+    <div class="brand" id="brandLogo">🎬 Cine Gestión</div>
     <nav>${nav}</nav>
     <div class="who">
       <span>${escapeHtml(user.name)} · <span class="pill">${user.role}</span></span>
@@ -141,4 +254,32 @@ function renderTopbar(user, activePage) {
     await Api.logout();
     window.location.href = '/login.html';
   });
+
+  applyBrandLogo();
+  refreshNotifBadge();
+}
+
+async function applyBrandLogo() {
+  try {
+    const { logo_data_url } = await Api.settings();
+    const brand = document.getElementById('brandLogo');
+    if (brand && logo_data_url) {
+      brand.innerHTML = `<img src="${logo_data_url}" alt="Logo" class="brand-logo-img" />`;
+    }
+  } catch { /* si falla, se queda con el texto por defecto */ }
+}
+
+async function refreshNotifBadge() {
+  const badge = document.getElementById('notifBadge');
+  if (!badge) return;
+  try {
+    const list = await Api.notifications();
+    const unread = list.filter((n) => !n.read_at).length;
+    if (unread > 0) {
+      badge.textContent = unread > 9 ? '9+' : String(unread);
+      badge.style.display = 'inline-flex';
+    } else {
+      badge.style.display = 'none';
+    }
+  } catch { /* silencioso */ }
 }

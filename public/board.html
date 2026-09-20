@@ -9,6 +9,9 @@
 <body>
 <div class="topbar" id="topbar"></div>
 <div class="container">
+  <div id="alertBanner"></div>
+
+  <div class="sucursal-tabs" id="sucursalTabs"></div>
   <div class="area-tabs" id="areaTabs"></div>
 
   <div class="board-toolbar">
@@ -66,10 +69,12 @@
 
   <div class="board" id="board"></div>
   <div class="card-panel" id="listViewWrap" style="display:none;">
-    <table class="list-table">
-      <thead><tr><th>Tarea</th><th>Asignados</th><th>Prioridad</th><th>Turno</th><th>Vencimiento</th><th>Progreso</th></tr></thead>
-      <tbody id="listBody"></tbody>
-    </table>
+    <div class="table-scroll">
+      <table class="list-table">
+        <thead><tr><th>Tarea</th><th>Asignados</th><th>Prioridad</th><th>Turno</th><th>Vencimiento</th><th>Progreso</th></tr></thead>
+        <tbody id="listBody"></tbody>
+      </table>
+    </div>
     <div class="empty-state" id="listEmpty" style="display:none">No hay tareas que coincidan con los filtros.</div>
   </div>
 </div>
@@ -101,9 +106,26 @@
       <input type="date" id="taskDue" />
     </div>
     <div class="field">
-      <label>Asignar a (podés elegir varios)</label>
-      <div class="tag-select" id="taskAssignees"></div>
+      <label>Asignar a</label>
+      <div id="taskAssigneesWrap"></div>
     </div>
+
+    <div class="field">
+      <label style="display:flex; align-items:center; gap:6px;">
+        <input type="checkbox" id="taskRecurEnabled" /> Es una tarea recurrente
+      </label>
+    </div>
+    <div id="taskRecurFields" style="display:none;">
+      <div class="field"><label>Frecuencia</label>
+        <select id="taskRecurFreq"></select>
+      </div>
+      <div class="field" id="taskRecurWeekdaysField" style="display:none;">
+        <label>Días de la semana</label>
+        <div class="tag-select" id="taskRecurWeekdays"></div>
+      </div>
+      <div class="field"><label>Repetir hasta</label><input type="date" id="taskRecurUntil" /></div>
+    </div>
+
     <div class="error-msg" id="taskError"></div>
     <div class="modal-actions">
       <button class="btn secondary" id="cancelTaskBtn">Cancelar</button>
@@ -113,14 +135,16 @@
 </div>
 
 <script src="/js/api.js"></script>
+<script src="/js/task-detail.js"></script>
 <script>
 let currentUser = null;
+let currentSucursalId = null;
 let currentAreaId = null;
+let sucursales = [];
 let areas = [];
 let people = [];
 let tasks = [];
 let currentView = 'board';
-let draggingDisabled = false;
 
 (async () => {
   currentUser = await requireSession();
@@ -131,6 +155,16 @@ let draggingDisabled = false;
   document.getElementById('fShift').innerHTML += SHIFTS.map((s) => `<option value="${s}">${SHIFT_LABEL[s]}</option>`).join('');
   document.getElementById('taskPriority').innerHTML = PRIORITIES.map((p) => `<option value="${p}" ${p === 'media' ? 'selected' : ''}>${PRIORITY_LABEL[p]}</option>`).join('');
   document.getElementById('taskShift').innerHTML += SHIFTS.map((s) => `<option value="${s}">${SHIFT_LABEL[s]}</option>`).join('');
+  document.getElementById('taskRecurFreq').innerHTML = RECURRENCE_FREQS.map((f) => `<option value="${f}">${RECURRENCE_LABEL[f]}</option>`).join('');
+  document.getElementById('taskRecurWeekdays').innerHTML = WEEKDAY_LABEL.map((label, i) => `<label><input type="checkbox" class="taskRecurWeekdayCb" value="${i}" /> ${label}</label>`).join('');
+
+  sucursales = await Api.sucursales();
+  if (sucursales.length === 0) {
+    document.getElementById('board').innerHTML = '<div class="empty-state">Todavía no hay sucursales creadas. Pedile al gerente que cree una en Administración.</div>';
+    return;
+  }
+  currentSucursalId = sucursales[0].id;
+  renderSucursalTabs();
 
   areas = await Api.areas();
   if (areas.length === 0) {
@@ -140,6 +174,7 @@ let draggingDisabled = false;
   currentAreaId = areas[0].id;
   renderAreaTabs();
   await loadAreaData();
+  await showPriorityAlerts();
 
   ['fPriority', 'fShift', 'fAssignee', 'fProgress', 'fDueFrom', 'fDueTo', 'hideCompleted'].forEach((id) => {
     document.getElementById(id).addEventListener('change', renderCurrentView);
@@ -154,7 +189,46 @@ let draggingDisabled = false;
   document.getElementById('newTaskBtn').addEventListener('click', openNewTaskModal);
   document.getElementById('cancelTaskBtn').addEventListener('click', closeModal);
   document.getElementById('saveTaskBtn').addEventListener('click', saveNewTask);
+  document.getElementById('taskRecurEnabled').addEventListener('change', (e) => {
+    document.getElementById('taskRecurFields').style.display = e.target.checked ? 'block' : 'none';
+  });
+  document.getElementById('taskRecurFreq').addEventListener('change', (e) => {
+    document.getElementById('taskRecurWeekdaysField').style.display = e.target.value === 'semanal' ? 'block' : 'none';
+  });
 })();
+
+// ---------------------------------------------------------------------
+// Alertas de prioridad al entrar: tareas asignadas a mí, vencidas o que
+// vencen pronto y son urgentes. Se puede cerrar por esta sesión.
+// ---------------------------------------------------------------------
+async function showPriorityAlerts() {
+  const dismissKey = `alertsDismissed_${currentUser.id}_${new Date().toDateString()}`;
+  if (sessionStorage.getItem(dismissKey)) return;
+  let mine = [];
+  try { mine = await Api.tasks({ assigned_to_me: 1 }); } catch { return; }
+  const overdue = mine.filter((t) => t.status !== 'completada' && isOverdue(t.due_date));
+  const urgentSoon = mine.filter((t) => t.status !== 'completada' && !isOverdue(t.due_date) && t.priority === 'urgente' && isDueSoon(t.due_date, 48));
+  const all = [...overdue, ...urgentSoon];
+  if (all.length === 0) return;
+
+  const banner = document.getElementById('alertBanner');
+  banner.innerHTML = `
+    <div class="alert-banner">
+      <div>
+        <strong>⚠ Tenés ${all.length} tarea${all.length > 1 ? 's' : ''} que necesita${all.length > 1 ? 'n' : ''} atención:</strong>
+        <ul>
+          ${all.slice(0, 5).map((t) => `<li>${escapeHtml(t.title)} ${t.due_date ? `— vence ${fmtDate(t.due_date)}` : ''} ${overdue.includes(t) ? '(vencida)' : '(urgente, vence pronto)'}</li>`).join('')}
+          ${all.length > 5 ? `<li>y ${all.length - 5} más...</li>` : ''}
+        </ul>
+      </div>
+      <button class="drawer-close" id="dismissAlertBtn" title="Cerrar">&times;</button>
+    </div>
+  `;
+  document.getElementById('dismissAlertBtn').addEventListener('click', () => {
+    banner.innerHTML = '';
+    sessionStorage.setItem(dismissKey, '1');
+  });
+}
 
 function switchView(view) {
   currentView = view;
@@ -163,6 +237,20 @@ function switchView(view) {
   document.getElementById('board').style.display = view === 'board' ? 'flex' : 'none';
   document.getElementById('listViewWrap').style.display = view === 'list' ? 'block' : 'none';
   renderCurrentView();
+}
+
+function renderSucursalTabs() {
+  const tabs = document.getElementById('sucursalTabs');
+  tabs.innerHTML = sucursales.map((s) =>
+    `<button data-id="${s.id}" class="${s.id === currentSucursalId ? 'active' : ''}">🏢 ${escapeHtml(s.name)}</button>`
+  ).join('');
+  tabs.querySelectorAll('button').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      currentSucursalId = Number(btn.dataset.id);
+      renderSucursalTabs();
+      await loadAreaData();
+    });
+  });
 }
 
 function renderAreaTabs() {
@@ -181,11 +269,14 @@ function renderAreaTabs() {
 
 async function loadAreaData() {
   const area = areas.find((a) => a.id === currentAreaId);
-  document.getElementById('areaTitle').textContent = area ? area.name : '';
+  const sucursal = sucursales.find((s) => s.id === currentSucursalId);
+  document.getElementById('areaTitle').textContent = area && sucursal ? `${sucursal.name} · ${area.name}` : '';
   const allUsers = await Api.users();
-  people = allUsers.filter((u) => u.active && u.areas.some((a) => a.id === currentAreaId));
+  people = allUsers.filter((u) => u.active
+    && u.areas.some((a) => a.id === currentAreaId)
+    && u.sucursales.some((s) => s.id === currentSucursalId));
   document.getElementById('fAssignee').innerHTML = '<option value="">Todos</option>' + people.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');
-  tasks = await Api.tasks({ area_id: currentAreaId });
+  tasks = await Api.tasks({ area_id: currentAreaId, sucursal_id: currentSucursalId });
   renderCurrentView();
 }
 
@@ -222,7 +313,7 @@ function renderBoard(filtered) {
   const canDrag = currentUser.role === 'gerente' || currentUser.role === 'supervisor';
 
   if (people.length === 0) {
-    board.innerHTML = '<div class="empty-state">No hay personas asignadas a esta área todavía.<br>El gerente puede agregarlas en Administración.</div>';
+    board.innerHTML = '<div class="empty-state">No hay personas asignadas a esta área y sucursal todavía.<br>El gerente puede agregarlas en Administración.</div>';
     return;
   }
 
@@ -257,7 +348,7 @@ function renderCard(t) {
   const color = progressColor(t.progress);
   return `
     <div class="card ${t.status}" draggable="true" data-task-id="${t.id}">
-      <div class="title card-title-clamp">${escapeHtml(t.title)}</div>
+      <div class="title card-title-clamp">${escapeHtml(t.title)} ${t.recurrence_freq ? '<span title="Tarea recurrente">🔁</span>' : ''}</div>
       <div class="meta">
         <span class="priority-badge priority-${t.priority}">${PRIORITY_LABEL[t.priority] || t.priority}</span>
         ${t.due_date ? `<span class="due ${overdue ? 'overdue' : ''}">${fmtDate(t.due_date)}</span>` : ''}
@@ -280,7 +371,7 @@ function renderList(filtered) {
     const color = progressColor(t.progress);
     return `
       <tr data-task-id="${t.id}">
-        <td>${escapeHtml(t.title)}</td>
+        <td>${escapeHtml(t.title)} ${t.recurrence_freq ? '🔁' : ''}</td>
         <td>${t.assignees.map((a) => escapeHtml(a.name)).join(', ') || '<span style="color:var(--muted)">Sin asignar</span>'}</td>
         <td><span class="priority-badge priority-${t.priority}">${PRIORITY_LABEL[t.priority] || t.priority}</span></td>
         <td>${t.shift ? SHIFT_LABEL[t.shift] : '—'}</td>
@@ -327,15 +418,20 @@ function attachDragAndDrop() {
   });
 }
 
+let taskAssigneesMs = null;
+
 function openNewTaskModal() {
-  document.getElementById('taskAssignees').innerHTML = people.map((p) => `
-    <label><input type="checkbox" value="${p.id}" /> ${escapeHtml(p.name)}</label>
-  `).join('');
+  taskAssigneesMs = renderMultiSelect(document.getElementById('taskAssigneesWrap'), people, [], { placeholder: 'Elegí una o más personas' });
   document.getElementById('taskTitle').value = '';
   document.getElementById('taskDesc').value = '';
   document.getElementById('taskDue').value = '';
   document.getElementById('taskPriority').value = 'media';
   document.getElementById('taskShift').value = '';
+  document.getElementById('taskRecurEnabled').checked = false;
+  document.getElementById('taskRecurFields').style.display = 'none';
+  document.getElementById('taskRecurWeekdaysField').style.display = 'none';
+  document.getElementById('taskRecurUntil').value = '';
+  document.querySelectorAll('.taskRecurWeekdayCb').forEach((cb) => cb.checked = false);
   document.getElementById('taskError').textContent = '';
   document.getElementById('modalBackdrop').style.display = 'flex';
 }
@@ -345,16 +441,21 @@ async function saveNewTask() {
   const title = document.getElementById('taskTitle').value.trim();
   const errorMsg = document.getElementById('taskError');
   if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
-  const assignee_ids = [...document.querySelectorAll('#taskAssignees input:checked')].map((el) => Number(el.value));
+  const assignee_ids = taskAssigneesMs ? taskAssigneesMs.getSelected() : [];
+  const recurEnabled = document.getElementById('taskRecurEnabled').checked;
   try {
     await Api.createTask({
       area_id: currentAreaId,
+      sucursal_id: currentSucursalId,
       title,
       description: document.getElementById('taskDesc').value.trim() || null,
       due_date: document.getElementById('taskDue').value || null,
       priority: document.getElementById('taskPriority').value,
       shift: document.getElementById('taskShift').value || null,
       assignee_ids,
+      recurrence_freq: recurEnabled ? document.getElementById('taskRecurFreq').value : null,
+      recurrence_weekdays: recurEnabled ? [...document.querySelectorAll('.taskRecurWeekdayCb:checked')].map((cb) => Number(cb.value)) : [],
+      recurrence_until: recurEnabled ? (document.getElementById('taskRecurUntil').value || null) : null,
     });
     closeModal();
     await loadAreaData();
@@ -363,269 +464,10 @@ async function saveNewTask() {
   }
 }
 
-// ---------------------------------------------------------------------
-// Panel de detalle de tarea
-// ---------------------------------------------------------------------
-const STATUS_CYCLE = { pendiente: 'en_progreso', en_progreso: 'completada', completada: 'pendiente' };
-const STATUS_LABEL = { pendiente: 'Pendiente', en_progreso: 'En progreso', completada: 'Completada' };
-
-// Espeja la lógica del servidor: si hay subtareas, el progreso sale de
-// ellas; si no, sale del estado general (0/50/100).
-function calcProgress(status, subtasks) {
-  if (subtasks && subtasks.length > 0) {
-    return Math.round((subtasks.filter((s) => s.completed).length / subtasks.length) * 100);
-  }
-  if (status === 'completada') return 100;
-  if (status === 'en_progreso') return 50;
-  return 0;
-}
-
-async function openTaskDetail(taskId) {
-  let task;
-  try { task = await Api.task(taskId); } catch (err) { alert(err.message); return; }
-  const isStaff = currentUser.role === 'staff';
-  const isAssignee = task.assignees.some((a) => a.id === currentUser.id);
-  const canManage = !isStaff; // gerente/supervisor (el backend valida el área igual)
-  const canTouchProgress = canManage || isAssignee;
-
-  const backdrop = document.createElement('div');
-  backdrop.className = 'drawer-backdrop';
-  backdrop.innerHTML = `
-    <div class="drawer">
-      <div class="drawer-header">
-        <h2>${escapeHtml(task.title)}</h2>
-        <button class="drawer-close">&times;</button>
-      </div>
-
-      <button class="status-btn ${task.status}" id="statusBtn" ${canTouchProgress ? '' : 'disabled'}>${STATUS_LABEL[task.status]}</button>
-
-      <div class="task-progress" style="margin-top:12px;"><div class="fill ${progressColor(task.progress)}" style="width:${task.progress}%"></div></div>
-      <div class="progress-label"><span>Progreso</span><span>${task.progress}%</span></div>
-
-      <div class="drawer-section">
-        <h3>Descripción</h3>
-        <div class="desc-readonly">${task.description ? escapeHtml(task.description) : '<span style="color:var(--muted)">Sin descripción</span>'}</div>
-      </div>
-
-      <div class="drawer-section">
-        <h3>Detalles</h3>
-        <div class="meta-grid">
-          <div class="field"><label>Área</label><div>${escapeHtml(task.area_name)}</div></div>
-          <div class="field"><label>Vencimiento</label><div>${task.due_date ? fmtDate(task.due_date) : '—'}</div></div>
-          <div class="field"><label>Prioridad</label><div><span class="priority-badge priority-${task.priority}">${PRIORITY_LABEL[task.priority]}</span></div></div>
-          <div class="field"><label>Turno</label><div>${task.shift ? SHIFT_LABEL[task.shift] : '—'}</div></div>
-        </div>
-      </div>
-
-      <div class="drawer-section">
-        <h3>Asignados</h3>
-        <div class="assignee-list">${task.assignees.map((a) => `<span class="pill">${escapeHtml(a.name)}</span>`).join('') || '<span style="color:var(--muted)">Sin asignar</span>'}</div>
-      </div>
-
-      <div class="drawer-section">
-        <h3>Subtareas</h3>
-        <div id="subtaskList"></div>
-        ${canManage ? `
-          <div style="display:flex; gap:8px; margin-top:8px;">
-            <input type="text" id="newSubtaskInput" placeholder="Nueva subtarea" style="flex:1" />
-            <button class="btn small" id="addSubtaskBtn">Agregar</button>
-          </div>
-        ` : ''}
-      </div>
-
-      <div class="drawer-section">
-        <h3>Fotos</h3>
-        <div class="image-grid" id="imageGrid"></div>
-        ${canManage ? `<input type="file" accept="image/*" id="imageInput" style="margin-top:10px;" />` : ''}
-      </div>
-
-      <div class="drawer-section">
-        <h3>Comentarios</h3>
-        <div id="commentList"></div>
-        ${(canManage || isAssignee) ? `
-          <div style="display:flex; gap:8px; margin-top:10px;">
-            <input type="text" id="newCommentInput" placeholder="Escribir un comentario..." style="flex:1" />
-            <button class="btn small" id="addCommentBtn">Enviar</button>
-          </div>
-        ` : ''}
-      </div>
-
-      ${canManage ? `<button class="btn danger small" id="deleteTaskBtn" style="margin-top:20px;">Eliminar tarea</button>` : ''}
-    </div>
-  `;
-  document.body.appendChild(backdrop);
-
-  function close() { backdrop.remove(); }
-  backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
-  backdrop.querySelector('.drawer-close').addEventListener('click', close);
-
-  backdrop.querySelector('#statusBtn').addEventListener('click', async () => {
-    if (!canTouchProgress) return;
-    try {
-      const next = STATUS_CYCLE[task.status];
-      await Api.updateTask(taskId, { status: next });
-      task.status = next;
-      task.progress = calcProgress(task.status, task.subtasks);
-      const btn = backdrop.querySelector('#statusBtn');
-      btn.textContent = STATUS_LABEL[next];
-      btn.className = `status-btn ${next}`;
-      updateProgressUI();
-      const idx = tasks.findIndex((t) => t.id === taskId);
-      if (idx !== -1) { tasks[idx].status = next; tasks[idx].progress = task.progress; }
-      renderCurrentView();
-    } catch (err) { alert(err.message); }
+function openTaskDetail(taskId) {
+  TaskDetail.open(taskId, currentUser, {
+    onChange: async () => { await loadAreaData(); },
   });
-
-  function renderSubtasks() {
-    const el = backdrop.querySelector('#subtaskList');
-    el.innerHTML = task.subtasks.map((s) => `
-      <div class="subtask-row ${s.completed ? 'completed' : ''}" data-id="${s.id}">
-        <input type="checkbox" ${s.completed ? 'checked' : ''} ${canTouchProgress ? '' : 'disabled'} />
-        <span class="subtask-title">${escapeHtml(s.title)}</span>
-        ${canManage ? '<button class="delSubBtn" title="Borrar">🗑</button>' : ''}
-      </div>
-    `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin subtareas todavía</div>';
-
-    el.querySelectorAll('.subtask-row input[type=checkbox]').forEach((cb) => {
-      cb.addEventListener('change', async () => {
-        const row = cb.closest('.subtask-row');
-        const id = Number(row.dataset.id);
-        try {
-          await Api.updateSubtask(id, { completed: cb.checked });
-          const sub = task.subtasks.find((s) => s.id === id);
-          sub.completed = cb.checked;
-          task.progress = Math.round((task.subtasks.filter((s) => s.completed).length / task.subtasks.length) * 100);
-          row.classList.toggle('completed', cb.checked);
-          updateProgressUI();
-          const idx = tasks.findIndex((t) => t.id === taskId);
-          if (idx !== -1) { tasks[idx].progress = task.progress; tasks[idx].subtask_done = task.subtasks.filter((s) => s.completed).length; }
-          renderCurrentView();
-        } catch (err) { alert(err.message); cb.checked = !cb.checked; }
-      });
-    });
-    el.querySelectorAll('.delSubBtn').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const row = btn.closest('.subtask-row');
-        const id = Number(row.dataset.id);
-        await Api.deleteSubtask(id);
-        task.subtasks = task.subtasks.filter((s) => s.id !== id);
-        task.progress = task.subtasks.length ? Math.round((task.subtasks.filter((s) => s.completed).length / task.subtasks.length) * 100) : (task.status === 'completada' ? 100 : task.status === 'en_progreso' ? 50 : 0);
-        renderSubtasks();
-        updateProgressUI();
-        await refreshTaskInList();
-      });
-    });
-  }
-
-  function updateProgressUI() {
-    const fill = backdrop.querySelector('.task-progress .fill');
-    fill.className = `fill ${progressColor(task.progress)}`;
-    fill.style.width = `${task.progress}%`;
-    backdrop.querySelector('.progress-label span:last-child').textContent = `${task.progress}%`;
-  }
-
-  async function refreshTaskInList() {
-    const idx = tasks.findIndex((t) => t.id === taskId);
-    if (idx !== -1) {
-      tasks[idx].progress = task.progress;
-      tasks[idx].subtask_total = task.subtasks.length;
-      tasks[idx].subtask_done = task.subtasks.filter((s) => s.completed).length;
-    }
-    renderCurrentView();
-  }
-
-  if (canManage) {
-    backdrop.querySelector('#addSubtaskBtn').addEventListener('click', async () => {
-      const input = backdrop.querySelector('#newSubtaskInput');
-      const title = input.value.trim();
-      if (!title) return;
-      const { id } = await Api.addSubtask(taskId, title);
-      task.subtasks.push({ id, title, completed: 0 });
-      task.progress = Math.round((task.subtasks.filter((s) => s.completed).length / task.subtasks.length) * 100);
-      input.value = '';
-      renderSubtasks();
-      updateProgressUI();
-      await refreshTaskInList();
-    });
-  }
-
-  function renderImages() {
-    const grid = backdrop.querySelector('#imageGrid');
-    grid.innerHTML = task.images.map((img) => `
-      <div class="thumb" data-id="${img.id}">
-        <img src="${img.data_url}" />
-        ${canManage ? '<button class="remove-img">&times;</button>' : ''}
-      </div>
-    `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin fotos todavía</div>';
-
-    grid.querySelectorAll('.thumb img').forEach((imgEl) => {
-      imgEl.addEventListener('click', () => {
-        const lb = document.createElement('div');
-        lb.className = 'lightbox-backdrop';
-        lb.innerHTML = `<img src="${imgEl.src}" />`;
-        lb.addEventListener('click', () => lb.remove());
-        document.body.appendChild(lb);
-      });
-    });
-    grid.querySelectorAll('.remove-img').forEach((btn) => {
-      btn.addEventListener('click', async (e) => {
-        e.stopPropagation();
-        const id = Number(btn.closest('.thumb').dataset.id);
-        await Api.deleteImage(id);
-        task.images = task.images.filter((i) => i.id !== id);
-        renderImages();
-      });
-    });
-  }
-
-  if (canManage) {
-    backdrop.querySelector('#imageInput').addEventListener('change', async (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      try {
-        const dataUrl = await compressImage(file);
-        const { id } = await Api.addImage(taskId, dataUrl);
-        task.images.push({ id, data_url: dataUrl });
-        renderImages();
-      } catch (err) { alert(err.message); }
-      e.target.value = '';
-    });
-  }
-
-  function renderComments() {
-    const list = backdrop.querySelector('#commentList');
-    list.innerHTML = task.comments.map((c) => `
-      <div class="comment">
-        <div class="comment-meta">${escapeHtml(c.user_name || 'Usuario')} · ${fmtDate(c.created_at)}</div>
-        <div>${escapeHtml(c.body)}</div>
-      </div>
-    `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin comentarios todavía</div>';
-  }
-
-  if (canManage || isAssignee) {
-    backdrop.querySelector('#addCommentBtn').addEventListener('click', async () => {
-      const input = backdrop.querySelector('#newCommentInput');
-      const body = input.value.trim();
-      if (!body) return;
-      await Api.addComment(taskId, body);
-      task.comments.push({ body, user_name: currentUser.name, created_at: new Date().toISOString() });
-      input.value = '';
-      renderComments();
-    });
-  }
-
-  if (canManage) {
-    backdrop.querySelector('#deleteTaskBtn').addEventListener('click', async () => {
-      if (!confirm('¿Seguro que querés eliminar esta tarea?')) return;
-      await Api.deleteTask(taskId);
-      close();
-      await loadAreaData();
-    });
-  }
-
-  renderSubtasks();
-  renderImages();
-  renderComments();
 }
 </script>
 </body>

@@ -1,0 +1,47 @@
+const db = require('../db');
+const { requireAuth, requireRole } = require('../middleware/auth');
+
+function register(router) {
+  // Lista de sucursales: gerente ve todas, supervisor/staff solo las suyas.
+  router.get('/api/sucursales', async (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    if (user.role === 'gerente') {
+      const sucursales = await db.all('SELECT * FROM sucursales ORDER BY name');
+      res.json(sucursales);
+      return;
+    }
+    const sucursales = await db.all(
+      `SELECT s.* FROM sucursales s
+       JOIN user_sucursales us ON us.sucursal_id = s.id
+       WHERE us.user_id = ? ORDER BY s.name`,
+      [user.id]
+    );
+    res.json(sucursales);
+  });
+
+  router.post('/api/sucursales', async (req, res) => {
+    const user = requireRole(req, res, ['gerente']);
+    if (!user) return;
+    const { name } = req.body || {};
+    if (!name || !name.trim()) {
+      res.json({ error: 'El nombre de la sucursal es obligatorio' }, 400);
+      return;
+    }
+    try {
+      const result = await db.run('INSERT INTO sucursales (name) VALUES (?)', [name.trim()]);
+      res.json({ id: result.lastInsertRowid, name: name.trim() });
+    } catch (e) {
+      res.json({ error: 'Ya existe una sucursal con ese nombre' }, 400);
+    }
+  });
+
+  router.delete('/api/sucursales/:id', async (req, res) => {
+    const user = requireRole(req, res, ['gerente']);
+    if (!user) return;
+    await db.run('DELETE FROM sucursales WHERE id = ?', [req.params.id]);
+    res.json({ ok: true });
+  });
+}
+
+module.exports = { register };

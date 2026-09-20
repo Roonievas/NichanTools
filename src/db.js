@@ -38,9 +38,9 @@ if (usePg) {
     async run(sql, params = []) {
       let pgSql = toPgPlaceholders(sql);
       // Postgres no devuelve el id insertado a menos que se lo pidamos con
-      // RETURNING id. La tabla user_areas es la única sin columna "id"
-      // propia (usa clave primaria compuesta), así que la excluimos.
-      const NO_ID_TABLES = new Set(['user_areas', 'task_assignees']);
+      // RETURNING id. Estas tablas no tienen columna "id" propia (usan
+      // clave primaria compuesta), así que las excluimos.
+      const NO_ID_TABLES = new Set(['user_areas', 'task_assignees', 'user_sucursales', 'notification_recipients']);
       const insertMatch = /^\s*INSERT\s+INTO\s+(\w+)/i.exec(pgSql);
       if (insertMatch && !/RETURNING/i.test(pgSql) && !NO_ID_TABLES.has(insertMatch[1])) {
         pgSql += ' RETURNING id';

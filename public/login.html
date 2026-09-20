@@ -9,7 +9,7 @@
 <body>
 <div class="login-wrap">
   <div class="login-card">
-    <h1>🎬 Cine Gestión</h1>
+    <h1 id="loginBrand">🎬 Cine Gestión</h1>
     <form id="loginForm" autocomplete="on">
       <div class="field">
         <label>Usuario</label>
@@ -37,7 +37,13 @@
 <script>
 (async () => {
   // Si ya hay sesión activa, saltar directo al tablero.
-  try { await Api.me(); window.location.href = '/board.html'; } catch {}
+  try { await Api.me(); window.location.href = '/board.html'; return; } catch {}
+  try {
+    const { logo_data_url } = await Api.settings();
+    if (logo_data_url) {
+      document.getElementById('loginBrand').innerHTML = `<img src="${logo_data_url}" style="max-width:100%; max-height:70px;" />`;
+    }
+  } catch { /* si falla, se queda con el texto por defecto */ }
 })();
 
 // Recordar el usuario (no la contraseña: esa la guarda el navegador de forma

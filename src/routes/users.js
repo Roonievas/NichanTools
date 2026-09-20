@@ -8,6 +8,10 @@ async function attachAreas(users) {
       `SELECT a.id, a.name FROM areas a JOIN user_areas ua ON ua.area_id = a.id WHERE ua.user_id = ?`,
       [u.id]
     );
+    u.sucursales = await db.all(
+      `SELECT s.id, s.name FROM sucursales s JOIN user_sucursales us ON us.sucursal_id = s.id WHERE us.user_id = ?`,
+      [u.id]
+    );
   }
   return users;
 }
@@ -39,7 +43,7 @@ function register(router) {
   router.post('/api/users', async (req, res) => {
     const user = requireRole(req, res, ['gerente']);
     if (!user) return;
-    const { name, username, password, role, area_ids = [] } = req.body || {};
+    const { name, username, password, role, area_ids = [], sucursal_ids = [] } = req.body || {};
     if (!name || !username || !password || !role) {
       res.json({ error: 'Faltan datos (nombre, usuario, contraseña, rol)' }, 400);
       return;
@@ -58,6 +62,9 @@ function register(router) {
       for (const areaId of area_ids) {
         await db.run('INSERT INTO user_areas (user_id, area_id) VALUES (?, ?)', [userId, areaId]);
       }
+      for (const sucursalId of sucursal_ids) {
+        await db.run('INSERT INTO user_sucursales (user_id, sucursal_id) VALUES (?, ?)', [userId, sucursalId]);
+      }
       res.json({ id: userId, name, username, role });
     } catch (e) {
       res.json({ error: 'Ya existe un usuario con ese nombre de usuario' }, 400);
@@ -67,7 +74,7 @@ function register(router) {
   router.patch('/api/users/:id', async (req, res) => {
     const user = requireRole(req, res, ['gerente']);
     if (!user) return;
-    const { name, role, active, password, area_ids } = req.body || {};
+    const { name, role, active, password, area_ids, sucursal_ids } = req.body || {};
     const id = req.params.id;
     if (name !== undefined) await db.run('UPDATE users SET name = ? WHERE id = ?', [name, id]);
     if (role !== undefined) await db.run('UPDATE users SET role = ? WHERE id = ?', [role, id]);
@@ -77,6 +84,12 @@ function register(router) {
       await db.run('DELETE FROM user_areas WHERE user_id = ?', [id]);
       for (const areaId of area_ids) {
         await db.run('INSERT INTO user_areas (user_id, area_id) VALUES (?, ?)', [id, areaId]);
+      }
+    }
+    if (sucursal_ids !== undefined) {
+      await db.run('DELETE FROM user_sucursales WHERE user_id = ?', [id]);
+      for (const sucursalId of sucursal_ids) {
+        await db.run('INSERT INTO user_sucursales (user_id, sucursal_id) VALUES (?, ?)', [id, sucursalId]);
       }
     }
     res.json({ ok: true });

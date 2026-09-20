@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Mi Tablero · Cine Gestión</title>
+<link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+<div class="topbar" id="topbar"></div>
+<div class="container">
+  <div class="board-toolbar">
+    <h1 style="margin:0">Mis tareas personales</h1>
+    <button class="btn" id="newPersonalBtn">+ Nueva tarea personal</button>
+  </div>
+  <p style="color:var(--muted); font-size:13px; margin-top:-10px;">
+    Son privadas: solo vos las ves, para organizarte el día a día. No son tareas delegadas ni las ve nadie más.
+  </p>
+
+  <div class="board" id="personalBoard"></div>
+
+  <h1 style="margin:36px 0 4px;">Asignadas a mí (todas las sucursales)</h1>
+  <p style="color:var(--muted); font-size:13px; margin-top:0;">
+    Tareas del tablero general en las que estás como asignado, sin importar la sucursal o el área.
+  </p>
+  <div class="card-panel">
+    <div class="table-scroll">
+      <table class="list-table">
+        <thead><tr><th>Tarea</th><th>Sucursal</th><th>Área</th><th>Prioridad</th><th>Vencimiento</th><th>Progreso</th></tr></thead>
+        <tbody id="assignedBody"></tbody>
+      </table>
+    </div>
+    <div class="empty-state" id="assignedEmpty" style="display:none">No tenés tareas asignadas por ahora.</div>
+  </div>
+</div>
+
+<!-- Modal: tarea personal -->
+<div class="modal-backdrop" id="modalBackdrop" style="display:none;">
+  <div class="modal">
+    <h3 id="personalModalTitle">Nueva tarea personal</h3>
+    <div class="field"><label>Título</label><input type="text" id="pTitle" /></div>
+    <div class="field"><label>Descripción (opcional)</label><textarea id="pDesc"></textarea></div>
+    <div class="field"><label>Fecha (opcional)</label><input type="date" id="pDue" /></div>
+    <div class="error-msg" id="pError"></div>
+    <div class="modal-actions">
+      <button class="btn secondary" id="pCancelBtn">Cancelar</button>
+      <button class="btn danger" id="pDeleteBtn" style="display:none; margin-right:auto;">Eliminar</button>
+      <button class="btn" id="pSaveBtn">Guardar</button>
+    </div>
+  </div>
+</div>
+
+<script src="/js/api.js"></script>
+<script src="/js/task-detail.js"></script>
+<script>
+let currentUser = null;
+let personalTasks = [];
+let editingId = null;
+const P_STATUS_LABEL = { pendiente: 'Pendiente', en_progreso: 'En progreso', completada: 'Completada' };
+const P_STATUS_CYCLE = { pendiente: 'en_progreso', en_progreso: 'completada', completada: 'pendiente' };
+
+(async () => {
+  currentUser = await requireSession();
+  if (!currentUser) return;
+  if (currentUser.role === 'staff') { window.location.href = '/board.html'; return; }
+  renderTopbar(currentUser, '/mi-tablero.html');
+
+  await loadPersonal();
+  await loadAssigned();
+
+  document.getElementById('newPersonalBtn').addEventListener('click', () => openPersonalModal(null));
+  document.getElementById('pCancelBtn').addEventListener('click', closePersonalModal);
+  document.getElementById('pSaveBtn').addEventListener('click', savePersonal);
+  document.getElementById('pDeleteBtn').addEventListener('click', deletePersonal);
+})();
+
+async function loadPersonal() {
+  personalTasks = await Api.personalTasks();
+  renderPersonalBoard();
+}
+
+function renderPersonalBoard() {
+  const cols = ['pendiente', 'en_progreso', 'completada'];
+  const board = document.getElementById('personalBoard');
+  board.innerHTML = cols.map((status) => {
+    const items = personalTasks.filter((t) => t.status === status);
+    return `
+      <div class="column" data-status="${status}">
+        <div class="column-header"><span>${P_STATUS_LABEL[status]}</span><span class="count">${items.length}</span></div>
+        <div class="column-body">${items.map(renderPersonalCard).join('') || '<div class="empty-state" style="padding:16px">Sin tareas</div>'}</div>
+      </div>
+    `;
+  }).join('');
+  board.querySelectorAll('.p-card').forEach((card) => {
+    card.addEventListener('click', () => openPersonalModal(Number(card.dataset.id)));
+  });
+  board.querySelectorAll('.p-status-btn').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const id = Number(btn.closest('.p-card').dataset.id);
+      const task = personalTasks.find((t) => t.id === id);
+      const next = P_STATUS_CYCLE[task.status];
+      await Api.updatePersonalTask(id, { status: next });
+      task.status = next;
+      renderPersonalBoard();
+    });
+  });
+}
+
+function renderPersonalCard(t) {
+  const overdue = t.status !== 'completada' && isOverdue(t.due_date);
+  return `
+    <div class="card p-card" data-id="${t.id}">
+      <div class="title">${escapeHtml(t.title)}</div>
+      ${t.due_date ? `<div class="meta"><span class="due ${overdue ? 'overdue' : ''}">${fmtDate(t.due_date)}</span></div>` : ''}
+      <button class="btn secondary small p-status-btn" style="margin-top:8px;">Mover a: ${P_STATUS_LABEL[P_STATUS_CYCLE[t.status]]}</button>
+    </div>
+  `;
+}
+
+function openPersonalModal(id) {
+  editingId = id;
+  const task = id ? personalTasks.find((t) => t.id === id) : null;
+  document.getElementById('personalModalTitle').textContent = task ? 'Editar tarea personal' : 'Nueva tarea personal';
+  document.getElementById('pTitle').value = task ? task.title : '';
+  document.getElementById('pDesc').value = task ? (task.description || '') : '';
+  document.getElementById('pDue').value = task ? (task.due_date || '') : '';
+  document.getElementById('pError').textContent = '';
+  document.getElementById('pDeleteBtn').style.display = task ? 'inline-block' : 'none';
+  document.getElementById('modalBackdrop').style.display = 'flex';
+}
+function closePersonalModal() { document.getElementById('modalBackdrop').style.display = 'none'; }
+
+async function savePersonal() {
+  const title = document.getElementById('pTitle').value.trim();
+  const errorMsg = document.getElementById('pError');
+  if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
+  const payload = {
+    title,
+    description: document.getElementById('pDesc').value.trim() || null,
+    due_date: document.getElementById('pDue').value || null,
+  };
+  try {
+    if (editingId) await Api.updatePersonalTask(editingId, payload);
+    else await Api.createPersonalTask(payload);
+    closePersonalModal();
+    await loadPersonal();
+  } catch (err) { errorMsg.textContent = err.message; }
+}
+
+async function deletePersonal() {
+  if (!editingId) return;
+  if (!confirm('¿Eliminar esta tarea personal?')) return;
+  await Api.deletePersonalTask(editingId);
+  closePersonalModal();
+  await loadPersonal();
+}
+
+async function loadAssigned() {
+  const tasks = await Api.tasks({ assigned_to_me: 1 });
+  const tbody = document.getElementById('assignedBody');
+  document.getElementById('assignedEmpty').style.display = tasks.length === 0 ? 'block' : 'none';
+  tbody.innerHTML = tasks.map((t) => {
+    const overdue = t.status !== 'completada' && isOverdue(t.due_date);
+    const color = progressColor(t.progress);
+    return `
+      <tr data-task-id="${t.id}">
+        <td>${escapeHtml(t.title)}</td>
+        <td>${escapeHtml(t.sucursal_name || '—')}</td>
+        <td>${escapeHtml(t.area_name || '—')}</td>
+        <td><span class="priority-badge priority-${t.priority}">${PRIORITY_LABEL[t.priority] || t.priority}</span></td>
+        <td class="${overdue ? 'overdue' : ''}" style="${overdue ? 'color:var(--danger);font-weight:700' : ''}">${t.due_date ? fmtDate(t.due_date) : '—'}</td>
+        <td style="min-width:120px;">
+          <div class="task-progress"><div class="fill ${color}" style="width:${t.progress}%"></div></div>
+          <div class="progress-label"><span>${t.progress}%</span></div>
+        </td>
+      </tr>
+    `;
+  }).join('');
+  tbody.querySelectorAll('tr').forEach((row) => {
+    row.addEventListener('click', () => {
+      TaskDetail.open(Number(row.dataset.taskId), currentUser, { onChange: loadAssigned });
+    });
+  });
+}
+</script>
+</body>
+</html>

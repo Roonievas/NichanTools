@@ -11,34 +11,44 @@
 <div class="container">
   <h1>Calendario de tareas y eventos</h1>
   <div class="card-panel">
-    <table id="calTable">
-      <thead><tr><th>Fecha</th><th>Turno</th><th>Área</th><th>Tarea</th><th>Prioridad</th><th>Asignado a</th><th>Progreso</th></tr></thead>
-      <tbody></tbody>
-    </table>
+    <div class="table-scroll">
+      <table id="calTable">
+        <thead><tr><th>Fecha</th><th>Turno</th><th>Sucursal</th><th>Área</th><th>Tarea</th><th>Prioridad</th><th>Asignado a</th><th>Progreso</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
     <div class="empty-state" id="emptyState" style="display:none">No hay tareas con fecha cargada todavía.</div>
   </div>
 </div>
 <script src="/js/api.js"></script>
+<script src="/js/task-detail.js"></script>
 <script>
+let currentUser = null;
 (async () => {
-  const user = await requireSession();
-  if (!user) return;
-  renderTopbar(user, '/calendario.html');
+  currentUser = await requireSession();
+  if (!currentUser) return;
+  renderTopbar(currentUser, '/calendario.html');
+  await loadCalendar();
+})();
 
+async function loadCalendar() {
   const tasks = (await Api.tasks()).filter((t) => t.due_date).sort((a, b) => a.due_date.localeCompare(b.due_date));
   const tbody = document.querySelector('#calTable tbody');
   if (tasks.length === 0) {
     document.getElementById('emptyState').style.display = 'block';
+    tbody.innerHTML = '';
     return;
   }
+  document.getElementById('emptyState').style.display = 'none';
   tbody.innerHTML = tasks.map((t) => {
     const overdue = t.status !== 'completada' && isOverdue(t.due_date);
     const color = progressColor(t.progress);
-    return `<tr>
+    return `<tr data-task-id="${t.id}" style="cursor:pointer;">
       <td class="${overdue ? 'overdue' : ''}" style="${overdue ? 'color:var(--danger);font-weight:700' : ''}">${fmtDate(t.due_date)}</td>
       <td>${t.shift ? SHIFT_LABEL[t.shift] : '—'}</td>
+      <td>${escapeHtml(t.sucursal_name || '')}</td>
       <td>${escapeHtml(t.area_name || '')}</td>
-      <td>${escapeHtml(t.title)}</td>
+      <td>${escapeHtml(t.title)} ${t.recurrence_freq ? '🔁' : ''}</td>
       <td><span class="priority-badge priority-${t.priority}">${PRIORITY_LABEL[t.priority] || t.priority}</span></td>
       <td>${t.assignees.map((a) => escapeHtml(a.name)).join(', ') || 'Sin asignar'}</td>
       <td style="min-width:110px;">
@@ -47,7 +57,10 @@
       </td>
     </tr>`;
   }).join('');
-})();
+  tbody.querySelectorAll('tr').forEach((row) => {
+    row.addEventListener('click', () => TaskDetail.open(Number(row.dataset.taskId), currentUser, { onChange: loadCalendar }));
+  });
+}
 </script>
 </body>
 </html>

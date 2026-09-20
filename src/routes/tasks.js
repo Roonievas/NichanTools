@@ -3,10 +3,16 @@ const { requireAuth, requireRole } = require('../middleware/auth');
 
 const PRIORITIES = ['baja', 'media', 'alta', 'urgente'];
 const SHIFTS = ['mañana', 'tarde', 'noche'];
+const RECURRENCE_FREQS = ['diaria', 'semanal', 'mensual', 'anual'];
 
 async function userAreaIds(userId) {
   const rows = await db.all('SELECT area_id FROM user_areas WHERE user_id = ?', [userId]);
   return rows.map((r) => r.area_id);
+}
+
+async function userSucursalIds(userId) {
+  const rows = await db.all('SELECT sucursal_id FROM user_sucursales WHERE user_id = ?', [userId]);
+  return rows.map((r) => r.sucursal_id);
 }
 
 async function isAssignee(taskId, userId) {
@@ -21,6 +27,21 @@ async function canAccessArea(user, areaId) {
   return allowed.includes(Number(areaId));
 }
 
+// Igual que canAccessArea, pero para sucursales.
+async function canAccessSucursal(user, sucursalId) {
+  if (user.role === 'gerente') return true;
+  if (!sucursalId) return true;
+  const allowed = await userSucursalIds(user.id);
+  return allowed.includes(Number(sucursalId));
+}
+
+// Una tarea es accesible si el usuario tiene acceso a su área Y a su
+// sucursal (así los tableros de cada sucursal quedan realmente separados).
+async function canAccessTask(user, task) {
+  if (user.role === 'gerente') return true;
+  return (await canAccessArea(user, task.area_id)) && (await canAccessSucursal(user, task.sucursal_id));
+}
+
 function computeProgress(status, subtasks) {
   if (subtasks.length > 0) {
     const done = subtasks.filter((s) => s.completed).length;
@@ -29,6 +50,86 @@ function computeProgress(status, subtasks) {
   if (status === 'completada') return 100;
   if (status === 'en_progreso') return 50;
   return 0;
+}
+
+// ---------------------------------------------------------------------
+// Tareas recurrentes: calcula la próxima fecha de vencimiento a partir de
+// la fecha actual y la regla (diaria/semanal/mensual/anual). Todo en UTC
+// para no depender de la zona horaria del servidor.
+// ---------------------------------------------------------------------
+function parseDateUTC(str) {
+  const d = new Date(`${str}T00:00:00Z`);
+  return isNaN(d) ? null : d;
+}
+function toDateStr(d) {
+  return d.toISOString().slice(0, 10);
+}
+function computeNextDueDate(currentDueDate, freq, weekdaysCsv) {
+  const d = parseDateUTC(currentDueDate);
+  if (!d) return null;
+  if (freq === 'diaria') {
+    d.setUTCDate(d.getUTCDate() + 1);
+    return toDateStr(d);
+  }
+  if (freq === 'semanal') {
+    let days = (weekdaysCsv || '').split(',').map((n) => Number(n)).filter((n) => !Number.isNaN(n));
+    if (days.length === 0) days = [d.getUTCDay()];
+    for (let add = 1; add <= 7; add++) {
+      const candidate = new Date(d);
+      candidate.setUTCDate(candidate.getUTCDate() + add);
+      if (days.includes(candidate.getUTCDay())) return toDateStr(candidate);
+    }
+    return null;
+  }
+  if (freq === 'mensual') {
+    const day = d.getUTCDate();
+    const next = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1));
+    const lastDayNextMonth = new Date(Date.UTC(next.getUTCFullYear(), next.getUTCMonth() + 1, 0)).getUTCDate();
+    next.setUTCDate(Math.min(day, lastDayNextMonth));
+    return toDateStr(next);
+  }
+  if (freq === 'anual') {
+    const next = new Date(Date.UTC(d.getUTCFullYear() + 1, d.getUTCMonth(), 1));
+    const lastDay = new Date(Date.UTC(next.getUTCFullYear(), next.getUTCMonth() + 1, 0)).getUTCDate();
+    next.setUTCDate(Math.min(d.getUTCDate(), lastDay));
+    return toDateStr(next);
+  }
+  return null;
+}
+
+// Si la tarea completada (o su tarea raíz) tiene una regla de recurrencia
+// vigente, crea la próxima ocurrencia (con los mismos asignados) sin que
+// nadie tenga que hacerlo a mano.
+async function maybeSpawnRecurrence(task) {
+  if (!task.due_date) return;
+  const root = task.recurrence_root_id
+    ? await db.get('SELECT * FROM tasks WHERE id = ?', [task.recurrence_root_id])
+    : task;
+  if (!root || !root.recurrence_freq || !root.recurrence_until) return;
+
+  const nextDate = computeNextDueDate(task.due_date, root.recurrence_freq, root.recurrence_weekdays);
+  if (!nextDate || nextDate > root.recurrence_until) return;
+
+  const dup = await db.get(
+    `SELECT id FROM tasks WHERE (recurrence_root_id = ? OR id = ?) AND due_date = ? AND id != ?`,
+    [root.id, root.id, nextDate, task.id]
+  );
+  if (dup) return;
+
+  const result = await db.run(
+    `INSERT INTO tasks (area_id, sucursal_id, title, description, due_date, priority, shift, created_by,
+       recurrence_freq, recurrence_weekdays, recurrence_until, recurrence_root_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      task.area_id, task.sucursal_id, task.title, task.description, nextDate, task.priority, task.shift,
+      task.created_by, root.recurrence_freq, root.recurrence_weekdays, root.recurrence_until, root.id,
+    ]
+  );
+  const newId = result.lastInsertRowid;
+  const assignees = await db.all('SELECT user_id FROM task_assignees WHERE task_id = ?', [task.id]);
+  for (const a of assignees) {
+    await db.run('INSERT INTO task_assignees (task_id, user_id) VALUES (?, ?)', [newId, a.user_id]);
+  }
 }
 
 async function attachExtras(tasks) {
@@ -61,6 +162,15 @@ async function setAssignees(taskId, assigneeIds) {
   await db.run('UPDATE tasks SET assignee_id = ? WHERE id = ?', [ids[0] ?? null, taskId]);
 }
 
+function validateRecurrence({ recurrence_freq, due_date, recurrence_until }) {
+  if (!recurrence_freq) return null;
+  if (!RECURRENCE_FREQS.includes(recurrence_freq)) return 'Frecuencia de repetición inválida';
+  if (!due_date) return 'Una tarea recurrente necesita una fecha límite inicial';
+  if (!recurrence_until) return 'Una tarea recurrente necesita fecha de fin ("hasta")';
+  if (recurrence_until < due_date) return 'La fecha de fin no puede ser anterior a la fecha límite';
+  return null;
+}
+
 function register(router) {
   // ---------------------------------------------------------------------
   // Tareas
@@ -68,18 +178,27 @@ function register(router) {
   router.get('/api/tasks', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
-    const { area_id, status, priority, shift, assignee_id } = req.query;
-
-    let allowedAreas = null;
-    if (user.role !== 'gerente') {
-      allowedAreas = await userAreaIds(user.id);
-      if (allowedAreas.length === 0) { res.json([]); return; }
-    }
+    const { area_id, sucursal_id, status, priority, shift, assignee_id, assigned_to_me } = req.query;
 
     const clauses = [];
     const params = [];
-    if (area_id) { clauses.push('t.area_id = ?'); params.push(area_id); }
-    else if (allowedAreas) { clauses.push(`t.area_id IN (${allowedAreas.map(() => '?').join(',')})`); params.push(...allowedAreas); }
+
+    if (assigned_to_me === '1') {
+      clauses.push('t.id IN (SELECT task_id FROM task_assignees WHERE user_id = ?)');
+      params.push(user.id);
+    } else {
+      if (user.role !== 'gerente') {
+        const allowedAreas = await userAreaIds(user.id);
+        const allowedSucursales = await userSucursalIds(user.id);
+        if (allowedAreas.length === 0 || allowedSucursales.length === 0) { res.json([]); return; }
+        clauses.push(`t.area_id IN (${allowedAreas.map(() => '?').join(',')})`);
+        params.push(...allowedAreas);
+        clauses.push(`t.sucursal_id IN (${allowedSucursales.map(() => '?').join(',')})`);
+        params.push(...allowedSucursales);
+      }
+      if (area_id) { clauses.push('t.area_id = ?'); params.push(area_id); }
+      if (sucursal_id) { clauses.push('t.sucursal_id = ?'); params.push(sucursal_id); }
+    }
     if (status) { clauses.push('t.status = ?'); params.push(status); }
     if (priority) { clauses.push('t.priority = ?'); params.push(priority); }
     if (shift) { clauses.push('t.shift = ?'); params.push(shift); }
@@ -89,9 +208,10 @@ function register(router) {
     }
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
     const tasks = await db.all(
-      `SELECT t.*, a.name AS area_name
+      `SELECT t.*, a.name AS area_name, s.name AS sucursal_name
        FROM tasks t
        LEFT JOIN areas a ON a.id = t.area_id
+       LEFT JOIN sucursales s ON s.id = t.sucursal_id
        ${where}
        ORDER BY (t.due_date IS NULL), t.due_date ASC, t.id DESC`,
       params
@@ -104,11 +224,13 @@ function register(router) {
     const user = requireAuth(req, res);
     if (!user) return;
     const task = await db.get(
-      `SELECT t.*, a.name AS area_name FROM tasks t LEFT JOIN areas a ON a.id = t.area_id WHERE t.id = ?`,
+      `SELECT t.*, a.name AS area_name, s.name AS sucursal_name
+       FROM tasks t LEFT JOIN areas a ON a.id = t.area_id LEFT JOIN sucursales s ON s.id = t.sucursal_id
+       WHERE t.id = ?`,
       [req.params.id]
     );
     if (!task) { res.json({ error: 'Tarea no encontrada' }, 404); return; }
-    if (!(await canAccessArea(user, task.area_id))) { res.json({ error: 'No tenés acceso a esta tarea' }, 403); return; }
+    if (!(await canAccessTask(user, task))) { res.json({ error: 'No tenés acceso a esta tarea' }, 403); return; }
 
     task.assignees = await db.all(
       `SELECT u.id, u.name FROM users u JOIN task_assignees ta ON ta.user_id = u.id WHERE ta.task_id = ? ORDER BY u.name`,
@@ -128,16 +250,27 @@ function register(router) {
   router.post('/api/tasks', async (req, res) => {
     const user = requireRole(req, res, ['gerente', 'supervisor']);
     if (!user) return;
-    const { area_id, title, description, due_date, priority, shift, assignee_ids } = req.body || {};
+    const {
+      area_id, sucursal_id, title, description, due_date, priority, shift, assignee_ids,
+      recurrence_freq, recurrence_weekdays, recurrence_until,
+    } = req.body || {};
     if (!area_id || !title || !title.trim()) { res.json({ error: 'Área y título son obligatorios' }, 400); return; }
     if (!(await canAccessArea(user, area_id))) { res.json({ error: 'No podés crear tareas fuera de tu área' }, 403); return; }
+    if (sucursal_id && !(await canAccessSucursal(user, sucursal_id))) { res.json({ error: 'No podés crear tareas fuera de tu sucursal' }, 403); return; }
     if (priority && !PRIORITIES.includes(priority)) { res.json({ error: 'Prioridad inválida' }, 400); return; }
     if (shift && !SHIFTS.includes(shift)) { res.json({ error: 'Turno inválido' }, 400); return; }
+    const recError = validateRecurrence({ recurrence_freq, due_date, recurrence_until });
+    if (recError) { res.json({ error: recError }, 400); return; }
 
     const result = await db.run(
-      `INSERT INTO tasks (area_id, title, description, due_date, priority, shift, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [area_id, title.trim(), description || null, due_date || null, priority || 'media', shift || null, user.id]
+      `INSERT INTO tasks (area_id, sucursal_id, title, description, due_date, priority, shift, created_by,
+         recurrence_freq, recurrence_weekdays, recurrence_until)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        area_id, sucursal_id || null, title.trim(), description || null, due_date || null, priority || 'media',
+        shift || null, user.id,
+        recurrence_freq || null, (recurrence_weekdays || []).join(',') || null, recurrence_until || null,
+      ]
     );
     const taskId = result.lastInsertRowid;
     await setAssignees(taskId, assignee_ids);
@@ -160,19 +293,37 @@ function register(router) {
       if (!status) { res.json({ error: 'Falta el estado' }, 400); return; }
       const completedAt = status === 'completada' ? new Date().toISOString() : null;
       await db.run('UPDATE tasks SET status = ?, completed_at = ? WHERE id = ?', [status, completedAt, id]);
+      if (status === 'completada') {
+        const fresh = await db.get('SELECT * FROM tasks WHERE id = ?', [id]);
+        await maybeSpawnRecurrence(fresh);
+      }
       res.json({ ok: true });
       return;
     }
 
     // supervisor / gerente
-    if (!(await canAccessArea(user, task.area_id))) { res.json({ error: 'No podés modificar tareas fuera de tu área' }, 403); return; }
+    if (!(await canAccessTask(user, task))) { res.json({ error: 'No podés modificar tareas fuera de tu área o sucursal' }, 403); return; }
 
-    const { title, description, due_date, status, area_id, priority, shift, assignee_ids } = req.body || {};
+    const {
+      title, description, due_date, status, area_id, sucursal_id, priority, shift, assignee_ids,
+      recurrence_freq, recurrence_weekdays, recurrence_until,
+    } = req.body || {};
     if (area_id !== undefined && !(await canAccessArea(user, area_id))) {
       res.json({ error: 'No podés mover la tarea a esa área' }, 403); return;
     }
+    if (sucursal_id !== undefined && sucursal_id !== null && !(await canAccessSucursal(user, sucursal_id))) {
+      res.json({ error: 'No podés mover la tarea a esa sucursal' }, 403); return;
+    }
     if (priority !== undefined && priority !== null && !PRIORITIES.includes(priority)) { res.json({ error: 'Prioridad inválida' }, 400); return; }
     if (shift !== undefined && shift !== null && !SHIFTS.includes(shift)) { res.json({ error: 'Turno inválido' }, 400); return; }
+    if (recurrence_freq !== undefined) {
+      const recError = validateRecurrence({
+        recurrence_freq,
+        due_date: due_date !== undefined ? due_date : task.due_date,
+        recurrence_until: recurrence_until !== undefined ? recurrence_until : task.recurrence_until,
+      });
+      if (recError) { res.json({ error: recError }, 400); return; }
+    }
 
     const fields = [];
     const params = [];
@@ -180,8 +331,12 @@ function register(router) {
     if (description !== undefined) { fields.push('description = ?'); params.push(description); }
     if (due_date !== undefined) { fields.push('due_date = ?'); params.push(due_date); }
     if (area_id !== undefined) { fields.push('area_id = ?'); params.push(area_id); }
+    if (sucursal_id !== undefined) { fields.push('sucursal_id = ?'); params.push(sucursal_id); }
     if (priority !== undefined) { fields.push('priority = ?'); params.push(priority); }
     if (shift !== undefined) { fields.push('shift = ?'); params.push(shift); }
+    if (recurrence_freq !== undefined) { fields.push('recurrence_freq = ?'); params.push(recurrence_freq || null); }
+    if (recurrence_weekdays !== undefined) { fields.push('recurrence_weekdays = ?'); params.push((recurrence_weekdays || []).join(',') || null); }
+    if (recurrence_until !== undefined) { fields.push('recurrence_until = ?'); params.push(recurrence_until || null); }
     if (status !== undefined) {
       fields.push('status = ?'); params.push(status);
       fields.push('completed_at = ?'); params.push(status === 'completada' ? new Date().toISOString() : null);
@@ -191,6 +346,10 @@ function register(router) {
       await db.run(`UPDATE tasks SET ${fields.join(', ')} WHERE id = ?`, params);
     }
     if (assignee_ids !== undefined) await setAssignees(id, assignee_ids);
+    if (status === 'completada') {
+      const fresh = await db.get('SELECT * FROM tasks WHERE id = ?', [id]);
+      await maybeSpawnRecurrence(fresh);
+    }
     res.json({ ok: true });
   });
 
@@ -200,7 +359,7 @@ function register(router) {
     const id = req.params.id;
     const task = await db.get('SELECT * FROM tasks WHERE id = ?', [id]);
     if (!task) { res.json({ error: 'Tarea no encontrada' }, 404); return; }
-    if (!(await canAccessArea(user, task.area_id))) { res.json({ error: 'No podés borrar tareas fuera de tu área' }, 403); return; }
+    if (!(await canAccessTask(user, task))) { res.json({ error: 'No podés borrar tareas fuera de tu área o sucursal' }, 403); return; }
     await db.run('DELETE FROM tasks WHERE id = ?', [id]);
     res.json({ ok: true });
   });
@@ -214,7 +373,7 @@ function register(router) {
     if (!user) return;
     const task = await db.get('SELECT * FROM tasks WHERE id = ?', [req.params.id]);
     if (!task) { res.json({ error: 'Tarea no encontrada' }, 404); return; }
-    if (!(await canAccessArea(user, task.area_id))) { res.json({ error: 'No tenés acceso a esta tarea' }, 403); return; }
+    if (!(await canAccessTask(user, task))) { res.json({ error: 'No tenés acceso a esta tarea' }, 403); return; }
     const { title } = req.body || {};
     if (!title || !title.trim()) { res.json({ error: 'Falta el texto de la subtarea' }, 400); return; }
     const countRow = await db.get('SELECT COUNT(*) AS c FROM subtasks WHERE task_id = ?', [task.id]);
@@ -234,7 +393,7 @@ function register(router) {
 
     if (user.role === 'staff') {
       if (!(await isAssignee(task.id, user.id))) { res.json({ error: 'No podés modificar esta subtarea' }, 403); return; }
-    } else if (!(await canAccessArea(user, task.area_id))) {
+    } else if (!(await canAccessTask(user, task))) {
       res.json({ error: 'No tenés acceso a esta tarea' }, 403); return;
     }
 
@@ -256,7 +415,7 @@ function register(router) {
     const sub = await db.get('SELECT * FROM subtasks WHERE id = ?', [req.params.id]);
     if (!sub) { res.json({ error: 'Subtarea no encontrada' }, 404); return; }
     const task = await db.get('SELECT * FROM tasks WHERE id = ?', [sub.task_id]);
-    if (!(await canAccessArea(user, task.area_id))) { res.json({ error: 'No tenés acceso a esta tarea' }, 403); return; }
+    if (!(await canAccessTask(user, task))) { res.json({ error: 'No tenés acceso a esta tarea' }, 403); return; }
     await db.run('DELETE FROM subtasks WHERE id = ?', [sub.id]);
     res.json({ ok: true });
   });
@@ -270,7 +429,7 @@ function register(router) {
     if (!user) return;
     const task = await db.get('SELECT * FROM tasks WHERE id = ?', [req.params.id]);
     if (!task) { res.json({ error: 'Tarea no encontrada' }, 404); return; }
-    if (!(await canAccessArea(user, task.area_id))) { res.json({ error: 'No tenés acceso a esta tarea' }, 403); return; }
+    if (!(await canAccessTask(user, task))) { res.json({ error: 'No tenés acceso a esta tarea' }, 403); return; }
     const { data_url } = req.body || {};
     if (!data_url || !data_url.startsWith('data:image/')) { res.json({ error: 'Imagen inválida' }, 400); return; }
     if (data_url.length > 3_500_000) { res.json({ error: 'La imagen es muy pesada, probá con otra' }, 400); return; }
@@ -287,7 +446,7 @@ function register(router) {
     const img = await db.get('SELECT * FROM task_images WHERE id = ?', [req.params.id]);
     if (!img) { res.json({ error: 'Imagen no encontrada' }, 404); return; }
     const task = await db.get('SELECT * FROM tasks WHERE id = ?', [img.task_id]);
-    if (!(await canAccessArea(user, task.area_id))) { res.json({ error: 'No tenés acceso a esta tarea' }, 403); return; }
+    if (!(await canAccessTask(user, task))) { res.json({ error: 'No tenés acceso a esta tarea' }, 403); return; }
     await db.run('DELETE FROM task_images WHERE id = ?', [img.id]);
     res.json({ ok: true });
   });
@@ -303,7 +462,7 @@ function register(router) {
 
     if (user.role === 'staff') {
       if (!(await isAssignee(task.id, user.id))) { res.json({ error: 'Solo los asignados pueden comentar' }, 403); return; }
-    } else if (!(await canAccessArea(user, task.area_id))) {
+    } else if (!(await canAccessTask(user, task))) {
       res.json({ error: 'No tenés acceso a esta tarea' }, 403); return;
     }
 

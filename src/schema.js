@@ -14,6 +14,12 @@ async function init() {
       created_at ${ts} DEFAULT ${now}
     );
 
+    CREATE TABLE IF NOT EXISTS sucursales (
+      id ${idType},
+      name TEXT NOT NULL UNIQUE,
+      created_at ${ts} DEFAULT ${now}
+    );
+
     CREATE TABLE IF NOT EXISTS users (
       id ${idType},
       name TEXT NOT NULL,
@@ -28,6 +34,12 @@ async function init() {
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       area_id INTEGER NOT NULL REFERENCES areas(id) ON DELETE CASCADE,
       PRIMARY KEY (user_id, area_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS user_sucursales (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      sucursal_id INTEGER NOT NULL REFERENCES sucursales(id) ON DELETE CASCADE,
+      PRIMARY KEY (user_id, sucursal_id)
     );
 
     CREATE TABLE IF NOT EXISTS tasks (
@@ -103,30 +115,88 @@ async function init() {
       created_by INTEGER REFERENCES users(id),
       created_at ${ts} DEFAULT ${now}
     );
+
+    CREATE TABLE IF NOT EXISTS personal_tasks (
+      id ${idType},
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      description TEXT,
+      due_date TEXT,
+      status TEXT NOT NULL DEFAULT 'pendiente' CHECK (status IN ('pendiente','en_progreso','completada')),
+      position INTEGER NOT NULL DEFAULT 0,
+      created_at ${ts} DEFAULT ${now}
+    );
+
+    CREATE TABLE IF NOT EXISTS notifications (
+      id ${idType},
+      sender_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      title TEXT NOT NULL,
+      body TEXT,
+      created_at ${ts} DEFAULT ${now}
+    );
+
+    CREATE TABLE IF NOT EXISTS notification_recipients (
+      notification_id INTEGER NOT NULL REFERENCES notifications(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      read_at ${ts},
+      PRIMARY KEY (notification_id, user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS app_settings (
+      id INTEGER PRIMARY KEY,
+      logo_data_url TEXT,
+      updated_at ${ts} DEFAULT ${now}
+    );
   `);
 
   await migrateNewTaskColumns(isPg);
+  await migrateNewUserColumns(isPg);
   await backfillTaskAssignees();
+  await backfillDefaultSucursal();
+  await ensureAppSettingsRow();
 }
 
 // Agrega columnas nuevas a "tasks" si vienen de una versión anterior de la
 // app (bases ya existentes en Supabase u otro Postgres, o un data/cine.db
 // viejo). Es seguro correrlo siempre: si la columna ya existe, no hace nada.
+async function columnExists(table, column, isPg) {
+  const exists = isPg
+    ? await db.get(
+        `SELECT 1 FROM information_schema.columns WHERE table_name = ? AND column_name = ?`,
+        [table, column]
+      )
+    : await db.get(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`, [column]);
+  return !!exists;
+}
+
 async function migrateNewTaskColumns(isPg) {
   const newColumns = [
     { name: 'priority', ddl: "TEXT NOT NULL DEFAULT 'media'" },
     { name: 'shift', ddl: 'TEXT' },
+    { name: 'sucursal_id', ddl: 'INTEGER REFERENCES sucursales(id)' },
+    { name: 'recurrence_freq', ddl: 'TEXT' },
+    { name: 'recurrence_weekdays', ddl: 'TEXT' },
+    { name: 'recurrence_until', ddl: 'TEXT' },
+    { name: 'recurrence_root_id', ddl: 'INTEGER REFERENCES tasks(id)' },
   ];
 
   for (const col of newColumns) {
-    const exists = isPg
-      ? await db.get(
-          `SELECT 1 FROM information_schema.columns WHERE table_name = 'tasks' AND column_name = ?`,
-          [col.name]
-        )
-      : await db.get(`SELECT 1 FROM pragma_table_info('tasks') WHERE name = ?`, [col.name]);
-    if (!exists) {
+    if (!(await columnExists('tasks', col.name, isPg))) {
       await db.exec(`ALTER TABLE tasks ADD COLUMN ${col.name} ${col.ddl}`);
+    }
+  }
+}
+
+// failed_attempts/locked_until: para el bloqueo temporal de login por
+// intentos fallidos (ver routes/auth.js).
+async function migrateNewUserColumns(isPg) {
+  const newColumns = [
+    { name: 'failed_attempts', ddl: 'INTEGER NOT NULL DEFAULT 0' },
+    { name: 'locked_until', ddl: 'TEXT' },
+  ];
+  for (const col of newColumns) {
+    if (!(await columnExists('users', col.name, isPg))) {
+      await db.exec(`ALTER TABLE users ADD COLUMN ${col.name} ${col.ddl}`);
     }
   }
 }
@@ -145,6 +215,32 @@ async function backfillTaskAssignees() {
       `INSERT INTO task_assignees (task_id, user_id) VALUES (?, ?)`,
       [t.id, t.assignee_id]
     );
+  }
+}
+
+// Las tareas y usuarios creados antes de que existieran las Sucursales
+// quedan asignados a "Ruta 20" (la sucursal original) para no perder nada
+// ni romper el acceso de nadie.
+async function backfillDefaultSucursal() {
+  let ruta20 = await db.get('SELECT * FROM sucursales WHERE name = ?', ['Ruta 20']);
+  if (!ruta20) {
+    const r = await db.run('INSERT INTO sucursales (name) VALUES (?)', ['Ruta 20']);
+    ruta20 = { id: r.lastInsertRowid };
+  }
+  await db.run('UPDATE tasks SET sucursal_id = ? WHERE sucursal_id IS NULL', [ruta20.id]);
+
+  const usersWithoutSucursal = await db.all(
+    `SELECT id FROM users WHERE id NOT IN (SELECT user_id FROM user_sucursales)`
+  );
+  for (const u of usersWithoutSucursal) {
+    await db.run('INSERT INTO user_sucursales (user_id, sucursal_id) VALUES (?, ?)', [u.id, ruta20.id]);
+  }
+}
+
+async function ensureAppSettingsRow() {
+  const row = await db.get('SELECT * FROM app_settings WHERE id = 1');
+  if (!row) {
+    await db.run('INSERT INTO app_settings (id, logo_data_url) VALUES (1, NULL)');
   }
 }
 

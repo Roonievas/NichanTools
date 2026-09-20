@@ -9,8 +9,12 @@ const schema = require('./schema');
 
 const authRoutes = require('./routes/auth');
 const areaRoutes = require('./routes/areas');
+const sucursalRoutes = require('./routes/sucursales');
 const userRoutes = require('./routes/users');
 const taskRoutes = require('./routes/tasks');
+const personalTaskRoutes = require('./routes/personal_tasks');
+const notificationRoutes = require('./routes/notifications');
+const settingsRoutes = require('./routes/settings');
 const objectiveRoutes = require('./routes/objectives');
 const backupRoutes = require('./routes/backup');
 
@@ -43,10 +47,22 @@ async function main() {
 
   authRoutes.register(router);
   areaRoutes.register(router);
+  sucursalRoutes.register(router);
   userRoutes.register(router);
   taskRoutes.register(router);
+  personalTaskRoutes.register(router);
+  notificationRoutes.register(router);
+  settingsRoutes.register(router);
   objectiveRoutes.register(router);
   backupRoutes.register(router);
+
+  if (process.env.NODE_ENV === 'production' && !process.env.SESSION_SECRET) {
+    console.warn(
+      '\n⚠️  ADVERTENCIA DE SEGURIDAD: no configuraste la variable de entorno SESSION_SECRET.\n' +
+      '   Se está usando una clave por defecto conocida para firmar las sesiones.\n' +
+      '   Configurá SESSION_SECRET (cualquier texto largo al azar) en Render > Environment.\n'
+    );
+  }
 
   const port = process.env.PORT || 3000;
   server.listen(port, () => {

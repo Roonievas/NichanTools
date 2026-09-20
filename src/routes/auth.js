@@ -2,6 +2,9 @@ const db = require('../db');
 const { verifyPassword, makeToken } = require('../auth');
 const { requireAuth } = require('../middleware/auth');
 
+const MAX_ATTEMPTS = 5;
+const LOCK_MINUTES = 15;
+
 function register(router) {
   router.post('/api/login', async (req, res) => {
     const { username, password } = req.body || {};
@@ -10,10 +13,35 @@ function register(router) {
       return;
     }
     const user = await db.get('SELECT * FROM users WHERE username = ? AND active = 1', [username]);
+
+    // Bloqueo temporal por intentos fallidos (protege contra adivinar
+    // contraseñas a fuerza bruta). No decimos si el usuario existe o no.
+    if (user && user.locked_until && new Date(user.locked_until) > new Date()) {
+      const minsLeft = Math.max(1, Math.ceil((new Date(user.locked_until) - new Date()) / 60000));
+      res.json({ error: `Demasiados intentos fallidos. Probá de nuevo en ${minsLeft} minuto(s).` }, 429);
+      return;
+    }
+
     if (!user || !verifyPassword(password, user.password_hash)) {
+      if (user) {
+        const attempts = (user.failed_attempts || 0) + 1;
+        const lockedUntil = attempts >= MAX_ATTEMPTS
+          ? new Date(Date.now() + LOCK_MINUTES * 60000).toISOString()
+          : null;
+        await db.run('UPDATE users SET failed_attempts = ?, locked_until = ? WHERE id = ?', [
+          lockedUntil ? 0 : attempts,
+          lockedUntil,
+          user.id,
+        ]);
+      }
       res.json({ error: 'Usuario o contraseña incorrectos' }, 401);
       return;
     }
+
+    if (user.failed_attempts || user.locked_until) {
+      await db.run('UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = ?', [user.id]);
+    }
+
     const token = makeToken(user);
     res.setCookie('session', token, { maxAge: 60 * 60 * 24 * 30 });
     res.json({ id: user.id, name: user.name, role: user.role });
@@ -33,7 +61,13 @@ function register(router) {
        WHERE ua.user_id = ?`,
       [user.id]
     );
-    res.json({ id: user.id, name: user.name, role: user.role, areas });
+    const sucursales = await db.all(
+      `SELECT s.id, s.name FROM sucursales s
+       JOIN user_sucursales us ON us.sucursal_id = s.id
+       WHERE us.user_id = ?`,
+      [user.id]
+    );
+    res.json({ id: user.id, name: user.name, role: user.role, areas, sucursales });
   });
 }
 

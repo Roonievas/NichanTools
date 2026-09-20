@@ -12,16 +12,53 @@ instalado. Guarda los datos en SQLite (un archivo) por defecto, y también
 puede usar una base PostgreSQL gratuita (Supabase) si querés que los datos
 persistan sí o sí en un hosting gratuito.
 
-## Novedades de esta versión
+## Novedades de esta versión (v3)
 
+- **Sucursales**: además de las Áreas, ahora existen Sucursales (Ruta 20, Alto
+  Verde, 60 Cuadras, Alta Gracia, Salsipuedes, o las que cargue el gerente).
+  Cada usuario tiene sus sucursales asignadas y el tablero se organiza primero
+  por sucursal y adentro por área, así no se mezclan las tareas de una
+  sucursal con las de otra.
+- **Tareas recurrentes**: se puede repetir una tarea (diaria/semanal —
+  eligiendo los días—/mensual/anual) hasta una fecha límite. Al completar una
+  ocurrencia, la siguiente se crea sola, con los mismos asignados.
+- **Notificaciones** dentro de la app, con campanita y contador de no
+  leídas. Gerente y Supervisor pueden mandarlas (el supervisor solo a gente
+  de sus áreas) y ver quién las leyó y quién no.
+- **Alertas de prioridad** al entrar: si tenés tareas vencidas o urgentes por
+  vencer, aparece un aviso arriba de todo apenas entrás.
+- **Mi Tablero**: un espacio privado (Gerente/Supervisor) para organizar
+  tareas propias del día a día, separado de las tareas que te asignaron;
+  ahí también ves, juntas, todas tus tareas asignadas de todas las
+  sucursales.
+- Los **asignados de una tarea** ahora se eligen desde una lista desplegable
+  (antes eran checkboxes sueltos), y se pueden agregar o sacar personas
+  editando la tarea después de creada — no solo al crearla.
+- El panel de detalle de tarea ahora se puede **editar por completo**
+  (título, descripción, sucursal, área, fecha, prioridad, turno, asignados y
+  repetición) con un botón "Editar", y ocupa la mitad de la pantalla para
+  leer mejor.
 - Se puede asignar una misma tarea a **varias personas**.
 - **Subtareas** con checklist y **barra de progreso** con color (rojo/naranja/amarillo/verde), en todas las tareas tengan o no subtareas.
-- **Fotos** por tarea (se comprimen automáticamente antes de guardarse).
-- **Comentarios** en cada tarea.
+- **Fotos** por tarea (se comprimen automáticamente antes de guardarse), con
+  un botón de subida más prolijo.
+- **Comentarios** en cada tarea, ahora con fecha y hora.
 - **Prioridad** (Baja/Media/Alta/Urgente) y **turno** (Mañana/Tarde/Noche).
-- El estado de una tarea ahora se cambia con un botón **dentro del detalle de la tarea** (ya no al hacer clic en la tarjeta — eso ahora abre el detalle).
 - Vista de **Tablero** (columnas por persona) y vista de **Lista** (tabla), con filtros por prioridad, turno, persona, progreso y rango de fechas.
-- Permisos: Staff solo puede tocar el progreso, las subtareas y comentar en sus propias tareas; crear/editar/borrar tareas, asignar personas y subir fotos queda para Supervisor/Gerente.
+- **Diseño responsive**: usable desde el celular, no solo desde la compu.
+- **Paleta de colores clara**, más liviana para leer.
+- **Logo de la empresa configurable** desde Administración (reemplaza el
+  "🎬 Cine Gestión" de arriba de todo — útil si en algún momento se ofrece
+  esta app a otro negocio).
+- Solo el **Gerente** puede tocar configuraciones generales, áreas,
+  sucursales y usuarios (Supervisor y Staff no ven ni pueden usar esas
+  rutas, esto ya estaba así y se revisó que siga cumpliéndose).
+- **Seguridad**: bloqueo temporal de una cuenta después de 5 intentos de
+  login fallidos (protege contra que alguien intente adivinar contraseñas),
+  y un aviso en los logs del servidor si falta configurar `SESSION_SECRET`
+  en producción. Ver la sección "Seguridad" más abajo para más
+  recomendaciones.
+- Permisos: Staff solo puede tocar el progreso, las subtareas y comentar en sus propias tareas; crear/editar/borrar tareas, asignar personas, subir fotos y mover tareas de sucursal/área queda para Supervisor/Gerente.
 - Login: botón para mostrar/ocultar la contraseña, y opción de recordar el usuario.
 
 ## 1. Probarla en tu computadora
@@ -37,26 +74,51 @@ npm start            # levanta el servidor
 Abrí `http://localhost:3000` en el navegador. Usuarios de arranque (cambiá
 las contraseñas apenas entres, desde Administración > Usuarios):
 
-| Usuario | Contraseña | Rol |
-|---|---|---|
-| `gerente` | `cambiar123` | Gerente (ve todo) |
-| `supervisor1` | `cambiar123` | Supervisor (área Operaciones) |
-| `staff1` | `cambiar123` | Staff (área Operaciones) |
+| Usuario | Contraseña | Rol | Sucursal |
+|---|---|---|---|
+| `gerente` | `cambiar123` | Gerente (ve todo) | Todas |
+| `supervisor1` | `cambiar123` | Supervisor (área Operaciones) | Ruta 20 |
+| `staff1` | `cambiar123` | Staff (área Operaciones) | Ruta 20 |
+
+Se crean 5 sucursales de arranque (Ruta 20, Alto Verde, 60 Cuadras, Alta
+Gracia, Salsipuedes). Asigná el resto de los usuarios a la sucursal que
+corresponda desde Administración.
 
 ## 2. Cómo está pensada la app
 
+- **Sucursales**: Ruta 20, Alto Verde, 60 Cuadras, Alta Gracia, Salsipuedes
+  (podés agregar, editar o borrar desde Administración). Cada usuario tiene
+  una o más sucursales asignadas, y el tablero muestra primero las
+  sucursales del usuario como pestañas — así las tareas de una sucursal
+  nunca se mezclan con las de otra.
 - **Áreas**: Mantenimiento, Operaciones, Administración (podés agregar,
-  editar o borrar áreas desde Administración, con cualquier nombre).
+  editar o borrar áreas desde Administración, con cualquier nombre). Dentro
+  de cada sucursal, las tareas se organizan además por área, como pestañas
+  anidadas.
 - **Roles**:
-  - *Gerente*: ve y administra todo, crea usuarios y áreas, carga los
-    objetivos y evalúa a los supervisores.
-  - *Supervisor*: ve y gestiona las tareas de las áreas que tiene asignadas,
-    puede crear tareas y asignarlas al staff de esa área.
+  - *Gerente*: ve y administra todo (incluidas configuraciones generales,
+    áreas, sucursales y usuarios — nadie más puede tocar esas pantallas),
+    crea usuarios, carga los objetivos y evalúa a los supervisores.
+  - *Supervisor*: ve y gestiona las tareas de las áreas y sucursales que
+    tiene asignadas, puede crear tareas y asignarlas al staff de esas áreas.
   - *Staff*: ve solo sus propias tareas y puede marcarlas como en progreso o
-    completadas.
+    completadas (y tocar sus subtareas y comentar).
 - **Tablero**: una columna por persona (igual que en Asana/ClickUp). Se
-  arrastran las tarjetas entre columnas para reasignar, y con un clic se
-  cicla el estado (pendiente → en progreso → completada).
+  arrastran las tarjetas entre columnas para reasignar, y el detalle de la
+  tarea se puede editar por completo (título, fecha, prioridad, asignados,
+  repetición, etc) con el botón "Editar".
+- **Mi Tablero** (Gerente/Supervisor): un espacio privado para organizar
+  tareas propias del día a día, y ver juntas todas las tareas que te
+  asignaron en cualquier sucursal.
+- **Tareas recurrentes**: al crear o editar una tarea, se puede marcar
+  "Es una tarea recurrente" (diaria, semanal con días elegidos, mensual o
+  anual) con una fecha de fin. La siguiente ocurrencia se crea sola cuando
+  se completa la anterior.
+- **Notificaciones**: Gerente y Supervisor pueden mandar avisos a otros
+  usuarios y ver quién los leyó; todos los reciben con una campanita y
+  contador de no leídos en la barra de arriba.
+- **Alertas de prioridad**: al entrar a Tableros, si tenés tareas vencidas o
+  urgentes por vencer, aparece un aviso arriba de todo.
 - **Calendario**: lista todas las tareas con fecha, ordenadas.
 - **Objetivos**: el gerente carga el período (ej. "Octubre 2026"), el % de
   percap objetivo y el actual, y sub-objetivos (tiempo por cajero, limpieza,
@@ -65,7 +127,29 @@ las contraseñas apenas entres, desde Administración > Usuarios):
 - **Respaldo**: desde Administración, un botón descarga un JSON con **todos**
   los datos. Conviene usarlo cada tanto (ver advertencia de la Opción A abajo).
 
-## 3. Desplegarla gratis en la nube (para usarla desde cualquier lado, con una URL)
+## 3. Seguridad
+
+Algunas cosas que ya están resueltas, y otras que quedan en tus manos:
+
+- **Ya incluido en el código**: las contraseñas nunca se guardan en texto
+  plano (se guardan con hash + salt); las cookies de sesión son `HttpOnly`
+  y firmadas (no se pueden leer ni falsificar desde el navegador); después
+  de 5 intentos de login fallidos con el mismo usuario, esa cuenta queda
+  bloqueada 15 minutos; el servidor avisa en sus logs si en producción falta
+  configurar `SESSION_SECRET`.
+- **Recomendaciones para vos**:
+  - Configurá la variable de entorno `SESSION_SECRET` en Render (Environment
+    → cualquier texto largo al azar) — si no la configurás, se usa una clave
+    por defecto que cualquiera podría ver en este mismo código.
+  - Cada persona con su propio usuario (ya es así), y contraseñas
+    individuales, no compartidas.
+  - Cambiá las contraseñas de arranque (`cambiar123`) apenas entres.
+  - Descargá el respaldo (JSON) cada tanto, sobre todo si usás la Opción A
+    (SQLite) más abajo.
+  - No compartas el link de "Connection string" de Supabase con nadie: es
+    la llave a toda la base de datos.
+
+## 4. Desplegarla gratis en la nube (para usarla desde cualquier lado, con una URL)
 
 Hay dos maneras, las dos 100% gratis. La diferencia es solo qué tan segura
 es la persistencia de los datos con el paso del tiempo.
@@ -114,27 +198,40 @@ permanente**, aunque el servidor se reinicie o vuelvas a desplegar.
 Con esta opción los datos quedan seguros para siempre, gratis, incluso si
 Render reinicia el servicio.
 
-## 4. Estructura del proyecto
+## 5. Estructura del proyecto
 
 ```
 src/
-  server.js       - arranca todo
-  db.js           - motor de base de datos (SQLite o Postgres, intercambiable)
-  schema.js       - creación de tablas
-  auth.js         - hash de contraseñas y tokens de sesión
-  http-lite.js    - mini framework HTTP (reemplaza a Express)
-  seed.js         - datos iniciales
-  routes/         - endpoints de la API (auth, areas, users, tasks, objectives, backup)
+  server.js           - arranca todo
+  db.js               - motor de base de datos (SQLite o Postgres, intercambiable)
+  schema.js           - creación de tablas y migraciones automáticas
+  auth.js             - hash de contraseñas y tokens de sesión
+  http-lite.js        - mini framework HTTP (reemplaza a Express)
+  seed.js             - datos iniciales (áreas, sucursales, usuarios)
+  routes/             - endpoints de la API:
+    auth.js             login/logout/me (con bloqueo por intentos fallidos)
+    areas.js            áreas
+    sucursales.js       sucursales
+    users.js            usuarios (roles, áreas y sucursales asignadas)
+    tasks.js            tareas (subtareas, fotos, comentarios, recurrencia)
+    personal_tasks.js   tablero personal (privado)
+    notifications.js    notificaciones y confirmación de lectura
+    settings.js         configuración general (logo)
+    objectives.js       objetivos y evaluaciones
+    backup.js           respaldo en JSON
 public/
-  *.html          - páginas (login, tablero, calendario, objetivos, admin)
-  js/api.js       - funciones para hablar con la API desde el navegador
-  css/style.css   - estilos
+  *.html              - páginas (login, tablero, mi tablero, calendario,
+                         notificaciones, objetivos, admin)
+  js/api.js           - funciones para hablar con la API + helpers (fechas,
+                         selector múltiple, barra superior)
+  js/task-detail.js   - panel de detalle/edición de tarea (compartido)
+  css/style.css       - estilos (paleta clara + responsive)
 ```
 
-## 5. Ideas para seguir mejorando (v2)
+## 6. Ideas para seguir mejorando
 
-- Notificaciones cuando una tarea vence.
-- Comentarios y adjuntos en las tareas.
+- Notificaciones también por email o push (hoy son solo dentro de la app).
 - Historial de cambios por tarea (auditoría).
 - Gráfico de evolución del percap a lo largo de los períodos.
 - Exportar el calendario a PDF o Excel.
+- Autenticación de dos pasos (2FA) para Gerente/Supervisor.

@@ -28,12 +28,31 @@ async function linkArea(userId, areaId) {
   await db.run('INSERT INTO user_areas (user_id, area_id) VALUES (?, ?)', [userId, areaId]);
 }
 
+async function upsertSucursal(name) {
+  const existing = await db.get('SELECT * FROM sucursales WHERE name = ?', [name]);
+  if (existing) return existing.id;
+  const r = await db.run('INSERT INTO sucursales (name) VALUES (?)', [name]);
+  return r.lastInsertRowid;
+}
+
+async function linkSucursal(userId, sucursalId) {
+  const existing = await db.get('SELECT * FROM user_sucursales WHERE user_id = ? AND sucursal_id = ?', [userId, sucursalId]);
+  if (existing) return;
+  await db.run('INSERT INTO user_sucursales (user_id, sucursal_id) VALUES (?, ?)', [userId, sucursalId]);
+}
+
 async function main() {
   await schema.init();
 
   const mantenimiento = await upsertArea('Mantenimiento');
   const operaciones = await upsertArea('Operaciones');
   const administracion = await upsertArea('Administración');
+
+  const rutaVeinte = await upsertSucursal('Ruta 20');
+  await upsertSucursal('Alto Verde');
+  await upsertSucursal('60 Cuadras');
+  await upsertSucursal('Alta Gracia');
+  await upsertSucursal('Salsipuedes');
 
   const gerenteId = await upsertUser({
     name: 'Rocío (Gerente)',
@@ -44,6 +63,7 @@ async function main() {
   await linkArea(gerenteId, mantenimiento);
   await linkArea(gerenteId, operaciones);
   await linkArea(gerenteId, administracion);
+  await linkSucursal(gerenteId, rutaVeinte);
 
   const supervisorId = await upsertUser({
     name: 'Supervisor de ejemplo',
@@ -52,6 +72,7 @@ async function main() {
     role: 'supervisor',
   });
   await linkArea(supervisorId, operaciones);
+  await linkSucursal(supervisorId, rutaVeinte);
 
   const staffId = await upsertUser({
     name: 'Staff de ejemplo',
@@ -60,11 +81,14 @@ async function main() {
     role: 'staff',
   });
   await linkArea(staffId, operaciones);
+  await linkSucursal(staffId, rutaVeinte);
 
   console.log('Listo. Usuarios de arranque:');
-  console.log('  gerente / cambiar123   (rol: gerente, ve las 3 áreas)');
-  console.log('  supervisor1 / cambiar123 (rol: supervisor, área Operaciones)');
-  console.log('  staff1 / cambiar123    (rol: staff, área Operaciones)');
+  console.log('  gerente / cambiar123   (rol: gerente, ve las 3 áreas y todas las sucursales)');
+  console.log('  supervisor1 / cambiar123 (rol: supervisor, área Operaciones, sucursal Ruta 20)');
+  console.log('  staff1 / cambiar123    (rol: staff, área Operaciones, sucursal Ruta 20)');
+  console.log('\nSe crearon 5 sucursales (Ruta 20, Alto Verde, 60 Cuadras, Alta Gracia, Salsipuedes).');
+  console.log('Asigná el resto de los usuarios a sus sucursales desde Administración.');
   console.log('\nIMPORTANTE: cambiá estas contraseñas apenas entres (Administración > Usuarios).');
   process.exit(0);
 }

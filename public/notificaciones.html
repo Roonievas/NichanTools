@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Notificaciones · Cine Gestión</title>
+<link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+<div class="topbar" id="topbar"></div>
+<div class="container">
+  <h1>Notificaciones</h1>
+
+  <div class="view-toggle" id="notifTabs" style="margin-bottom:16px;">
+    <button data-tab="recibidas" class="active">Recibidas</button>
+    <button data-tab="enviar" id="tabEnviarBtn" style="display:none;">Enviar</button>
+    <button data-tab="enviadas" id="tabEnviadasBtn" style="display:none;">Enviadas</button>
+  </div>
+
+  <div id="panelRecibidas">
+    <div id="receivedList"></div>
+    <div class="empty-state" id="receivedEmpty" style="display:none">No tenés notificaciones todavía.</div>
+  </div>
+
+  <div id="panelEnviar" style="display:none;">
+    <div class="card-panel" style="max-width:520px;">
+      <div class="field"><label>Título</label><input type="text" id="nTitle" /></div>
+      <div class="field"><label>Mensaje (opcional)</label><textarea id="nBody"></textarea></div>
+      <div class="field">
+        <label>Destinatarios</label>
+        <div id="recipientsWrap"></div>
+      </div>
+      <div class="error-msg" id="nError"></div>
+      <button class="btn" id="sendNotifBtn">Enviar notificación</button>
+    </div>
+  </div>
+
+  <div id="panelEnviadas" style="display:none;">
+    <div id="sentList"></div>
+    <div class="empty-state" id="sentEmpty" style="display:none">Todavía no enviaste ninguna notificación.</div>
+  </div>
+</div>
+
+<script src="/js/api.js"></script>
+<script>
+let currentUser = null;
+let recipientsMs = null;
+
+(async () => {
+  currentUser = await requireSession();
+  if (!currentUser) return;
+  renderTopbar(currentUser, '/notificaciones.html');
+
+  const canSend = currentUser.role === 'gerente' || currentUser.role === 'supervisor';
+  if (canSend) {
+    document.getElementById('tabEnviarBtn').style.display = 'inline-block';
+    document.getElementById('tabEnviadasBtn').style.display = 'inline-block';
+    const options = await Api.notificationRecipientOptions();
+    recipientsMs = renderMultiSelect(document.getElementById('recipientsWrap'), options.map((o) => ({ id: o.id, name: `${o.name} (${o.role})` })), [], { placeholder: 'Elegí destinatarios' });
+    document.getElementById('sendNotifBtn').addEventListener('click', sendNotif);
+  }
+
+  document.querySelectorAll('#notifTabs button').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+
+  await loadReceived();
+})();
+
+function switchTab(tab) {
+  document.querySelectorAll('#notifTabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  document.getElementById('panelRecibidas').style.display = tab === 'recibidas' ? 'block' : 'none';
+  document.getElementById('panelEnviar').style.display = tab === 'enviar' ? 'block' : 'none';
+  document.getElementById('panelEnviadas').style.display = tab === 'enviadas' ? 'block' : 'none';
+  if (tab === 'enviadas') loadSent();
+}
+
+async function loadReceived() {
+  const list = await Api.notifications();
+  const wrap = document.getElementById('receivedList');
+  document.getElementById('receivedEmpty').style.display = list.length === 0 ? 'block' : 'none';
+  wrap.innerHTML = list.map((n) => `
+    <div class="card-panel notif-item ${n.read_at ? '' : 'unread'}" data-id="${n.id}">
+      <div style="display:flex; justify-content:space-between; gap:10px;">
+        <strong>${n.read_at ? '' : '🔵 '}${escapeHtml(n.title)}</strong>
+        <span style="color:var(--muted); font-size:12px; white-space:nowrap;">${fmtDateTime(n.created_at)}</span>
+      </div>
+      ${n.body ? `<div style="margin-top:6px; font-size:14px;">${escapeHtml(n.body)}</div>` : ''}
+      <div style="margin-top:8px; color:var(--muted); font-size:12px;">De: ${escapeHtml(n.sender_name || 'Sistema')} ${n.read_at ? `· Leída ${fmtDateTime(n.read_at)}` : ''}</div>
+    </div>
+  `).join('');
+  wrap.querySelectorAll('.notif-item.unread').forEach((el) => {
+    el.addEventListener('click', async () => {
+      await Api.markNotificationRead(el.dataset.id);
+      await loadReceived();
+      await refreshNotifBadge();
+    }, { once: true });
+  });
+}
+
+async function loadSent() {
+  const list = await Api.sentNotifications();
+  const wrap = document.getElementById('sentList');
+  document.getElementById('sentEmpty').style.display = list.length === 0 ? 'block' : 'none';
+  wrap.innerHTML = list.map((n) => `
+    <div class="card-panel">
+      <div style="display:flex; justify-content:space-between; gap:10px;">
+        <strong>${escapeHtml(n.title)}</strong>
+        <span style="color:var(--muted); font-size:12px; white-space:nowrap;">${fmtDateTime(n.created_at)}</span>
+      </div>
+      ${n.body ? `<div style="margin-top:6px; font-size:14px;">${escapeHtml(n.body)}</div>` : ''}
+      <div style="margin-top:10px;">
+        <div style="font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; margin-bottom:6px;">Quién la leyó</div>
+        <div class="assignee-list">
+          ${n.recipients.map((r) => `<span class="pill ${r.read_at ? '' : 'pill-pending'}">${r.read_at ? '✓' : '○'} ${escapeHtml(r.name)}</span>`).join('')}
+        </div>
+      </div>
+    </div>
+  `).join('');
+}
+
+async function sendNotif() {
+  const title = document.getElementById('nTitle').value.trim();
+  const errorMsg = document.getElementById('nError');
+  const recipient_ids = recipientsMs.getSelected();
+  if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
+  if (recipient_ids.length === 0) { errorMsg.textContent = 'Elegí al menos un destinatario'; return; }
+  try {
+    await Api.sendNotification({ title, body: document.getElementById('nBody').value.trim(), recipient_ids });
+    document.getElementById('nTitle').value = '';
+    document.getElementById('nBody').value = '';
+    recipientsMs.setSelected([]);
+    errorMsg.textContent = '';
+    switchTab('enviadas');
+  } catch (err) { errorMsg.textContent = err.message; }
+}
+</script>
+</body>
+</html>

@@ -22,6 +22,17 @@
     </div>
 
     <div class="card-panel">
+      <h2>Sucursales</h2>
+      <table id="sucursalesTable"><thead><tr><th>Nombre</th><th></th></tr></thead><tbody></tbody></table>
+      <div style="display:flex; gap:8px; margin-top:12px;">
+        <input id="newSucursalName" placeholder="Nombre de la sucursal (ej: Alto Verde)" style="flex:1" />
+        <button class="btn" id="addSucursalBtn">Agregar</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card-panel">
       <h2>Respaldo de datos</h2>
       <p style="color:var(--muted); font-size:13px;">
         Descargá una copia completa de todos los datos (tareas, usuarios, objetivos) en un archivo.
@@ -29,12 +40,24 @@
       </p>
       <button class="btn secondary" id="backupBtn">Descargar respaldo (JSON)</button>
     </div>
+
+    <div class="card-panel">
+      <h2>Logo de la empresa</h2>
+      <p style="color:var(--muted); font-size:13px;">
+        Se muestra arriba de todo, en lugar de "Cine Gestión". Útil si en algún momento ofrecemos
+        esta app a otras empresas.
+      </p>
+      <div id="logoPreviewWrap" style="margin-bottom:12px;"></div>
+      <label for="logoInput" class="btn secondary small file-label">Elegir imagen</label>
+      <input type="file" accept="image/*" id="logoInput" class="visually-hidden" />
+      <button class="btn secondary small" id="removeLogoBtn" style="margin-left:8px;">Quitar logo</button>
+    </div>
   </div>
 
   <div class="card-panel">
     <h2>Usuarios</h2>
     <table id="usersTable">
-      <thead><tr><th>Nombre</th><th>Usuario</th><th>Rol</th><th>Áreas</th><th>Activo</th><th></th></tr></thead>
+      <thead><tr><th>Nombre</th><th>Usuario</th><th>Rol</th><th>Áreas</th><th>Sucursales</th><th>Activo</th><th></th></tr></thead>
       <tbody></tbody>
     </table>
   </div>
@@ -54,6 +77,7 @@
       </div>
     </div>
     <div class="field"><label>Áreas</label><div class="tag-select" id="newUserAreas"></div></div>
+    <div class="field"><label>Sucursales</label><div class="tag-select" id="newUserSucursales"></div></div>
     <div class="error-msg" id="newUserError"></div>
     <button class="btn" id="createUserBtn">Crear usuario</button>
   </div>
@@ -62,6 +86,7 @@
 <script src="/js/api.js"></script>
 <script>
 let areas = [];
+let sucursales = [];
 (async () => {
   const user = await requireSession();
   if (!user) return;
@@ -69,11 +94,16 @@ let areas = [];
   renderTopbar(user, '/admin.html');
 
   await loadAreas();
+  await loadSucursales();
   await loadUsers();
+  await loadLogo();
 
   document.getElementById('addAreaBtn').addEventListener('click', addArea);
+  document.getElementById('addSucursalBtn').addEventListener('click', addSucursal);
   document.getElementById('createUserBtn').addEventListener('click', createUser);
   document.getElementById('backupBtn').addEventListener('click', () => { window.location.href = '/api/backup'; });
+  document.getElementById('logoInput').addEventListener('change', uploadLogo);
+  document.getElementById('removeLogoBtn').addEventListener('click', removeLogo);
 })();
 
 async function loadAreas() {
@@ -95,6 +125,25 @@ async function loadAreas() {
   `).join('');
 }
 
+async function loadSucursales() {
+  sucursales = await Api.sucursales();
+  document.querySelector('#sucursalesTable tbody').innerHTML = sucursales.map((s) => `
+    <tr>
+      <td>${escapeHtml(s.name)}</td>
+      <td><button class="btn danger small" data-id="${s.id}">Borrar</button></td>
+    </tr>
+  `).join('') || '<tr><td colspan="2" style="color:var(--muted)">Sin sucursales</td></tr>';
+  document.querySelectorAll('#sucursalesTable button').forEach((btn) => btn.addEventListener('click', async () => {
+    if (!confirm('¿Borrar esta sucursal? Se perderán sus tareas asociadas.')) return;
+    await Api.deleteSucursal(btn.dataset.id);
+    await loadSucursales();
+    await loadUsers();
+  }));
+  document.getElementById('newUserSucursales').innerHTML = sucursales.map((s) => `
+    <label><input type="checkbox" value="${s.id}" /> ${escapeHtml(s.name)}</label>
+  `).join('');
+}
+
 async function addArea() {
   const input = document.getElementById('newAreaName');
   const name = input.value.trim();
@@ -106,6 +155,17 @@ async function addArea() {
   } catch (err) { alert(err.message); }
 }
 
+async function addSucursal() {
+  const input = document.getElementById('newSucursalName');
+  const name = input.value.trim();
+  if (!name) return;
+  try {
+    await Api.createSucursal(name);
+    input.value = '';
+    await loadSucursales();
+  } catch (err) { alert(err.message); }
+}
+
 async function loadUsers() {
   const users = await Api.users();
   document.querySelector('#usersTable tbody').innerHTML = users.map((u) => `
@@ -114,6 +174,7 @@ async function loadUsers() {
       <td>${escapeHtml(u.username)}</td>
       <td><span class="pill">${u.role}</span></td>
       <td>${u.areas.map((a) => `<span class="pill">${escapeHtml(a.name)}</span>`).join(' ') || '—'}</td>
+      <td>${u.sucursales.map((s) => `<span class="pill">${escapeHtml(s.name)}</span>`).join(' ') || '—'}</td>
       <td>${u.active ? 'Sí' : 'No'}</td>
       <td>
         <button class="btn secondary small toggleActiveBtn" data-id="${u.id}" data-active="${u.active}">${u.active ? 'Desactivar' : 'Activar'}</button>
@@ -132,19 +193,46 @@ async function createUser() {
   const password = document.getElementById('newUserPassword').value;
   const role = document.getElementById('newUserRole').value;
   const area_ids = [...document.querySelectorAll('#newUserAreas input:checked')].map((el) => Number(el.value));
+  const sucursal_ids = [...document.querySelectorAll('#newUserSucursales input:checked')].map((el) => Number(el.value));
   const errorMsg = document.getElementById('newUserError');
   errorMsg.textContent = '';
   if (!name || !username || !password) { errorMsg.textContent = 'Completá nombre, usuario y contraseña'; return; }
   try {
-    await Api.createUser({ name, username, password, role, area_ids });
+    await Api.createUser({ name, username, password, role, area_ids, sucursal_ids });
     document.getElementById('newUserName').value = '';
     document.getElementById('newUserUsername').value = '';
     document.getElementById('newUserPassword').value = '';
-    document.querySelectorAll('#newUserAreas input').forEach((el) => el.checked = false);
+    document.querySelectorAll('#newUserAreas input, #newUserSucursales input').forEach((el) => el.checked = false);
     await loadUsers();
   } catch (err) {
     errorMsg.textContent = err.message;
   }
+}
+
+async function loadLogo() {
+  const { logo_data_url } = await Api.settings();
+  const wrap = document.getElementById('logoPreviewWrap');
+  wrap.innerHTML = logo_data_url
+    ? `<img src="${logo_data_url}" style="max-height:48px; max-width:220px;" />`
+    : `<span style="color:var(--muted); font-size:13px;">Sin logo configurado (se muestra "🎬 Cine Gestión")</span>`;
+}
+
+async function uploadLogo(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    const dataUrl = await compressImage(file, 400, 0.85);
+    await Api.updateSettings({ logo_data_url: dataUrl });
+    await loadLogo();
+    await applyBrandLogo();
+  } catch (err) { alert(err.message); }
+  e.target.value = '';
+}
+
+async function removeLogo() {
+  await Api.updateSettings({ logo_data_url: null });
+  await loadLogo();
+  window.location.reload();
 }
 </script>
 </body>
