@@ -36,7 +36,14 @@ if (usePg) {
   engine = {
     kind: 'pg',
     async run(sql, params = []) {
-      const pgSql = toPgPlaceholders(sql);
+      let pgSql = toPgPlaceholders(sql);
+      // Postgres no devuelve el id insertado a menos que se lo pidamos con
+      // RETURNING id. La tabla user_areas es la única sin columna "id"
+      // propia (usa clave primaria compuesta), así que la excluimos.
+      const insertMatch = /^\s*INSERT\s+INTO\s+(\w+)/i.exec(pgSql);
+      if (insertMatch && !/RETURNING/i.test(pgSql) && insertMatch[1] !== 'user_areas') {
+        pgSql += ' RETURNING id';
+      }
       const res = await pool.query(pgSql, params);
       return { lastInsertRowid: res.rows[0] ? res.rows[0].id : undefined, changes: res.rowCount };
     },
