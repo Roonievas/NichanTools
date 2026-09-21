@@ -55,6 +55,18 @@
   </div>
 
   <div class="card-panel">
+    <h2>Marca de agua de la landing</h2>
+    <p style="color:var(--muted); font-size:13px;">
+      Se muestra de fondo, bien tenue, en la pantalla de inicio de sesión (la que ve todo el mundo
+      antes de entrar). Funciona igual que el logo: subís una imagen y listo.
+    </p>
+    <div id="watermarkPreviewWrap" style="margin-bottom:12px;"></div>
+    <label for="watermarkInput" class="btn secondary small file-label">Elegir imagen</label>
+    <input type="file" accept="image/*" id="watermarkInput" class="visually-hidden" />
+    <button class="btn secondary small" id="removeWatermarkBtn" style="margin-left:8px;">Quitar marca de agua</button>
+  </div>
+
+  <div class="card-panel">
     <h2>Usuarios</h2>
     <table id="usersTable">
       <thead><tr><th>Nombre</th><th>Usuario</th><th>Rol</th><th>Áreas</th><th>Sucursales</th><th>Activo</th><th></th></tr></thead>
@@ -97,6 +109,7 @@ let sucursales = [];
   await loadSucursales();
   await loadUsers();
   await loadLogo();
+  await loadWatermark();
 
   document.getElementById('addAreaBtn').addEventListener('click', addArea);
   document.getElementById('addSucursalBtn').addEventListener('click', addSucursal);
@@ -104,6 +117,8 @@ let sucursales = [];
   document.getElementById('backupBtn').addEventListener('click', () => { window.location.href = '/api/backup'; });
   document.getElementById('logoInput').addEventListener('change', uploadLogo);
   document.getElementById('removeLogoBtn').addEventListener('click', removeLogo);
+  document.getElementById('watermarkInput').addEventListener('change', uploadWatermark);
+  document.getElementById('removeWatermarkBtn').addEventListener('click', removeWatermark);
 })();
 
 async function loadAreas() {
@@ -233,6 +248,31 @@ async function removeLogo() {
   await Api.updateSettings({ logo_data_url: null });
   await loadLogo();
   window.location.reload();
+}
+
+async function loadWatermark() {
+  const { watermark_data_url } = await Api.settings();
+  const wrap = document.getElementById('watermarkPreviewWrap');
+  wrap.innerHTML = watermark_data_url
+    ? `<img src="${watermark_data_url}" style="max-height:80px; max-width:260px; border-radius:8px;" />`
+    : `<span style="color:var(--muted); font-size:13px;">Sin marca de agua configurada</span>`;
+}
+
+async function uploadWatermark(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    // Es una imagen de fondo grande, se permite más resolución que el logo.
+    const dataUrl = await compressImage(file, 1600, 0.75);
+    await Api.updateSettings({ watermark_data_url: dataUrl });
+    await loadWatermark();
+  } catch (err) { alert(err.message); }
+  e.target.value = '';
+}
+
+async function removeWatermark() {
+  await Api.updateSettings({ watermark_data_url: null });
+  await loadWatermark();
 }
 </script>
 </body>

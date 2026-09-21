@@ -1,29 +1,43 @@
 const db = require('../db');
 const { requireRole } = require('../middleware/auth');
 
-// Configuración general de la app (por ahora, el logo). Es pública de
-// lectura (hace falta hasta en el login, antes de iniciar sesión) pero
-// solo el gerente la puede cambiar.
+const IMAGE_FIELDS = ['logo_data_url', 'watermark_data_url'];
+const MAX_IMAGE_LEN = 2_500_000; // ~1.8MB de imagen real, de sobra para logo/marca de agua
+
+// Configuración general de la app (logo y marca de agua de la landing). Es
+// pública de lectura (hace falta hasta en el login, antes de iniciar
+// sesión) pero solo el gerente la puede cambiar.
 function register(router) {
   router.get('/api/settings', async (req, res) => {
-    const row = await db.get('SELECT logo_data_url FROM app_settings WHERE id = 1');
-    res.json({ logo_data_url: row ? row.logo_data_url : null });
+    const row = await db.get('SELECT logo_data_url, watermark_data_url FROM app_settings WHERE id = 1');
+    res.json({
+      logo_data_url: row ? row.logo_data_url : null,
+      watermark_data_url: row ? row.watermark_data_url : null,
+    });
   });
 
   router.patch('/api/settings', async (req, res) => {
     const user = requireRole(req, res, ['gerente']);
     if (!user) return;
-    const { logo_data_url } = req.body || {};
-    if (logo_data_url !== undefined && logo_data_url !== null && !logo_data_url.startsWith('data:image/')) {
-      res.json({ error: 'Logo inválido' }, 400); return;
+
+    const fields = [];
+    const params = [];
+    for (const field of IMAGE_FIELDS) {
+      const value = req.body ? req.body[field] : undefined;
+      if (value === undefined) continue;
+      if (value !== null && !value.startsWith('data:image/')) {
+        res.json({ error: 'Imagen inválida' }, 400); return;
+      }
+      if (value && value.length > MAX_IMAGE_LEN) {
+        res.json({ error: 'La imagen es muy pesada, probá con otra' }, 400); return;
+      }
+      fields.push(`${field} = ?`);
+      params.push(value ?? null);
     }
-    if (logo_data_url && logo_data_url.length > 1_500_000) {
-      res.json({ error: 'La imagen del logo es muy pesada, probá con otra' }, 400); return;
-    }
-    await db.run('UPDATE app_settings SET logo_data_url = ?, updated_at = ? WHERE id = 1', [
-      logo_data_url ?? null,
-      new Date().toISOString(),
-    ]);
+    if (fields.length === 0) { res.json({ ok: true }); return; }
+    fields.push('updated_at = ?');
+    params.push(new Date().toISOString());
+    await db.run(`UPDATE app_settings SET ${fields.join(', ')} WHERE id = 1`, params);
     res.json({ ok: true });
   });
 }

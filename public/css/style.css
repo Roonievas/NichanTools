@@ -5,7 +5,13 @@
   --border: #dde2ec;
   --text: #1f2430;
   --muted: #6b7385;
-  --accent: #3b6fee;
+
+  /* Colores de marca (del logo), usados en toda la app: navy arriba,
+     azul como acento principal, violeta como acompañamiento en degradés. */
+  --brand-navy: #003399;
+  --brand-blue: #0066ff;
+  --brand-violet: #9933ff;
+  --accent: var(--brand-blue);
   --accent-2: #16a34a;
   --danger: #dc2626;
   --warn: #d97706;
@@ -32,9 +38,9 @@ a { color: var(--accent); }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 20px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--border);
+  padding: 10px 20px;
+  background: linear-gradient(100deg, var(--brand-navy), var(--brand-blue) 75%);
+  box-shadow: 0 2px 10px rgba(0,20,80,.18);
   position: sticky;
   top: 0;
   z-index: 10;
@@ -42,11 +48,11 @@ a { color: var(--accent); }
   flex-wrap: wrap;
 }
 
-.topbar .brand { font-weight: 700; font-size: 18px; display: flex; align-items: center; }
-.brand-logo-img { max-height: 34px; max-width: 160px; }
+.topbar .brand { font-weight: 700; font-size: 18px; display: flex; align-items: center; color: white; }
+.brand-logo-img { max-height: 52px; max-width: 240px; background: white; border-radius: 6px; padding: 3px 8px; }
 .topbar nav { display: flex; gap: 6px; flex-wrap: wrap; overflow-x: auto; }
 .topbar nav a {
-  color: var(--muted);
+  color: rgba(255,255,255,.78);
   text-decoration: none;
   padding: 8px 12px;
   border-radius: 8px;
@@ -54,8 +60,10 @@ a { color: var(--accent); }
   white-space: nowrap;
   position: relative;
 }
-.topbar nav a.active, .topbar nav a:hover { background: var(--panel-2); color: var(--text); }
-.topbar .who { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.topbar nav a.active, .topbar nav a:hover { background: rgba(255,255,255,.18); color: white; }
+.topbar .who { display: flex; align-items: center; gap: 10px; font-size: 13px; color: rgba(255,255,255,.85); white-space: nowrap; }
+.topbar .who .pill { background: rgba(255,255,255,.16); border-color: rgba(255,255,255,.3); color: white; }
+.topbar .btn.secondary { background: rgba(255,255,255,.92); color: var(--brand-navy); border: none; }
 
 .notif-badge {
   display: inline-flex; align-items: center; justify-content: center;
@@ -70,7 +78,7 @@ h1 { font-size: 22px; margin: 0 0 16px; }
 h2 { font-size: 16px; margin: 0 0 10px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .03em; }
 
 .btn {
-  background: var(--accent);
+  background: linear-gradient(135deg, var(--brand-blue), var(--brand-violet));
   color: white;
   border: none;
   padding: 8px 14px;
@@ -96,23 +104,43 @@ select, input, textarea {
   font-size: 14px;
   font-family: inherit;
 }
+select:focus, input:focus, textarea:focus {
+  outline: none;
+  border-color: var(--brand-blue);
+  box-shadow: 0 0 0 3px rgba(0,102,255,.15);
+}
 textarea { width: 100%; min-height: 60px; resize: vertical; }
 
 .login-wrap {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   min-height: 100vh;
   padding: 16px;
+  overflow: hidden;
+  background: linear-gradient(160deg, var(--brand-navy) 0%, var(--brand-blue) 52%, var(--brand-violet) 100%);
+}
+.login-watermark {
+  position: absolute;
+  inset: 0;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+  opacity: .16;
+  mix-blend-mode: luminosity;
+  pointer-events: none;
 }
 .login-card {
+  position: relative;
+  z-index: 1;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 32px;
   width: 320px;
   max-width: 100%;
-  box-shadow: 0 2px 16px rgba(20,30,60,.06);
+  box-shadow: 0 16px 48px rgba(0,20,80,.35);
 }
 .login-card h1 { text-align: center; }
 .login-card .field { margin-bottom: 14px; display: flex; flex-direction: column; gap: 6px; }
@@ -132,7 +160,7 @@ textarea { width: 100%; min-height: 60px; resize: vertical; }
   font-weight: 600;
   white-space: nowrap;
 }
-.sucursal-tabs button.active { background: var(--text); color: white; border-color: var(--text); }
+.sucursal-tabs button.active { background: var(--brand-navy); color: white; border-color: var(--brand-navy); }
 
 .area-tabs { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; overflow-x: auto; }
 .area-tabs button {
@@ -190,7 +218,7 @@ textarea { width: 100%; min-height: 60px; resize: vertical; }
   gap: 8px;
   overflow-y: auto;
 }
-.column-body.drag-over { background: rgba(59,111,238,.08); }
+.column-body.drag-over { background: rgba(0,102,255,.08); }
 
 .card {
   background: var(--panel);

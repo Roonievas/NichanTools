@@ -8,6 +8,7 @@
 </head>
 <body>
 <div class="login-wrap">
+  <div class="login-watermark" id="loginWatermark"></div>
   <div class="login-card">
     <h1 id="loginBrand">🎬 Cine Gestión</h1>
     <form id="loginForm" autocomplete="on">
@@ -39,9 +40,12 @@
   // Si ya hay sesión activa, saltar directo al tablero.
   try { await Api.me(); window.location.href = '/board.html'; return; } catch {}
   try {
-    const { logo_data_url } = await Api.settings();
+    const { logo_data_url, watermark_data_url } = await Api.settings();
     if (logo_data_url) {
       document.getElementById('loginBrand').innerHTML = `<img src="${logo_data_url}" style="max-width:100%; max-height:70px;" />`;
+    }
+    if (watermark_data_url) {
+      document.getElementById('loginWatermark').style.backgroundImage = `url(${watermark_data_url})`;
     }
   } catch { /* si falla, se queda con el texto por defecto */ }
 })();

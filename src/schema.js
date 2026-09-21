@@ -151,6 +151,7 @@ async function init() {
 
   await migrateNewTaskColumns(isPg);
   await migrateNewUserColumns(isPg);
+  await migrateNewAppSettingsColumns(isPg);
   await backfillTaskAssignees();
   await backfillDefaultSucursal();
   await ensureAppSettingsRow();
@@ -198,6 +199,14 @@ async function migrateNewUserColumns(isPg) {
     if (!(await columnExists('users', col.name, isPg))) {
       await db.exec(`ALTER TABLE users ADD COLUMN ${col.name} ${col.ddl}`);
     }
+  }
+}
+
+// marca de agua para la landing (login): misma lógica que el logo, en
+// una columna aparte para poder cambiarlas por separado.
+async function migrateNewAppSettingsColumns(isPg) {
+  if (!(await columnExists('app_settings', 'watermark_data_url', isPg))) {
+    await db.exec('ALTER TABLE app_settings ADD COLUMN watermark_data_url TEXT');
   }
 }
 
