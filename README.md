@@ -12,6 +12,22 @@ instalado. Guarda los datos en SQLite (un archivo) por defecto, y también
 puede usar una base PostgreSQL gratuita (Supabase) si querés que los datos
 persistan sí o sí en un hosting gratuito.
 
+## Corrección (v5.1): sesión vieja con rol que ya no existe
+
+Después de migrar de 3 a 6 roles, alguien que había iniciado sesión **antes**
+de actualizar (por ejemplo con el rol viejo "gerente") podía quedar con una
+pantalla rota (sin barra de navegación ni pestañas) al recargar la página,
+aunque los datos en la base ya estuvieran migrados correctamente. La causa:
+la cookie de sesión guarda el rol tal como estaba en el momento del login, y
+no se comparaba contra la lista de roles válidos actuales.
+
+Se corrigió en `src/middleware/auth.js`: ahora, si una sesión trae un rol que
+ya no existe en el sistema, se la invalida automáticamente (se borra la
+cookie y se responde 401), lo que hace que la app redirija sola a la
+pantalla de login. La persona solo necesita volver a iniciar sesión una vez
+con su usuario y contraseña de siempre; a partir de ahí el problema no
+vuelve a aparecer (ni con esta migración ni con una futura).
+
 ## Novedades de esta versión (v5)
 
 - **Modelo de roles ampliado: de 3 a 6 roles.** Antes había Gerente/Supervisor/Staff;
