@@ -142,6 +142,41 @@ async function init() {
       PRIMARY KEY (notification_id, user_id)
     );
 
+    CREATE TABLE IF NOT EXISTS notification_replies (
+      id ${idType},
+      notification_id INTEGER NOT NULL REFERENCES notifications(id) ON DELETE CASCADE,
+      user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      body TEXT NOT NULL,
+      created_at ${ts} DEFAULT ${now}
+    );
+
+    CREATE TABLE IF NOT EXISTS maintenance_reports (
+      id ${idType},
+      sucursal_id INTEGER REFERENCES sucursales(id),
+      area TEXT NOT NULL,
+      description TEXT NOT NULL,
+      urgent INTEGER NOT NULL DEFAULT 0,
+      dangerous INTEGER NOT NULL DEFAULT 0,
+      visible_to_client INTEGER NOT NULL DEFAULT 0,
+      blocks_operation INTEGER NOT NULL DEFAULT 0,
+      priority TEXT NOT NULL DEFAULT 'media',
+      photo_data_url TEXT NOT NULL,
+      created_by INTEGER REFERENCES users(id),
+      created_at ${ts} DEFAULT ${now},
+      is_read INTEGER NOT NULL DEFAULT 0,
+      read_at ${ts},
+      read_by INTEGER REFERENCES users(id),
+      materials TEXT,
+      scheduled_date TEXT,
+      due_date TEXT,
+      manager_notes TEXT,
+      assigned_to INTEGER REFERENCES users(id),
+      assigned_at ${ts},
+      status TEXT NOT NULL DEFAULT 'pendiente' CHECK (status IN ('pendiente','asignada','finalizada')),
+      staff_notes TEXT,
+      completed_at ${ts}
+    );
+
     CREATE TABLE IF NOT EXISTS app_settings (
       id INTEGER PRIMARY KEY,
       logo_data_url TEXT,
@@ -152,9 +187,14 @@ async function init() {
   await migrateNewTaskColumns(isPg);
   await migrateNewUserColumns(isPg);
   await migrateNewAppSettingsColumns(isPg);
+  await migrateNewAreaSucursalColumns(isPg);
+  await migrateNewNotificationRecipientColumns(isPg);
+  await migrateNewPersonalTaskColumns(isPg);
   await backfillTaskAssignees();
   await backfillDefaultSucursal();
   await ensureAppSettingsRow();
+  const personalIds = await ensurePersonalPlaceholder();
+  await migratePersonalTasksIntoTasks(personalIds);
 }
 
 // Agrega columnas nuevas a "tasks" si vienen de una versión anterior de la
@@ -179,6 +219,9 @@ async function migrateNewTaskColumns(isPg) {
     { name: 'recurrence_weekdays', ddl: 'TEXT' },
     { name: 'recurrence_until', ddl: 'TEXT' },
     { name: 'recurrence_root_id', ddl: 'INTEGER REFERENCES tasks(id)' },
+    { name: 'source', ddl: 'TEXT' },
+    { name: 'is_personal', ddl: 'INTEGER NOT NULL DEFAULT 0' },
+    { name: 'owner_id', ddl: 'INTEGER REFERENCES users(id)' },
   ];
 
   for (const col of newColumns) {
@@ -207,6 +250,32 @@ async function migrateNewUserColumns(isPg) {
 async function migrateNewAppSettingsColumns(isPg) {
   if (!(await columnExists('app_settings', 'watermark_data_url', isPg))) {
     await db.exec('ALTER TABLE app_settings ADD COLUMN watermark_data_url TEXT');
+  }
+}
+
+// "is_system": marca la Área y Sucursal reservadas para tareas personales
+// (Mi Tablero). Se ocultan de los listados normales (admin, tabs de
+// tableros) para no confundir a nadie.
+async function migrateNewAreaSucursalColumns(isPg) {
+  if (!(await columnExists('areas', 'is_system', isPg))) {
+    await db.exec('ALTER TABLE areas ADD COLUMN is_system INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!(await columnExists('sucursales', 'is_system', isPg))) {
+    await db.exec('ALTER TABLE sucursales ADD COLUMN is_system INTEGER NOT NULL DEFAULT 0');
+  }
+}
+
+// "reaction": 👍/👎 del Staff a una notificación (en vez de responder por texto).
+async function migrateNewNotificationRecipientColumns(isPg) {
+  if (!(await columnExists('notification_recipients', 'reaction', isPg))) {
+    await db.exec('ALTER TABLE notification_recipients ADD COLUMN reaction TEXT');
+  }
+}
+
+// "migrated": para no volver a copiar una tarea personal vieja dos veces.
+async function migrateNewPersonalTaskColumns(isPg) {
+  if (!(await columnExists('personal_tasks', 'migrated', isPg))) {
+    await db.exec('ALTER TABLE personal_tasks ADD COLUMN migrated INTEGER NOT NULL DEFAULT 0');
   }
 }
 
@@ -250,6 +319,50 @@ async function ensureAppSettingsRow() {
   const row = await db.get('SELECT * FROM app_settings WHERE id = 1');
   if (!row) {
     await db.run('INSERT INTO app_settings (id, logo_data_url) VALUES (1, NULL)');
+  }
+}
+
+const PERSONAL_PLACEHOLDER_NAME = '— Personal (uso interno) —';
+
+// Las tareas personales (Mi Tablero) reutilizan la tabla "tasks" para tener
+// el mismo formulario/lógica que las tareas normales (fotos, subtareas,
+// fuente, etc.), pero no pertenecen a ninguna Área/Sucursal real: son
+// privadas de cada usuario. Como area_id es NOT NULL, se les asigna una
+// Área y Sucursal "placeholder" ocultas (is_system = 1), que nunca se
+// muestran en Administración ni en las pestañas del tablero, y que jamás
+// se usan para calcular permisos (canAccessTask trata is_personal aparte).
+async function ensurePersonalPlaceholder() {
+  let area = await db.get('SELECT * FROM areas WHERE name = ?', [PERSONAL_PLACEHOLDER_NAME]);
+  if (!area) {
+    const r = await db.run('INSERT INTO areas (name, is_system) VALUES (?, 1)', [PERSONAL_PLACEHOLDER_NAME]);
+    area = { id: r.lastInsertRowid };
+  } else if (!area.is_system) {
+    await db.run('UPDATE areas SET is_system = 1 WHERE id = ?', [area.id]);
+  }
+  let sucursal = await db.get('SELECT * FROM sucursales WHERE name = ?', [PERSONAL_PLACEHOLDER_NAME]);
+  if (!sucursal) {
+    const r = await db.run('INSERT INTO sucursales (name, is_system) VALUES (?, 1)', [PERSONAL_PLACEHOLDER_NAME]);
+    sucursal = { id: r.lastInsertRowid };
+  } else if (!sucursal.is_system) {
+    await db.run('UPDATE sucursales SET is_system = 1 WHERE id = ?', [sucursal.id]);
+  }
+  return { areaId: area.id, sucursalId: sucursal.id };
+}
+
+// Copia, una sola vez, las tareas de la vieja tabla "personal_tasks" a la
+// tabla "tasks" (marcadas is_personal=1, con dueño = owner_id) para que
+// pasen a usar el mismo formulario/funcionalidad completa que el resto de
+// las tareas. La tabla vieja NO se borra (por las dudas), solo se marca
+// cada fila como "migrated" para no duplicarla en el próximo arranque.
+async function migratePersonalTasksIntoTasks({ areaId, sucursalId }) {
+  const pending = await db.all('SELECT * FROM personal_tasks WHERE migrated = 0');
+  for (const t of pending) {
+    await db.run(
+      `INSERT INTO tasks (area_id, sucursal_id, title, description, due_date, status, created_by, is_personal, owner_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+      [areaId, sucursalId, t.title, t.description, t.due_date, t.status, t.user_id, t.user_id]
+    );
+    await db.run('UPDATE personal_tasks SET migrated = 1 WHERE id = ?', [t.id]);
   }
 }
 

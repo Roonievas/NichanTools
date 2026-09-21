@@ -30,6 +30,7 @@ const Api = {
   users: () => api('/api/users'),
   createUser: (u) => api('/api/users', { method: 'POST', body: JSON.stringify(u) }),
   updateUser: (id, u) => api(`/api/users/${id}`, { method: 'PATCH', body: JSON.stringify(u) }),
+  deleteUser: (id) => api(`/api/users/${id}`, { method: 'DELETE' }),
 
   tasks: (params = {}) => {
     const qs = new URLSearchParams(params).toString();
@@ -68,9 +69,19 @@ const Api = {
   sentNotifications: () => api('/api/notifications/sent'),
   notificationRecipientOptions: () => api('/api/notifications/recipients-options'),
   sendNotification: (n) => api('/api/notifications', { method: 'POST', body: JSON.stringify(n) }),
+  reactToNotification: (id, reaction) => api(`/api/notifications/${id}/reaction`, { method: 'POST', body: JSON.stringify({ reaction }) }),
+  notificationReplies: (id) => api(`/api/notifications/${id}/replies`),
+  replyToNotification: (id, body) => api(`/api/notifications/${id}/replies`, { method: 'POST', body: JSON.stringify({ body }) }),
 
   settings: () => api('/api/settings'),
   updateSettings: (s) => api('/api/settings', { method: 'PATCH', body: JSON.stringify(s) }),
+
+  maintenanceAreas: () => api('/api/maintenance/areas'),
+  maintenanceReports: () => api('/api/maintenance'),
+  maintenanceReport: (id) => api(`/api/maintenance/${id}`),
+  createMaintenanceReport: (m) => api('/api/maintenance', { method: 'POST', body: JSON.stringify(m) }),
+  updateMaintenanceReport: (id, m) => api(`/api/maintenance/${id}`, { method: 'PATCH', body: JSON.stringify(m) }),
+  completeMaintenanceReport: (id, staff_notes) => api(`/api/maintenance/${id}/complete`, { method: 'POST', body: JSON.stringify({ staff_notes }) }),
 };
 
 // Las columnas de fecha/hora llegan distinto según el motor: en SQLite
@@ -171,35 +182,66 @@ async function requireSession() {
 
 // ---------------------------------------------------------------------
 // Selector múltiple tipo "lista desplegable" (para asignar personas a una
-// tarea, destinatarios de notificaciones, etc). Reemplaza a los checkbox
-// sueltos: un botón que muestra cuántos elegiste y un panel que se abre.
+// tarea, destinatarios de notificaciones, etc). Cada persona/opción tiene
+// un color fijo (según su id); lo elegido se muestra como tags de colores
+// que se pueden sacar con la X sin abrir el panel, y el panel de abajo es
+// compacto, con un puntito de color por fila en vez de espacios sueltos.
 // ---------------------------------------------------------------------
+const MULTISELECT_PALETTE = [
+  '#2563eb', '#dc2626', '#16a34a', '#d97706', '#7c3aed',
+  '#0891b2', '#db2777', '#65a30d', '#ea580c', '#4f46e5',
+];
+function multiselectColor(id) {
+  const n = Math.abs(Number(id)) || 0;
+  return MULTISELECT_PALETTE[n % MULTISELECT_PALETTE.length];
+}
+
 function renderMultiSelect(container, items, selectedIds, opts = {}) {
   const placeholder = opts.placeholder || 'Elegí una o más personas';
   let selected = new Set((selectedIds || []).map(Number));
 
   container.innerHTML = `
     <div class="multiselect">
-      <button type="button" class="multiselect-toggle"></button>
+      <div class="multiselect-tags"></div>
+      <button type="button" class="multiselect-toggle">+ ${escapeHtml(placeholder)}</button>
       <div class="multiselect-panel">
-        ${items.map((it) => `<label><input type="checkbox" value="${it.id}" ${selected.has(Number(it.id)) ? 'checked' : ''}/> ${escapeHtml(it.name)}</label>`).join('') || '<div class="empty-state" style="padding:8px 4px;">Sin opciones</div>'}
+        ${items.map((it) => `
+          <label>
+            <input type="checkbox" value="${it.id}" ${selected.has(Number(it.id)) ? 'checked' : ''}/>
+            <span class="ms-dot" style="background:${multiselectColor(it.id)}"></span>
+            <span class="ms-name">${escapeHtml(it.name)}</span>
+          </label>
+        `).join('') || '<div class="empty-state" style="padding:8px 4px;">Sin opciones</div>'}
       </div>
     </div>
   `;
   const root = container.querySelector('.multiselect');
+  const tagsWrap = root.querySelector('.multiselect-tags');
   const toggle = root.querySelector('.multiselect-toggle');
   const panel = root.querySelector('.multiselect-panel');
 
-  function updateLabel() {
-    if (selected.size === 0) {
-      toggle.textContent = `${placeholder} ▾`;
-    } else {
-      const names = items.filter((it) => selected.has(Number(it.id))).map((it) => it.name);
-      toggle.textContent = `${names.length} seleccionado${names.length > 1 ? 's' : ''} ▾`;
-      toggle.title = names.join(', ');
-    }
+  function render() {
+    const chosen = items.filter((it) => selected.has(Number(it.id)));
+    tagsWrap.innerHTML = chosen.map((it) => `
+      <span class="ms-tag" style="background:${multiselectColor(it.id)}22; color:${multiselectColor(it.id)}; border-color:${multiselectColor(it.id)}55;" data-id="${it.id}">
+        ${escapeHtml(it.name)}
+        <button type="button" class="ms-tag-remove" data-id="${it.id}" title="Quitar">&times;</button>
+      </span>
+    `).join('');
+    tagsWrap.style.display = chosen.length ? 'flex' : 'none';
+    toggle.textContent = chosen.length ? `+ Agregar más` : `+ ${placeholder}`;
+    tagsWrap.querySelectorAll('.ms-tag-remove').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const id = Number(btn.dataset.id);
+        selected.delete(id);
+        const cb = panel.querySelector(`input[value="${id}"]`);
+        if (cb) cb.checked = false;
+        render();
+      });
+    });
   }
-  updateLabel();
+  render();
 
   toggle.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -211,7 +253,7 @@ function renderMultiSelect(container, items, selectedIds, opts = {}) {
     cb.addEventListener('change', () => {
       const id = Number(cb.value);
       if (cb.checked) selected.add(id); else selected.delete(id);
-      updateLabel();
+      render();
     });
   });
   document.addEventListener('click', () => panel.classList.remove('open'));
@@ -221,7 +263,7 @@ function renderMultiSelect(container, items, selectedIds, opts = {}) {
     setSelected: (ids) => {
       selected = new Set((ids || []).map(Number));
       panel.querySelectorAll('input[type=checkbox]').forEach((cb) => { cb.checked = selected.has(Number(cb.value)); });
-      updateLabel();
+      render();
     },
   };
 }
@@ -236,6 +278,7 @@ function renderTopbar(user, activePage) {
     { href: '/mi-tablero.html', label: 'Mi Tablero', roles: ['gerente', 'supervisor'] },
     { href: '/calendario.html', label: 'Calendario', roles: ['gerente', 'supervisor', 'staff'] },
     { href: '/objetivos.html', label: 'Objetivos', roles: ['gerente', 'supervisor', 'staff'] },
+    { href: '/mantenimiento.html', label: 'Mantenimiento', roles: ['gerente', 'supervisor', 'staff'] },
     { href: '/notificaciones.html', label: 'Notificaciones', roles: ['gerente', 'supervisor', 'staff'] },
     { href: '/admin.html', label: 'Administración', roles: ['gerente'] },
   ].filter((l) => l.roles.includes(user.role));

@@ -18,13 +18,46 @@ async function sendableUserIds(user) {
   return rows.map((r) => r.id);
 }
 
+// Las conversaciones puramente entre Gerencia y Supervisores (sin ningún
+// destinatario Staff) se borran solas al mes: como no hay un "reloj" en
+// segundo plano (hosting gratuito), se revisan y limpian cada vez que
+// alguien abre la sección de notificaciones. Se compara en JS (no en SQL)
+// porque created_at llega en formatos distintos según el motor (texto en
+// SQLite, Date en Postgres) — ver toJsDate en public/js/api.js.
+function parseDbDate(v) {
+  if (v instanceof Date) return v;
+  if (typeof v === 'string') {
+    const iso = v.includes('T') ? v : v.replace(' ', 'T');
+    return new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : `${iso}Z`);
+  }
+  return new Date(v);
+}
+async function cleanupOldConversations() {
+  const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+  const rows = await db.all(
+    `SELECT n.id, n.created_at FROM notifications n
+     WHERE n.id NOT IN (
+       SELECT nr.notification_id FROM notification_recipients nr
+       JOIN users u ON u.id = nr.user_id WHERE u.role = 'staff'
+     )`
+  );
+  for (const n of rows) {
+    const created = parseDbDate(n.created_at).getTime();
+    if (!isNaN(created) && created < cutoff) {
+      await db.run('DELETE FROM notifications WHERE id = ?', [n.id]);
+    }
+  }
+}
+
 function register(router) {
-  // Notificaciones que ME llegaron, con si las leí o no.
+  // Notificaciones que ME llegaron, con si las leí o no, mi reacción (si
+  // soy Staff) y si puedo responder por chat (si soy Gerencia/Supervisor).
   router.get('/api/notifications', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
+    await cleanupOldConversations();
     const rows = await db.all(
-      `SELECT n.id, n.title, n.body, n.created_at, u.name AS sender_name, nr.read_at
+      `SELECT n.id, n.title, n.body, n.created_at, n.sender_id, u.name AS sender_name, nr.read_at, nr.reaction
        FROM notification_recipients nr
        JOIN notifications n ON n.id = nr.notification_id
        LEFT JOIN users u ON u.id = n.sender_id
@@ -32,6 +65,10 @@ function register(router) {
        ORDER BY n.created_at DESC, n.id DESC`,
       [user.id]
     );
+    for (const n of rows) {
+      n.can_reply = user.role === 'gerente' || user.role === 'supervisor';
+      n.can_react = user.role === 'staff';
+    }
     res.json(rows);
   });
 
@@ -46,21 +83,92 @@ function register(router) {
     res.json({ ok: true });
   });
 
+  // Staff: reacciona con 👍/👎 en vez de responder por texto. Cuenta
+  // también como lectura.
+  router.post('/api/notifications/:id/reaction', async (req, res) => {
+    const user = requireRole(req, res, ['staff']);
+    if (!user) return;
+    const { reaction } = req.body || {};
+    if (!['up', 'down'].includes(reaction)) { res.json({ error: 'Reacción inválida' }, 400); return; }
+    const recipient = await db.get(
+      'SELECT * FROM notification_recipients WHERE notification_id = ? AND user_id = ?',
+      [req.params.id, user.id]
+    );
+    if (!recipient) { res.json({ error: 'No tenés acceso a esta notificación' }, 403); return; }
+    const now = new Date().toISOString();
+    await db.run(
+      'UPDATE notification_recipients SET reaction = ?, read_at = COALESCE(read_at, ?) WHERE notification_id = ? AND user_id = ?',
+      [reaction, now, req.params.id, user.id]
+    );
+    res.json({ ok: true });
+  });
+
+  // Hilo de respuestas de una conversación Gerencia<->Supervisor. Solo
+  // puede verlo/usarlo quien la mandó o algún destinatario (y solo si no
+  // es Staff: el Staff reacciona, no conversa por texto).
+  async function isParticipant(user, notification) {
+    if (user.role === 'staff') return false;
+    if (notification.sender_id === user.id) return true;
+    const recipient = await db.get(
+      'SELECT 1 FROM notification_recipients WHERE notification_id = ? AND user_id = ?',
+      [notification.id, user.id]
+    );
+    return !!recipient;
+  }
+
+  router.get('/api/notifications/:id/replies', async (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const notification = await db.get('SELECT * FROM notifications WHERE id = ?', [req.params.id]);
+    if (!notification) { res.json({ error: 'No encontrada' }, 404); return; }
+    if (!(await isParticipant(user, notification))) { res.json({ error: 'No tenés acceso a esta conversación' }, 403); return; }
+    const replies = await db.all(
+      `SELECT r.*, u.name AS user_name FROM notification_replies r
+       LEFT JOIN users u ON u.id = r.user_id
+       WHERE r.notification_id = ? ORDER BY r.id`,
+      [req.params.id]
+    );
+    res.json(replies);
+  });
+
+  router.post('/api/notifications/:id/replies', async (req, res) => {
+    const user = requireRole(req, res, ['gerente', 'supervisor']);
+    if (!user) return;
+    const notification = await db.get('SELECT * FROM notifications WHERE id = ?', [req.params.id]);
+    if (!notification) { res.json({ error: 'No encontrada' }, 404); return; }
+    if (!(await isParticipant(user, notification))) { res.json({ error: 'No tenés acceso a esta conversación' }, 403); return; }
+    const { body } = req.body || {};
+    if (!body || !body.trim()) { res.json({ error: 'El mensaje no puede estar vacío' }, 400); return; }
+    const result = await db.run(
+      'INSERT INTO notification_replies (notification_id, user_id, body) VALUES (?, ?, ?)',
+      [req.params.id, user.id, body.trim()]
+    );
+    // Si el que responde es un destinatario, se marca como leída para él;
+    // si es quien la mandó, no cambia nada.
+    await db.run(
+      'UPDATE notification_recipients SET read_at = COALESCE(read_at, ?) WHERE notification_id = ? AND user_id = ?',
+      [new Date().toISOString(), req.params.id, user.id]
+    );
+    res.json({ id: result.lastInsertRowid });
+  });
+
   // Notificaciones que YO mandé, con quién las leyó y quién no (solo
   // gerente/supervisor pueden enviar, así que solo ellos ven esta lista).
   router.get('/api/notifications/sent', async (req, res) => {
     const user = requireRole(req, res, ['gerente', 'supervisor']);
     if (!user) return;
+    await cleanupOldConversations();
     const sent = await db.all(
       'SELECT * FROM notifications WHERE sender_id = ? ORDER BY created_at DESC, id DESC',
       [user.id]
     );
     for (const n of sent) {
       n.recipients = await db.all(
-        `SELECT u.id, u.name, nr.read_at FROM notification_recipients nr
+        `SELECT u.id, u.name, u.role, nr.read_at, nr.reaction FROM notification_recipients nr
          JOIN users u ON u.id = nr.user_id WHERE nr.notification_id = ? ORDER BY u.name`,
         [n.id]
       );
+      n.can_reply = true;
     }
     res.json(sent);
   });

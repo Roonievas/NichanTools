@@ -12,7 +12,59 @@ instalado. Guarda los datos en SQLite (un archivo) por defecto, y también
 puede usar una base PostgreSQL gratuita (Supabase) si querés que los datos
 persistan sí o sí en un hosting gratuito.
 
-## Novedades de esta versión (v3)
+## Novedades de esta versión (v4)
+
+- **Mi Tablero con las mismas opciones que los tableros normales**: ahora las
+  tareas personales son tareas de verdad (misma tabla, mismo formulario) con
+  descripción, **fuente**, foto, subtareas y todo lo demás — dejaron de ser un
+  formulario aparte. Siguen siendo 100% privadas: ni siquiera Gerencia puede
+  verlas.
+- **Campo "Fuente"** en todas las tareas (de dónde surge el pedido), visible
+  y editable igual que la descripción.
+- **Listas desplegables de personas rediseñadas**: ahora lo elegido se
+  muestra como etiquetas de colores que se sacan con una X, y el panel de
+  abajo es más compacto (con un puntito de color por persona), en vez de la
+  lista de casilleros de antes.
+- Las tarjetas de tarea **ya no tienen el cursor de "mano" al pasar por
+  encima** (daba la sensación de que se podían arrastrar). Ahora el cursor es
+  el de un botón normal, y quien puede reasignar arrastrando tiene un
+  ícono chiquito (⠿) en la esquina de la tarjeta para eso, bien
+  diferenciado de abrir la tarea.
+- **Jerarquía visual del detalle de tarea**: el título es más grande y en
+  negrita, y los títulos de cada sección (Descripción, Fuente, Subtareas,
+  etc.) también son más grandes y en negrita que el contenido, para que se
+  entienda mejor dónde empieza y termina cada parte.
+- **Administración de usuarios ampliada**: Gerencia puede cambiarle la
+  contraseña a cualquier usuario (no puede *verla*: se guarda de forma
+  irreversible por seguridad, así que "ver la contraseña actual" no es
+  técnicamente posible en ningún sistema serio — en su lugar se puede
+  definir una nueva en cualquier momento) y **eliminar usuarios**, con
+  confirmación antes de borrar. La opción de activar/desactivar ya existía.
+- **Notificaciones entre Gerencia y Supervisores ahora son una
+  conversación**: se pueden responder, como un chat corto debajo de cada
+  aviso. Esas conversaciones se autoeliminan (con sus respuestas) al mes de
+  creadas.
+- **Notificaciones al Staff con 👍/👎**: en vez de responder por texto, el
+  Staff confirma que vio el aviso con un pulgar arriba o abajo.
+- **Nuevo: Módulo de Mantenimiento**, con su propio flujo de trabajo:
+  1. Supervisor o Gerente carga una observación (descripción, área del lugar
+     físico —Cocina/Cabina/Oficina/Pasillos/Salas/Baños/Cuarto de
+     aseo/Depósito—, si es urgente/peligrosa/a la vista del cliente/si
+     impide operar, prioridad y **una foto obligatoria**).
+  2. Aparece para Gerencia como "🔴 No leída" hasta que Gerencia abre el
+     detalle (recién ahí pasa a "🟢 Leída" — no antes).
+  3. Gerencia completa materiales necesarios, fecha para realizarla, fecha
+     máxima de resolución y observaciones, y asigna un integrante del Staff.
+  4. Recién en ese momento la tarea aparece para esa persona del Staff (antes
+     de asignarla, el Staff no la ve, ni a esa ni a ninguna otra observación
+     sin asignar).
+  5. El Staff la marca como finalizada y puede agregar su propia observación
+     final.
+  - El Supervisor ve las observaciones de las sucursales que tiene asignadas
+    (mismo criterio que ya se usaba para tareas); solo Gerencia puede
+    gestionarlas (materiales, fechas, asignación).
+
+## Novedades de la versión anterior (v3)
 
 - **Sucursales**: además de las Áreas, ahora existen Sucursales (Ruta 20, Alto
   Verde, 60 Cuadras, Alta Gracia, Salsipuedes, o las que cargue el gerente).
@@ -126,6 +178,9 @@ corresponda desde Administración.
   También se cargan evaluaciones con puntaje por supervisor.
 - **Respaldo**: desde Administración, un botón descarga un JSON con **todos**
   los datos. Conviene usarlo cada tanto (ver advertencia de la Opción A abajo).
+- **Mantenimiento**: ver el flujo completo en "Novedades de esta versión"
+  arriba. Gerencia ve y gestiona todas las observaciones; Supervisor ve y
+  crea las de sus sucursales; Staff solo ve lo que Gerencia le asignó.
 
 ## 3. Seguridad
 
@@ -213,18 +268,25 @@ src/
     areas.js            áreas
     sucursales.js       sucursales
     users.js            usuarios (roles, áreas y sucursales asignadas)
-    tasks.js            tareas (subtareas, fotos, comentarios, recurrencia)
-    personal_tasks.js   tablero personal (privado)
-    notifications.js    notificaciones y confirmación de lectura
+    tasks.js            tareas (subtareas, fotos, comentarios, recurrencia,
+                         fuente, tareas personales de Mi Tablero)
+    personal_tasks.js   tabla vieja de Mi Tablero (ya no se usa, se
+                         migró sola a "tasks"; se deja el archivo por las dudas)
+    notifications.js    notificaciones, respuestas en hilo, reacciones
+                         👍/👎 del Staff y autoborrado al mes
+    maintenance.js      módulo de Mantenimiento (observación → revisión →
+                         asignación → finalización)
     settings.js         configuración general (logo)
     objectives.js       objetivos y evaluaciones
     backup.js           respaldo en JSON
 public/
   *.html              - páginas (login, tablero, mi tablero, calendario,
-                         notificaciones, objetivos, admin)
+                         notificaciones, mantenimiento, objetivos, admin)
   js/api.js           - funciones para hablar con la API + helpers (fechas,
-                         selector múltiple, barra superior)
+                         selector múltiple con etiquetas de colores, barra superior)
   js/task-detail.js   - panel de detalle/edición de tarea (compartido)
+  js/task-form.js     - formulario de "nueva tarea" (compartido entre el
+                         tablero general y Mi Tablero, mismas opciones)
   css/style.css       - estilos (paleta clara + responsive)
 ```
 

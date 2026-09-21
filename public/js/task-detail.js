@@ -63,10 +63,17 @@ const TaskDetail = (() => {
           </div>
 
           <div class="drawer-section">
+            <h3>Fuente</h3>
+            <div class="desc-readonly">${task.source ? escapeHtml(task.source) : '<span style="color:var(--muted)">Sin especificar</span>'}</div>
+          </div>
+
+          <div class="drawer-section">
             <h3>Detalles</h3>
             <div class="meta-grid">
-              <div class="field"><label>Sucursal</label><div>${escapeHtml(task.sucursal_name || '—')}</div></div>
-              <div class="field"><label>Área</label><div>${escapeHtml(task.area_name || '—')}</div></div>
+              ${task.is_personal ? '' : `
+                <div class="field"><label>Sucursal</label><div>${escapeHtml(task.sucursal_name || '—')}</div></div>
+                <div class="field"><label>Área</label><div>${escapeHtml(task.area_name || '—')}</div></div>
+              `}
               <div class="field"><label>Vencimiento</label><div>${task.due_date ? fmtDate(task.due_date) : '—'}</div></div>
               <div class="field"><label>Prioridad</label><div><span class="priority-badge priority-${task.priority}">${PRIORITY_LABEL[task.priority]}</span></div></div>
               <div class="field"><label>Turno</label><div>${task.shift ? SHIFT_LABEL[task.shift] : '—'}</div></div>
@@ -74,10 +81,12 @@ const TaskDetail = (() => {
             </div>
           </div>
 
-          <div class="drawer-section">
-            <h3>Asignados</h3>
-            <div class="assignee-list">${task.assignees.map((a) => `<span class="pill">${escapeHtml(a.name)}</span>`).join('') || '<span style="color:var(--muted)">Sin asignar</span>'}</div>
-          </div>
+          ${task.is_personal ? '' : `
+            <div class="drawer-section">
+              <h3>Asignados</h3>
+              <div class="assignee-list">${task.assignees.map((a) => `<span class="pill">${escapeHtml(a.name)}</span>`).join('') || '<span style="color:var(--muted)">Sin asignar</span>'}</div>
+            </div>
+          `}
 
           <div class="drawer-section">
             <h3>Subtareas</h3>
@@ -285,21 +294,26 @@ const TaskDetail = (() => {
 
           <div class="field"><label>Título</label><input type="text" id="editTitle" value="${escapeHtml(task.title)}" /></div>
           <div class="field"><label>Descripción</label><textarea id="editDesc">${escapeHtml(task.description || '')}</textarea></div>
+          <div class="field"><label>Fuente</label><input type="text" id="editSource" value="${escapeHtml(task.source || '')}" placeholder="¿De dónde surge esta tarea?" /></div>
 
-          <div class="grid-2">
-            <div class="field"><label>Sucursal</label><select id="editSucursal">${sucursalesCache.map((s) => `<option value="${s.id}" ${s.id === task.sucursal_id ? 'selected' : ''}>${escapeHtml(s.name)}</option>`).join('')}</select></div>
-            <div class="field"><label>Área</label><select id="editArea">${areasCache.map((a) => `<option value="${a.id}" ${a.id === task.area_id ? 'selected' : ''}>${escapeHtml(a.name)}</option>`).join('')}</select></div>
-          </div>
+          ${task.is_personal ? '' : `
+            <div class="grid-2">
+              <div class="field"><label>Sucursal</label><select id="editSucursal">${sucursalesCache.map((s) => `<option value="${s.id}" ${s.id === task.sucursal_id ? 'selected' : ''}>${escapeHtml(s.name)}</option>`).join('')}</select></div>
+              <div class="field"><label>Área</label><select id="editArea">${areasCache.map((a) => `<option value="${a.id}" ${a.id === task.area_id ? 'selected' : ''}>${escapeHtml(a.name)}</option>`).join('')}</select></div>
+            </div>
+          `}
           <div class="grid-2">
             <div class="field"><label>Prioridad</label><select id="editPriority">${PRIORITIES.map((p) => `<option value="${p}" ${p === task.priority ? 'selected' : ''}>${PRIORITY_LABEL[p]}</option>`).join('')}</select></div>
             <div class="field"><label>Turno</label><select id="editShift"><option value="">Sin turno</option>${SHIFTS.map((s) => `<option value="${s}" ${s === task.shift ? 'selected' : ''}>${SHIFT_LABEL[s]}</option>`).join('')}</select></div>
           </div>
           <div class="field"><label>Fecha límite</label><input type="date" id="editDue" value="${task.due_date || ''}" /></div>
 
-          <div class="field">
-            <label>Asignados</label>
-            <div id="editAssigneesWrap"></div>
-          </div>
+          ${task.is_personal ? '' : `
+            <div class="field">
+              <label>Asignados</label>
+              <div id="editAssigneesWrap"></div>
+            </div>
+          `}
 
           <div class="drawer-section">
             <h3>Repetición</h3>
@@ -326,7 +340,7 @@ const TaskDetail = (() => {
         </div>
       `;
 
-      const assigneesMs = renderMultiSelect(
+      const assigneesMs = task.is_personal ? null : renderMultiSelect(
         backdrop.querySelector('#editAssigneesWrap'),
         peopleCache,
         task.assignees.map((a) => a.id),
@@ -352,16 +366,19 @@ const TaskDetail = (() => {
         const payload = {
           title,
           description: backdrop.querySelector('#editDesc').value.trim() || null,
-          sucursal_id: Number(backdrop.querySelector('#editSucursal').value),
-          area_id: Number(backdrop.querySelector('#editArea').value),
+          source: backdrop.querySelector('#editSource').value.trim() || null,
           priority: backdrop.querySelector('#editPriority').value,
           shift: backdrop.querySelector('#editShift').value || null,
           due_date: backdrop.querySelector('#editDue').value || null,
-          assignee_ids: assigneesMs.getSelected(),
           recurrence_freq: recurEnabled ? backdrop.querySelector('#editRecurFreq').value : null,
           recurrence_weekdays: recurEnabled ? [...backdrop.querySelectorAll('.recurWeekday:checked')].map((cb) => Number(cb.value)) : [],
           recurrence_until: recurEnabled ? (backdrop.querySelector('#editRecurUntil').value || null) : null,
         };
+        if (!task.is_personal) {
+          payload.sucursal_id = Number(backdrop.querySelector('#editSucursal').value);
+          payload.area_id = Number(backdrop.querySelector('#editArea').value);
+          payload.assignee_ids = assigneesMs.getSelected();
+        }
         try {
           await Api.updateTask(taskId, payload);
           task = await Api.task(taskId);

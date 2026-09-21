@@ -11,7 +11,7 @@ function register(router) {
     const [
       areas, sucursales, users, tasks, task_assignees, subtasks, task_images, task_comments,
       objectives, sub_objectives, evaluations, user_areas, user_sucursales, personal_tasks,
-      notifications, notification_recipients,
+      notifications, notification_recipients, notification_replies, maintenance_reports,
     ] = await Promise.all([
       db.all('SELECT * FROM areas'),
       db.all('SELECT * FROM sucursales'),
@@ -29,12 +29,14 @@ function register(router) {
       db.all('SELECT * FROM personal_tasks'),
       db.all('SELECT * FROM notifications'),
       db.all('SELECT * FROM notification_recipients'),
+      db.all('SELECT * FROM notification_replies'),
+      db.all('SELECT * FROM maintenance_reports'),
     ]);
     const dump = {
       exported_at: new Date().toISOString(),
       areas, sucursales, users, tasks, task_assignees, subtasks, task_images, task_comments,
       objectives, sub_objectives, evaluations, user_areas, user_sucursales, personal_tasks,
-      notifications, notification_recipients,
+      notifications, notification_recipients, notification_replies, maintenance_reports,
     };
     res.writeHead(200, {
       'Content-Type': 'application/json; charset=utf-8',

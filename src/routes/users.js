@@ -94,6 +94,33 @@ function register(router) {
     }
     res.json({ ok: true });
   });
+
+  // Eliminar usuario (Gerencia, con confirmación ya pedida del lado del
+  // navegador). Sus tareas personales (privadas, sin sentido sin dueño) se
+  // borran con él; el resto de los registros que tocó (tareas creadas,
+  // comentarios, fotos, objetivos, mantenimiento) se conservan, solo se
+  // les saca la referencia a este usuario, para no perder historial.
+  router.delete('/api/users/:id', async (req, res) => {
+    const user = requireRole(req, res, ['gerente']);
+    if (!user) return;
+    const id = req.params.id;
+    if (Number(id) === user.id) { res.json({ error: 'No podés eliminar tu propio usuario' }, 400); return; }
+    const target = await db.get('SELECT * FROM users WHERE id = ?', [id]);
+    if (!target) { res.json({ error: 'Usuario no encontrado' }, 404); return; }
+
+    await db.run('DELETE FROM tasks WHERE is_personal = 1 AND owner_id = ?', [id]);
+    await db.run('UPDATE tasks SET created_by = NULL WHERE created_by = ?', [id]);
+    await db.run('UPDATE task_comments SET user_id = NULL WHERE user_id = ?', [id]);
+    await db.run('UPDATE task_images SET uploaded_by = NULL WHERE uploaded_by = ?', [id]);
+    await db.run('UPDATE objectives SET created_by = NULL WHERE created_by = ?', [id]);
+    await db.run('UPDATE evaluations SET created_by = NULL WHERE created_by = ?', [id]);
+    await db.run('UPDATE maintenance_reports SET created_by = NULL WHERE created_by = ?', [id]);
+    await db.run('UPDATE maintenance_reports SET read_by = NULL WHERE read_by = ?', [id]);
+    await db.run(`UPDATE maintenance_reports SET assigned_to = NULL, status = 'pendiente' WHERE assigned_to = ?`, [id]);
+
+    await db.run('DELETE FROM users WHERE id = ?', [id]);
+    res.json({ ok: true });
+  });
 }
 
 module.exports = { register };

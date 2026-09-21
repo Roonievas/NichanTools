@@ -95,6 +95,27 @@
   </div>
 </div>
 
+<!-- Modal: cambiar contraseña -->
+<div class="modal-backdrop" id="pwModalBackdrop" style="display:none;">
+  <div class="modal">
+    <h3>Cambiar contraseña de <span id="pwUserLabel"></span></h3>
+    <input type="hidden" id="pwUserId" />
+    <div class="field">
+      <label>Contraseña nueva</label>
+      <input type="text" id="pwNewPassword" />
+    </div>
+    <p style="color:var(--muted); font-size:12px; margin-top:-6px;">
+      Por seguridad, el sistema no puede mostrar la contraseña actual de nadie (se guarda de forma
+      irreversible). Acá podés definir una nueva y avisarle a la persona.
+    </p>
+    <div class="error-msg" id="pwError"></div>
+    <div class="modal-actions">
+      <button class="btn secondary" id="pwCancelBtn">Cancelar</button>
+      <button class="btn" id="pwSaveBtn">Guardar</button>
+    </div>
+  </div>
+</div>
+
 <script src="/js/api.js"></script>
 <script>
 let areas = [];
@@ -119,6 +140,8 @@ let sucursales = [];
   document.getElementById('removeLogoBtn').addEventListener('click', removeLogo);
   document.getElementById('watermarkInput').addEventListener('change', uploadWatermark);
   document.getElementById('removeWatermarkBtn').addEventListener('click', removeWatermark);
+  document.getElementById('pwCancelBtn').addEventListener('click', closePasswordModal);
+  document.getElementById('pwSaveBtn').addEventListener('click', savePassword);
 })();
 
 async function loadAreas() {
@@ -191,8 +214,10 @@ async function loadUsers() {
       <td>${u.areas.map((a) => `<span class="pill">${escapeHtml(a.name)}</span>`).join(' ') || '—'}</td>
       <td>${u.sucursales.map((s) => `<span class="pill">${escapeHtml(s.name)}</span>`).join(' ') || '—'}</td>
       <td>${u.active ? 'Sí' : 'No'}</td>
-      <td>
+      <td style="white-space:nowrap;">
         <button class="btn secondary small toggleActiveBtn" data-id="${u.id}" data-active="${u.active}">${u.active ? 'Desactivar' : 'Activar'}</button>
+        <button class="btn secondary small changePwBtn" data-id="${u.id}" data-name="${escapeHtml(u.name)}" style="margin-left:6px;">Cambiar contraseña</button>
+        <button class="btn danger small deleteUserBtn" data-id="${u.id}" data-name="${escapeHtml(u.name)}" style="margin-left:6px;">Eliminar</button>
       </td>
     </tr>
   `).join('');
@@ -200,6 +225,36 @@ async function loadUsers() {
     await Api.updateUser(btn.dataset.id, { active: btn.dataset.active === 'true' ? false : true });
     await loadUsers();
   }));
+  document.querySelectorAll('.changePwBtn').forEach((btn) => btn.addEventListener('click', () => {
+    openPasswordModal(btn.dataset.id, btn.dataset.name);
+  }));
+  document.querySelectorAll('.deleteUserBtn').forEach((btn) => btn.addEventListener('click', async () => {
+    if (!confirm(`¿Eliminar a ${btn.dataset.name}? Esta acción no se puede deshacer.`)) return;
+    try {
+      await Api.deleteUser(btn.dataset.id);
+      await loadUsers();
+    } catch (err) { alert(err.message); }
+  }));
+}
+
+function openPasswordModal(userId, userName) {
+  document.getElementById('pwUserId').value = userId;
+  document.getElementById('pwUserLabel').textContent = userName;
+  document.getElementById('pwNewPassword').value = '';
+  document.getElementById('pwError').textContent = '';
+  document.getElementById('pwModalBackdrop').style.display = 'flex';
+}
+function closePasswordModal() { document.getElementById('pwModalBackdrop').style.display = 'none'; }
+
+async function savePassword() {
+  const userId = document.getElementById('pwUserId').value;
+  const password = document.getElementById('pwNewPassword').value;
+  const errorMsg = document.getElementById('pwError');
+  if (!password || password.length < 4) { errorMsg.textContent = 'La contraseña debe tener al menos 4 caracteres'; return; }
+  try {
+    await Api.updateUser(userId, { password });
+    closePasswordModal();
+  } catch (err) { errorMsg.textContent = err.message; }
 }
 
 async function createUser() {

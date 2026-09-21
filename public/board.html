@@ -79,63 +79,9 @@
   </div>
 </div>
 
-<!-- Modal: nueva tarea -->
-<div class="modal-backdrop" id="modalBackdrop" style="display:none;">
-  <div class="modal">
-    <h3>Nueva tarea</h3>
-    <div class="field">
-      <label>Título</label>
-      <input type="text" id="taskTitle" />
-    </div>
-    <div class="field">
-      <label>Descripción (opcional)</label>
-      <textarea id="taskDesc"></textarea>
-    </div>
-    <div class="grid-2">
-      <div class="field">
-        <label>Prioridad</label>
-        <select id="taskPriority"></select>
-      </div>
-      <div class="field">
-        <label>Turno (opcional)</label>
-        <select id="taskShift"><option value="">Sin turno</option></select>
-      </div>
-    </div>
-    <div class="field">
-      <label>Fecha límite (opcional)</label>
-      <input type="date" id="taskDue" />
-    </div>
-    <div class="field">
-      <label>Asignar a</label>
-      <div id="taskAssigneesWrap"></div>
-    </div>
-
-    <div class="field">
-      <label style="display:flex; align-items:center; gap:6px;">
-        <input type="checkbox" id="taskRecurEnabled" /> Es una tarea recurrente
-      </label>
-    </div>
-    <div id="taskRecurFields" style="display:none;">
-      <div class="field"><label>Frecuencia</label>
-        <select id="taskRecurFreq"></select>
-      </div>
-      <div class="field" id="taskRecurWeekdaysField" style="display:none;">
-        <label>Días de la semana</label>
-        <div class="tag-select" id="taskRecurWeekdays"></div>
-      </div>
-      <div class="field"><label>Repetir hasta</label><input type="date" id="taskRecurUntil" /></div>
-    </div>
-
-    <div class="error-msg" id="taskError"></div>
-    <div class="modal-actions">
-      <button class="btn secondary" id="cancelTaskBtn">Cancelar</button>
-      <button class="btn" id="saveTaskBtn">Crear</button>
-    </div>
-  </div>
-</div>
-
 <script src="/js/api.js"></script>
 <script src="/js/task-detail.js"></script>
+<script src="/js/task-form.js"></script>
 <script>
 let currentUser = null;
 let currentSucursalId = null;
@@ -153,10 +99,6 @@ let currentView = 'board';
 
   document.getElementById('fPriority').innerHTML += PRIORITIES.map((p) => `<option value="${p}">${PRIORITY_LABEL[p]}</option>`).join('');
   document.getElementById('fShift').innerHTML += SHIFTS.map((s) => `<option value="${s}">${SHIFT_LABEL[s]}</option>`).join('');
-  document.getElementById('taskPriority').innerHTML = PRIORITIES.map((p) => `<option value="${p}" ${p === 'media' ? 'selected' : ''}>${PRIORITY_LABEL[p]}</option>`).join('');
-  document.getElementById('taskShift').innerHTML += SHIFTS.map((s) => `<option value="${s}">${SHIFT_LABEL[s]}</option>`).join('');
-  document.getElementById('taskRecurFreq').innerHTML = RECURRENCE_FREQS.map((f) => `<option value="${f}">${RECURRENCE_LABEL[f]}</option>`).join('');
-  document.getElementById('taskRecurWeekdays').innerHTML = WEEKDAY_LABEL.map((label, i) => `<label><input type="checkbox" class="taskRecurWeekdayCb" value="${i}" /> ${label}</label>`).join('');
 
   sucursales = await Api.sucursales();
   if (sucursales.length === 0) {
@@ -187,14 +129,6 @@ let currentView = 'board';
   document.getElementById('viewBoardBtn').addEventListener('click', () => switchView('board'));
   document.getElementById('viewListBtn').addEventListener('click', () => switchView('list'));
   document.getElementById('newTaskBtn').addEventListener('click', openNewTaskModal);
-  document.getElementById('cancelTaskBtn').addEventListener('click', closeModal);
-  document.getElementById('saveTaskBtn').addEventListener('click', saveNewTask);
-  document.getElementById('taskRecurEnabled').addEventListener('change', (e) => {
-    document.getElementById('taskRecurFields').style.display = e.target.checked ? 'block' : 'none';
-  });
-  document.getElementById('taskRecurFreq').addEventListener('change', (e) => {
-    document.getElementById('taskRecurWeekdaysField').style.display = e.target.value === 'semanal' ? 'block' : 'none';
-  });
 })();
 
 // ---------------------------------------------------------------------
@@ -346,8 +280,10 @@ function renderBoard(filtered) {
 function renderCard(t) {
   const overdue = t.status !== 'completada' && isOverdue(t.due_date);
   const color = progressColor(t.progress);
+  const canDrag = currentUser.role === 'gerente' || currentUser.role === 'supervisor';
   return `
     <div class="card ${t.status}" draggable="true" data-task-id="${t.id}">
+      ${canDrag ? '<span class="drag-handle" title="Arrastrar para reasignar">⠿</span>' : ''}
       <div class="title card-title-clamp">${escapeHtml(t.title)} ${t.recurrence_freq ? '<span title="Tarea recurrente">🔁</span>' : ''}</div>
       <div class="meta">
         <span class="priority-badge priority-${t.priority}">${PRIORITY_LABEL[t.priority] || t.priority}</span>
@@ -418,50 +354,14 @@ function attachDragAndDrop() {
   });
 }
 
-let taskAssigneesMs = null;
-
 function openNewTaskModal() {
-  taskAssigneesMs = renderMultiSelect(document.getElementById('taskAssigneesWrap'), people, [], { placeholder: 'Elegí una o más personas' });
-  document.getElementById('taskTitle').value = '';
-  document.getElementById('taskDesc').value = '';
-  document.getElementById('taskDue').value = '';
-  document.getElementById('taskPriority').value = 'media';
-  document.getElementById('taskShift').value = '';
-  document.getElementById('taskRecurEnabled').checked = false;
-  document.getElementById('taskRecurFields').style.display = 'none';
-  document.getElementById('taskRecurWeekdaysField').style.display = 'none';
-  document.getElementById('taskRecurUntil').value = '';
-  document.querySelectorAll('.taskRecurWeekdayCb').forEach((cb) => cb.checked = false);
-  document.getElementById('taskError').textContent = '';
-  document.getElementById('modalBackdrop').style.display = 'flex';
-}
-function closeModal() { document.getElementById('modalBackdrop').style.display = 'none'; }
-
-async function saveNewTask() {
-  const title = document.getElementById('taskTitle').value.trim();
-  const errorMsg = document.getElementById('taskError');
-  if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
-  const assignee_ids = taskAssigneesMs ? taskAssigneesMs.getSelected() : [];
-  const recurEnabled = document.getElementById('taskRecurEnabled').checked;
-  try {
-    await Api.createTask({
-      area_id: currentAreaId,
-      sucursal_id: currentSucursalId,
-      title,
-      description: document.getElementById('taskDesc').value.trim() || null,
-      due_date: document.getElementById('taskDue').value || null,
-      priority: document.getElementById('taskPriority').value,
-      shift: document.getElementById('taskShift').value || null,
-      assignee_ids,
-      recurrence_freq: recurEnabled ? document.getElementById('taskRecurFreq').value : null,
-      recurrence_weekdays: recurEnabled ? [...document.querySelectorAll('.taskRecurWeekdayCb:checked')].map((cb) => Number(cb.value)) : [],
-      recurrence_until: recurEnabled ? (document.getElementById('taskRecurUntil').value || null) : null,
-    });
-    closeModal();
-    await loadAreaData();
-  } catch (err) {
-    errorMsg.textContent = err.message;
-  }
+  TaskForm.open({
+    mode: 'board',
+    sucursalId: currentSucursalId,
+    areaId: currentAreaId,
+    people,
+    onSaved: loadAreaData,
+  });
 }
 
 function openTaskDetail(taskId) {

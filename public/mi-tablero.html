@@ -14,7 +14,8 @@
     <button class="btn" id="newPersonalBtn">+ Nueva tarea personal</button>
   </div>
   <p style="color:var(--muted); font-size:13px; margin-top:-10px;">
-    Son privadas: solo vos las ves, para organizarte el día a día. No son tareas delegadas ni las ve nadie más.
+    Son privadas: solo vos las ves, para organizarte el día a día. Tienen las mismas opciones que las
+    tareas de los tableros (descripción, fuente, foto, subtareas, etc.), pero no son tareas delegadas ni las ve nadie más.
   </p>
 
   <div class="board" id="personalBoard"></div>
@@ -34,28 +35,12 @@
   </div>
 </div>
 
-<!-- Modal: tarea personal -->
-<div class="modal-backdrop" id="modalBackdrop" style="display:none;">
-  <div class="modal">
-    <h3 id="personalModalTitle">Nueva tarea personal</h3>
-    <div class="field"><label>Título</label><input type="text" id="pTitle" /></div>
-    <div class="field"><label>Descripción (opcional)</label><textarea id="pDesc"></textarea></div>
-    <div class="field"><label>Fecha (opcional)</label><input type="date" id="pDue" /></div>
-    <div class="error-msg" id="pError"></div>
-    <div class="modal-actions">
-      <button class="btn secondary" id="pCancelBtn">Cancelar</button>
-      <button class="btn danger" id="pDeleteBtn" style="display:none; margin-right:auto;">Eliminar</button>
-      <button class="btn" id="pSaveBtn">Guardar</button>
-    </div>
-  </div>
-</div>
-
 <script src="/js/api.js"></script>
 <script src="/js/task-detail.js"></script>
+<script src="/js/task-form.js"></script>
 <script>
 let currentUser = null;
 let personalTasks = [];
-let editingId = null;
 const P_STATUS_LABEL = { pendiente: 'Pendiente', en_progreso: 'En progreso', completada: 'Completada' };
 const P_STATUS_CYCLE = { pendiente: 'en_progreso', en_progreso: 'completada', completada: 'pendiente' };
 
@@ -68,14 +53,13 @@ const P_STATUS_CYCLE = { pendiente: 'en_progreso', en_progreso: 'completada', co
   await loadPersonal();
   await loadAssigned();
 
-  document.getElementById('newPersonalBtn').addEventListener('click', () => openPersonalModal(null));
-  document.getElementById('pCancelBtn').addEventListener('click', closePersonalModal);
-  document.getElementById('pSaveBtn').addEventListener('click', savePersonal);
-  document.getElementById('pDeleteBtn').addEventListener('click', deletePersonal);
+  document.getElementById('newPersonalBtn').addEventListener('click', () => {
+    TaskForm.open({ mode: 'personal', onSaved: loadPersonal });
+  });
 })();
 
 async function loadPersonal() {
-  personalTasks = await Api.personalTasks();
+  personalTasks = await Api.tasks({ personal: 1 });
   renderPersonalBoard();
 }
 
@@ -92,7 +76,10 @@ function renderPersonalBoard() {
     `;
   }).join('');
   board.querySelectorAll('.p-card').forEach((card) => {
-    card.addEventListener('click', () => openPersonalModal(Number(card.dataset.id)));
+    card.addEventListener('click', (e) => {
+      if (e.target.closest('.p-status-btn')) return;
+      TaskDetail.open(Number(card.dataset.id), currentUser, { onChange: loadPersonal });
+    });
   });
   board.querySelectorAll('.p-status-btn').forEach((btn) => {
     btn.addEventListener('click', async (e) => {
@@ -100,60 +87,27 @@ function renderPersonalBoard() {
       const id = Number(btn.closest('.p-card').dataset.id);
       const task = personalTasks.find((t) => t.id === id);
       const next = P_STATUS_CYCLE[task.status];
-      await Api.updatePersonalTask(id, { status: next });
-      task.status = next;
-      renderPersonalBoard();
+      await Api.updateTask(id, { status: next });
+      await loadPersonal();
     });
   });
 }
 
 function renderPersonalCard(t) {
   const overdue = t.status !== 'completada' && isOverdue(t.due_date);
+  const color = progressColor(t.progress);
   return `
     <div class="card p-card" data-id="${t.id}">
-      <div class="title">${escapeHtml(t.title)}</div>
+      <div class="title card-title-clamp">${escapeHtml(t.title)} ${t.recurrence_freq ? '<span title="Tarea recurrente">🔁</span>' : ''}</div>
       ${t.due_date ? `<div class="meta"><span class="due ${overdue ? 'overdue' : ''}">${fmtDate(t.due_date)}</span></div>` : ''}
+      <div class="task-progress"><div class="fill ${color}" style="width:${t.progress}%"></div></div>
+      <div class="progress-label">
+        <span>${t.subtask_total > 0 ? `${t.subtask_done}/${t.subtask_total} subtareas` : (t.status === 'completada' ? 'Completada' : t.status === 'en_progreso' ? 'En progreso' : 'Pendiente')}</span>
+        <span>${t.progress}%</span>
+      </div>
       <button class="btn secondary small p-status-btn" style="margin-top:8px;">Mover a: ${P_STATUS_LABEL[P_STATUS_CYCLE[t.status]]}</button>
     </div>
   `;
-}
-
-function openPersonalModal(id) {
-  editingId = id;
-  const task = id ? personalTasks.find((t) => t.id === id) : null;
-  document.getElementById('personalModalTitle').textContent = task ? 'Editar tarea personal' : 'Nueva tarea personal';
-  document.getElementById('pTitle').value = task ? task.title : '';
-  document.getElementById('pDesc').value = task ? (task.description || '') : '';
-  document.getElementById('pDue').value = task ? (task.due_date || '') : '';
-  document.getElementById('pError').textContent = '';
-  document.getElementById('pDeleteBtn').style.display = task ? 'inline-block' : 'none';
-  document.getElementById('modalBackdrop').style.display = 'flex';
-}
-function closePersonalModal() { document.getElementById('modalBackdrop').style.display = 'none'; }
-
-async function savePersonal() {
-  const title = document.getElementById('pTitle').value.trim();
-  const errorMsg = document.getElementById('pError');
-  if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
-  const payload = {
-    title,
-    description: document.getElementById('pDesc').value.trim() || null,
-    due_date: document.getElementById('pDue').value || null,
-  };
-  try {
-    if (editingId) await Api.updatePersonalTask(editingId, payload);
-    else await Api.createPersonalTask(payload);
-    closePersonalModal();
-    await loadPersonal();
-  } catch (err) { errorMsg.textContent = err.message; }
-}
-
-async function deletePersonal() {
-  if (!editingId) return;
-  if (!confirm('¿Eliminar esta tarea personal?')) return;
-  await Api.deletePersonalTask(editingId);
-  closePersonalModal();
-  await loadPersonal();
 }
 
 async function loadAssigned() {

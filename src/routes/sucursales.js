@@ -7,7 +7,7 @@ function register(router) {
     const user = requireAuth(req, res);
     if (!user) return;
     if (user.role === 'gerente') {
-      const sucursales = await db.all('SELECT * FROM sucursales ORDER BY name');
+      const sucursales = await db.all('SELECT * FROM sucursales WHERE is_system = 0 ORDER BY name');
       res.json(sucursales);
       return;
     }
@@ -39,7 +39,7 @@ function register(router) {
   router.delete('/api/sucursales/:id', async (req, res) => {
     const user = requireRole(req, res, ['gerente']);
     if (!user) return;
-    await db.run('DELETE FROM sucursales WHERE id = ?', [req.params.id]);
+    await db.run('DELETE FROM sucursales WHERE id = ? AND is_system = 0', [req.params.id]);
     res.json({ ok: true });
   });
 }

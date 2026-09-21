@@ -37,9 +37,26 @@ async function canAccessSucursal(user, sucursalId) {
 
 // Una tarea es accesible si el usuario tiene acceso a su área Y a su
 // sucursal (así los tableros de cada sucursal quedan realmente separados).
+// Las tareas personales (Mi Tablero) son 100% privadas de su dueño: ni
+// siquiera Gerencia puede verlas, así se mantiene la misma privacidad que
+// tenía el tablero personal antes de reusar la tabla de tareas normal.
 async function canAccessTask(user, task) {
+  if (task.is_personal) return task.owner_id === user.id;
   if (user.role === 'gerente') return true;
   return (await canAccessArea(user, task.area_id)) && (await canAccessSucursal(user, task.sucursal_id));
+}
+
+// Área y Sucursal "placeholder" ocultas donde se guardan las tareas
+// personales (ver ensurePersonalPlaceholder en schema.js). Se cachean en
+// memoria: no cambian mientras el proceso está corriendo.
+const PERSONAL_PLACEHOLDER_NAME = '— Personal (uso interno) —';
+let personalPlaceholderCache = null;
+async function getPersonalPlaceholderIds() {
+  if (personalPlaceholderCache) return personalPlaceholderCache;
+  const area = await db.get('SELECT id FROM areas WHERE name = ?', [PERSONAL_PLACEHOLDER_NAME]);
+  const sucursal = await db.get('SELECT id FROM sucursales WHERE name = ?', [PERSONAL_PLACEHOLDER_NAME]);
+  personalPlaceholderCache = { areaId: area ? area.id : null, sucursalId: sucursal ? sucursal.id : null };
+  return personalPlaceholderCache;
 }
 
 function computeProgress(status, subtasks) {
@@ -178,15 +195,22 @@ function register(router) {
   router.get('/api/tasks', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
-    const { area_id, sucursal_id, status, priority, shift, assignee_id, assigned_to_me } = req.query;
+    const { area_id, sucursal_id, status, priority, shift, assignee_id, assigned_to_me, personal } = req.query;
 
     const clauses = [];
     const params = [];
 
-    if (assigned_to_me === '1') {
+    if (personal === '1') {
+      // Mi Tablero: solo mis propias tareas personales, sin importar área/sucursal.
+      clauses.push('t.is_personal = 1');
+      clauses.push('t.owner_id = ?');
+      params.push(user.id);
+    } else if (assigned_to_me === '1') {
       clauses.push('t.id IN (SELECT task_id FROM task_assignees WHERE user_id = ?)');
       params.push(user.id);
+      clauses.push('t.is_personal = 0');
     } else {
+      clauses.push('t.is_personal = 0');
       if (user.role !== 'gerente') {
         const allowedAreas = await userAreaIds(user.id);
         const allowedSucursales = await userSucursalIds(user.id);
@@ -251,29 +275,44 @@ function register(router) {
     const user = requireRole(req, res, ['gerente', 'supervisor']);
     if (!user) return;
     const {
-      area_id, sucursal_id, title, description, due_date, priority, shift, assignee_ids,
-      recurrence_freq, recurrence_weekdays, recurrence_until,
+      area_id, sucursal_id, title, description, source, due_date, priority, shift, assignee_ids,
+      recurrence_freq, recurrence_weekdays, recurrence_until, is_personal,
     } = req.body || {};
-    if (!area_id || !title || !title.trim()) { res.json({ error: 'Área y título son obligatorios' }, 400); return; }
-    if (!(await canAccessArea(user, area_id))) { res.json({ error: 'No podés crear tareas fuera de tu área' }, 403); return; }
-    if (sucursal_id && !(await canAccessSucursal(user, sucursal_id))) { res.json({ error: 'No podés crear tareas fuera de tu sucursal' }, 403); return; }
+    if (!title || !title.trim()) { res.json({ error: 'El título es obligatorio' }, 400); return; }
     if (priority && !PRIORITIES.includes(priority)) { res.json({ error: 'Prioridad inválida' }, 400); return; }
     if (shift && !SHIFTS.includes(shift)) { res.json({ error: 'Turno inválido' }, 400); return; }
     const recError = validateRecurrence({ recurrence_freq, due_date, recurrence_until });
     if (recError) { res.json({ error: recError }, 400); return; }
 
+    let finalAreaId = area_id;
+    let finalSucursalId = sucursal_id || null;
+    let ownerId = null;
+    if (is_personal) {
+      // Mi Tablero: tarea 100% privada del que la crea, en el área/sucursal
+      // "placeholder" reservada (no participa de ningún tablero compartido).
+      const placeholder = await getPersonalPlaceholderIds();
+      finalAreaId = placeholder.areaId;
+      finalSucursalId = placeholder.sucursalId;
+      ownerId = user.id;
+    } else {
+      if (!area_id) { res.json({ error: 'El área es obligatoria' }, 400); return; }
+      if (!(await canAccessArea(user, area_id))) { res.json({ error: 'No podés crear tareas fuera de tu área' }, 403); return; }
+      if (finalSucursalId && !(await canAccessSucursal(user, finalSucursalId))) { res.json({ error: 'No podés crear tareas fuera de tu sucursal' }, 403); return; }
+    }
+
     const result = await db.run(
-      `INSERT INTO tasks (area_id, sucursal_id, title, description, due_date, priority, shift, created_by,
-         recurrence_freq, recurrence_weekdays, recurrence_until)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO tasks (area_id, sucursal_id, title, description, source, due_date, priority, shift, created_by,
+         recurrence_freq, recurrence_weekdays, recurrence_until, is_personal, owner_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        area_id, sucursal_id || null, title.trim(), description || null, due_date || null, priority || 'media',
+        finalAreaId, finalSucursalId, title.trim(), description || null, source || null, due_date || null, priority || 'media',
         shift || null, user.id,
         recurrence_freq || null, (recurrence_weekdays || []).join(',') || null, recurrence_until || null,
+        is_personal ? 1 : 0, ownerId,
       ]
     );
     const taskId = result.lastInsertRowid;
-    await setAssignees(taskId, assignee_ids);
+    if (!is_personal) await setAssignees(taskId, assignee_ids);
     res.json({ id: taskId });
   });
 
@@ -305,13 +344,15 @@ function register(router) {
     if (!(await canAccessTask(user, task))) { res.json({ error: 'No podés modificar tareas fuera de tu área o sucursal' }, 403); return; }
 
     const {
-      title, description, due_date, status, area_id, sucursal_id, priority, shift, assignee_ids,
+      title, description, source, due_date, status, area_id, sucursal_id, priority, shift, assignee_ids,
       recurrence_freq, recurrence_weekdays, recurrence_until,
     } = req.body || {};
-    if (area_id !== undefined && !(await canAccessArea(user, area_id))) {
+    // Las tareas personales nunca cambian de área/sucursal (viven en la
+    // placeholder reservada), así que ese chequeo no aplica para ellas.
+    if (!task.is_personal && area_id !== undefined && !(await canAccessArea(user, area_id))) {
       res.json({ error: 'No podés mover la tarea a esa área' }, 403); return;
     }
-    if (sucursal_id !== undefined && sucursal_id !== null && !(await canAccessSucursal(user, sucursal_id))) {
+    if (!task.is_personal && sucursal_id !== undefined && sucursal_id !== null && !(await canAccessSucursal(user, sucursal_id))) {
       res.json({ error: 'No podés mover la tarea a esa sucursal' }, 403); return;
     }
     if (priority !== undefined && priority !== null && !PRIORITIES.includes(priority)) { res.json({ error: 'Prioridad inválida' }, 400); return; }
@@ -329,9 +370,10 @@ function register(router) {
     const params = [];
     if (title !== undefined) { fields.push('title = ?'); params.push(title); }
     if (description !== undefined) { fields.push('description = ?'); params.push(description); }
+    if (source !== undefined) { fields.push('source = ?'); params.push(source || null); }
     if (due_date !== undefined) { fields.push('due_date = ?'); params.push(due_date); }
-    if (area_id !== undefined) { fields.push('area_id = ?'); params.push(area_id); }
-    if (sucursal_id !== undefined) { fields.push('sucursal_id = ?'); params.push(sucursal_id); }
+    if (!task.is_personal && area_id !== undefined) { fields.push('area_id = ?'); params.push(area_id); }
+    if (!task.is_personal && sucursal_id !== undefined) { fields.push('sucursal_id = ?'); params.push(sucursal_id); }
     if (priority !== undefined) { fields.push('priority = ?'); params.push(priority); }
     if (shift !== undefined) { fields.push('shift = ?'); params.push(shift); }
     if (recurrence_freq !== undefined) { fields.push('recurrence_freq = ?'); params.push(recurrence_freq || null); }

@@ -16,6 +16,7 @@ const personalTaskRoutes = require('./routes/personal_tasks');
 const notificationRoutes = require('./routes/notifications');
 const settingsRoutes = require('./routes/settings');
 const objectiveRoutes = require('./routes/objectives');
+const maintenanceRoutes = require('./routes/maintenance');
 const backupRoutes = require('./routes/backup');
 
 function loadDotEnvIfPresent() {
@@ -54,6 +55,7 @@ async function main() {
   notificationRoutes.register(router);
   settingsRoutes.register(router);
   objectiveRoutes.register(router);
+  maintenanceRoutes.register(router);
   backupRoutes.register(router);
 
   if (process.env.NODE_ENV === 'production' && !process.env.SESSION_SECRET) {
