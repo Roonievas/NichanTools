@@ -1,10 +1,15 @@
 // Formulario de "Nueva tarea", compartido entre el tablero general
 // (board.html) y Mi Tablero (mi-tablero.html), para que ambos tengan
-// EXACTAMENTE las mismas opciones (título, descripción, fuente, prioridad,
-// turno, fecha, repetición) sin duplicar el formulario. La única
-// diferencia entre los dos modos es que "board" además elige asignados
-// (la tarea es de un área/sucursal, ya fijadas por la pestaña actual) y
-// "personal" no muestra asignados (la tarea es privada de quien la crea).
+// EXACTAMENTE las mismas opciones (título, descripción, prioridad, turno,
+// fecha, repetición) sin duplicar el formulario. La única diferencia entre
+// los dos modos es que "board" además elige asignados (la tarea es de un
+// área/sucursal, ya fijadas por la pestaña actual) y "personal" no muestra
+// asignados (la tarea es privada de quien la crea).
+//
+// Usa la MISMA estructura visual (panel lateral / drawer) y los mismos
+// componentes que TaskDetail (task-detail.js) para ver/editar una tarea, de
+// modo que crear, abrir y ver una tarea asignada se sientan como una sola
+// pantalla y no como formularios distintos.
 //
 // Uso:
 //   TaskForm.open({
@@ -17,32 +22,45 @@
 const TaskForm = (() => {
   function open({ mode, sucursalId, areaId, people = [], onSaved }) {
     const backdrop = document.createElement('div');
-    backdrop.className = 'modal-backdrop';
+    backdrop.className = 'drawer-backdrop';
     backdrop.innerHTML = `
-      <div class="modal">
-        <h3>${mode === 'personal' ? 'Nueva tarea personal' : 'Nueva tarea'}</h3>
+      <div class="drawer">
+        <div class="drawer-header">
+          <h2>${mode === 'personal' ? 'Nueva tarea personal' : 'Nueva tarea'}</h2>
+          <button class="drawer-close">&times;</button>
+        </div>
+
         <div class="field"><label>Título</label><input type="text" id="tfTitle" /></div>
-        <div class="field"><label>Descripción (opcional)</label><textarea id="tfDesc"></textarea></div>
-        <div class="field"><label>Fuente (opcional)</label><input type="text" id="tfSource" placeholder="¿De dónde surge esta tarea?" /></div>
+        <div class="field"><label>Descripción</label><textarea id="tfDesc"></textarea></div>
+
         <div class="grid-2">
           <div class="field"><label>Prioridad</label><select id="tfPriority"></select></div>
-          <div class="field"><label>Turno (opcional)</label><select id="tfShift"><option value="">Sin turno</option></select></div>
+          <div class="field"><label>Turno</label><select id="tfShift"><option value="">Sin turno</option></select></div>
         </div>
-        <div class="field"><label>Fecha límite (opcional)</label><input type="date" id="tfDue" /></div>
-        ${mode === 'board' ? `<div class="field"><label>Asignar a</label><div id="tfAssigneesWrap"></div></div>` : ''}
-        <div class="field">
-          <label style="display:flex; align-items:center; gap:6px;">
+        <div class="field"><label>Fecha límite</label><input type="date" id="tfDue" /></div>
+
+        ${mode === 'board' ? `
+          <div class="field">
+            <label>Asignados</label>
+            <div id="tfAssigneesWrap"></div>
+          </div>
+        ` : ''}
+
+        <div class="drawer-section">
+          <h3>Repetición</h3>
+          <label style="display:flex; align-items:center; gap:6px; font-size:13px; margin-bottom:10px;">
             <input type="checkbox" id="tfRecurEnabled" /> Es una tarea recurrente
           </label>
-        </div>
-        <div id="tfRecurFields" style="display:none;">
-          <div class="field"><label>Frecuencia</label><select id="tfRecurFreq"></select></div>
-          <div class="field" id="tfRecurWeekdaysField" style="display:none;">
-            <label>Días de la semana</label>
-            <div class="tag-select" id="tfRecurWeekdays"></div>
+          <div id="tfRecurFields" style="display:none;">
+            <div class="field"><label>Frecuencia</label><select id="tfRecurFreq"></select></div>
+            <div class="field" id="tfRecurWeekdaysField" style="display:none;">
+              <label>Días de la semana</label>
+              <div class="tag-select" id="tfRecurWeekdays"></div>
+            </div>
+            <div class="field"><label>Repetir hasta</label><input type="date" id="tfRecurUntil" /></div>
           </div>
-          <div class="field"><label>Repetir hasta</label><input type="date" id="tfRecurUntil" /></div>
         </div>
+
         <div class="error-msg" id="tfError"></div>
         <div class="modal-actions">
           <button class="btn secondary" id="tfCancelBtn">Cancelar</button>
@@ -64,6 +82,7 @@ const TaskForm = (() => {
 
     function close() { backdrop.remove(); }
     backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
+    backdrop.querySelector('.drawer-close').addEventListener('click', close);
     backdrop.querySelector('#tfCancelBtn').addEventListener('click', close);
     backdrop.querySelector('#tfRecurEnabled').addEventListener('change', (e) => {
       backdrop.querySelector('#tfRecurFields').style.display = e.target.checked ? 'block' : 'none';
@@ -80,7 +99,6 @@ const TaskForm = (() => {
       const payload = {
         title,
         description: backdrop.querySelector('#tfDesc').value.trim() || null,
-        source: backdrop.querySelector('#tfSource').value.trim() || null,
         due_date: backdrop.querySelector('#tfDue').value || null,
         priority: backdrop.querySelector('#tfPriority').value,
         shift: backdrop.querySelector('#tfShift').value || null,

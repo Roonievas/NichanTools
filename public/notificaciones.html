@@ -42,6 +42,7 @@
 </div>
 
 <script src="/js/api.js"></script>
+<script src="/js/roles.js"></script>
 <script>
 let currentUser = null;
 let recipientsMs = null;
@@ -51,12 +52,12 @@ let recipientsMs = null;
   if (!currentUser) return;
   renderTopbar(currentUser, '/notificaciones.html');
 
-  const canSend = currentUser.role === 'gerente' || currentUser.role === 'supervisor';
+  const canSend = NOTIF_CHAT_ROLES.includes(currentUser.role);
   if (canSend) {
     document.getElementById('tabEnviarBtn').style.display = 'inline-block';
     document.getElementById('tabEnviadasBtn').style.display = 'inline-block';
     const options = await Api.notificationRecipientOptions();
-    recipientsMs = renderMultiSelect(document.getElementById('recipientsWrap'), options.map((o) => ({ id: o.id, name: `${o.name} (${o.role})` })), [], { placeholder: 'Elegí destinatarios' });
+    recipientsMs = renderMultiSelect(document.getElementById('recipientsWrap'), options.map((o) => ({ id: o.id, name: `${o.name} (${ROLE_LABEL[o.role] || o.role})` })), [], { placeholder: 'Elegí destinatarios' });
     document.getElementById('sendNotifBtn').addEventListener('click', sendNotif);
   }
 
@@ -170,8 +171,8 @@ async function loadSent() {
   const wrap = document.getElementById('sentList');
   document.getElementById('sentEmpty').style.display = list.length === 0 ? 'block' : 'none';
   wrap.innerHTML = list.map((n) => {
-    const staffRecipients = n.recipients.filter((r) => r.role === 'staff');
-    const chatRecipients = n.recipients.filter((r) => r.role !== 'staff');
+    const staffRecipients = n.recipients.filter((r) => NOTIF_REACT_ROLES.includes(r.role));
+    const chatRecipients = n.recipients.filter((r) => !NOTIF_REACT_ROLES.includes(r.role));
     return `
     <div class="card-panel" data-id="${n.id}">
       <div style="display:flex; justify-content:space-between; gap:10px;">

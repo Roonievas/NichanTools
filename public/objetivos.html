@@ -40,23 +40,25 @@
 </div>
 
 <script src="/js/api.js"></script>
+<script src="/js/roles.js"></script>
 <script>
 let currentUser = null;
 (async () => {
   currentUser = await requireSession();
   if (!currentUser) return;
+  if (!OPS_NAV_ROLES.includes(currentUser.role)) { window.location.href = roleHome(currentUser.role); return; }
   renderTopbar(currentUser, '/objetivos.html');
 
-  if (currentUser.role === 'gerente') {
+  if (isAdmin(currentUser.role)) {
     document.getElementById('newPeriodPanel').style.display = 'block';
     document.getElementById('createPeriodBtn').addEventListener('click', createPeriod);
   }
 
   await loadObjectives();
 
-  if (currentUser.role === 'gerente' || currentUser.role === 'supervisor') {
+  if (isAdmin(currentUser.role) || currentUser.role === 'supervisor') {
     document.getElementById('evalPanel').style.display = 'block';
-    if (currentUser.role === 'gerente') {
+    if (isAdmin(currentUser.role)) {
       const users = await Api.users();
       const supervisors = users.filter((u) => u.role === 'supervisor' && u.active);
       document.getElementById('evalSupervisor').innerHTML = supervisors.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
@@ -76,7 +78,7 @@ async function loadObjectives() {
     container.innerHTML = '<div class="empty-state">Todavía no se cargó ningún período de objetivos.</div>';
     return;
   }
-  const isGerente = currentUser.role === 'gerente';
+  const isGerente = isAdmin(currentUser.role);
   container.innerHTML = objectives.map((o) => {
     const pct = o.percap_target ? Math.min(100, Math.max(0, (o.percap_actual || 0) / o.percap_target * 100)) : 0;
     return `

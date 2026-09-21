@@ -1,5 +1,6 @@
 const db = require('../db');
 const { requireRole } = require('../middleware/auth');
+const roles = require('../roles');
 
 const IMAGE_FIELDS = ['logo_data_url', 'watermark_data_url'];
 const MAX_IMAGE_LEN = 2_500_000; // ~1.8MB de imagen real, de sobra para logo/marca de agua
@@ -17,7 +18,7 @@ function register(router) {
   });
 
   router.patch('/api/settings', async (req, res) => {
-    const user = requireRole(req, res, ['gerente']);
+    const user = requireRole(req, res, roles.ADMIN_ROLES);
     if (!user) return;
 
     const fields = [];

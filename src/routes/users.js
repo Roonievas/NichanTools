@@ -1,6 +1,7 @@
 const db = require('../db');
 const { hashPassword } = require('../auth');
 const { requireAuth, requireRole } = require('../middleware/auth');
+const roles = require('../roles');
 
 async function attachAreas(users) {
   for (const u of users) {
@@ -17,12 +18,15 @@ async function attachAreas(users) {
 }
 
 function register(router) {
-  // Gerente: ve todos. Supervisor: ve la gente de sus áreas (para poder asignarles tareas).
+  // Admin/Gerente de Operaciones/Gerente de Mantenimiento: ven a todos (no
+  // tienen por qué tener áreas asignadas para poder elegir a alguien).
+  // Supervisor y Staff: ven la gente de sus áreas (para poder asignarles tareas).
   router.get('/api/users', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
+    const seesAllUsers = roles.isAdmin(user.role) || roles.isOpsUnrestricted(user.role) || roles.MAINT_MANAGE_ROLES.includes(user.role);
     let users;
-    if (user.role === 'gerente') {
+    if (seesAllUsers) {
       users = await db.all('SELECT id, name, username, role, active FROM users ORDER BY name');
     } else {
       users = await db.all(
@@ -41,14 +45,14 @@ function register(router) {
   });
 
   router.post('/api/users', async (req, res) => {
-    const user = requireRole(req, res, ['gerente']);
+    const user = requireRole(req, res, roles.ADMIN_ROLES);
     if (!user) return;
     const { name, username, password, role, area_ids = [], sucursal_ids = [] } = req.body || {};
     if (!name || !username || !password || !role) {
       res.json({ error: 'Faltan datos (nombre, usuario, contraseña, rol)' }, 400);
       return;
     }
-    if (!['gerente', 'supervisor', 'staff'].includes(role)) {
+    if (!roles.ROLES.includes(role)) {
       res.json({ error: 'Rol inválido' }, 400);
       return;
     }
@@ -72,10 +76,11 @@ function register(router) {
   });
 
   router.patch('/api/users/:id', async (req, res) => {
-    const user = requireRole(req, res, ['gerente']);
+    const user = requireRole(req, res, roles.ADMIN_ROLES);
     if (!user) return;
     const { name, role, active, password, area_ids, sucursal_ids } = req.body || {};
     const id = req.params.id;
+    if (role !== undefined && !roles.ROLES.includes(role)) { res.json({ error: 'Rol inválido' }, 400); return; }
     if (name !== undefined) await db.run('UPDATE users SET name = ? WHERE id = ?', [name, id]);
     if (role !== undefined) await db.run('UPDATE users SET role = ? WHERE id = ?', [role, id]);
     if (active !== undefined) await db.run('UPDATE users SET active = ? WHERE id = ?', [active ? 1 : 0, id]);
@@ -101,7 +106,7 @@ function register(router) {
   // comentarios, fotos, objetivos, mantenimiento) se conservan, solo se
   // les saca la referencia a este usuario, para no perder historial.
   router.delete('/api/users/:id', async (req, res) => {
-    const user = requireRole(req, res, ['gerente']);
+    const user = requireRole(req, res, roles.ADMIN_ROLES);
     if (!user) return;
     const id = req.params.id;
     if (Number(id) === user.id) { res.json({ error: 'No podés eliminar tu propio usuario' }, 400); return; }

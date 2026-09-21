@@ -21,12 +21,14 @@
   </div>
 </div>
 <script src="/js/api.js"></script>
+<script src="/js/roles.js"></script>
 <script src="/js/task-detail.js"></script>
 <script>
 let currentUser = null;
 (async () => {
   currentUser = await requireSession();
   if (!currentUser) return;
+  if (!OPS_NAV_ROLES.includes(currentUser.role)) { window.location.href = roleHome(currentUser.role); return; }
   renderTopbar(currentUser, '/calendario.html');
   await loadCalendar();
 })();

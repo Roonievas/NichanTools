@@ -25,7 +25,7 @@ async function init() {
       name TEXT NOT NULL,
       username TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
-      role TEXT NOT NULL CHECK (role IN ('gerente','supervisor','staff')),
+      role TEXT NOT NULL CHECK (role IN ('admin_general','gerente_mantenimiento','gerente_operaciones','supervisor','staff_operaciones','staff_mantenimiento')),
       active INTEGER NOT NULL DEFAULT 1,
       created_at ${ts} DEFAULT ${now}
     );
@@ -186,6 +186,7 @@ async function init() {
 
   await migrateNewTaskColumns(isPg);
   await migrateNewUserColumns(isPg);
+  await migrateUserRoles(isPg);
   await migrateNewAppSettingsColumns(isPg);
   await migrateNewAreaSucursalColumns(isPg);
   await migrateNewNotificationRecipientColumns(isPg);
@@ -242,6 +243,73 @@ async function migrateNewUserColumns(isPg) {
     if (!(await columnExists('users', col.name, isPg))) {
       await db.exec(`ALTER TABLE users ADD COLUMN ${col.name} ${col.ddl}`);
     }
+  }
+}
+
+// Pasa del modelo viejo de 3 roles (gerente/supervisor/staff) al nuevo de
+// 6 roles (admin_general/gerente_mantenimiento/gerente_operaciones/
+// supervisor/staff_operaciones/staff_mantenimiento), traduciendo las
+// cuentas existentes: "gerente" -> "admin_general" (conserva TODO el
+// acceso que ya tenía), "staff" -> "staff_operaciones" (conserva el mismo
+// acceso a Operaciones que ya tenía). "supervisor" no cambia de nombre.
+// Se detecta solo si hace falta migrar (idempotente): si ya no queda
+// ninguna cuenta con los roles viejos, no hace nada.
+const NEW_ROLES = [
+  'admin_general', 'gerente_mantenimiento', 'gerente_operaciones',
+  'supervisor', 'staff_operaciones', 'staff_mantenimiento',
+];
+async function roleCheckAllowsNewRoles(isPg) {
+  // Mira la definición real del CHECK de la columna "role" (no las filas:
+  // una tabla vieja recién creada y todavía sin usuarios también necesita
+  // que se le actualice el CHECK).
+  if (isPg) {
+    const row = await db.get(
+      `SELECT cc.check_clause AS def FROM information_schema.check_constraints cc
+       JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = cc.constraint_name
+       WHERE ccu.table_name = 'users' AND ccu.column_name = 'role'`
+    );
+    return !!(row && row.def && row.def.includes('admin_general'));
+  }
+  const row = await db.get(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'`);
+  return !!(row && row.sql && row.sql.includes('admin_general'));
+}
+
+async function migrateUserRoles(isPg) {
+  if (await roleCheckAllowsNewRoles(isPg)) return;
+
+  if (isPg) {
+    // Postgres permite sacar y poner el CHECK directamente, sin tocar filas.
+    await db.exec('ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check');
+    await db.run(`UPDATE users SET role = 'admin_general' WHERE role = 'gerente'`);
+    await db.run(`UPDATE users SET role = 'staff_operaciones' WHERE role = 'staff'`);
+    await db.exec(`ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN (${NEW_ROLES.map((r) => `'${r}'`).join(',')}))`);
+  } else {
+    // SQLite no permite modificar un CHECK con ALTER TABLE: se reconstruye
+    // la tabla (patrón estándar de SQLite), conservando los mismos ids
+    // para que ninguna referencia existente (tareas, comentarios, fotos,
+    // notificaciones, mantenimiento, etc.) se rompa.
+    await db.exec(`
+      PRAGMA foreign_keys = OFF;
+      CREATE TABLE users_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        username TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN (${NEW_ROLES.map((r) => `'${r}'`).join(',')})),
+        active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT DEFAULT (datetime('now')),
+        failed_attempts INTEGER NOT NULL DEFAULT 0,
+        locked_until TEXT
+      );
+      INSERT INTO users_new (id, name, username, password_hash, role, active, created_at, failed_attempts, locked_until)
+        SELECT id, name, username, password_hash,
+          CASE role WHEN 'gerente' THEN 'admin_general' WHEN 'staff' THEN 'staff_operaciones' ELSE role END,
+          active, created_at, failed_attempts, locked_until
+        FROM users;
+      DROP TABLE users;
+      ALTER TABLE users_new RENAME TO users;
+      PRAGMA foreign_keys = ON;
+    `);
   }
 }
 

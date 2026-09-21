@@ -1,13 +1,15 @@
 const db = require('../db');
 const { requireRole } = require('../middleware/auth');
+const roles = require('../roles');
 
-// Tablero personal: notas/tareas propias de cada gerente o supervisor para
-// organizar su día. Son 100% privadas — solo las ve y toca su dueño. No
-// tienen área, sucursal, subtareas ni asignados: son para organizarse uno
-// mismo, no para delegar trabajo (para eso está el tablero general).
+// NOTA: esta tabla/endpoint es una implementación anterior de "Mi Tablero",
+// reemplazada desde v4 por tareas personales (is_personal/owner_id) en la
+// tabla "tasks" (ver routes/tasks.js). El frontend actual no la usa (usa
+// Api.tasks({personal:1})); se conserva el archivo por compatibilidad hacia
+// atrás y se le actualizan los roles para que no rompa si algo la invoca.
 function register(router) {
   router.get('/api/personal-tasks', async (req, res) => {
-    const user = requireRole(req, res, ['gerente', 'supervisor']);
+    const user = requireRole(req, res, roles.PERSONAL_TASK_ROLES);
     if (!user) return;
     const tasks = await db.all(
       'SELECT * FROM personal_tasks WHERE user_id = ? ORDER BY position, id',
@@ -17,7 +19,7 @@ function register(router) {
   });
 
   router.post('/api/personal-tasks', async (req, res) => {
-    const user = requireRole(req, res, ['gerente', 'supervisor']);
+    const user = requireRole(req, res, roles.PERSONAL_TASK_ROLES);
     if (!user) return;
     const { title, description, due_date } = req.body || {};
     if (!title || !title.trim()) { res.json({ error: 'El título es obligatorio' }, 400); return; }
@@ -30,7 +32,7 @@ function register(router) {
   });
 
   router.patch('/api/personal-tasks/:id', async (req, res) => {
-    const user = requireRole(req, res, ['gerente', 'supervisor']);
+    const user = requireRole(req, res, roles.PERSONAL_TASK_ROLES);
     if (!user) return;
     const task = await db.get('SELECT * FROM personal_tasks WHERE id = ?', [req.params.id]);
     if (!task || task.user_id !== user.id) { res.json({ error: 'No encontrada' }, 404); return; }
@@ -48,7 +50,7 @@ function register(router) {
   });
 
   router.delete('/api/personal-tasks/:id', async (req, res) => {
-    const user = requireRole(req, res, ['gerente', 'supervisor']);
+    const user = requireRole(req, res, roles.PERSONAL_TASK_ROLES);
     if (!user) return;
     const task = await db.get('SELECT * FROM personal_tasks WHERE id = ?', [req.params.id]);
     if (!task || task.user_id !== user.id) { res.json({ error: 'No encontrada' }, 404); return; }

@@ -1,5 +1,6 @@
 const db = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
+const roles = require('../roles');
 
 // Lista fija de "dónde" ocurrió el problema (distinta de las Áreas de la
 // empresa como Mantenimiento/Operaciones/Administración: acá es un lugar
@@ -12,18 +13,21 @@ async function userSucursalIds(userId) {
   return rows.map((r) => r.sucursal_id);
 }
 
-// Supervisor: ve las observaciones de las sucursales que tiene asignadas
-// (mismo criterio que ya se usa para tareas). El Área de mantenimiento es
-// una lista fija que describe el lugar físico, no la Área de la empresa,
-// así que no se usa para restringir acceso.
+// Admin General / Gerente de Mantenimiento: acceso total. Gerente de
+// Operaciones / Supervisor: ve las observaciones de las sucursales que
+// tiene asignadas (mismo criterio que ya se usa para tareas). El Área de
+// mantenimiento es una lista fija que describe el lugar físico, no la Área
+// de la empresa, así que no se usa para restringir acceso. Staff de
+// Mantenimiento: solo lo suyo, y solo una vez asignado. Staff de
+// Operaciones: sin acceso al módulo de Mantenimiento.
 async function canAccessReport(user, report) {
-  if (user.role === 'gerente') return true;
-  if (user.role === 'supervisor') {
+  if (roles.MAINT_UNRESTRICTED_VIEW_ROLES.includes(user.role)) return true;
+  if (roles.MAINT_SCOPED_VIEW_ROLES.includes(user.role)) {
     const allowed = await userSucursalIds(user.id);
     return allowed.includes(Number(report.sucursal_id));
   }
-  // Staff: solo lo suyo, y solo una vez asignado.
-  return report.assigned_to === user.id;
+  if (user.role === 'staff_mantenimiento') return report.assigned_to === user.id;
+  return false;
 }
 
 function register(router) {
@@ -33,13 +37,15 @@ function register(router) {
     res.json(MAINT_AREAS);
   });
 
-  // Listado. Gerente: todo. Supervisor: de sus sucursales. Staff: SOLO lo
-  // que ya le fue asignado (nunca ve observaciones sin asignar ni de otros).
+  // Listado. Admin/Gerente de Mantenimiento: todo. Gerente de
+  // Operaciones/Supervisor: de sus sucursales. Staff de Mantenimiento: SOLO
+  // lo que ya le fue asignado (nunca ve observaciones sin asignar ni de
+  // otros). Staff de Operaciones: sin acceso al módulo de Mantenimiento.
   router.get('/api/maintenance', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
 
-    if (user.role === 'staff') {
+    if (user.role === 'staff_mantenimiento') {
       const reports = await db.all(
         `SELECT m.*, s.name AS sucursal_name FROM maintenance_reports m
          LEFT JOIN sucursales s ON s.id = m.sucursal_id
@@ -49,10 +55,11 @@ function register(router) {
       res.json(reports);
       return;
     }
+    if (user.role === 'staff_operaciones') { res.json([]); return; }
 
     const clauses = [];
     const params = [];
-    if (user.role === 'supervisor') {
+    if (roles.MAINT_SCOPED_VIEW_ROLES.includes(user.role)) {
       const allowed = await userSucursalIds(user.id);
       if (allowed.length === 0) { res.json([]); return; }
       clauses.push(`m.sucursal_id IN (${allowed.map(() => '?').join(',')})`);
@@ -79,9 +86,10 @@ function register(router) {
     if (!report) { res.json({ error: 'No encontrada' }, 404); return; }
     if (!(await canAccessReport(user, report))) { res.json({ error: 'No tenés acceso a esta observación' }, 403); return; }
 
-    // Regla clave: pasa a "Leída" únicamente cuando Gerencia abre el
-    // detalle (no por aparecer en la tabla, ni si la abre un Supervisor).
-    if (user.role === 'gerente' && !report.is_read) {
+    // Regla clave: pasa a "Leída" únicamente cuando Gerente de Mantenimiento
+    // (o Admin) abre el detalle (no por aparecer en la tabla, ni si la abre
+    // un Gerente de Operaciones o Supervisor).
+    if (roles.MAINT_MANAGE_ROLES.includes(user.role) && !report.is_read) {
       const now = new Date().toISOString();
       await db.run('UPDATE maintenance_reports SET is_read = 1, read_at = ?, read_by = ? WHERE id = ?', [now, user.id, report.id]);
       report.is_read = 1;
@@ -91,9 +99,11 @@ function register(router) {
     res.json(report);
   });
 
-  // Carga de observación: Supervisor o Gerente. Foto obligatoria.
+  // Carga de observación: Admin, Gerente de Mantenimiento, Gerente de
+  // Operaciones o Supervisor. Foto obligatoria. Quien la carga NO puede
+  // asignarla (eso es exclusivo de Gerente de Mantenimiento/Admin, vía PATCH).
   router.post('/api/maintenance', async (req, res) => {
-    const user = requireRole(req, res, ['gerente', 'supervisor']);
+    const user = requireRole(req, res, roles.MAINT_CREATE_ROLES);
     if (!user) return;
     const {
       sucursal_id, area, description, urgent, dangerous, visible_to_client, blocks_operation,
@@ -101,7 +111,7 @@ function register(router) {
     } = req.body || {};
 
     if (!sucursal_id) { res.json({ error: 'La sucursal es obligatoria' }, 400); return; }
-    if (user.role === 'supervisor' && !(await userSucursalIds(user.id)).includes(Number(sucursal_id))) {
+    if (roles.MAINT_SCOPED_VIEW_ROLES.includes(user.role) && !(await userSucursalIds(user.id)).includes(Number(sucursal_id))) {
       res.json({ error: 'No podés cargar observaciones fuera de tu sucursal' }, 403); return;
     }
     if (!area || !MAINT_AREAS.includes(area)) { res.json({ error: 'Área inválida' }, 400); return; }
@@ -122,10 +132,11 @@ function register(router) {
     res.json({ id: result.lastInsertRowid });
   });
 
-  // Gestión (solo Gerencia): materiales, fechas, observaciones y
-  // asignación al Staff. Recién al asignar, la tarea aparece para el Staff.
+  // Gestión (solo Admin General / Gerente de Mantenimiento): materiales,
+  // fechas, observaciones y asignación a Staff de Mantenimiento. Recién al
+  // asignar, la tarea aparece para ese Staff.
   router.patch('/api/maintenance/:id', async (req, res) => {
-    const user = requireRole(req, res, ['gerente']);
+    const user = requireRole(req, res, roles.MAINT_MANAGE_ROLES);
     if (!user) return;
     const report = await db.get('SELECT * FROM maintenance_reports WHERE id = ?', [req.params.id]);
     if (!report) { res.json({ error: 'No encontrada' }, 404); return; }
@@ -139,8 +150,8 @@ function register(router) {
     if (manager_notes !== undefined) { fields.push('manager_notes = ?'); params.push(manager_notes || null); }
     if (assigned_to !== undefined) {
       if (assigned_to) {
-        const staffUser = await db.get('SELECT * FROM users WHERE id = ? AND role = ? AND active = 1', [assigned_to, 'staff']);
-        if (!staffUser) { res.json({ error: 'Elegí un integrante del Staff válido' }, 400); return; }
+        const staffUser = await db.get('SELECT * FROM users WHERE id = ? AND role = ? AND active = 1', [assigned_to, 'staff_mantenimiento']);
+        if (!staffUser) { res.json({ error: 'Elegí un integrante del Staff de Mantenimiento válido' }, 400); return; }
         fields.push('assigned_to = ?'); params.push(assigned_to);
         fields.push('assigned_at = ?'); params.push(new Date().toISOString());
         fields.push(`status = 'asignada'`);
@@ -156,10 +167,10 @@ function register(router) {
     res.json({ ok: true });
   });
 
-  // Staff: marcar como finalizada (con observación final opcional). Solo
-  // el Staff asignado puede hacerlo.
+  // Staff de Mantenimiento: marcar como finalizada (con observación final
+  // opcional). Solo el Staff asignado puede hacerlo.
   router.post('/api/maintenance/:id/complete', async (req, res) => {
-    const user = requireRole(req, res, ['staff']);
+    const user = requireRole(req, res, ['staff_mantenimiento']);
     if (!user) return;
     const report = await db.get('SELECT * FROM maintenance_reports WHERE id = ?', [req.params.id]);
     if (!report) { res.json({ error: 'No encontrada' }, 404); return; }

@@ -1,11 +1,13 @@
 const db = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
+const roles = require('../roles');
 
-// Usuarios a los que un gerente/supervisor le puede mandar una notificación:
-// el gerente a cualquiera, el supervisor solo a la gente que comparte
-// alguna de sus áreas (mismo criterio que Api.users() para supervisores).
+// Usuarios a los que un Admin/Gerente/Supervisor le puede mandar una
+// notificación: Admin/Gerente de Operaciones/Gerente de Mantenimiento a
+// cualquiera, el supervisor solo a la gente que comparte alguna de sus
+// áreas (mismo criterio que Api.users() para supervisores).
 async function sendableUserIds(user) {
-  if (user.role === 'gerente') {
+  if (roles.isAdmin(user.role) || roles.isOpsUnrestricted(user.role) || roles.MAINT_MANAGE_ROLES.includes(user.role)) {
     const rows = await db.all('SELECT id FROM users WHERE active = 1');
     return rows.map((r) => r.id);
   }
@@ -38,8 +40,9 @@ async function cleanupOldConversations() {
     `SELECT n.id, n.created_at FROM notifications n
      WHERE n.id NOT IN (
        SELECT nr.notification_id FROM notification_recipients nr
-       JOIN users u ON u.id = nr.user_id WHERE u.role = 'staff'
-     )`
+       JOIN users u ON u.id = nr.user_id WHERE u.role IN (?, ?)
+     )`,
+    ['staff_operaciones', 'staff_mantenimiento']
   );
   for (const n of rows) {
     const created = parseDbDate(n.created_at).getTime();
@@ -66,8 +69,8 @@ function register(router) {
       [user.id]
     );
     for (const n of rows) {
-      n.can_reply = user.role === 'gerente' || user.role === 'supervisor';
-      n.can_react = user.role === 'staff';
+      n.can_reply = roles.NOTIF_CHAT_ROLES.includes(user.role);
+      n.can_react = roles.NOTIF_REACT_ROLES.includes(user.role);
     }
     res.json(rows);
   });
@@ -86,7 +89,7 @@ function register(router) {
   // Staff: reacciona con 👍/👎 en vez de responder por texto. Cuenta
   // también como lectura.
   router.post('/api/notifications/:id/reaction', async (req, res) => {
-    const user = requireRole(req, res, ['staff']);
+    const user = requireRole(req, res, roles.NOTIF_REACT_ROLES);
     if (!user) return;
     const { reaction } = req.body || {};
     if (!['up', 'down'].includes(reaction)) { res.json({ error: 'Reacción inválida' }, 400); return; }
@@ -107,7 +110,7 @@ function register(router) {
   // puede verlo/usarlo quien la mandó o algún destinatario (y solo si no
   // es Staff: el Staff reacciona, no conversa por texto).
   async function isParticipant(user, notification) {
-    if (user.role === 'staff') return false;
+    if (roles.isStaffRole(user.role)) return false;
     if (notification.sender_id === user.id) return true;
     const recipient = await db.get(
       'SELECT 1 FROM notification_recipients WHERE notification_id = ? AND user_id = ?',
@@ -132,7 +135,7 @@ function register(router) {
   });
 
   router.post('/api/notifications/:id/replies', async (req, res) => {
-    const user = requireRole(req, res, ['gerente', 'supervisor']);
+    const user = requireRole(req, res, roles.NOTIF_CHAT_ROLES);
     if (!user) return;
     const notification = await db.get('SELECT * FROM notifications WHERE id = ?', [req.params.id]);
     if (!notification) { res.json({ error: 'No encontrada' }, 404); return; }
@@ -155,7 +158,7 @@ function register(router) {
   // Notificaciones que YO mandé, con quién las leyó y quién no (solo
   // gerente/supervisor pueden enviar, así que solo ellos ven esta lista).
   router.get('/api/notifications/sent', async (req, res) => {
-    const user = requireRole(req, res, ['gerente', 'supervisor']);
+    const user = requireRole(req, res, roles.NOTIF_CHAT_ROLES);
     if (!user) return;
     await cleanupOldConversations();
     const sent = await db.all(
@@ -175,7 +178,7 @@ function register(router) {
 
   // A quién puedo mandarle una notificación (para armar el selector).
   router.get('/api/notifications/recipients-options', async (req, res) => {
-    const user = requireRole(req, res, ['gerente', 'supervisor']);
+    const user = requireRole(req, res, roles.NOTIF_CHAT_ROLES);
     if (!user) return;
     const ids = await sendableUserIds(user);
     if (ids.length === 0) { res.json([]); return; }
@@ -187,7 +190,7 @@ function register(router) {
   });
 
   router.post('/api/notifications', async (req, res) => {
-    const user = requireRole(req, res, ['gerente', 'supervisor']);
+    const user = requireRole(req, res, roles.NOTIF_CHAT_ROLES);
     if (!user) return;
     const { title, body, recipient_ids } = req.body || {};
     if (!title || !title.trim()) { res.json({ error: 'El título es obligatorio' }, 400); return; }

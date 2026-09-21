@@ -1,12 +1,15 @@
 const db = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
+const roles = require('../roles');
 
 function register(router) {
-  // Lista de sucursales: gerente ve todas, supervisor/staff solo las suyas.
+  // Admin/Gerente de Operaciones/Gerente de Mantenimiento ven todas (los
+  // dos últimos son responsables generales de su área, no de una sola
+  // sucursal). Supervisor/Staff solo las suyas.
   router.get('/api/sucursales', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
-    if (user.role === 'gerente') {
+    if (roles.isAdmin(user.role) || roles.isOpsUnrestricted(user.role) || roles.MAINT_MANAGE_ROLES.includes(user.role)) {
       const sucursales = await db.all('SELECT * FROM sucursales WHERE is_system = 0 ORDER BY name');
       res.json(sucursales);
       return;
@@ -21,7 +24,7 @@ function register(router) {
   });
 
   router.post('/api/sucursales', async (req, res) => {
-    const user = requireRole(req, res, ['gerente']);
+    const user = requireRole(req, res, roles.ADMIN_ROLES);
     if (!user) return;
     const { name } = req.body || {};
     if (!name || !name.trim()) {
@@ -37,7 +40,7 @@ function register(router) {
   });
 
   router.delete('/api/sucursales/:id', async (req, res) => {
-    const user = requireRole(req, res, ['gerente']);
+    const user = requireRole(req, res, roles.ADMIN_ROLES);
     if (!user) return;
     await db.run('DELETE FROM sucursales WHERE id = ? AND is_system = 0', [req.params.id]);
     res.json({ ok: true });

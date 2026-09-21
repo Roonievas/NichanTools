@@ -1,12 +1,13 @@
 const db = require('../db');
 const { requireRole } = require('../middleware/auth');
+const roles = require('../roles');
 
-// Backup manual: el gerente puede descargar un JSON con todos los datos.
-// Es la red de seguridad para cuando se usa el motor SQLite en un hosting
-// gratuito sin disco persistente (ver README).
+// Backup manual: el Administrador General puede descargar un JSON con
+// todos los datos. Es la red de seguridad para cuando se usa el motor
+// SQLite en un hosting gratuito sin disco persistente (ver README).
 function register(router) {
   router.get('/api/backup', async (req, res) => {
-    const user = requireRole(req, res, ['gerente']);
+    const user = requireRole(req, res, roles.ADMIN_ROLES);
     if (!user) return;
     const [
       areas, sucursales, users, tasks, task_assignees, subtasks, task_images, task_comments,

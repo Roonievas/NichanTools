@@ -12,15 +12,83 @@ instalado. Guarda los datos en SQLite (un archivo) por defecto, y también
 puede usar una base PostgreSQL gratuita (Supabase) si querés que los datos
 persistan sí o sí en un hosting gratuito.
 
-## Novedades de esta versión (v4)
+## Novedades de esta versión (v5)
+
+- **Modelo de roles ampliado: de 3 a 6 roles.** Antes había Gerente/Supervisor/Staff;
+  ahora hay:
+  - **Administrador General**: reemplaza al viejo "Gerente". Acceso total:
+    usuarios (crear/editar/activar-desactivar/eliminar, cambiar
+    contraseñas, roles), áreas, sucursales, configuración general,
+    respaldo, objetivos/evaluaciones, y accede a todo lo demás sin
+    restricciones.
+  - **Gerente de Mantenimiento** *(rol nuevo)*: gestiona el módulo de
+    Mantenimiento — ve todas las observaciones cargadas por Gerente de
+    Operaciones y Supervisores, las abre (pasan a "Leída"), completa
+    materiales/fechas/observaciones y **es, junto con el Administrador
+    General, el único rol que puede asignarlas a Staff de Mantenimiento**.
+    También tiene Mi Tablero.
+  - **Gerente de Operaciones** *(rol nuevo)*: tiene toda la funcionalidad de
+    Operaciones que antes tenía el Gerente (tableros, crear tareas,
+    calendario, objetivos, Mi Tablero) y además puede **cargar** anomalías
+    de Mantenimiento (con foto obligatoria) — pero no puede gestionarlas ni
+    asignarlas a Staff de Mantenimiento; una vez cargada, queda pendiente
+    para que Gerente de Mantenimiento la revise.
+  - **Supervisor**: sin cambios en lo que ya tenía (tableros y tareas de sus
+    áreas/sucursales, Mi Tablero); ahora también puede cargar anomalías de
+    Mantenimiento (igual que Gerente de Operaciones, tampoco puede
+    asignarlas).
+  - **Staff de Operaciones**: reemplaza al viejo "Staff". Misma
+    funcionalidad de Operaciones que ya tenía (sus tareas asignadas,
+    reacciones 👍/👎). **Ya no tiene acceso al módulo de Mantenimiento.**
+  - **Staff de Mantenimiento** *(rol nuevo)*: navegación mínima — únicamente
+    "Mantenimiento" (solo ve sus propias tareas asignadas, nunca las
+    pendientes de asignar ni las de otro Staff) y "Notificaciones". Abre su
+    tarea, consulta la información cargada por Gerencia, la marca
+    finalizada y puede agregar una observación.
+- **Navegación reorganizada**: la sección "Tableros" pasó a llamarse
+  "Operaciones" y **contiene únicamente** los tableros de Operaciones — ya
+  no comparte espacio con Mantenimiento ni con Administración, que tienen
+  su propia entrada en el menú (visible solo para quien corresponda según
+  su rol). Quien no tiene acceso a una pantalla ya ni la ve en el menú.
+- **Crear tarea, abrir tarea y ver una tarea asignada usan ahora la misma
+  pantalla** (el panel lateral / "drawer"): el formulario de "Nueva tarea"
+  dejó de ser una ventana emergente centrada distinta y pasó a ser el mismo
+  panel deslizante que ya se usaba para ver/editar una tarea, con la misma
+  tipografía y los mismos componentes.
+- **Se eliminó el campo "Fuente"** (se había agregado en la v4) de todos
+  lados: crear tarea, Mi Tablero, Operaciones, abrir tarea y detalle de
+  tarea. Ya no aparece en ninguna pantalla.
+- **Migración de datos automática y segura**: si ya tenías usuarios con los
+  roles viejos (`gerente`, `supervisor`, `staff`), al iniciar el servidor se
+  traducen solos y sin perder nada: `gerente` → `Administrador General`,
+  `staff` → `Staff de Operaciones` (`supervisor` sigue llamándose igual).
+  Se conservan los mismos usuarios, contraseñas, tareas, comentarios, fotos,
+  notificaciones y observaciones de mantenimiento — no hay que recargar ni
+  reconfigurar nada a mano. Como siempre, de todas formas conviene
+  descargar un respaldo antes de actualizar (ver sección 3).
+- **Nota sobre decisiones tomadas al implementar** (por si alguna no es la
+  que Rocío tenía en mente — son fáciles de ajustar, avisando):
+  - Gerente de Mantenimiento **no** ve por defecto los tableros de
+    Operaciones ni Calendario/Objetivos (la consigna original dejaba esto
+    ambiguo — "según necesidad" — y se optó por el criterio más
+    conservador: no dar acceso de más a un rol nuevo que no lo tenía
+    explícitamente pedido). Si hace falta que sí los vea, es un cambio
+    chico.
+  - Objetivos y evaluaciones (crear/editar período, cargar evaluación de
+    supervisor) se dejaron restringidos a **Administrador General
+    únicamente** — igual que antes lo tenía el Gerente — porque esta
+    sección no se menciona en el pedido de roles nuevo, y no se quiso
+    inventar quién más debería poder tocarla.
+
+## Novedades de la versión anterior (v4)
 
 - **Mi Tablero con las mismas opciones que los tableros normales**: ahora las
   tareas personales son tareas de verdad (misma tabla, mismo formulario) con
   descripción, **fuente**, foto, subtareas y todo lo demás — dejaron de ser un
   formulario aparte. Siguen siendo 100% privadas: ni siquiera Gerencia puede
   verlas.
-- **Campo "Fuente"** en todas las tareas (de dónde surge el pedido), visible
-  y editable igual que la descripción.
+- ~~**Campo "Fuente"** en todas las tareas (de dónde surge el pedido), visible
+  y editable igual que la descripción.~~ *(eliminado en v5, ver arriba)*
 - **Listas desplegables de personas rediseñadas**: ahora lo elegido se
   muestra como etiquetas de colores que se sacan con una X, y el panel de
   abajo es más compacto (con un puntito de color por persona), en vez de la
@@ -128,9 +196,11 @@ las contraseñas apenas entres, desde Administración > Usuarios):
 
 | Usuario | Contraseña | Rol | Sucursal |
 |---|---|---|---|
-| `gerente` | `cambiar123` | Gerente (ve todo) | Todas |
+| `gerente` | `cambiar123` | Administrador General (ve todo) | Todas |
 | `supervisor1` | `cambiar123` | Supervisor (área Operaciones) | Ruta 20 |
-| `staff1` | `cambiar123` | Staff (área Operaciones) | Ruta 20 |
+| `staff1` | `cambiar123` | Staff de Operaciones (área Operaciones) | Ruta 20 |
+| `gte-mantenimiento1` | `cambiar123` | Gerente de Mantenimiento | Ruta 20 |
+| `staff-mantenimiento1` | `cambiar123` | Staff de Mantenimiento | Ruta 20 |
 
 Se crean 5 sucursales de arranque (Ruta 20, Alto Verde, 60 Cuadras, Alta
 Gracia, Salsipuedes). Asigná el resto de los usuarios a la sucursal que
@@ -147,14 +217,34 @@ corresponda desde Administración.
   editar o borrar áreas desde Administración, con cualquier nombre). Dentro
   de cada sucursal, las tareas se organizan además por área, como pestañas
   anidadas.
-- **Roles**:
-  - *Gerente*: ve y administra todo (incluidas configuraciones generales,
-    áreas, sucursales y usuarios — nadie más puede tocar esas pantallas),
-    crea usuarios, carga los objetivos y evalúa a los supervisores.
+- **Roles** (6 desde la v5):
+  - *Administrador General*: ve y administra todo (usuarios, roles,
+    contraseñas, áreas, sucursales, configuración general, respaldo,
+    objetivos/evaluaciones) y además tiene todo el acceso de Operaciones y
+    Mantenimiento sin restricciones.
+  - *Gerente de Mantenimiento*: gestiona el módulo de Mantenimiento
+    completo (revisa, completa y **asigna** observaciones a Staff de
+    Mantenimiento) y tiene Mi Tablero. No ve los tableros de Operaciones.
+  - *Gerente de Operaciones*: tableros de Operaciones sin restricción de
+    área/sucursal, crea tareas, Calendario, Objetivos, Mi Tablero, y puede
+    **cargar** (no gestionar ni asignar) anomalías de Mantenimiento.
   - *Supervisor*: ve y gestiona las tareas de las áreas y sucursales que
-    tiene asignadas, puede crear tareas y asignarlas al staff de esas áreas.
-  - *Staff*: ve solo sus propias tareas y puede marcarlas como en progreso o
-    completadas (y tocar sus subtareas y comentar).
+    tiene asignadas, puede crear tareas y asignarlas al staff de esas
+    áreas, Mi Tablero, y puede cargar (no gestionar ni asignar) anomalías
+    de Mantenimiento de sus sucursales.
+  - *Staff de Operaciones*: ve solo sus propias tareas y puede marcarlas
+    como en progreso o completadas (y tocar sus subtareas y comentar). Sin
+    acceso al módulo de Mantenimiento.
+  - *Staff de Mantenimiento*: navegación mínima (solo "Mantenimiento" y
+    "Notificaciones"). Ve únicamente las observaciones que Gerente de
+    Mantenimiento le asignó a él, las abre, las marca finalizadas y puede
+    agregar una observación final.
+
+  La tabla completa de permisos por funcionalidad está en el código
+  (`src/roles.js`, con los mismos grupos espejados en `public/js/roles.js`
+  para el menú), y las decisiones tomadas sobre las celdas ambiguas del
+  pedido original están anotadas ahí mismo y resumidas en "Novedades de
+  esta versión (v5)" arriba.
 - **Tablero**: una columna por persona (igual que en Asana/ClickUp). Se
   arrastran las tarjetas entre columnas para reasignar, y el detalle de la
   tarea se puede editar por completo (título, fecha, prioridad, asignados,
@@ -179,8 +269,12 @@ corresponda desde Administración.
 - **Respaldo**: desde Administración, un botón descarga un JSON con **todos**
   los datos. Conviene usarlo cada tanto (ver advertencia de la Opción A abajo).
 - **Mantenimiento**: ver el flujo completo en "Novedades de esta versión"
-  arriba. Gerencia ve y gestiona todas las observaciones; Supervisor ve y
-  crea las de sus sucursales; Staff solo ve lo que Gerencia le asignó.
+  arriba. Administrador General y Gerente de Mantenimiento ven y gestionan
+  todas las observaciones (incluida la asignación a Staff de
+  Mantenimiento); Gerente de Operaciones y Supervisor pueden cargar
+  observaciones nuevas de sus sucursales pero no gestionarlas ni
+  asignarlas; Staff de Mantenimiento solo ve lo que le asignaron a él;
+  Staff de Operaciones no tiene acceso a este módulo.
 
 ## 3. Seguridad
 
@@ -260,16 +354,20 @@ src/
   server.js           - arranca todo
   db.js               - motor de base de datos (SQLite o Postgres, intercambiable)
   schema.js           - creación de tablas y migraciones automáticas
+                         (incluye la migración de roles viejos a los 6 nuevos)
+  roles.js            - grupos de permisos por rol (única fuente de verdad
+                         para el backend; ver "Roles" en la sección 2)
   auth.js             - hash de contraseñas y tokens de sesión
   http-lite.js        - mini framework HTTP (reemplaza a Express)
-  seed.js             - datos iniciales (áreas, sucursales, usuarios)
+  seed.js             - datos iniciales (áreas, sucursales, usuarios de
+                         ejemplo con los 6 roles)
   routes/             - endpoints de la API:
     auth.js             login/logout/me (con bloqueo por intentos fallidos)
     areas.js            áreas
     sucursales.js       sucursales
     users.js            usuarios (roles, áreas y sucursales asignadas)
     tasks.js            tareas (subtareas, fotos, comentarios, recurrencia,
-                         fuente, tareas personales de Mi Tablero)
+                         tareas personales de Mi Tablero)
     personal_tasks.js   tabla vieja de Mi Tablero (ya no se usa, se
                          migró sola a "tasks"; se deja el archivo por las dudas)
     notifications.js    notificaciones, respuestas en hilo, reacciones
@@ -280,13 +378,17 @@ src/
     objectives.js       objetivos y evaluaciones
     backup.js           respaldo en JSON
 public/
-  *.html              - páginas (login, tablero, mi tablero, calendario,
+  *.html              - páginas (login, operaciones, mi tablero, calendario,
                          notificaciones, mantenimiento, objetivos, admin)
   js/api.js           - funciones para hablar con la API + helpers (fechas,
-                         selector múltiple con etiquetas de colores, barra superior)
+                         selector múltiple con etiquetas de colores, barra
+                         superior/navegación)
+  js/roles.js         - espejo de src/roles.js para el frontend (qué ve
+                         cada rol en el menú y en cada pantalla)
   js/task-detail.js   - panel de detalle/edición de tarea (compartido)
-  js/task-form.js     - formulario de "nueva tarea" (compartido entre el
-                         tablero general y Mi Tablero, mismas opciones)
+  js/task-form.js     - panel de "nueva tarea" (mismo componente que
+                         task-detail.js: panel lateral, no una ventana
+                         aparte; compartido entre Operaciones y Mi Tablero)
   css/style.css       - estilos (paleta clara + responsive)
 ```
 

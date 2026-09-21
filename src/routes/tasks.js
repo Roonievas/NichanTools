@@ -1,5 +1,6 @@
 const db = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
+const roles = require('../roles');
 
 const PRIORITIES = ['baja', 'media', 'alta', 'urgente'];
 const SHIFTS = ['mañana', 'tarde', 'noche'];
@@ -20,16 +21,18 @@ async function isAssignee(taskId, userId) {
   return !!row;
 }
 
-// gerente: acceso total. supervisor/staff: solo dentro de sus áreas asignadas.
+// Admin General / Gerente de Operaciones: acceso total. Resto (Supervisor,
+// Gerente de Mantenimiento sin áreas propias, Staff): solo dentro de sus
+// áreas asignadas.
 async function canAccessArea(user, areaId) {
-  if (user.role === 'gerente') return true;
+  if (roles.isAdmin(user.role) || roles.isOpsUnrestricted(user.role)) return true;
   const allowed = await userAreaIds(user.id);
   return allowed.includes(Number(areaId));
 }
 
 // Igual que canAccessArea, pero para sucursales.
 async function canAccessSucursal(user, sucursalId) {
-  if (user.role === 'gerente') return true;
+  if (roles.isAdmin(user.role) || roles.isOpsUnrestricted(user.role)) return true;
   if (!sucursalId) return true;
   const allowed = await userSucursalIds(user.id);
   return allowed.includes(Number(sucursalId));
@@ -42,7 +45,7 @@ async function canAccessSucursal(user, sucursalId) {
 // tenía el tablero personal antes de reusar la tabla de tareas normal.
 async function canAccessTask(user, task) {
   if (task.is_personal) return task.owner_id === user.id;
-  if (user.role === 'gerente') return true;
+  if (roles.isAdmin(user.role) || roles.isOpsUnrestricted(user.role)) return true;
   return (await canAccessArea(user, task.area_id)) && (await canAccessSucursal(user, task.sucursal_id));
 }
 
@@ -211,7 +214,7 @@ function register(router) {
       clauses.push('t.is_personal = 0');
     } else {
       clauses.push('t.is_personal = 0');
-      if (user.role !== 'gerente') {
+      if (!roles.isAdmin(user.role) && !roles.isOpsUnrestricted(user.role)) {
         const allowedAreas = await userAreaIds(user.id);
         const allowedSucursales = await userSucursalIds(user.id);
         if (allowedAreas.length === 0 || allowedSucursales.length === 0) { res.json([]); return; }
@@ -272,12 +275,17 @@ function register(router) {
   });
 
   router.post('/api/tasks', async (req, res) => {
-    const user = requireRole(req, res, ['gerente', 'supervisor']);
+    const user = requireAuth(req, res);
     if (!user) return;
     const {
       area_id, sucursal_id, title, description, source, due_date, priority, shift, assignee_ids,
       recurrence_freq, recurrence_weekdays, recurrence_until, is_personal,
     } = req.body || {};
+    // Mi Tablero (is_personal) y las tareas de Operaciones tienen distintos
+    // roles habilitados para crearlas (Gerente de Mantenimiento puede tener
+    // Mi Tablero pero no crea tareas de Operaciones).
+    const allowedRoles = is_personal ? roles.PERSONAL_TASK_ROLES : roles.OPS_MANAGE_ROLES;
+    if (!allowedRoles.includes(user.role)) { res.json({ error: 'No tenés permiso para crear esta tarea' }, 403); return; }
     if (!title || !title.trim()) { res.json({ error: 'El título es obligatorio' }, 400); return; }
     if (priority && !PRIORITIES.includes(priority)) { res.json({ error: 'Prioridad inválida' }, 400); return; }
     if (shift && !SHIFTS.includes(shift)) { res.json({ error: 'Turno inválido' }, 400); return; }
@@ -323,7 +331,7 @@ function register(router) {
     const task = await db.get('SELECT * FROM tasks WHERE id = ?', [id]);
     if (!task) { res.json({ error: 'Tarea no encontrada' }, 404); return; }
 
-    if (user.role === 'staff') {
+    if (roles.isStaffRole(user.role)) {
       // Staff (asignado): solo puede cambiar el estado general de SU tarea.
       if (!(await isAssignee(id, user.id))) { res.json({ error: 'Solo podés modificar tareas asignadas a vos' }, 403); return; }
       const keys = Object.keys(req.body || {});
@@ -340,7 +348,7 @@ function register(router) {
       return;
     }
 
-    // supervisor / gerente
+    // Resto de roles con acceso a Mantenimiento/Operaciones (no-staff).
     if (!(await canAccessTask(user, task))) { res.json({ error: 'No podés modificar tareas fuera de tu área o sucursal' }, 403); return; }
 
     const {
@@ -396,8 +404,9 @@ function register(router) {
   });
 
   router.delete('/api/tasks/:id', async (req, res) => {
-    const user = requireRole(req, res, ['gerente', 'supervisor']);
+    const user = requireAuth(req, res);
     if (!user) return;
+    if (roles.isStaffRole(user.role)) { res.json({ error: 'No tenés permiso para borrar tareas' }, 403); return; }
     const id = req.params.id;
     const task = await db.get('SELECT * FROM tasks WHERE id = ?', [id]);
     if (!task) { res.json({ error: 'Tarea no encontrada' }, 404); return; }
@@ -407,12 +416,13 @@ function register(router) {
   });
 
   // ---------------------------------------------------------------------
-  // Subtareas — crear/borrar: gerente/supervisor. Marcar completada:
-  // también el/los asignados a la tarea (es su checklist de trabajo).
+  // Subtareas — crear/borrar: roles con acceso a la tarea (no Staff). Marcar
+  // completada: también el/los asignados a la tarea (es su checklist de trabajo).
   // ---------------------------------------------------------------------
   router.post('/api/tasks/:id/subtasks', async (req, res) => {
-    const user = requireRole(req, res, ['gerente', 'supervisor']);
+    const user = requireAuth(req, res);
     if (!user) return;
+    if (roles.isStaffRole(user.role)) { res.json({ error: 'No tenés permiso para agregar subtareas' }, 403); return; }
     const task = await db.get('SELECT * FROM tasks WHERE id = ?', [req.params.id]);
     if (!task) { res.json({ error: 'Tarea no encontrada' }, 404); return; }
     if (!(await canAccessTask(user, task))) { res.json({ error: 'No tenés acceso a esta tarea' }, 403); return; }
@@ -433,7 +443,7 @@ function register(router) {
     if (!sub) { res.json({ error: 'Subtarea no encontrada' }, 404); return; }
     const task = await db.get('SELECT * FROM tasks WHERE id = ?', [sub.task_id]);
 
-    if (user.role === 'staff') {
+    if (roles.isStaffRole(user.role)) {
       if (!(await isAssignee(task.id, user.id))) { res.json({ error: 'No podés modificar esta subtarea' }, 403); return; }
     } else if (!(await canAccessTask(user, task))) {
       res.json({ error: 'No tenés acceso a esta tarea' }, 403); return;
@@ -443,8 +453,8 @@ function register(router) {
     const fields = [];
     const params = [];
     if (completed !== undefined) { fields.push('completed = ?'); params.push(completed ? 1 : 0); }
-    // Solo gerente/supervisor pueden renombrar la subtarea.
-    if (title !== undefined && user.role !== 'staff') { fields.push('title = ?'); params.push(title); }
+    // Solo los roles con acceso administrativo a la tarea pueden renombrarla (no Staff).
+    if (title !== undefined && !roles.isStaffRole(user.role)) { fields.push('title = ?'); params.push(title); }
     if (fields.length === 0) { res.json({ ok: true }); return; }
     params.push(sub.id);
     await db.run(`UPDATE subtasks SET ${fields.join(', ')} WHERE id = ?`, params);
@@ -452,8 +462,9 @@ function register(router) {
   });
 
   router.delete('/api/subtasks/:id', async (req, res) => {
-    const user = requireRole(req, res, ['gerente', 'supervisor']);
+    const user = requireAuth(req, res);
     if (!user) return;
+    if (roles.isStaffRole(user.role)) { res.json({ error: 'No tenés permiso para borrar subtareas' }, 403); return; }
     const sub = await db.get('SELECT * FROM subtasks WHERE id = ?', [req.params.id]);
     if (!sub) { res.json({ error: 'Subtarea no encontrada' }, 404); return; }
     const task = await db.get('SELECT * FROM tasks WHERE id = ?', [sub.task_id]);
@@ -463,12 +474,14 @@ function register(router) {
   });
 
   // ---------------------------------------------------------------------
-  // Fotos — solo gerente/supervisor las suben o borran. Se guardan
-  // comprimidas (el navegador las reduce antes de mandarlas) como base64.
+  // Fotos — solo los roles con acceso administrativo a la tarea las suben o
+  // borran (no Staff). Se guardan comprimidas (el navegador las reduce antes
+  // de mandarlas) como base64.
   // ---------------------------------------------------------------------
   router.post('/api/tasks/:id/images', async (req, res) => {
-    const user = requireRole(req, res, ['gerente', 'supervisor']);
+    const user = requireAuth(req, res);
     if (!user) return;
+    if (roles.isStaffRole(user.role)) { res.json({ error: 'No tenés permiso para subir fotos' }, 403); return; }
     const task = await db.get('SELECT * FROM tasks WHERE id = ?', [req.params.id]);
     if (!task) { res.json({ error: 'Tarea no encontrada' }, 404); return; }
     if (!(await canAccessTask(user, task))) { res.json({ error: 'No tenés acceso a esta tarea' }, 403); return; }
@@ -483,8 +496,9 @@ function register(router) {
   });
 
   router.delete('/api/images/:id', async (req, res) => {
-    const user = requireRole(req, res, ['gerente', 'supervisor']);
+    const user = requireAuth(req, res);
     if (!user) return;
+    if (roles.isStaffRole(user.role)) { res.json({ error: 'No tenés permiso para borrar fotos' }, 403); return; }
     const img = await db.get('SELECT * FROM task_images WHERE id = ?', [req.params.id]);
     if (!img) { res.json({ error: 'Imagen no encontrada' }, 404); return; }
     const task = await db.get('SELECT * FROM tasks WHERE id = ?', [img.task_id]);
@@ -494,7 +508,8 @@ function register(router) {
   });
 
   // ---------------------------------------------------------------------
-  // Comentarios — gerente, supervisor (de su área) y asignados a la tarea.
+  // Comentarios — roles con acceso administrativo a la tarea (de su área) y
+  // asignados a la tarea.
   // ---------------------------------------------------------------------
   router.post('/api/tasks/:id/comments', async (req, res) => {
     const user = requireAuth(req, res);
@@ -502,7 +517,7 @@ function register(router) {
     const task = await db.get('SELECT * FROM tasks WHERE id = ?', [req.params.id]);
     if (!task) { res.json({ error: 'Tarea no encontrada' }, 404); return; }
 
-    if (user.role === 'staff') {
+    if (roles.isStaffRole(user.role)) {
       if (!(await isAssignee(task.id, user.id))) { res.json({ error: 'Solo los asignados pueden comentar' }, 403); return; }
     } else if (!(await canAccessTask(user, task))) {
       res.json({ error: 'No tenés acceso a esta tarea' }, 403); return;

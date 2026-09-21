@@ -55,10 +55,10 @@ async function main() {
   await upsertSucursal('Salsipuedes');
 
   const gerenteId = await upsertUser({
-    name: 'Rocío (Gerente)',
+    name: 'Rocío (Administradora General)',
     username: 'gerente',
     password: 'cambiar123',
-    role: 'gerente',
+    role: 'admin_general',
   });
   await linkArea(gerenteId, mantenimiento);
   await linkArea(gerenteId, operaciones);
@@ -75,18 +75,36 @@ async function main() {
   await linkSucursal(supervisorId, rutaVeinte);
 
   const staffId = await upsertUser({
-    name: 'Staff de ejemplo',
+    name: 'Staff de Operaciones de ejemplo',
     username: 'staff1',
     password: 'cambiar123',
-    role: 'staff',
+    role: 'staff_operaciones',
   });
   await linkArea(staffId, operaciones);
   await linkSucursal(staffId, rutaVeinte);
 
+  const gerenteMantId = await upsertUser({
+    name: 'Gerente de Mantenimiento de ejemplo',
+    username: 'gte-mantenimiento1',
+    password: 'cambiar123',
+    role: 'gerente_mantenimiento',
+  });
+  await linkSucursal(gerenteMantId, rutaVeinte);
+
+  const staffMantId = await upsertUser({
+    name: 'Staff de Mantenimiento de ejemplo',
+    username: 'staff-mantenimiento1',
+    password: 'cambiar123',
+    role: 'staff_mantenimiento',
+  });
+  await linkSucursal(staffMantId, rutaVeinte);
+
   console.log('Listo. Usuarios de arranque:');
-  console.log('  gerente / cambiar123   (rol: gerente, ve las 3 áreas y todas las sucursales)');
-  console.log('  supervisor1 / cambiar123 (rol: supervisor, área Operaciones, sucursal Ruta 20)');
-  console.log('  staff1 / cambiar123    (rol: staff, área Operaciones, sucursal Ruta 20)');
+  console.log('  gerente / cambiar123   (rol: Administrador General, ve las 3 áreas y todas las sucursales)');
+  console.log('  supervisor1 / cambiar123 (rol: Supervisor, área Operaciones, sucursal Ruta 20)');
+  console.log('  staff1 / cambiar123    (rol: Staff de Operaciones, área Operaciones, sucursal Ruta 20)');
+  console.log('  gte-mantenimiento1 / cambiar123 (rol: Gerente de Mantenimiento)');
+  console.log('  staff-mantenimiento1 / cambiar123 (rol: Staff de Mantenimiento)');
   console.log('\nSe crearon 5 sucursales (Ruta 20, Alto Verde, 60 Cuadras, Alta Gracia, Salsipuedes).');
   console.log('Asigná el resto de los usuarios a sus sucursales desde Administración.');
   console.log('\nIMPORTANTE: cambiá estas contraseñas apenas entres (Administración > Usuarios).');

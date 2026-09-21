@@ -273,14 +273,16 @@ function renderMultiSelect(container, items, selectedIds, opts = {}) {
 // gerente configuró uno) y la campanita de notificaciones.
 // ---------------------------------------------------------------------
 function renderTopbar(user, activePage) {
+  // OPERACIONES: solo los tableros de Operaciones (nunca Mantenimiento ni
+  // Administración, que tienen su propia sección de navegación).
   const links = [
-    { href: '/board.html', label: 'Tableros', roles: ['gerente', 'supervisor', 'staff'] },
-    { href: '/mi-tablero.html', label: 'Mi Tablero', roles: ['gerente', 'supervisor'] },
-    { href: '/calendario.html', label: 'Calendario', roles: ['gerente', 'supervisor', 'staff'] },
-    { href: '/objetivos.html', label: 'Objetivos', roles: ['gerente', 'supervisor', 'staff'] },
-    { href: '/mantenimiento.html', label: 'Mantenimiento', roles: ['gerente', 'supervisor', 'staff'] },
-    { href: '/notificaciones.html', label: 'Notificaciones', roles: ['gerente', 'supervisor', 'staff'] },
-    { href: '/admin.html', label: 'Administración', roles: ['gerente'] },
+    { href: '/board.html', label: 'Operaciones', roles: OPS_NAV_ROLES },
+    { href: '/mi-tablero.html', label: 'Mi Tablero', roles: PERSONAL_TASK_ROLES },
+    { href: '/calendario.html', label: 'Calendario', roles: OPS_NAV_ROLES },
+    { href: '/objetivos.html', label: 'Objetivos', roles: OPS_NAV_ROLES },
+    { href: '/mantenimiento.html', label: 'Mantenimiento', roles: MAINT_NAV_ROLES },
+    { href: '/notificaciones.html', label: 'Notificaciones', roles: ROLES },
+    { href: '/admin.html', label: 'Administración', roles: ADMIN_ROLES },
   ].filter((l) => l.roles.includes(user.role));
 
   const nav = links.map((l) => `<a href="${l.href}" class="${activePage === l.href ? 'active' : ''}">${l.label}${l.href === '/notificaciones.html' ? '<span class="notif-badge" id="notifBadge" style="display:none"></span>' : ''}</a>`).join('');
@@ -289,7 +291,7 @@ function renderTopbar(user, activePage) {
     <div class="brand" id="brandLogo">🎬 Cine Gestión</div>
     <nav>${nav}</nav>
     <div class="who">
-      <span>${escapeHtml(user.name)} · <span class="pill">${user.role}</span></span>
+      <span>${escapeHtml(user.name)} · <span class="pill">${escapeHtml(ROLE_LABEL[user.role] || user.role)}</span></span>
       <button class="btn secondary small" id="logoutBtn">Salir</button>
     </div>
   `;

@@ -80,6 +80,7 @@
 </div>
 
 <script src="/js/api.js"></script>
+<script src="/js/roles.js"></script>
 <script src="/js/task-detail.js"></script>
 <script src="/js/task-form.js"></script>
 <script>
@@ -95,6 +96,7 @@ let currentView = 'board';
 (async () => {
   currentUser = await requireSession();
   if (!currentUser) return;
+  if (!OPS_NAV_ROLES.includes(currentUser.role)) { window.location.href = roleHome(currentUser.role); return; }
   renderTopbar(currentUser, '/board.html');
 
   document.getElementById('fPriority').innerHTML += PRIORITIES.map((p) => `<option value="${p}">${PRIORITY_LABEL[p]}</option>`).join('');
@@ -244,7 +246,7 @@ function renderCurrentView() {
 
 function renderBoard(filtered) {
   const board = document.getElementById('board');
-  const canDrag = currentUser.role === 'gerente' || currentUser.role === 'supervisor';
+  const canDrag = OPS_MANAGE_ROLES.includes(currentUser.role);
 
   if (people.length === 0) {
     board.innerHTML = '<div class="empty-state">No hay personas asignadas a esta área y sucursal todavía.<br>El gerente puede agregarlas en Administración.</div>';
@@ -280,7 +282,7 @@ function renderBoard(filtered) {
 function renderCard(t) {
   const overdue = t.status !== 'completada' && isOverdue(t.due_date);
   const color = progressColor(t.progress);
-  const canDrag = currentUser.role === 'gerente' || currentUser.role === 'supervisor';
+  const canDrag = OPS_MANAGE_ROLES.includes(currentUser.role);
   return `
     <div class="card ${t.status}" draggable="true" data-task-id="${t.id}">
       ${canDrag ? '<span class="drag-handle" title="Arrastrar para reasignar">⠿</span>' : ''}

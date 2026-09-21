@@ -29,9 +29,9 @@ const TaskDetail = (() => {
   async function open(taskId, currentUser, { onChange } = {}) {
     let task;
     try { task = await Api.task(taskId); } catch (err) { alert(err.message); return; }
-    const isStaff = currentUser.role === 'staff';
+    const isStaff = isStaffRole(currentUser.role);
     const isAssignee = task.assignees.some((a) => a.id === currentUser.id);
-    const canManage = !isStaff; // gerente/supervisor (el backend valida el área/sucursal igual)
+    const canManage = !isStaff; // roles no-Staff (el backend valida el área/sucursal/rol igual)
     const canTouchProgress = canManage || isAssignee;
 
     const backdrop = document.createElement('div');
@@ -60,11 +60,6 @@ const TaskDetail = (() => {
           <div class="drawer-section">
             <h3>Descripción</h3>
             <div class="desc-readonly">${task.description ? escapeHtml(task.description) : '<span style="color:var(--muted)">Sin descripción</span>'}</div>
-          </div>
-
-          <div class="drawer-section">
-            <h3>Fuente</h3>
-            <div class="desc-readonly">${task.source ? escapeHtml(task.source) : '<span style="color:var(--muted)">Sin especificar</span>'}</div>
           </div>
 
           <div class="drawer-section">
@@ -294,7 +289,6 @@ const TaskDetail = (() => {
 
           <div class="field"><label>Título</label><input type="text" id="editTitle" value="${escapeHtml(task.title)}" /></div>
           <div class="field"><label>Descripción</label><textarea id="editDesc">${escapeHtml(task.description || '')}</textarea></div>
-          <div class="field"><label>Fuente</label><input type="text" id="editSource" value="${escapeHtml(task.source || '')}" placeholder="¿De dónde surge esta tarea?" /></div>
 
           ${task.is_personal ? '' : `
             <div class="grid-2">
@@ -366,7 +360,6 @@ const TaskDetail = (() => {
         const payload = {
           title,
           description: backdrop.querySelector('#editDesc').value.trim() || null,
-          source: backdrop.querySelector('#editSource').value.trim() || null,
           priority: backdrop.querySelector('#editPriority').value,
           shift: backdrop.querySelector('#editShift').value || null,
           due_date: backdrop.querySelector('#editDue').value || null,

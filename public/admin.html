@@ -82,9 +82,12 @@
       <div class="field"><label>Contraseña</label><input id="newUserPassword" type="text" /></div>
       <div class="field"><label>Rol</label>
         <select id="newUserRole">
-          <option value="staff">Staff</option>
+          <option value="admin_general">Administrador General</option>
+          <option value="gerente_mantenimiento">Gerente de Mantenimiento</option>
+          <option value="gerente_operaciones">Gerente de Operaciones</option>
           <option value="supervisor">Supervisor</option>
-          <option value="gerente">Gerente</option>
+          <option value="staff_operaciones">Staff de Operaciones</option>
+          <option value="staff_mantenimiento">Staff de Mantenimiento</option>
         </select>
       </div>
     </div>
@@ -117,13 +120,14 @@
 </div>
 
 <script src="/js/api.js"></script>
+<script src="/js/roles.js"></script>
 <script>
 let areas = [];
 let sucursales = [];
 (async () => {
   const user = await requireSession();
   if (!user) return;
-  if (user.role !== 'gerente') { window.location.href = '/board.html'; return; }
+  if (!isAdmin(user.role)) { window.location.href = roleHome(user.role); return; }
   renderTopbar(user, '/admin.html');
 
   await loadAreas();
@@ -210,7 +214,7 @@ async function loadUsers() {
     <tr>
       <td>${escapeHtml(u.name)}</td>
       <td>${escapeHtml(u.username)}</td>
-      <td><span class="pill">${u.role}</span></td>
+      <td><span class="pill">${escapeHtml(ROLE_LABEL[u.role] || u.role)}</span></td>
       <td>${u.areas.map((a) => `<span class="pill">${escapeHtml(a.name)}</span>`).join(' ') || '—'}</td>
       <td>${u.sucursales.map((s) => `<span class="pill">${escapeHtml(s.name)}</span>`).join(' ') || '—'}</td>
       <td>${u.active ? 'Sí' : 'No'}</td>

@@ -81,6 +81,7 @@
 </div>
 
 <script src="/js/api.js"></script>
+<script src="/js/roles.js"></script>
 <script>
 let currentUser = null;
 let sucursales = [];
@@ -93,17 +94,25 @@ const MAINT_STATUS_LABEL = { pendiente: 'Pendiente', asignada: 'Asignada', final
 (async () => {
   currentUser = await requireSession();
   if (!currentUser) return;
+  // Staff de Operaciones no tiene acceso al módulo de Mantenimiento.
+  if (!MAINT_NAV_ROLES.includes(currentUser.role)) { window.location.href = roleHome(currentUser.role); return; }
   renderTopbar(currentUser, '/mantenimiento.html');
 
   maintAreas = await Api.maintenanceAreas();
   document.getElementById('mArea').innerHTML = maintAreas.map((a) => `<option value="${a}">${a}</option>`).join('');
 
-  if (currentUser.role === 'staff') {
+  if (currentUser.role === 'staff_mantenimiento') {
+    // Staff de Mantenimiento: SOLO ve lo que ya le asignaron ("Tareas asignadas").
     document.getElementById('staffView').style.display = 'block';
     await loadStaffReports();
   } else {
+    // Admin/Gerente de Mantenimiento (gestión completa) o Gerente de
+    // Operaciones/Supervisor (pueden cargar observaciones, pero no
+    // gestionarlas/asignarlas — ver isManager más abajo).
     document.getElementById('managerView').style.display = 'block';
-    document.getElementById('newReportBtn').style.display = 'inline-block';
+    if (MAINT_CREATE_ROLES.includes(currentUser.role)) {
+      document.getElementById('newReportBtn').style.display = 'inline-block';
+    }
     sucursales = await Api.sucursales();
     document.getElementById('mSucursal').innerHTML = sucursales.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
     await loadReports();
@@ -205,11 +214,11 @@ async function openDetail(id) {
   document.body.appendChild(backdrop);
   function close() { backdrop.remove(); }
 
-  const isManager = currentUser.role === 'gerente';
+  const isManager = MAINT_MANAGE_ROLES.includes(currentUser.role);
   let staffOptions = '<option value="">Sin asignar</option>';
   if (isManager) {
     const allUsers = await Api.users();
-    const staff = allUsers.filter((u) => u.active && u.role === 'staff' && u.sucursales.some((s) => s.id === r.sucursal_id));
+    const staff = allUsers.filter((u) => u.active && u.role === 'staff_mantenimiento' && u.sucursales.some((s) => s.id === r.sucursal_id));
     staffOptions += staff.map((s) => `<option value="${s.id}" ${s.id === r.assigned_to ? 'selected' : ''}>${escapeHtml(s.name)}</option>`).join('');
   }
 

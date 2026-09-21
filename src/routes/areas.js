@@ -1,12 +1,13 @@
 const db = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
+const roles = require('../roles');
 
 function register(router) {
-  // Lista de áreas: gerente ve todas, supervisor/staff solo las suyas
+  // Admin/Gerente de Operaciones ven todas. Supervisor/Staff solo las suyas.
   router.get('/api/areas', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
-    if (user.role === 'gerente') {
+    if (roles.isAdmin(user.role) || roles.isOpsUnrestricted(user.role)) {
       const areas = await db.all('SELECT * FROM areas WHERE is_system = 0 ORDER BY name');
       res.json(areas);
       return;
@@ -21,7 +22,7 @@ function register(router) {
   });
 
   router.post('/api/areas', async (req, res) => {
-    const user = requireRole(req, res, ['gerente']);
+    const user = requireRole(req, res, roles.ADMIN_ROLES);
     if (!user) return;
     const { name } = req.body || {};
     if (!name || !name.trim()) {
@@ -37,7 +38,7 @@ function register(router) {
   });
 
   router.delete('/api/areas/:id', async (req, res) => {
-    const user = requireRole(req, res, ['gerente']);
+    const user = requireRole(req, res, roles.ADMIN_ROLES);
     if (!user) return;
     await db.run('DELETE FROM areas WHERE id = ? AND is_system = 0', [req.params.id]);
     res.json({ ok: true });

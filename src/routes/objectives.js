@@ -1,8 +1,11 @@
 const db = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
+const roles = require('../roles');
 
 function register(router) {
-  // Todos pueden VER los objetivos (percap, sub-objetivos). Solo el gerente edita.
+  // Todos pueden VER los objetivos (percap, sub-objetivos). Solo Admin
+  // General edita (funcionalidad no mencionada en el nuevo esquema de
+  // roles, se conserva restringida como antes con 'gerente').
   router.get('/api/objectives', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
@@ -19,7 +22,7 @@ function register(router) {
   });
 
   router.post('/api/objectives', async (req, res) => {
-    const user = requireRole(req, res, ['gerente']);
+    const user = requireRole(req, res, roles.ADMIN_ROLES);
     if (!user) return;
     const { period_label, percap_target, percap_actual, notes } = req.body || {};
     if (!period_label) {
@@ -35,7 +38,7 @@ function register(router) {
   });
 
   router.patch('/api/objectives/:id', async (req, res) => {
-    const user = requireRole(req, res, ['gerente']);
+    const user = requireRole(req, res, roles.ADMIN_ROLES);
     if (!user) return;
     const { percap_target, percap_actual, notes } = req.body || {};
     const fields = [];
@@ -50,7 +53,7 @@ function register(router) {
   });
 
   router.post('/api/objectives/:id/sub', async (req, res) => {
-    const user = requireRole(req, res, ['gerente']);
+    const user = requireRole(req, res, roles.ADMIN_ROLES);
     if (!user) return;
     const { name, target, actual, area_id } = req.body || {};
     if (!name) { res.json({ error: 'Falta el nombre del sub-objetivo' }, 400); return; }
@@ -62,7 +65,7 @@ function register(router) {
   });
 
   router.patch('/api/sub_objectives/:id', async (req, res) => {
-    const user = requireRole(req, res, ['gerente']);
+    const user = requireRole(req, res, roles.ADMIN_ROLES);
     if (!user) return;
     const { target, actual } = req.body || {};
     const fields = [];
@@ -80,7 +83,7 @@ function register(router) {
     const user = requireAuth(req, res);
     if (!user) return;
     let rows;
-    if (user.role === 'gerente') {
+    if (roles.isAdmin(user.role)) {
       rows = await db.all(
         `SELECT e.*, u.name AS supervisor_name FROM evaluations e
          JOIN users u ON u.id = e.supervisor_id ORDER BY e.id DESC`
@@ -98,7 +101,7 @@ function register(router) {
   });
 
   router.post('/api/evaluations', async (req, res) => {
-    const user = requireRole(req, res, ['gerente']);
+    const user = requireRole(req, res, roles.ADMIN_ROLES);
     if (!user) return;
     const { supervisor_id, period_label, score, notes } = req.body || {};
     if (!supervisor_id || !period_label || score === undefined) {

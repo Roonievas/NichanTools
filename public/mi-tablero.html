@@ -15,7 +15,7 @@
   </div>
   <p style="color:var(--muted); font-size:13px; margin-top:-10px;">
     Son privadas: solo vos las ves, para organizarte el día a día. Tienen las mismas opciones que las
-    tareas de los tableros (descripción, fuente, foto, subtareas, etc.), pero no son tareas delegadas ni las ve nadie más.
+    tareas de los tableros (descripción, foto, subtareas, etc.), pero no son tareas delegadas ni las ve nadie más.
   </p>
 
   <div class="board" id="personalBoard"></div>
@@ -36,6 +36,7 @@
 </div>
 
 <script src="/js/api.js"></script>
+<script src="/js/roles.js"></script>
 <script src="/js/task-detail.js"></script>
 <script src="/js/task-form.js"></script>
 <script>
@@ -47,7 +48,7 @@ const P_STATUS_CYCLE = { pendiente: 'en_progreso', en_progreso: 'completada', co
 (async () => {
   currentUser = await requireSession();
   if (!currentUser) return;
-  if (currentUser.role === 'staff') { window.location.href = '/board.html'; return; }
+  if (!PERSONAL_TASK_ROLES.includes(currentUser.role)) { window.location.href = roleHome(currentUser.role); return; }
   renderTopbar(currentUser, '/mi-tablero.html');
 
   await loadPersonal();
