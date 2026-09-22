@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Administración · Cine Gestión</title>
+<link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+<div class="topbar" id="topbar"></div>
+<div class="container">
+  <h1>Administración</h1>
+
+  <div class="grid-2">
+    <div class="card-panel">
+      <h2>Áreas</h2>
+      <table id="areasTable"><thead><tr><th>Nombre</th><th></th></tr></thead><tbody></tbody></table>
+      <div style="display:flex; gap:8px; margin-top:12px;">
+        <input id="newAreaName" placeholder="Nombre del área (ej: Mantenimiento)" style="flex:1" />
+        <button class="btn" id="addAreaBtn">Agregar</button>
+      </div>
+    </div>
+
+    <div class="card-panel">
+      <h2>Sucursales</h2>
+      <table id="sucursalesTable"><thead><tr><th>Nombre</th><th></th></tr></thead><tbody></tbody></table>
+      <div style="display:flex; gap:8px; margin-top:12px;">
+        <input id="newSucursalName" placeholder="Nombre de la sucursal (ej: Alto Verde)" style="flex:1" />
+        <button class="btn" id="addSucursalBtn">Agregar</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card-panel">
+      <h2>Respaldo de datos</h2>
+      <p style="color:var(--muted); font-size:13px;">
+        Descargá una copia completa de todos los datos (tareas, usuarios, objetivos) en un archivo.
+        Recomendado hacerlo cada tanto, sobre todo si la app corre en un hosting gratuito.
+      </p>
+      <button class="btn secondary" id="backupBtn">Descargar respaldo (JSON)</button>
+    </div>
+
+    <div class="card-panel">
+      <h2>Logo de la empresa</h2>
+      <p style="color:var(--muted); font-size:13px;">
+        Se muestra arriba de todo, en lugar de "Cine Gestión". Útil si en algún momento ofrecemos
+        esta app a otras empresas.
+      </p>
+      <div id="logoPreviewWrap" style="margin-bottom:12px;"></div>
+      <label for="logoInput" class="btn secondary small file-label">Elegir imagen</label>
+      <input type="file" accept="image/*" id="logoInput" class="visually-hidden" />
+      <button class="btn secondary small" id="removeLogoBtn" style="margin-left:8px;">Quitar logo</button>
+    </div>
+  </div>
+
+  <div class="card-panel">
+    <h2>Marca de agua de la landing</h2>
+    <p style="color:var(--muted); font-size:13px;">
+      Se muestra de fondo, bien tenue, en la pantalla de inicio de sesión (la que ve todo el mundo
+      antes de entrar). Funciona igual que el logo: subís una imagen y listo.
+    </p>
+    <div id="watermarkPreviewWrap" style="margin-bottom:12px;"></div>
+    <label for="watermarkInput" class="btn secondary small file-label">Elegir imagen</label>
+    <input type="file" accept="image/*" id="watermarkInput" class="visually-hidden" />
+    <button class="btn secondary small" id="removeWatermarkBtn" style="margin-left:8px;">Quitar marca de agua</button>
+  </div>
+
+  <div class="card-panel">
+    <h2>Usuarios</h2>
+    <table id="usersTable">
+      <thead><tr><th>Nombre</th><th>Usuario</th><th>Rol</th><th>Áreas</th><th>Sucursales</th><th>Activo</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <div class="card-panel">
+    <h2>Nuevo usuario</h2>
+    <div class="grid-2">
+      <div class="field"><label>Nombre completo</label><input id="newUserName" /></div>
+      <div class="field"><label>Usuario (para iniciar sesión)</label><input id="newUserUsername" /></div>
+      <div class="field"><label>Contraseña</label><input id="newUserPassword" type="text" /></div>
+      <div class="field"><label>Rol</label>
+        <select id="newUserRole">
+          <option value="admin_general">Administrador General</option>
+          <option value="gerente_mantenimiento">Gerente de Mantenimiento</option>
+          <option value="gerente_operaciones">Gerente de Operaciones</option>
+          <option value="supervisor">Supervisor</option>
+          <option value="staff_operaciones">Staff de Operaciones</option>
+          <option value="staff_mantenimiento">Staff de Mantenimiento</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Fecha de nacimiento (opcional)</label>
+        <input id="newUserBirthDate" type="date" />
+      </div>
+    </div>
+    <p style="color:var(--muted); font-size:12px; margin-top:-6px;">
+      Con la fecha de nacimiento, el cumpleaños de la persona aparece solo, todos los años, en el Calendario.
+    </p>
+    <div class="field"><label>Áreas</label><div class="tag-select" id="newUserAreas"></div></div>
+    <div class="field"><label>Sucursales</label><div class="tag-select" id="newUserSucursales"></div></div>
+    <div class="error-msg" id="newUserError"></div>
+    <button class="btn" id="createUserBtn">Crear usuario</button>
+  </div>
+</div>
+
+<!-- Modal: cambiar contraseña -->
+<div class="modal-backdrop" id="pwModalBackdrop" style="display:none;">
+  <div class="modal">
+    <h3>Cambiar contraseña de <span id="pwUserLabel"></span></h3>
+    <input type="hidden" id="pwUserId" />
+    <div class="field">
+      <label>Contraseña nueva</label>
+      <input type="text" id="pwNewPassword" />
+    </div>
+    <p style="color:var(--muted); font-size:12px; margin-top:-6px;">
+      Por seguridad, el sistema no puede mostrar la contraseña actual de nadie (se guarda de forma
+      irreversible). Acá podés definir una nueva y avisarle a la persona.
+    </p>
+    <div class="error-msg" id="pwError"></div>
+    <div class="modal-actions">
+      <button class="btn secondary" id="pwCancelBtn">Cancelar</button>
+      <button class="btn" id="pwSaveBtn">Guardar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: editar usuario -->
+<div class="modal-backdrop" id="editUserModalBackdrop" style="display:none;">
+  <div class="modal">
+    <h3>Editar usuario</h3>
+    <input type="hidden" id="editUserId" />
+    <div class="field"><label>Nombre completo</label><input id="editUserName" /></div>
+    <div class="field"><label>Rol</label>
+      <select id="editUserRole">
+        <option value="admin_general">Administrador General</option>
+        <option value="gerente_mantenimiento">Gerente de Mantenimiento</option>
+        <option value="gerente_operaciones">Gerente de Operaciones</option>
+        <option value="supervisor">Supervisor</option>
+        <option value="staff_operaciones">Staff de Operaciones</option>
+        <option value="staff_mantenimiento">Staff de Mantenimiento</option>
+      </select>
+    </div>
+    <div class="field"><label>Fecha de nacimiento (opcional)</label><input id="editUserBirthDate" type="date" /></div>
+    <div class="field"><label>Áreas</label><div class="tag-select" id="editUserAreas"></div></div>
+    <div class="field"><label>Sucursales</label><div class="tag-select" id="editUserSucursales"></div></div>
+    <div class="error-msg" id="editUserError"></div>
+    <div class="modal-actions">
+      <button class="btn secondary" id="editUserCancelBtn">Cancelar</button>
+      <button class="btn" id="editUserSaveBtn">Guardar</button>
+    </div>
+  </div>
+</div>
+
+<script src="/js/api.js"></script>
+<script src="/js/roles.js"></script>
+<script>
+let areas = [];
+let sucursales = [];
+(async () => {
+  const user = await requireSession();
+  if (!user) return;
+  if (!isAdmin(user.role)) { window.location.href = roleHome(user.role); return; }
+  renderTopbar(user, '/admin.html');
+
+  await loadAreas();
+  await loadSucursales();
+  await loadUsers();
+  await loadLogo();
+  await loadWatermark();
+
+  document.getElementById('addAreaBtn').addEventListener('click', addArea);
+  document.getElementById('addSucursalBtn').addEventListener('click', addSucursal);
+  document.getElementById('createUserBtn').addEventListener('click', createUser);
+  document.getElementById('backupBtn').addEventListener('click', () => { window.location.href = '/api/backup'; });
+  document.getElementById('logoInput').addEventListener('change', uploadLogo);
+  document.getElementById('removeLogoBtn').addEventListener('click', removeLogo);
+  document.getElementById('watermarkInput').addEventListener('change', uploadWatermark);
+  document.getElementById('removeWatermarkBtn').addEventListener('click', removeWatermark);
+  document.getElementById('pwCancelBtn').addEventListener('click', closePasswordModal);
+  document.getElementById('pwSaveBtn').addEventListener('click', savePassword);
+  document.getElementById('editUserCancelBtn').addEventListener('click', closeEditUserModal);
+  document.getElementById('editUserSaveBtn').addEventListener('click', saveEditUser);
+})();
+
+async function loadAreas() {
+  areas = await Api.areas();
+  document.querySelector('#areasTable tbody').innerHTML = areas.map((a) => `
+    <tr>
+      <td>${escapeHtml(a.name)}</td>
+      <td><button class="btn danger small" data-id="${a.id}">Borrar</button></td>
+    </tr>
+  `).join('') || '<tr><td colspan="2" style="color:var(--muted)">Sin áreas</td></tr>';
+  document.querySelectorAll('#areasTable button').forEach((btn) => btn.addEventListener('click', async () => {
+    if (!confirm('¿Borrar esta área? Se perderán sus tareas asociadas.')) return;
+    await Api.deleteArea(btn.dataset.id);
+    await loadAreas();
+    await loadUsers();
+  }));
+  document.getElementById('newUserAreas').innerHTML = areas.map((a) => `
+    <label><input type="checkbox" value="${a.id}" /> ${escapeHtml(a.name)}</label>
+  `).join('');
+}
+
+async function loadSucursales() {
+  sucursales = await Api.sucursales();
+  document.querySelector('#sucursalesTable tbody').innerHTML = sucursales.map((s) => `
+    <tr>
+      <td>${escapeHtml(s.name)}</td>
+      <td><button class="btn danger small" data-id="${s.id}">Borrar</button></td>
+    </tr>
+  `).join('') || '<tr><td colspan="2" style="color:var(--muted)">Sin sucursales</td></tr>';
+  document.querySelectorAll('#sucursalesTable button').forEach((btn) => btn.addEventListener('click', async () => {
+    if (!confirm('¿Borrar esta sucursal? Se perderán sus tareas asociadas.')) return;
+    await Api.deleteSucursal(btn.dataset.id);
+    await loadSucursales();
+    await loadUsers();
+  }));
+  document.getElementById('newUserSucursales').innerHTML = sucursales.map((s) => `
+    <label><input type="checkbox" value="${s.id}" /> ${escapeHtml(s.name)}</label>
+  `).join('');
+}
+
+async function addArea() {
+  const input = document.getElementById('newAreaName');
+  const name = input.value.trim();
+  if (!name) return;
+  try {
+    await Api.createArea(name);
+    input.value = '';
+    await loadAreas();
+  } catch (err) { alert(err.message); }
+}
+
+async function addSucursal() {
+  const input = document.getElementById('newSucursalName');
+  const name = input.value.trim();
+  if (!name) return;
+  try {
+    await Api.createSucursal(name);
+    input.value = '';
+    await loadSucursales();
+  } catch (err) { alert(err.message); }
+}
+
+async function loadUsers() {
+  const users = await Api.users();
+  document.querySelector('#usersTable tbody').innerHTML = users.map((u) => `
+    <tr>
+      <td>${escapeHtml(u.name)}</td>
+      <td>${escapeHtml(u.username)}</td>
+      <td><span class="pill">${escapeHtml(ROLE_LABEL[u.role] || u.role)}</span></td>
+      <td>${u.areas.map((a) => `<span class="pill">${escapeHtml(a.name)}</span>`).join(' ') || '—'}</td>
+      <td>${u.sucursales.map((s) => `<span class="pill">${escapeHtml(s.name)}</span>`).join(' ') || '—'}</td>
+      <td>${u.active ? 'Sí' : 'No'}</td>
+      <td style="white-space:nowrap;">
+        <button class="btn secondary small editUserBtn" data-id="${u.id}">Editar</button>
+        <button class="btn secondary small toggleActiveBtn" data-id="${u.id}" data-active="${u.active}" style="margin-left:6px;">${u.active ? 'Desactivar' : 'Activar'}</button>
+        <button class="btn secondary small changePwBtn" data-id="${u.id}" data-name="${escapeHtml(u.name)}" style="margin-left:6px;">Cambiar contraseña</button>
+        <button class="btn danger small deleteUserBtn" data-id="${u.id}" data-name="${escapeHtml(u.name)}" style="margin-left:6px;">Eliminar</button>
+      </td>
+    </tr>
+  `).join('');
+  document.querySelectorAll('.editUserBtn').forEach((btn) => btn.addEventListener('click', () => {
+    openEditUserModal(users.find((u) => u.id === Number(btn.dataset.id)));
+  }));
+  document.querySelectorAll('.toggleActiveBtn').forEach((btn) => btn.addEventListener('click', async () => {
+    await Api.updateUser(btn.dataset.id, { active: btn.dataset.active === 'true' ? false : true });
+    await loadUsers();
+  }));
+  document.querySelectorAll('.changePwBtn').forEach((btn) => btn.addEventListener('click', () => {
+    openPasswordModal(btn.dataset.id, btn.dataset.name);
+  }));
+  document.querySelectorAll('.deleteUserBtn').forEach((btn) => btn.addEventListener('click', async () => {
+    if (!confirm(`¿Eliminar a ${btn.dataset.name}? Esta acción no se puede deshacer.`)) return;
+    try {
+      await Api.deleteUser(btn.dataset.id);
+      await loadUsers();
+    } catch (err) { alert(err.message); }
+  }));
+}
+
+function openEditUserModal(user) {
+  document.getElementById('editUserId').value = user.id;
+  document.getElementById('editUserName').value = user.name;
+  document.getElementById('editUserRole').value = user.role;
+  document.getElementById('editUserBirthDate').value = user.birth_date || '';
+  document.getElementById('editUserAreas').innerHTML = areas.map((a) => `
+    <label><input type="checkbox" value="${a.id}" ${user.areas.some((ua) => ua.id === a.id) ? 'checked' : ''} /> ${escapeHtml(a.name)}</label>
+  `).join('');
+  document.getElementById('editUserSucursales').innerHTML = sucursales.map((s) => `
+    <label><input type="checkbox" value="${s.id}" ${user.sucursales.some((us) => us.id === s.id) ? 'checked' : ''} /> ${escapeHtml(s.name)}</label>
+  `).join('');
+  document.getElementById('editUserError').textContent = '';
+  document.getElementById('editUserModalBackdrop').style.display = 'flex';
+}
+function closeEditUserModal() { document.getElementById('editUserModalBackdrop').style.display = 'none'; }
+
+async function saveEditUser() {
+  const id = document.getElementById('editUserId').value;
+  const name = document.getElementById('editUserName').value.trim();
+  const role = document.getElementById('editUserRole').value;
+  const birth_date = document.getElementById('editUserBirthDate').value || null;
+  const area_ids = [...document.querySelectorAll('#editUserAreas input:checked')].map((el) => Number(el.value));
+  const sucursal_ids = [...document.querySelectorAll('#editUserSucursales input:checked')].map((el) => Number(el.value));
+  const errorMsg = document.getElementById('editUserError');
+  if (!name) { errorMsg.textContent = 'El nombre es obligatorio'; return; }
+  try {
+    await Api.updateUser(id, { name, role, birth_date, area_ids, sucursal_ids });
+    closeEditUserModal();
+    await loadUsers();
+  } catch (err) { errorMsg.textContent = err.message; }
+}
+
+function openPasswordModal(userId, userName) {
+  document.getElementById('pwUserId').value = userId;
+  document.getElementById('pwUserLabel').textContent = userName;
+  document.getElementById('pwNewPassword').value = '';
+  document.getElementById('pwError').textContent = '';
+  document.getElementById('pwModalBackdrop').style.display = 'flex';
+}
+function closePasswordModal() { document.getElementById('pwModalBackdrop').style.display = 'none'; }
+
+async function savePassword() {
+  const userId = document.getElementById('pwUserId').value;
+  const password = document.getElementById('pwNewPassword').value;
+  const errorMsg = document.getElementById('pwError');
+  if (!password || password.length < 4) { errorMsg.textContent = 'La contraseña debe tener al menos 4 caracteres'; return; }
+  try {
+    await Api.updateUser(userId, { password });
+    closePasswordModal();
+  } catch (err) { errorMsg.textContent = err.message; }
+}
+
+async function createUser() {
+  const name = document.getElementById('newUserName').value.trim();
+  const username = document.getElementById('newUserUsername').value.trim();
+  const password = document.getElementById('newUserPassword').value;
+  const role = document.getElementById('newUserRole').value;
+  const birth_date = document.getElementById('newUserBirthDate').value || null;
+  const area_ids = [...document.querySelectorAll('#newUserAreas input:checked')].map((el) => Number(el.value));
+  const sucursal_ids = [...document.querySelectorAll('#newUserSucursales input:checked')].map((el) => Number(el.value));
+  const errorMsg = document.getElementById('newUserError');
+  errorMsg.textContent = '';
+  if (!name || !username || !password) { errorMsg.textContent = 'Completá nombre, usuario y contraseña'; return; }
+  try {
+    await Api.createUser({ name, username, password, role, birth_date, area_ids, sucursal_ids });
+    document.getElementById('newUserName').value = '';
+    document.getElementById('newUserUsername').value = '';
+    document.getElementById('newUserPassword').value = '';
+    document.getElementById('newUserBirthDate').value = '';
+    document.querySelectorAll('#newUserAreas input, #newUserSucursales input').forEach((el) => el.checked = false);
+    await loadUsers();
+  } catch (err) {
+    errorMsg.textContent = err.message;
+  }
+}
+
+async function loadLogo() {
+  const { logo_data_url } = await Api.settings();
+  const wrap = document.getElementById('logoPreviewWrap');
+  wrap.innerHTML = logo_data_url
+    ? `<img src="${logo_data_url}" style="max-height:48px; max-width:220px;" />`
+    : `<span style="color:var(--muted); font-size:13px;">Sin logo configurado (se muestra "🎬 Cine Gestión")</span>`;
+}
+
+async function uploadLogo(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    const dataUrl = await compressImage(file, 400, 0.85);
+    await Api.updateSettings({ logo_data_url: dataUrl });
+    await loadLogo();
+    await applyBrandLogo();
+  } catch (err) { alert(err.message); }
+  e.target.value = '';
+}
+
+async function removeLogo() {
+  await Api.updateSettings({ logo_data_url: null });
+  await loadLogo();
+  window.location.reload();
+}
+
+async function loadWatermark() {
+  const { watermark_data_url } = await Api.settings();
+  const wrap = document.getElementById('watermarkPreviewWrap');
+  wrap.innerHTML = watermark_data_url
+    ? `<img src="${watermark_data_url}" style="max-height:80px; max-width:260px; border-radius:8px;" />`
+    : `<span style="color:var(--muted); font-size:13px;">Sin marca de agua configurada</span>`;
+}
+
+async function uploadWatermark(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    // Es una imagen de fondo grande, se permite más resolución que el logo.
+    const dataUrl = await compressImage(file, 1600, 0.75);
+    await Api.updateSettings({ watermark_data_url: dataUrl });
+    await loadWatermark();
+  } catch (err) { alert(err.message); }
+  e.target.value = '';
+}
+
+async function removeWatermark() {
+  await Api.updateSettings({ watermark_data_url: null });
+  await loadWatermark();
+}
+</script>
+</body>
+</html>

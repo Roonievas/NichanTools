@@ -1,0 +1,330 @@
+// Helpers comunes para todas las páginas.
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    ...options,
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    credentials: 'same-origin',
+  });
+  let data = null;
+  try { data = await res.json(); } catch { /* respuesta no-JSON */ }
+  if (!res.ok) {
+    throw new Error((data && data.error) || `Error ${res.status}`);
+  }
+  return data;
+}
+
+const Api = {
+  me: () => api('/api/me'),
+  login: (username, password) => api('/api/login', { method: 'POST', body: JSON.stringify({ username, password }) }),
+  logout: () => api('/api/logout', { method: 'POST' }),
+
+  areas: () => api('/api/areas'),
+  createArea: (name) => api('/api/areas', { method: 'POST', body: JSON.stringify({ name }) }),
+  deleteArea: (id) => api(`/api/areas/${id}`, { method: 'DELETE' }),
+
+  sucursales: () => api('/api/sucursales'),
+  createSucursal: (name) => api('/api/sucursales', { method: 'POST', body: JSON.stringify({ name }) }),
+  deleteSucursal: (id) => api(`/api/sucursales/${id}`, { method: 'DELETE' }),
+
+  users: () => api('/api/users'),
+  createUser: (u) => api('/api/users', { method: 'POST', body: JSON.stringify(u) }),
+  updateUser: (id, u) => api(`/api/users/${id}`, { method: 'PATCH', body: JSON.stringify(u) }),
+  deleteUser: (id) => api(`/api/users/${id}`, { method: 'DELETE' }),
+
+  tasks: (params = {}) => {
+    const qs = new URLSearchParams(params).toString();
+    return api(`/api/tasks${qs ? `?${qs}` : ''}`);
+  },
+  task: (id) => api(`/api/tasks/${id}`),
+  createTask: (t) => api('/api/tasks', { method: 'POST', body: JSON.stringify(t) }),
+  updateTask: (id, t) => api(`/api/tasks/${id}`, { method: 'PATCH', body: JSON.stringify(t) }),
+  deleteTask: (id) => api(`/api/tasks/${id}`, { method: 'DELETE' }),
+
+  addSubtask: (taskId, title) => api(`/api/tasks/${taskId}/subtasks`, { method: 'POST', body: JSON.stringify({ title }) }),
+  updateSubtask: (id, s) => api(`/api/subtasks/${id}`, { method: 'PATCH', body: JSON.stringify(s) }),
+  deleteSubtask: (id) => api(`/api/subtasks/${id}`, { method: 'DELETE' }),
+
+  addImage: (taskId, dataUrl) => api(`/api/tasks/${taskId}/images`, { method: 'POST', body: JSON.stringify({ data_url: dataUrl }) }),
+  deleteImage: (id) => api(`/api/images/${id}`, { method: 'DELETE' }),
+
+  addComment: (taskId, body) => api(`/api/tasks/${taskId}/comments`, { method: 'POST', body: JSON.stringify({ body }) }),
+
+  objectives: () => api('/api/objectives'),
+  createObjective: (o) => api('/api/objectives', { method: 'POST', body: JSON.stringify(o) }),
+  updateObjective: (id, o) => api(`/api/objectives/${id}`, { method: 'PATCH', body: JSON.stringify(o) }),
+  addSubObjective: (objId, s) => api(`/api/objectives/${objId}/sub`, { method: 'POST', body: JSON.stringify(s) }),
+  updateSubObjective: (id, s) => api(`/api/sub_objectives/${id}`, { method: 'PATCH', body: JSON.stringify(s) }),
+
+  evaluations: () => api('/api/evaluations'),
+  createEvaluation: (e) => api('/api/evaluations', { method: 'POST', body: JSON.stringify(e) }),
+
+  notifications: () => api('/api/notifications'),
+  markNotificationRead: (id) => api(`/api/notifications/${id}/read`, { method: 'POST' }),
+  sentNotifications: () => api('/api/notifications/sent'),
+  notificationRecipientOptions: () => api('/api/notifications/recipients-options'),
+  sendNotification: (n) => api('/api/notifications', { method: 'POST', body: JSON.stringify(n) }),
+  reactToNotification: (id, reaction) => api(`/api/notifications/${id}/reaction`, { method: 'POST', body: JSON.stringify({ reaction }) }),
+  notificationReplies: (id) => api(`/api/notifications/${id}/replies`),
+  replyToNotification: (id, body) => api(`/api/notifications/${id}/replies`, { method: 'POST', body: JSON.stringify({ body }) }),
+
+  settings: () => api('/api/settings'),
+  updateSettings: (s) => api('/api/settings', { method: 'PATCH', body: JSON.stringify(s) }),
+
+  calendarEvents: (year, month) => api(`/api/calendar-events?year=${year}&month=${month}`),
+  createCalendarEvent: (e) => api('/api/calendar-events', { method: 'POST', body: JSON.stringify(e) }),
+  updateCalendarEvent: (id, e) => api(`/api/calendar-events/${id}`, { method: 'PATCH', body: JSON.stringify(e) }),
+  deleteCalendarEvent: (id) => api(`/api/calendar-events/${id}`, { method: 'DELETE' }),
+
+  maintenanceAreas: () => api('/api/maintenance/areas'),
+  maintenanceReports: () => api('/api/maintenance'),
+  maintenanceReport: (id) => api(`/api/maintenance/${id}`),
+  createMaintenanceReport: (m) => api('/api/maintenance', { method: 'POST', body: JSON.stringify(m) }),
+  updateMaintenanceReport: (id, m) => api(`/api/maintenance/${id}`, { method: 'PATCH', body: JSON.stringify(m) }),
+  completeMaintenanceReport: (id, staff_notes) => api(`/api/maintenance/${id}/complete`, { method: 'POST', body: JSON.stringify({ staff_notes }) }),
+};
+
+// Las columnas de fecha/hora llegan distinto según el motor: en SQLite
+// siempre son texto ("2026-09-20" o "2026-09-20 15:26:52"); en Postgres,
+// las columnas TIMESTAMP llegan ya convertidas a objetos Date de JS. Esta
+// función normaliza cualquiera de los dos casos.
+function toJsDate(value) {
+  if (value instanceof Date) return value;
+  if (typeof value === 'string') {
+    return new Date(value.length <= 10 ? `${value}T00:00:00` : value.replace(' ', 'T'));
+  }
+  return new Date(value);
+}
+
+function fmtDate(value) {
+  if (!value) return '';
+  const d = toJsDate(value);
+  if (isNaN(d)) return String(value);
+  return d.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
+// Igual que fmtDate pero agrega la hora (para comentarios, notificaciones, etc).
+function fmtDateTime(value) {
+  if (!value) return '';
+  const d = toJsDate(value);
+  if (isNaN(d)) return String(value);
+  return d.toLocaleString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+function isOverdue(iso) {
+  if (!iso) return false;
+  const d = new Date(iso.length <= 10 ? `${iso}T23:59:59` : iso);
+  return d < new Date() && d.toDateString() !== new Date().toDateString();
+}
+
+// ¿Vence en las próximas 48hs (o ya venció) y no está completada? Se usa
+// para las alertas de prioridad al entrar a la app.
+function isDueSoon(iso, hoursAhead = 48) {
+  if (!iso) return false;
+  const d = new Date(`${iso}T23:59:59`);
+  const limit = new Date(Date.now() + hoursAhead * 60 * 60 * 1000);
+  return d <= limit;
+}
+
+function escapeHtml(str) {
+  return String(str ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+const PRIORITIES = ['baja', 'media', 'alta', 'urgente'];
+const PRIORITY_LABEL = { baja: 'Baja', media: 'Media', alta: 'Alta', urgente: 'Urgente' };
+const SHIFTS = ['mañana', 'tarde', 'noche'];
+const SHIFT_LABEL = { 'mañana': 'Mañana', tarde: 'Tarde', noche: 'Noche' };
+const RECURRENCE_FREQS = ['diaria', 'semanal', 'mensual', 'anual'];
+const RECURRENCE_LABEL = { diaria: 'Diaria', semanal: 'Semanal', mensual: 'Mensual', anual: 'Anual' };
+const WEEKDAY_LABEL = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+
+function progressColor(pct) {
+  if (pct >= 100) return 'green';
+  if (pct >= 50) return 'yellow';
+  if (pct >= 1) return 'orange';
+  return 'red';
+}
+
+// Redimensiona y comprime una foto en el navegador antes de subirla, para
+// no llenar la base de datos con fotos pesadas de celular. Devuelve un
+// data URL (base64) listo para mandar a la API.
+function compressImage(file, maxWidth = 1000, quality = 0.6) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('No se pudo leer la imagen'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Archivo de imagen inválido'));
+      img.onload = () => {
+        const scale = Math.min(1, maxWidth / img.width);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+// Redirige a /login.html si no hay sesión. Devuelve el usuario logueado.
+async function requireSession() {
+  try {
+    return await Api.me();
+  } catch {
+    window.location.href = '/login.html';
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------
+// Selector múltiple tipo "lista desplegable" (para asignar personas a una
+// tarea, destinatarios de notificaciones, etc). Cada persona/opción tiene
+// un color fijo (según su id); lo elegido se muestra como tags de colores
+// que se pueden sacar con la X sin abrir el panel, y el panel de abajo es
+// compacto, con un puntito de color por fila en vez de espacios sueltos.
+// ---------------------------------------------------------------------
+const MULTISELECT_PALETTE = [
+  '#2563eb', '#dc2626', '#16a34a', '#d97706', '#7c3aed',
+  '#0891b2', '#db2777', '#65a30d', '#ea580c', '#4f46e5',
+];
+function multiselectColor(id) {
+  const n = Math.abs(Number(id)) || 0;
+  return MULTISELECT_PALETTE[n % MULTISELECT_PALETTE.length];
+}
+
+function renderMultiSelect(container, items, selectedIds, opts = {}) {
+  const placeholder = opts.placeholder || 'Elegí una o más personas';
+  let selected = new Set((selectedIds || []).map(Number));
+
+  container.innerHTML = `
+    <div class="multiselect">
+      <div class="multiselect-tags"></div>
+      <button type="button" class="multiselect-toggle">+ ${escapeHtml(placeholder)}</button>
+      <div class="multiselect-panel">
+        ${items.map((it) => `
+          <label>
+            <input type="checkbox" value="${it.id}" ${selected.has(Number(it.id)) ? 'checked' : ''}/>
+            <span class="ms-dot" style="background:${multiselectColor(it.id)}"></span>
+            <span class="ms-name">${escapeHtml(it.name)}</span>
+          </label>
+        `).join('') || '<div class="empty-state" style="padding:8px 4px;">Sin opciones</div>'}
+      </div>
+    </div>
+  `;
+  const root = container.querySelector('.multiselect');
+  const tagsWrap = root.querySelector('.multiselect-tags');
+  const toggle = root.querySelector('.multiselect-toggle');
+  const panel = root.querySelector('.multiselect-panel');
+
+  function render() {
+    const chosen = items.filter((it) => selected.has(Number(it.id)));
+    tagsWrap.innerHTML = chosen.map((it) => `
+      <span class="ms-tag" style="background:${multiselectColor(it.id)}22; color:${multiselectColor(it.id)}; border-color:${multiselectColor(it.id)}55;" data-id="${it.id}">
+        ${escapeHtml(it.name)}
+        <button type="button" class="ms-tag-remove" data-id="${it.id}" title="Quitar">&times;</button>
+      </span>
+    `).join('');
+    tagsWrap.style.display = chosen.length ? 'flex' : 'none';
+    toggle.textContent = chosen.length ? `+ Agregar más` : `+ ${placeholder}`;
+    tagsWrap.querySelectorAll('.ms-tag-remove').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const id = Number(btn.dataset.id);
+        selected.delete(id);
+        const cb = panel.querySelector(`input[value="${id}"]`);
+        if (cb) cb.checked = false;
+        render();
+      });
+    });
+  }
+  render();
+
+  toggle.addEventListener('click', (e) => {
+    e.stopPropagation();
+    document.querySelectorAll('.multiselect-panel.open').forEach((p) => { if (p !== panel) p.classList.remove('open'); });
+    panel.classList.toggle('open');
+  });
+  panel.addEventListener('click', (e) => e.stopPropagation());
+  panel.querySelectorAll('input[type=checkbox]').forEach((cb) => {
+    cb.addEventListener('change', () => {
+      const id = Number(cb.value);
+      if (cb.checked) selected.add(id); else selected.delete(id);
+      render();
+    });
+  });
+  document.addEventListener('click', () => panel.classList.remove('open'));
+
+  return {
+    getSelected: () => [...selected],
+    setSelected: (ids) => {
+      selected = new Set((ids || []).map(Number));
+      panel.querySelectorAll('input[type=checkbox]').forEach((cb) => { cb.checked = selected.has(Number(cb.value)); });
+      render();
+    },
+  };
+}
+
+// ---------------------------------------------------------------------
+// Barra superior, común a todas las páginas. Incluye el logo (si el
+// gerente configuró uno) y la campanita de notificaciones.
+// ---------------------------------------------------------------------
+function renderTopbar(user, activePage) {
+  // OPERACIONES: solo los tableros de Operaciones (nunca Mantenimiento ni
+  // Administración, que tienen su propia sección de navegación).
+  const links = [
+    { href: '/board.html', label: 'Operaciones', roles: OPS_NAV_ROLES },
+    { href: '/mi-tablero.html', label: 'Mi Tablero', roles: PERSONAL_TASK_ROLES },
+    { href: '/calendario.html', label: 'Calendario', roles: OPS_NAV_ROLES },
+    { href: '/objetivos.html', label: 'Objetivos', roles: OPS_NAV_ROLES },
+    { href: '/mantenimiento.html', label: 'Mantenimiento', roles: MAINT_NAV_ROLES },
+    { href: '/notificaciones.html', label: 'Notificaciones', roles: ROLES },
+    { href: '/admin.html', label: 'Administración', roles: ADMIN_ROLES },
+  ].filter((l) => l.roles.includes(user.role));
+
+  const nav = links.map((l) => `<a href="${l.href}" class="${activePage === l.href ? 'active' : ''}">${l.label}${l.href === '/notificaciones.html' ? '<span class="notif-badge" id="notifBadge" style="display:none"></span>' : ''}</a>`).join('');
+
+  document.getElementById('topbar').innerHTML = `
+    <div class="brand" id="brandLogo">🎬 Cine Gestión</div>
+    <nav>${nav}</nav>
+    <div class="who">
+      <span>${escapeHtml(user.name)} · <span class="pill">${escapeHtml(ROLE_LABEL[user.role] || user.role)}</span></span>
+      <button class="btn secondary small" id="logoutBtn">Salir</button>
+    </div>
+  `;
+  document.getElementById('logoutBtn').addEventListener('click', async () => {
+    await Api.logout();
+    window.location.href = '/login.html';
+  });
+
+  applyBrandLogo();
+  refreshNotifBadge();
+}
+
+async function applyBrandLogo() {
+  try {
+    const { logo_data_url } = await Api.settings();
+    const brand = document.getElementById('brandLogo');
+    if (brand && logo_data_url) {
+      brand.innerHTML = `<img src="${logo_data_url}" alt="Logo" class="brand-logo-img" />`;
+    }
+  } catch { /* si falla, se queda con el texto por defecto */ }
+}
+
+async function refreshNotifBadge() {
+  const badge = document.getElementById('notifBadge');
+  if (!badge) return;
+  try {
+    const list = await Api.notifications();
+    const unread = list.filter((n) => !n.read_at).length;
+    if (unread > 0) {
+      badge.textContent = unread > 9 ? '9+' : String(unread);
+      badge.style.display = 'inline-flex';
+    } else {
+      badge.style.display = 'none';
+    }
+  } catch { /* silencioso */ }
+}

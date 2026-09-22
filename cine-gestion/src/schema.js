@@ -1,0 +1,455 @@
+const db = require('./db');
+
+// DDL levemente distinto entre SQLite y Postgres (autoincremental, tipos).
+async function init() {
+  const isPg = db.kind === 'pg';
+  const idType = isPg ? 'SERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
+  const ts = isPg ? 'TIMESTAMP' : 'TEXT';
+  const now = isPg ? '(NOW())' : "(datetime('now'))";
+
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS areas (
+      id ${idType},
+      name TEXT NOT NULL UNIQUE,
+      created_at ${ts} DEFAULT ${now}
+    );
+
+    CREATE TABLE IF NOT EXISTS sucursales (
+      id ${idType},
+      name TEXT NOT NULL UNIQUE,
+      created_at ${ts} DEFAULT ${now}
+    );
+
+    CREATE TABLE IF NOT EXISTS users (
+      id ${idType},
+      name TEXT NOT NULL,
+      username TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('admin_general','gerente_mantenimiento','gerente_operaciones','supervisor','staff_operaciones','staff_mantenimiento')),
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at ${ts} DEFAULT ${now}
+    );
+
+    CREATE TABLE IF NOT EXISTS user_areas (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      area_id INTEGER NOT NULL REFERENCES areas(id) ON DELETE CASCADE,
+      PRIMARY KEY (user_id, area_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS user_sucursales (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      sucursal_id INTEGER NOT NULL REFERENCES sucursales(id) ON DELETE CASCADE,
+      PRIMARY KEY (user_id, sucursal_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS tasks (
+      id ${idType},
+      area_id INTEGER NOT NULL REFERENCES areas(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      description TEXT,
+      assignee_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      due_date TEXT,
+      status TEXT NOT NULL DEFAULT 'pendiente' CHECK (status IN ('pendiente','en_progreso','completada')),
+      created_by INTEGER REFERENCES users(id),
+      created_at ${ts} DEFAULT ${now},
+      completed_at ${ts}
+    );
+
+    CREATE TABLE IF NOT EXISTS task_assignees (
+      task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      PRIMARY KEY (task_id, user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS subtasks (
+      id ${idType},
+      task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      completed INTEGER NOT NULL DEFAULT 0,
+      position INTEGER NOT NULL DEFAULT 0,
+      created_at ${ts} DEFAULT ${now}
+    );
+
+    CREATE TABLE IF NOT EXISTS task_images (
+      id ${idType},
+      task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      data_url TEXT NOT NULL,
+      uploaded_by INTEGER REFERENCES users(id),
+      created_at ${ts} DEFAULT ${now}
+    );
+
+    CREATE TABLE IF NOT EXISTS task_comments (
+      id ${idType},
+      task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      user_id INTEGER REFERENCES users(id),
+      body TEXT NOT NULL,
+      created_at ${ts} DEFAULT ${now}
+    );
+
+    CREATE TABLE IF NOT EXISTS objectives (
+      id ${idType},
+      period_label TEXT NOT NULL,
+      percap_target REAL,
+      percap_actual REAL,
+      notes TEXT,
+      created_by INTEGER REFERENCES users(id),
+      created_at ${ts} DEFAULT ${now}
+    );
+
+    CREATE TABLE IF NOT EXISTS sub_objectives (
+      id ${idType},
+      objective_id INTEGER NOT NULL REFERENCES objectives(id) ON DELETE CASCADE,
+      area_id INTEGER REFERENCES areas(id) ON DELETE SET NULL,
+      name TEXT NOT NULL,
+      target TEXT,
+      actual TEXT,
+      created_at ${ts} DEFAULT ${now}
+    );
+
+    CREATE TABLE IF NOT EXISTS evaluations (
+      id ${idType},
+      supervisor_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      period_label TEXT NOT NULL,
+      score REAL NOT NULL,
+      notes TEXT,
+      created_by INTEGER REFERENCES users(id),
+      created_at ${ts} DEFAULT ${now}
+    );
+
+    CREATE TABLE IF NOT EXISTS personal_tasks (
+      id ${idType},
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      description TEXT,
+      due_date TEXT,
+      status TEXT NOT NULL DEFAULT 'pendiente' CHECK (status IN ('pendiente','en_progreso','completada')),
+      position INTEGER NOT NULL DEFAULT 0,
+      created_at ${ts} DEFAULT ${now}
+    );
+
+    CREATE TABLE IF NOT EXISTS notifications (
+      id ${idType},
+      sender_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      title TEXT NOT NULL,
+      body TEXT,
+      created_at ${ts} DEFAULT ${now}
+    );
+
+    CREATE TABLE IF NOT EXISTS notification_recipients (
+      notification_id INTEGER NOT NULL REFERENCES notifications(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      read_at ${ts},
+      PRIMARY KEY (notification_id, user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS notification_replies (
+      id ${idType},
+      notification_id INTEGER NOT NULL REFERENCES notifications(id) ON DELETE CASCADE,
+      user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      body TEXT NOT NULL,
+      created_at ${ts} DEFAULT ${now}
+    );
+
+    CREATE TABLE IF NOT EXISTS maintenance_reports (
+      id ${idType},
+      sucursal_id INTEGER REFERENCES sucursales(id),
+      area TEXT NOT NULL,
+      description TEXT NOT NULL,
+      urgent INTEGER NOT NULL DEFAULT 0,
+      dangerous INTEGER NOT NULL DEFAULT 0,
+      visible_to_client INTEGER NOT NULL DEFAULT 0,
+      blocks_operation INTEGER NOT NULL DEFAULT 0,
+      priority TEXT NOT NULL DEFAULT 'media',
+      photo_data_url TEXT NOT NULL,
+      created_by INTEGER REFERENCES users(id),
+      created_at ${ts} DEFAULT ${now},
+      is_read INTEGER NOT NULL DEFAULT 0,
+      read_at ${ts},
+      read_by INTEGER REFERENCES users(id),
+      materials TEXT,
+      scheduled_date TEXT,
+      due_date TEXT,
+      manager_notes TEXT,
+      assigned_to INTEGER REFERENCES users(id),
+      assigned_at ${ts},
+      status TEXT NOT NULL DEFAULT 'pendiente' CHECK (status IN ('pendiente','asignada','finalizada')),
+      staff_notes TEXT,
+      completed_at ${ts}
+    );
+
+    CREATE TABLE IF NOT EXISTS app_settings (
+      id INTEGER PRIMARY KEY,
+      logo_data_url TEXT,
+      updated_at ${ts} DEFAULT ${now}
+    );
+
+    CREATE TABLE IF NOT EXISTS calendar_events (
+      id ${idType},
+      title TEXT NOT NULL,
+      description TEXT,
+      sucursal_id INTEGER REFERENCES sucursales(id) ON DELETE CASCADE,
+      event_date TEXT NOT NULL,
+      event_type TEXT NOT NULL DEFAULT 'otro' CHECK (event_type IN (
+        'cumpleanos_cliente','avant_premiere','colegio_empresa','alquiler_sala',
+        'reserva_aliado','show','feriado','no_laborable','otro'
+      )),
+      requires_maintenance INTEGER NOT NULL DEFAULT 0,
+      maintenance_description TEXT,
+      created_by INTEGER REFERENCES users(id),
+      created_at ${ts} DEFAULT ${now}
+    );
+  `);
+
+  await migrateNewTaskColumns(isPg);
+  await migrateNewUserColumns(isPg);
+  await migrateUserRoles(isPg);
+  await migrateNewAppSettingsColumns(isPg);
+  await migrateNewAreaSucursalColumns(isPg);
+  await migrateNewNotificationRecipientColumns(isPg);
+  await migrateNewPersonalTaskColumns(isPg);
+  await backfillTaskAssignees();
+  await backfillDefaultSucursal();
+  await ensureAppSettingsRow();
+  const personalIds = await ensurePersonalPlaceholder();
+  await migratePersonalTasksIntoTasks(personalIds);
+}
+
+// Agrega columnas nuevas a "tasks" si vienen de una versión anterior de la
+// app (bases ya existentes en Supabase u otro Postgres, o un data/cine.db
+// viejo). Es seguro correrlo siempre: si la columna ya existe, no hace nada.
+async function columnExists(table, column, isPg) {
+  const exists = isPg
+    ? await db.get(
+        `SELECT 1 FROM information_schema.columns WHERE table_name = ? AND column_name = ?`,
+        [table, column]
+      )
+    : await db.get(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`, [column]);
+  return !!exists;
+}
+
+async function migrateNewTaskColumns(isPg) {
+  const newColumns = [
+    { name: 'priority', ddl: "TEXT NOT NULL DEFAULT 'media'" },
+    { name: 'shift', ddl: 'TEXT' },
+    { name: 'sucursal_id', ddl: 'INTEGER REFERENCES sucursales(id)' },
+    { name: 'recurrence_freq', ddl: 'TEXT' },
+    { name: 'recurrence_weekdays', ddl: 'TEXT' },
+    { name: 'recurrence_until', ddl: 'TEXT' },
+    { name: 'recurrence_root_id', ddl: 'INTEGER REFERENCES tasks(id)' },
+    { name: 'source', ddl: 'TEXT' },
+    { name: 'is_personal', ddl: 'INTEGER NOT NULL DEFAULT 0' },
+    { name: 'owner_id', ddl: 'INTEGER REFERENCES users(id)' },
+  ];
+
+  for (const col of newColumns) {
+    if (!(await columnExists('tasks', col.name, isPg))) {
+      await db.exec(`ALTER TABLE tasks ADD COLUMN ${col.name} ${col.ddl}`);
+    }
+  }
+}
+
+// failed_attempts/locked_until: para el bloqueo temporal de login por
+// intentos fallidos (ver routes/auth.js). birth_date: fecha de nacimiento,
+// para generar automáticamente el evento de cumpleaños en el Calendario.
+async function migrateNewUserColumns(isPg) {
+  const newColumns = [
+    { name: 'failed_attempts', ddl: 'INTEGER NOT NULL DEFAULT 0' },
+    { name: 'locked_until', ddl: 'TEXT' },
+    { name: 'birth_date', ddl: 'TEXT' },
+  ];
+  for (const col of newColumns) {
+    if (!(await columnExists('users', col.name, isPg))) {
+      await db.exec(`ALTER TABLE users ADD COLUMN ${col.name} ${col.ddl}`);
+    }
+  }
+}
+
+// Pasa del modelo viejo de 3 roles (gerente/supervisor/staff) al nuevo de
+// 6 roles (admin_general/gerente_mantenimiento/gerente_operaciones/
+// supervisor/staff_operaciones/staff_mantenimiento), traduciendo las
+// cuentas existentes: "gerente" -> "admin_general" (conserva TODO el
+// acceso que ya tenía), "staff" -> "staff_operaciones" (conserva el mismo
+// acceso a Operaciones que ya tenía). "supervisor" no cambia de nombre.
+// Se detecta solo si hace falta migrar (idempotente): si ya no queda
+// ninguna cuenta con los roles viejos, no hace nada.
+const NEW_ROLES = [
+  'admin_general', 'gerente_mantenimiento', 'gerente_operaciones',
+  'supervisor', 'staff_operaciones', 'staff_mantenimiento',
+];
+async function roleCheckAllowsNewRoles(isPg) {
+  // Mira la definición real del CHECK de la columna "role" (no las filas:
+  // una tabla vieja recién creada y todavía sin usuarios también necesita
+  // que se le actualice el CHECK).
+  if (isPg) {
+    const row = await db.get(
+      `SELECT cc.check_clause AS def FROM information_schema.check_constraints cc
+       JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = cc.constraint_name
+       WHERE ccu.table_name = 'users' AND ccu.column_name = 'role'`
+    );
+    return !!(row && row.def && row.def.includes('admin_general'));
+  }
+  const row = await db.get(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'`);
+  return !!(row && row.sql && row.sql.includes('admin_general'));
+}
+
+async function migrateUserRoles(isPg) {
+  if (await roleCheckAllowsNewRoles(isPg)) return;
+
+  if (isPg) {
+    // Postgres permite sacar y poner el CHECK directamente, sin tocar filas.
+    await db.exec('ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check');
+    await db.run(`UPDATE users SET role = 'admin_general' WHERE role = 'gerente'`);
+    await db.run(`UPDATE users SET role = 'staff_operaciones' WHERE role = 'staff'`);
+    await db.exec(`ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN (${NEW_ROLES.map((r) => `'${r}'`).join(',')}))`);
+  } else {
+    // SQLite no permite modificar un CHECK con ALTER TABLE: se reconstruye
+    // la tabla (patrón estándar de SQLite), conservando los mismos ids
+    // para que ninguna referencia existente (tareas, comentarios, fotos,
+    // notificaciones, mantenimiento, etc.) se rompa.
+    await db.exec(`
+      PRAGMA foreign_keys = OFF;
+      CREATE TABLE users_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        username TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN (${NEW_ROLES.map((r) => `'${r}'`).join(',')})),
+        active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT DEFAULT (datetime('now')),
+        failed_attempts INTEGER NOT NULL DEFAULT 0,
+        locked_until TEXT
+      );
+      INSERT INTO users_new (id, name, username, password_hash, role, active, created_at, failed_attempts, locked_until)
+        SELECT id, name, username, password_hash,
+          CASE role WHEN 'gerente' THEN 'admin_general' WHEN 'staff' THEN 'staff_operaciones' ELSE role END,
+          active, created_at, failed_attempts, locked_until
+        FROM users;
+      DROP TABLE users;
+      ALTER TABLE users_new RENAME TO users;
+      PRAGMA foreign_keys = ON;
+    `);
+  }
+}
+
+// marca de agua para la landing (login): misma lógica que el logo, en
+// una columna aparte para poder cambiarlas por separado.
+async function migrateNewAppSettingsColumns(isPg) {
+  if (!(await columnExists('app_settings', 'watermark_data_url', isPg))) {
+    await db.exec('ALTER TABLE app_settings ADD COLUMN watermark_data_url TEXT');
+  }
+}
+
+// "is_system": marca la Área y Sucursal reservadas para tareas personales
+// (Mi Tablero). Se ocultan de los listados normales (admin, tabs de
+// tableros) para no confundir a nadie.
+async function migrateNewAreaSucursalColumns(isPg) {
+  if (!(await columnExists('areas', 'is_system', isPg))) {
+    await db.exec('ALTER TABLE areas ADD COLUMN is_system INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!(await columnExists('sucursales', 'is_system', isPg))) {
+    await db.exec('ALTER TABLE sucursales ADD COLUMN is_system INTEGER NOT NULL DEFAULT 0');
+  }
+}
+
+// "reaction": 👍/👎 del Staff a una notificación (en vez de responder por texto).
+async function migrateNewNotificationRecipientColumns(isPg) {
+  if (!(await columnExists('notification_recipients', 'reaction', isPg))) {
+    await db.exec('ALTER TABLE notification_recipients ADD COLUMN reaction TEXT');
+  }
+}
+
+// "migrated": para no volver a copiar una tarea personal vieja dos veces.
+async function migrateNewPersonalTaskColumns(isPg) {
+  if (!(await columnExists('personal_tasks', 'migrated', isPg))) {
+    await db.exec('ALTER TABLE personal_tasks ADD COLUMN migrated INTEGER NOT NULL DEFAULT 0');
+  }
+}
+
+// Las tareas creadas antes de la multi-asignación tienen su persona en
+// tasks.assignee_id. Las copiamos a task_assignees una sola vez (si ya
+// están copiadas, no duplica nada).
+async function backfillTaskAssignees() {
+  const pending = await db.all(
+    `SELECT id, assignee_id FROM tasks
+     WHERE assignee_id IS NOT NULL
+       AND id NOT IN (SELECT task_id FROM task_assignees)`
+  );
+  for (const t of pending) {
+    await db.run(
+      `INSERT INTO task_assignees (task_id, user_id) VALUES (?, ?)`,
+      [t.id, t.assignee_id]
+    );
+  }
+}
+
+// Las tareas y usuarios creados antes de que existieran las Sucursales
+// quedan asignados a "Ruta 20" (la sucursal original) para no perder nada
+// ni romper el acceso de nadie.
+async function backfillDefaultSucursal() {
+  let ruta20 = await db.get('SELECT * FROM sucursales WHERE name = ?', ['Ruta 20']);
+  if (!ruta20) {
+    const r = await db.run('INSERT INTO sucursales (name) VALUES (?)', ['Ruta 20']);
+    ruta20 = { id: r.lastInsertRowid };
+  }
+  await db.run('UPDATE tasks SET sucursal_id = ? WHERE sucursal_id IS NULL', [ruta20.id]);
+
+  const usersWithoutSucursal = await db.all(
+    `SELECT id FROM users WHERE id NOT IN (SELECT user_id FROM user_sucursales)`
+  );
+  for (const u of usersWithoutSucursal) {
+    await db.run('INSERT INTO user_sucursales (user_id, sucursal_id) VALUES (?, ?)', [u.id, ruta20.id]);
+  }
+}
+
+async function ensureAppSettingsRow() {
+  const row = await db.get('SELECT * FROM app_settings WHERE id = 1');
+  if (!row) {
+    await db.run('INSERT INTO app_settings (id, logo_data_url) VALUES (1, NULL)');
+  }
+}
+
+const PERSONAL_PLACEHOLDER_NAME = '— Personal (uso interno) —';
+
+// Las tareas personales (Mi Tablero) reutilizan la tabla "tasks" para tener
+// el mismo formulario/lógica que las tareas normales (fotos, subtareas,
+// fuente, etc.), pero no pertenecen a ninguna Área/Sucursal real: son
+// privadas de cada usuario. Como area_id es NOT NULL, se les asigna una
+// Área y Sucursal "placeholder" ocultas (is_system = 1), que nunca se
+// muestran en Administración ni en las pestañas del tablero, y que jamás
+// se usan para calcular permisos (canAccessTask trata is_personal aparte).
+async function ensurePersonalPlaceholder() {
+  let area = await db.get('SELECT * FROM areas WHERE name = ?', [PERSONAL_PLACEHOLDER_NAME]);
+  if (!area) {
+    const r = await db.run('INSERT INTO areas (name, is_system) VALUES (?, 1)', [PERSONAL_PLACEHOLDER_NAME]);
+    area = { id: r.lastInsertRowid };
+  } else if (!area.is_system) {
+    await db.run('UPDATE areas SET is_system = 1 WHERE id = ?', [area.id]);
+  }
+  let sucursal = await db.get('SELECT * FROM sucursales WHERE name = ?', [PERSONAL_PLACEHOLDER_NAME]);
+  if (!sucursal) {
+    const r = await db.run('INSERT INTO sucursales (name, is_system) VALUES (?, 1)', [PERSONAL_PLACEHOLDER_NAME]);
+    sucursal = { id: r.lastInsertRowid };
+  } else if (!sucursal.is_system) {
+    await db.run('UPDATE sucursales SET is_system = 1 WHERE id = ?', [sucursal.id]);
+  }
+  return { areaId: area.id, sucursalId: sucursal.id };
+}
+
+// Copia, una sola vez, las tareas de la vieja tabla "personal_tasks" a la
+// tabla "tasks" (marcadas is_personal=1, con dueño = owner_id) para que
+// pasen a usar el mismo formulario/funcionalidad completa que el resto de
+// las tareas. La tabla vieja NO se borra (por las dudas), solo se marca
+// cada fila como "migrated" para no duplicarla en el próximo arranque.
+async function migratePersonalTasksIntoTasks({ areaId, sucursalId }) {
+  const pending = await db.all('SELECT * FROM personal_tasks WHERE migrated = 0');
+  for (const t of pending) {
+    await db.run(
+      `INSERT INTO tasks (area_id, sucursal_id, title, description, due_date, status, created_by, is_personal, owner_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+      [areaId, sucursalId, t.title, t.description, t.due_date, t.status, t.user_id, t.user_id]
+    );
+    await db.run('UPDATE personal_tasks SET migrated = 1 WHERE id = ?', [t.id]);
+  }
+}
+
+module.exports = { init };

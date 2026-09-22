@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Calendario · Cine Gestión</title>
+<link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+<div class="topbar" id="topbar"></div>
+<div class="container">
+  <div class="board-toolbar">
+    <h1 id="calTitle" style="margin:0">Calendario</h1>
+    <div style="display:flex; gap:10px; align-items:center;">
+      <button class="btn secondary small" id="prevMonthBtn">&larr; Mes anterior</button>
+      <button class="btn secondary small" id="todayBtn">Hoy</button>
+      <button class="btn secondary small" id="nextMonthBtn">Mes siguiente &rarr;</button>
+      <button class="btn" id="newEventBtn" style="display:none;">+ Nuevo evento</button>
+    </div>
+  </div>
+
+  <div class="card-panel">
+    <div class="cal-grid" id="calGrid"></div>
+  </div>
+</div>
+
+<script src="/js/api.js"></script>
+<script src="/js/roles.js"></script>
+<script src="/js/task-detail.js"></script>
+<script>
+let currentUser = null;
+let viewYear, viewMonth; // viewMonth: 1-12
+let monthTasks = [];
+let monthEvents = [];
+let sucursalesCache = [];
+const CAN_MANAGE_EVENTS_ROLES = OPS_MANAGE_ROLES;
+const WEEKDAY_HEADERS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+const EVENT_TYPE_LABEL = {
+  cumpleanos_cliente: 'Reserva de cumpleaños',
+  avant_premiere: 'Avant premiere',
+  colegio_empresa: 'Colegio / Empresa',
+  alquiler_sala: 'Alquiler de sala',
+  reserva_aliado: 'Reserva de aliados',
+  show: 'Show',
+  feriado: 'Feriado',
+  no_laborable: 'Día no laborable',
+  cumpleanos_usuario: 'Cumpleaños',
+  otro: 'Otro',
+};
+
+(async () => {
+  currentUser = await requireSession();
+  if (!currentUser) return;
+  if (!OPS_NAV_ROLES.includes(currentUser.role)) { window.location.href = roleHome(currentUser.role); return; }
+  renderTopbar(currentUser, '/calendario.html');
+
+  const now = new Date();
+  viewYear = now.getFullYear();
+  viewMonth = now.getMonth() + 1;
+
+  if (CAN_MANAGE_EVENTS_ROLES.includes(currentUser.role)) {
+    document.getElementById('newEventBtn').style.display = 'inline-flex';
+    sucursalesCache = await Api.sucursales();
+  }
+
+  document.getElementById('prevMonthBtn').addEventListener('click', () => changeMonth(-1));
+  document.getElementById('nextMonthBtn').addEventListener('click', () => changeMonth(1));
+  document.getElementById('todayBtn').addEventListener('click', () => {
+    viewYear = now.getFullYear();
+    viewMonth = now.getMonth() + 1;
+    loadMonth();
+  });
+  document.getElementById('newEventBtn').addEventListener('click', () => openEventForm());
+
+  await loadMonth();
+})();
+
+function changeMonth(delta) {
+  viewMonth += delta;
+  if (viewMonth < 1) { viewMonth = 12; viewYear -= 1; }
+  if (viewMonth > 12) { viewMonth = 1; viewYear += 1; }
+  loadMonth();
+}
+
+const MONTH_NAMES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+
+async function loadMonth() {
+  document.getElementById('calTitle').textContent = `${MONTH_NAMES[viewMonth - 1]} ${viewYear}`;
+  const mm = String(viewMonth).padStart(2, '0');
+  const from = `${viewYear}-${mm}-01`;
+  const lastDay = new Date(Date.UTC(viewYear, viewMonth, 0)).getUTCDate();
+  const to = `${viewYear}-${mm}-${String(lastDay).padStart(2, '0')}`;
+
+  const allTasks = await Api.tasks();
+  monthTasks = allTasks.filter((t) => t.due_date && t.due_date >= from && t.due_date <= to);
+  monthEvents = await Api.calendarEvents(viewYear, viewMonth);
+  renderGrid();
+}
+
+function itemsForDay(dateStr) {
+  const tasks = monthTasks.filter((t) => t.due_date === dateStr).map((t) => ({ kind: 'task', data: t }));
+  const events = monthEvents.filter((e) => e.event_date === dateStr).map((e) => ({ kind: 'event', data: e }));
+  return [...events, ...tasks];
+}
+
+function renderGrid() {
+  const grid = document.getElementById('calGrid');
+  const firstOfMonth = new Date(Date.UTC(viewYear, viewMonth - 1, 1));
+  const startOffset = firstOfMonth.getUTCDay(); // 0=domingo
+  const lastDay = new Date(Date.UTC(viewYear, viewMonth, 0)).getUTCDate();
+  const todayStr = new Date().toISOString().slice(0, 10);
+
+  let html = WEEKDAY_HEADERS.map((h) => `<div class="cal-headcell">${h}</div>`).join('');
+  for (let i = 0; i < startOffset; i++) html += `<div class="cal-cell empty"></div>`;
+
+  for (let day = 1; day <= lastDay; day++) {
+    const dateStr = `${viewYear}-${String(viewMonth).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    const items = itemsForDay(dateStr);
+    const isToday = dateStr === todayStr;
+    const shown = items.slice(0, 3);
+    const extra = items.length - shown.length;
+    html += `
+      <div class="cal-cell ${isToday ? 'today' : ''}" data-date="${dateStr}">
+        <div class="cal-daynum">${day}</div>
+        <div class="cal-items">
+          ${shown.map((it) => `<div class="cal-item cal-item-${it.kind}" title="${escapeHtml(itemTitle(it))}">${escapeHtml(itemTitle(it))}</div>`).join('')}
+          ${extra > 0 ? `<div class="cal-item-more">+${extra} más</div>` : ''}
+        </div>
+      </div>
+    `;
+  }
+  grid.innerHTML = html;
+  grid.querySelectorAll('.cal-cell[data-date]').forEach((cell) => {
+    cell.addEventListener('click', () => openDayDrawer(cell.dataset.date));
+  });
+}
+
+function itemTitle(it) {
+  if (it.kind === 'task') return `📋 ${it.data.title}`;
+  const label = it.data.is_birthday ? '🎂' : '📅';
+  return `${label} ${it.data.title}`;
+}
+
+function openDayDrawer(dateStr) {
+  const items = itemsForDay(dateStr);
+  const backdrop = document.createElement('div');
+  backdrop.className = 'drawer-backdrop';
+  const canManage = CAN_MANAGE_EVENTS_ROLES.includes(currentUser.role);
+  backdrop.innerHTML = `
+    <div class="drawer">
+      <div class="drawer-header">
+        <h2>${fmtDate(dateStr)}</h2>
+        <button class="drawer-close">&times;</button>
+      </div>
+      <div id="dayItemsList"></div>
+      ${canManage ? '<button class="btn small" id="dayNewEventBtn" style="margin-top:14px;">+ Nuevo evento este día</button>' : ''}
+    </div>
+  `;
+  document.body.appendChild(backdrop);
+  function close() { backdrop.remove(); }
+  backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
+  backdrop.querySelector('.drawer-close').addEventListener('click', close);
+
+  const list = backdrop.querySelector('#dayItemsList');
+  list.innerHTML = items.length ? items.map((it, i) => `
+    <div class="day-item-row" data-i="${i}">
+      <div class="day-item-title">${escapeHtml(itemTitle(it))}</div>
+      ${it.kind === 'event' && it.data.sucursal_name ? `<div class="day-item-meta">${escapeHtml(it.data.sucursal_name)}</div>` : ''}
+      ${it.kind === 'event' && it.data.requires_maintenance ? `<div class="day-item-meta" style="color:var(--danger)">Requiere mantenimiento</div>` : ''}
+    </div>
+  `).join('') : '<div class="empty-state" style="padding:12px">Sin tareas ni eventos este día.</div>';
+
+  list.querySelectorAll('.day-item-row').forEach((row) => {
+    row.addEventListener('click', () => {
+      const it = items[Number(row.dataset.i)];
+      if (it.kind === 'task') {
+        close();
+        TaskDetail.open(it.data.id, currentUser, { onChange: loadMonth });
+      } else if (it.kind === 'event' && !it.data.is_birthday && canManage) {
+        close();
+        openEventForm(it.data);
+      }
+    });
+  });
+
+  if (canManage) {
+    backdrop.querySelector('#dayNewEventBtn').addEventListener('click', () => {
+      close();
+      openEventForm(null, dateStr);
+    });
+  }
+}
+
+function openEventForm(event = null, defaultDate = null) {
+  const backdrop = document.createElement('div');
+  backdrop.className = 'drawer-backdrop';
+  const isEdit = !!event;
+  backdrop.innerHTML = `
+    <div class="drawer">
+      <div class="drawer-header">
+        <h2>${isEdit ? 'Editar evento' : 'Nuevo evento'}</h2>
+        <button class="drawer-close">&times;</button>
+      </div>
+      <div class="field"><label>Título</label><input type="text" id="evTitle" value="${isEdit ? escapeHtml(event.title) : ''}" /></div>
+      <div class="field"><label>Descripción</label><textarea id="evDesc">${isEdit ? escapeHtml(event.description || '') : ''}</textarea></div>
+      <div class="grid-2">
+        <div class="field"><label>Sucursal</label>
+          <select id="evSucursal">
+            <option value="">Todas / sin especificar</option>
+            ${sucursalesCache.map((s) => `<option value="${s.id}" ${isEdit && event.sucursal_id === s.id ? 'selected' : ''}>${escapeHtml(s.name)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field"><label>Fecha</label><input type="date" id="evDate" value="${isEdit ? event.event_date : (defaultDate || '')}" /></div>
+      </div>
+      <div class="field"><label>Tipo de evento</label>
+        <select id="evType">
+          ${Object.entries(EVENT_TYPE_LABEL).filter(([k]) => k !== 'cumpleanos_usuario').map(([k, label]) => `<option value="${k}" ${isEdit && event.event_type === k ? 'selected' : ''}>${label}</option>`).join('')}
+        </select>
+      </div>
+      <label style="display:flex; align-items:center; gap:6px; font-size:13px; margin:10px 0;">
+        <input type="checkbox" id="evReqMaint" ${isEdit && event.requires_maintenance ? 'checked' : ''} /> Requiere mantenimiento
+      </label>
+      <div class="field" id="evMaintField" style="display:${isEdit && event.requires_maintenance ? 'block' : 'none'};">
+        <label>¿Qué necesita?</label>
+        <textarea id="evMaintDesc">${isEdit ? escapeHtml(event.maintenance_description || '') : ''}</textarea>
+        <p style="color:var(--muted); font-size:12px;">Al guardar, se le manda una notificación al Gerente de Mantenimiento.</p>
+      </div>
+      <div class="error-msg" id="evError"></div>
+      <div class="modal-actions">
+        ${isEdit ? '<button class="btn danger" id="evDeleteBtn" style="margin-right:auto;">Eliminar</button>' : ''}
+        <button class="btn secondary" id="evCancelBtn">Cancelar</button>
+        <button class="btn" id="evSaveBtn">${isEdit ? 'Guardar' : 'Crear'}</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(backdrop);
+  function close() { backdrop.remove(); }
+  backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
+  backdrop.querySelector('.drawer-close').addEventListener('click', close);
+  backdrop.querySelector('#evCancelBtn').addEventListener('click', close);
+  backdrop.querySelector('#evReqMaint').addEventListener('change', (e) => {
+    backdrop.querySelector('#evMaintField').style.display = e.target.checked ? 'block' : 'none';
+  });
+
+  if (isEdit) {
+    backdrop.querySelector('#evDeleteBtn').addEventListener('click', async () => {
+      if (!confirm('¿Eliminar este evento?')) return;
+      await Api.deleteCalendarEvent(event.id);
+      close();
+      await loadMonth();
+    });
+  }
+
+  backdrop.querySelector('#evSaveBtn').addEventListener('click', async () => {
+    const errorMsg = backdrop.querySelector('#evError');
+    const title = backdrop.querySelector('#evTitle').value.trim();
+    const eventDate = backdrop.querySelector('#evDate').value;
+    if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
+    if (!eventDate) { errorMsg.textContent = 'La fecha es obligatoria'; return; }
+    const sucursalVal = backdrop.querySelector('#evSucursal').value;
+    const payload = {
+      title,
+      description: backdrop.querySelector('#evDesc').value.trim() || null,
+      sucursal_id: sucursalVal ? Number(sucursalVal) : null,
+      event_date: eventDate,
+      event_type: backdrop.querySelector('#evType').value,
+      requires_maintenance: backdrop.querySelector('#evReqMaint').checked,
+      maintenance_description: backdrop.querySelector('#evMaintDesc').value.trim() || null,
+    };
+    try {
+      if (isEdit) await Api.updateCalendarEvent(event.id, payload);
+      else await Api.createCalendarEvent(payload);
+      close();
+      await loadMonth();
+    } catch (err) { errorMsg.textContent = err.message; }
+  });
+}
+</script>
+</body>
+</html>

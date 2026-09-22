@@ -1,0 +1,144 @@
+// Formulario de "Nueva tarea", compartido entre el tablero general
+// (board.html) y Mi Tablero (mi-tablero.html), para que ambos tengan
+// EXACTAMENTE las mismas opciones (título, descripción, prioridad, turno,
+// fecha, repetición) sin duplicar el formulario. La única diferencia entre
+// los dos modos es que "board" además elige asignados (la tarea es de un
+// área/sucursal, ya fijadas por la pestaña actual) y "personal" no muestra
+// asignados (la tarea es privada de quien la crea).
+//
+// Usa la MISMA estructura visual (panel lateral / drawer) y los mismos
+// componentes que TaskDetail (task-detail.js) para ver/editar una tarea, de
+// modo que crear, abrir y ver una tarea asignada se sientan como una sola
+// pantalla y no como formularios distintos.
+//
+// Uso:
+//   TaskForm.open({
+//     mode: 'board' | 'personal',
+//     sucursalId, areaId,       // solo hacen falta en modo "board"
+//     people,                   // solo hacen falta en modo "board" (para asignar)
+//     onSaved: async () => {},  // se llama después de crear la tarea
+//   });
+
+const TaskForm = (() => {
+  async function open({ mode, sucursalId, areaId, people = [], onSaved }) {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'drawer-backdrop';
+
+    // Mi Tablero (personal): no elige área ni asignados (es privada), pero
+    // sí puede elegir la sucursal a la que corresponde la tarea.
+    const personalSucursales = mode === 'personal' ? await Api.sucursales() : [];
+
+    backdrop.innerHTML = `
+      <div class="drawer">
+        <div class="drawer-header">
+          <h2>${mode === 'personal' ? 'Nueva tarea personal' : 'Nueva tarea'}</h2>
+          <button class="drawer-close">&times;</button>
+        </div>
+
+        <div class="field"><label>Título</label><input type="text" id="tfTitle" /></div>
+        <div class="field"><label>Descripción</label><textarea id="tfDesc"></textarea></div>
+
+        ${mode === 'personal' ? `
+          <div class="field">
+            <label>Sucursal</label>
+            <select id="tfSucursal">
+              <option value="">Sin especificar</option>
+              ${personalSucursales.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('')}
+            </select>
+          </div>
+        ` : ''}
+
+        <div class="grid-2">
+          <div class="field"><label>Prioridad</label><select id="tfPriority"></select></div>
+          <div class="field"><label>Turno</label><select id="tfShift"><option value="">Sin turno</option></select></div>
+        </div>
+        <div class="field"><label>Fecha límite</label><input type="date" id="tfDue" /></div>
+
+        ${mode === 'board' ? `
+          <div class="field">
+            <label>Asignados</label>
+            <div id="tfAssigneesWrap"></div>
+          </div>
+        ` : ''}
+
+        <div class="drawer-section">
+          <h3>Repetición</h3>
+          <label style="display:flex; align-items:center; gap:6px; font-size:13px; margin-bottom:10px;">
+            <input type="checkbox" id="tfRecurEnabled" /> Es una tarea recurrente
+          </label>
+          <div id="tfRecurFields" style="display:none;">
+            <div class="field"><label>Frecuencia</label><select id="tfRecurFreq"></select></div>
+            <div class="field" id="tfRecurWeekdaysField" style="display:none;">
+              <label>Días de la semana</label>
+              <div class="tag-select" id="tfRecurWeekdays"></div>
+            </div>
+            <div class="field"><label>Repetir hasta</label><input type="date" id="tfRecurUntil" /></div>
+          </div>
+        </div>
+
+        <div class="error-msg" id="tfError"></div>
+        <div class="modal-actions">
+          <button class="btn secondary" id="tfCancelBtn">Cancelar</button>
+          <button class="btn" id="tfSaveBtn">Crear</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(backdrop);
+
+    backdrop.querySelector('#tfPriority').innerHTML = PRIORITIES.map((p) => `<option value="${p}" ${p === 'media' ? 'selected' : ''}>${PRIORITY_LABEL[p]}</option>`).join('');
+    backdrop.querySelector('#tfShift').innerHTML += SHIFTS.map((s) => `<option value="${s}">${SHIFT_LABEL[s]}</option>`).join('');
+    backdrop.querySelector('#tfRecurFreq').innerHTML = RECURRENCE_FREQS.map((f) => `<option value="${f}">${RECURRENCE_LABEL[f]}</option>`).join('');
+    backdrop.querySelector('#tfRecurWeekdays').innerHTML = WEEKDAY_LABEL.map((label, i) => `<label><input type="checkbox" class="tfRecurWeekdayCb" value="${i}" /> ${label}</label>`).join('');
+
+    let assigneesMs = null;
+    if (mode === 'board') {
+      assigneesMs = renderMultiSelect(backdrop.querySelector('#tfAssigneesWrap'), people, [], { placeholder: 'Elegí una o más personas' });
+    }
+
+    function close() { backdrop.remove(); }
+    backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
+    backdrop.querySelector('.drawer-close').addEventListener('click', close);
+    backdrop.querySelector('#tfCancelBtn').addEventListener('click', close);
+    backdrop.querySelector('#tfRecurEnabled').addEventListener('change', (e) => {
+      backdrop.querySelector('#tfRecurFields').style.display = e.target.checked ? 'block' : 'none';
+    });
+    backdrop.querySelector('#tfRecurFreq').addEventListener('change', (e) => {
+      backdrop.querySelector('#tfRecurWeekdaysField').style.display = e.target.value === 'semanal' ? 'block' : 'none';
+    });
+
+    backdrop.querySelector('#tfSaveBtn').addEventListener('click', async () => {
+      const errorMsg = backdrop.querySelector('#tfError');
+      const title = backdrop.querySelector('#tfTitle').value.trim();
+      if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
+      const recurEnabled = backdrop.querySelector('#tfRecurEnabled').checked;
+      const payload = {
+        title,
+        description: backdrop.querySelector('#tfDesc').value.trim() || null,
+        due_date: backdrop.querySelector('#tfDue').value || null,
+        priority: backdrop.querySelector('#tfPriority').value,
+        shift: backdrop.querySelector('#tfShift').value || null,
+        recurrence_freq: recurEnabled ? backdrop.querySelector('#tfRecurFreq').value : null,
+        recurrence_weekdays: recurEnabled ? [...backdrop.querySelectorAll('.tfRecurWeekdayCb:checked')].map((cb) => Number(cb.value)) : [],
+        recurrence_until: recurEnabled ? (backdrop.querySelector('#tfRecurUntil').value || null) : null,
+      };
+      if (mode === 'personal') {
+        payload.is_personal = true;
+        const sucursalVal = backdrop.querySelector('#tfSucursal').value;
+        payload.sucursal_id = sucursalVal ? Number(sucursalVal) : null;
+      } else {
+        payload.area_id = areaId;
+        payload.sucursal_id = sucursalId;
+        payload.assignee_ids = assigneesMs ? assigneesMs.getSelected() : [];
+      }
+      try {
+        await Api.createTask(payload);
+        close();
+        if (onSaved) await onSaved();
+      } catch (err) {
+        errorMsg.textContent = err.message;
+      }
+    });
+  }
+
+  return { open };
+})();
