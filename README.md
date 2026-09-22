@@ -12,6 +12,35 @@ instalado. Guarda los datos en SQLite (un archivo) por defecto, y también
 puede usar una base PostgreSQL gratuita (Supabase) si querés que los datos
 persistan sí o sí en un hosting gratuito.
 
+## Novedades de esta versión (v6)
+
+Ronda de cambios pedida sobre el documento de especificación anotado en rojo.
+Resumen (el detalle completo, con antes/ahora y qué se verificó de cada rol,
+quedó en el informe de esta entrega):
+
+- **Operaciones**: se muestra quién cargó cada tarea; Staff de Operaciones
+  ahora solo ve sus propias tareas asignadas (antes veía todas las de su
+  área/sucursal); un Supervisor ya no puede asignarle tareas ni borrar
+  tareas creadas por Gerencia/Administrador; el tablero de gestión separa
+  las columnas de Staff en una sección minimizable aparte; el tablero de
+  Staff quedó fijo en modo Lista.
+- **Calendario**: panel nuevo, con grilla mensual navegable, eventos
+  (reservas de cumpleaños, avant premières, colegio/empresa, alquiler de
+  sala, reservas de aliados, shows, feriados, días no laborables), aviso
+  automático a Mantenimiento cuando un evento lo requiere, y cumpleaños de
+  usuarios que aparecen solos, todos los años, sin cargarlos a mano.
+- **Administración**: nuevo botón para editar un usuario existente; al crear
+  un usuario se le puede cargar la fecha de nacimiento, que genera solo el
+  evento de cumpleaños en el Calendario.
+- **Mi Tablero**: las tareas personales ahora pueden tener sucursal; las
+  completadas quedan ocultas por defecto, con un botón para mostrarlas.
+- **Notificaciones**: quién le puede escribir a quién ahora sigue una
+  jerarquía (los mandos se escriben libremente entre sí, y cada uno solo
+  hacia su línea de Staff); cada respuesta en una conversación vuelve a
+  avisar como "no leída" a los demás involucrados.
+- **Limpieza**: se eliminó `src/routes/personal_tasks.js` (código muerto,
+  sin ninguna pantalla que lo usara).
+
 ## Corrección (v5.1): sesión vieja con rol que ya no existe
 
 Después de migrar de 3 a 6 roles, alguien que había iniciado sesión **antes**

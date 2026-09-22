@@ -65,14 +65,15 @@ const TaskDetail = (() => {
           <div class="drawer-section">
             <h3>Detalles</h3>
             <div class="meta-grid">
+              <div class="field"><label>Sucursal</label><div>${escapeHtml(task.sucursal_name || '—')}</div></div>
               ${task.is_personal ? '' : `
-                <div class="field"><label>Sucursal</label><div>${escapeHtml(task.sucursal_name || '—')}</div></div>
                 <div class="field"><label>Área</label><div>${escapeHtml(task.area_name || '—')}</div></div>
               `}
               <div class="field"><label>Vencimiento</label><div>${task.due_date ? fmtDate(task.due_date) : '—'}</div></div>
               <div class="field"><label>Prioridad</label><div><span class="priority-badge priority-${task.priority}">${PRIORITY_LABEL[task.priority]}</span></div></div>
               <div class="field"><label>Turno</label><div>${task.shift ? SHIFT_LABEL[task.shift] : '—'}</div></div>
               <div class="field"><label>Repetición</label><div>${task.recurrence_freq ? `${RECURRENCE_LABEL[task.recurrence_freq]} hasta ${fmtDate(task.recurrence_until)}` : '—'}</div></div>
+              <div class="field"><label>Creada por</label><div>${task.creator_name ? escapeHtml(task.creator_name) : '—'}</div></div>
             </div>
           </div>
 
@@ -290,7 +291,15 @@ const TaskDetail = (() => {
           <div class="field"><label>Título</label><input type="text" id="editTitle" value="${escapeHtml(task.title)}" /></div>
           <div class="field"><label>Descripción</label><textarea id="editDesc">${escapeHtml(task.description || '')}</textarea></div>
 
-          ${task.is_personal ? '' : `
+          ${task.is_personal ? `
+            <div class="field">
+              <label>Sucursal</label>
+              <select id="editSucursal">
+                <option value="">Sin especificar</option>
+                ${sucursalesCache.filter((s) => !s.is_system).map((s) => `<option value="${s.id}" ${s.id === task.sucursal_id ? 'selected' : ''}>${escapeHtml(s.name)}</option>`).join('')}
+              </select>
+            </div>
+          ` : `
             <div class="grid-2">
               <div class="field"><label>Sucursal</label><select id="editSucursal">${sucursalesCache.map((s) => `<option value="${s.id}" ${s.id === task.sucursal_id ? 'selected' : ''}>${escapeHtml(s.name)}</option>`).join('')}</select></div>
               <div class="field"><label>Área</label><select id="editArea">${areasCache.map((a) => `<option value="${a.id}" ${a.id === task.area_id ? 'selected' : ''}>${escapeHtml(a.name)}</option>`).join('')}</select></div>
@@ -334,9 +343,13 @@ const TaskDetail = (() => {
         </div>
       `;
 
+      // Un Supervisor no puede asignarle tareas a Gerencia ni al Administrador.
+      const assignablePeople = currentUser.role === 'supervisor'
+        ? peopleCache.filter((p) => !OPS_SUPERVISOR_RESTRICTED_ROLES.includes(p.role))
+        : peopleCache;
       const assigneesMs = task.is_personal ? null : renderMultiSelect(
         backdrop.querySelector('#editAssigneesWrap'),
-        peopleCache,
+        assignablePeople,
         task.assignees.map((a) => a.id),
         { placeholder: 'Elegí una o más personas' }
       );
@@ -367,7 +380,10 @@ const TaskDetail = (() => {
           recurrence_weekdays: recurEnabled ? [...backdrop.querySelectorAll('.recurWeekday:checked')].map((cb) => Number(cb.value)) : [],
           recurrence_until: recurEnabled ? (backdrop.querySelector('#editRecurUntil').value || null) : null,
         };
-        if (!task.is_personal) {
+        if (task.is_personal) {
+          const sucursalVal = backdrop.querySelector('#editSucursal').value;
+          payload.sucursal_id = sucursalVal ? Number(sucursalVal) : null;
+        } else {
           payload.sucursal_id = Number(backdrop.querySelector('#editSucursal').value);
           payload.area_id = Number(backdrop.querySelector('#editArea').value);
           payload.assignee_ids = assigneesMs.getSelected();

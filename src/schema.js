@@ -182,6 +182,22 @@ async function init() {
       logo_data_url TEXT,
       updated_at ${ts} DEFAULT ${now}
     );
+
+    CREATE TABLE IF NOT EXISTS calendar_events (
+      id ${idType},
+      title TEXT NOT NULL,
+      description TEXT,
+      sucursal_id INTEGER REFERENCES sucursales(id) ON DELETE CASCADE,
+      event_date TEXT NOT NULL,
+      event_type TEXT NOT NULL DEFAULT 'otro' CHECK (event_type IN (
+        'cumpleanos_cliente','avant_premiere','colegio_empresa','alquiler_sala',
+        'reserva_aliado','show','feriado','no_laborable','otro'
+      )),
+      requires_maintenance INTEGER NOT NULL DEFAULT 0,
+      maintenance_description TEXT,
+      created_by INTEGER REFERENCES users(id),
+      created_at ${ts} DEFAULT ${now}
+    );
   `);
 
   await migrateNewTaskColumns(isPg);
@@ -233,11 +249,13 @@ async function migrateNewTaskColumns(isPg) {
 }
 
 // failed_attempts/locked_until: para el bloqueo temporal de login por
-// intentos fallidos (ver routes/auth.js).
+// intentos fallidos (ver routes/auth.js). birth_date: fecha de nacimiento,
+// para generar automáticamente el evento de cumpleaños en el Calendario.
 async function migrateNewUserColumns(isPg) {
   const newColumns = [
     { name: 'failed_attempts', ddl: 'INTEGER NOT NULL DEFAULT 0' },
     { name: 'locked_until', ddl: 'TEXT' },
+    { name: 'birth_date', ddl: 'TEXT' },
   ];
   for (const col of newColumns) {
     if (!(await columnExists('users', col.name, isPg))) {

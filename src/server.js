@@ -12,12 +12,12 @@ const areaRoutes = require('./routes/areas');
 const sucursalRoutes = require('./routes/sucursales');
 const userRoutes = require('./routes/users');
 const taskRoutes = require('./routes/tasks');
-const personalTaskRoutes = require('./routes/personal_tasks');
 const notificationRoutes = require('./routes/notifications');
 const settingsRoutes = require('./routes/settings');
 const objectiveRoutes = require('./routes/objectives');
 const maintenanceRoutes = require('./routes/maintenance');
 const backupRoutes = require('./routes/backup');
+const calendarEventRoutes = require('./routes/calendar_events');
 
 function loadDotEnvIfPresent() {
   // Mini-parser de .env, sin depender del paquete "dotenv".
@@ -51,12 +51,12 @@ async function main() {
   sucursalRoutes.register(router);
   userRoutes.register(router);
   taskRoutes.register(router);
-  personalTaskRoutes.register(router);
   notificationRoutes.register(router);
   settingsRoutes.register(router);
   objectiveRoutes.register(router);
   maintenanceRoutes.register(router);
   backupRoutes.register(router);
+  calendarEventRoutes.register(router);
 
   if (process.env.NODE_ENV === 'production' && !process.env.SESSION_SECRET) {
     console.warn(

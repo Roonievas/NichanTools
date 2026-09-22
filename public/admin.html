@@ -90,7 +90,14 @@
           <option value="staff_mantenimiento">Staff de Mantenimiento</option>
         </select>
       </div>
+      <div class="field">
+        <label>Fecha de nacimiento (opcional)</label>
+        <input id="newUserBirthDate" type="date" />
+      </div>
     </div>
+    <p style="color:var(--muted); font-size:12px; margin-top:-6px;">
+      Con la fecha de nacimiento, el cumpleaños de la persona aparece solo, todos los años, en el Calendario.
+    </p>
     <div class="field"><label>Áreas</label><div class="tag-select" id="newUserAreas"></div></div>
     <div class="field"><label>Sucursales</label><div class="tag-select" id="newUserSucursales"></div></div>
     <div class="error-msg" id="newUserError"></div>
@@ -115,6 +122,33 @@
     <div class="modal-actions">
       <button class="btn secondary" id="pwCancelBtn">Cancelar</button>
       <button class="btn" id="pwSaveBtn">Guardar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: editar usuario -->
+<div class="modal-backdrop" id="editUserModalBackdrop" style="display:none;">
+  <div class="modal">
+    <h3>Editar usuario</h3>
+    <input type="hidden" id="editUserId" />
+    <div class="field"><label>Nombre completo</label><input id="editUserName" /></div>
+    <div class="field"><label>Rol</label>
+      <select id="editUserRole">
+        <option value="admin_general">Administrador General</option>
+        <option value="gerente_mantenimiento">Gerente de Mantenimiento</option>
+        <option value="gerente_operaciones">Gerente de Operaciones</option>
+        <option value="supervisor">Supervisor</option>
+        <option value="staff_operaciones">Staff de Operaciones</option>
+        <option value="staff_mantenimiento">Staff de Mantenimiento</option>
+      </select>
+    </div>
+    <div class="field"><label>Fecha de nacimiento (opcional)</label><input id="editUserBirthDate" type="date" /></div>
+    <div class="field"><label>Áreas</label><div class="tag-select" id="editUserAreas"></div></div>
+    <div class="field"><label>Sucursales</label><div class="tag-select" id="editUserSucursales"></div></div>
+    <div class="error-msg" id="editUserError"></div>
+    <div class="modal-actions">
+      <button class="btn secondary" id="editUserCancelBtn">Cancelar</button>
+      <button class="btn" id="editUserSaveBtn">Guardar</button>
     </div>
   </div>
 </div>
@@ -146,6 +180,8 @@ let sucursales = [];
   document.getElementById('removeWatermarkBtn').addEventListener('click', removeWatermark);
   document.getElementById('pwCancelBtn').addEventListener('click', closePasswordModal);
   document.getElementById('pwSaveBtn').addEventListener('click', savePassword);
+  document.getElementById('editUserCancelBtn').addEventListener('click', closeEditUserModal);
+  document.getElementById('editUserSaveBtn').addEventListener('click', saveEditUser);
 })();
 
 async function loadAreas() {
@@ -219,12 +255,16 @@ async function loadUsers() {
       <td>${u.sucursales.map((s) => `<span class="pill">${escapeHtml(s.name)}</span>`).join(' ') || '—'}</td>
       <td>${u.active ? 'Sí' : 'No'}</td>
       <td style="white-space:nowrap;">
-        <button class="btn secondary small toggleActiveBtn" data-id="${u.id}" data-active="${u.active}">${u.active ? 'Desactivar' : 'Activar'}</button>
+        <button class="btn secondary small editUserBtn" data-id="${u.id}">Editar</button>
+        <button class="btn secondary small toggleActiveBtn" data-id="${u.id}" data-active="${u.active}" style="margin-left:6px;">${u.active ? 'Desactivar' : 'Activar'}</button>
         <button class="btn secondary small changePwBtn" data-id="${u.id}" data-name="${escapeHtml(u.name)}" style="margin-left:6px;">Cambiar contraseña</button>
         <button class="btn danger small deleteUserBtn" data-id="${u.id}" data-name="${escapeHtml(u.name)}" style="margin-left:6px;">Eliminar</button>
       </td>
     </tr>
   `).join('');
+  document.querySelectorAll('.editUserBtn').forEach((btn) => btn.addEventListener('click', () => {
+    openEditUserModal(users.find((u) => u.id === Number(btn.dataset.id)));
+  }));
   document.querySelectorAll('.toggleActiveBtn').forEach((btn) => btn.addEventListener('click', async () => {
     await Api.updateUser(btn.dataset.id, { active: btn.dataset.active === 'true' ? false : true });
     await loadUsers();
@@ -239,6 +279,38 @@ async function loadUsers() {
       await loadUsers();
     } catch (err) { alert(err.message); }
   }));
+}
+
+function openEditUserModal(user) {
+  document.getElementById('editUserId').value = user.id;
+  document.getElementById('editUserName').value = user.name;
+  document.getElementById('editUserRole').value = user.role;
+  document.getElementById('editUserBirthDate').value = user.birth_date || '';
+  document.getElementById('editUserAreas').innerHTML = areas.map((a) => `
+    <label><input type="checkbox" value="${a.id}" ${user.areas.some((ua) => ua.id === a.id) ? 'checked' : ''} /> ${escapeHtml(a.name)}</label>
+  `).join('');
+  document.getElementById('editUserSucursales').innerHTML = sucursales.map((s) => `
+    <label><input type="checkbox" value="${s.id}" ${user.sucursales.some((us) => us.id === s.id) ? 'checked' : ''} /> ${escapeHtml(s.name)}</label>
+  `).join('');
+  document.getElementById('editUserError').textContent = '';
+  document.getElementById('editUserModalBackdrop').style.display = 'flex';
+}
+function closeEditUserModal() { document.getElementById('editUserModalBackdrop').style.display = 'none'; }
+
+async function saveEditUser() {
+  const id = document.getElementById('editUserId').value;
+  const name = document.getElementById('editUserName').value.trim();
+  const role = document.getElementById('editUserRole').value;
+  const birth_date = document.getElementById('editUserBirthDate').value || null;
+  const area_ids = [...document.querySelectorAll('#editUserAreas input:checked')].map((el) => Number(el.value));
+  const sucursal_ids = [...document.querySelectorAll('#editUserSucursales input:checked')].map((el) => Number(el.value));
+  const errorMsg = document.getElementById('editUserError');
+  if (!name) { errorMsg.textContent = 'El nombre es obligatorio'; return; }
+  try {
+    await Api.updateUser(id, { name, role, birth_date, area_ids, sucursal_ids });
+    closeEditUserModal();
+    await loadUsers();
+  } catch (err) { errorMsg.textContent = err.message; }
 }
 
 function openPasswordModal(userId, userName) {
@@ -266,16 +338,18 @@ async function createUser() {
   const username = document.getElementById('newUserUsername').value.trim();
   const password = document.getElementById('newUserPassword').value;
   const role = document.getElementById('newUserRole').value;
+  const birth_date = document.getElementById('newUserBirthDate').value || null;
   const area_ids = [...document.querySelectorAll('#newUserAreas input:checked')].map((el) => Number(el.value));
   const sucursal_ids = [...document.querySelectorAll('#newUserSucursales input:checked')].map((el) => Number(el.value));
   const errorMsg = document.getElementById('newUserError');
   errorMsg.textContent = '';
   if (!name || !username || !password) { errorMsg.textContent = 'Completá nombre, usuario y contraseña'; return; }
   try {
-    await Api.createUser({ name, username, password, role, area_ids, sucursal_ids });
+    await Api.createUser({ name, username, password, role, birth_date, area_ids, sucursal_ids });
     document.getElementById('newUserName').value = '';
     document.getElementById('newUserUsername').value = '';
     document.getElementById('newUserPassword').value = '';
+    document.getElementById('newUserBirthDate').value = '';
     document.querySelectorAll('#newUserAreas input, #newUserSucursales input').forEach((el) => el.checked = false);
     await loadUsers();
   } catch (err) {

@@ -44,6 +44,8 @@ const NOTIF_REACT_ROLES = ['staff_operaciones', 'staff_mantenimiento'];
 // Admin/GteOps/Supervisor/StaffOps; Gerente de Mantenimiento y Staff de
 // Mantenimiento quedan fuera de estas pantallas, que no forman parte de su rol).
 const OPS_NAV_ROLES = ['admin_general', 'gerente_operaciones', 'supervisor', 'staff_operaciones'];
+// Un Supervisor no puede asignar tareas a estos roles, ni borrar tareas creadas por ellos.
+const OPS_SUPERVISOR_RESTRICTED_ROLES = ['admin_general', 'gerente_operaciones'];
 
 function isAdmin(role) { return ADMIN_ROLES.includes(role); }
 function isOpsUnrestricted(role) { return OPS_UNRESTRICTED_ROLES.includes(role); }

@@ -42,6 +42,11 @@ const ROLE_LABEL = {
 // logo/marca de agua, respaldo): solo Administrador General.
 const ADMIN_ROLES = ['admin_general'];
 
+// Quiénes ven Operaciones/Calendario/Objetivos en la navegación (espejo de
+// OPS_NAV_ROLES del frontend, para poder aplicar el mismo criterio acá,
+// ej. quién puede ver el Calendario).
+const OPS_NAV_ROLES = ['admin_general', 'gerente_operaciones', 'supervisor', 'staff_operaciones'];
+
 // Pueden crear/editar tareas de Operaciones y ver sus tableros.
 const OPS_MANAGE_ROLES = ['admin_general', 'gerente_operaciones', 'supervisor'];
 // De esos, quiénes ven TODAS las áreas/sucursales de Operaciones sin que
@@ -69,6 +74,24 @@ const NOTIF_REACT_ROLES = ['staff_operaciones', 'staff_mantenimiento'];
 // crear/editar tareas personales (Mi Tablero), igual que antes.
 const PERSONAL_TASK_ROLES = ['admin_general', 'gerente_mantenimiento', 'gerente_operaciones', 'supervisor'];
 
+// Un Supervisor no puede borrar una tarea creada por "gerencia o
+// administrador" (Gerente de Operaciones / Admin General), ni asignarles
+// tareas a ellos.
+const OPS_SUPERVISOR_RESTRICTED_ROLES = ['admin_general', 'gerente_operaciones'];
+
+// Jerarquía de Notificaciones: quién puede mandarle un mensaje a quién.
+// Entre sí, sin restricción: Admin, Gerente de Mantenimiento, Gerente de
+// Operaciones y Supervisor. Hacia abajo, cada uno solo llega a "su" Staff:
+// Gerente de Mantenimiento -> Staff de Mantenimiento; Gerente de
+// Operaciones/Supervisor -> Staff de Operaciones. Admin General no tiene
+// esta restricción (llega a cualquiera).
+const NOTIF_PEER_ROLES = ['admin_general', 'gerente_mantenimiento', 'gerente_operaciones', 'supervisor'];
+const NOTIF_DOWNWARD_TARGETS = {
+  gerente_mantenimiento: ['staff_mantenimiento'],
+  gerente_operaciones: ['staff_operaciones'],
+  supervisor: ['staff_operaciones'],
+};
+
 function isAdmin(role) { return ADMIN_ROLES.includes(role); }
 function isOpsUnrestricted(role) { return OPS_UNRESTRICTED_ROLES.includes(role); }
 function isMaintUnrestricted(role) { return MAINT_UNRESTRICTED_VIEW_ROLES.includes(role); }
@@ -76,8 +99,9 @@ function isStaffRole(role) { return role === 'staff_operaciones' || role === 'st
 
 module.exports = {
   ROLES, ROLE_LABEL,
-  ADMIN_ROLES, OPS_MANAGE_ROLES, OPS_UNRESTRICTED_ROLES,
+  ADMIN_ROLES, OPS_MANAGE_ROLES, OPS_UNRESTRICTED_ROLES, OPS_SUPERVISOR_RESTRICTED_ROLES, OPS_NAV_ROLES,
   MAINT_CREATE_ROLES, MAINT_MANAGE_ROLES, MAINT_UNRESTRICTED_VIEW_ROLES, MAINT_SCOPED_VIEW_ROLES,
   NOTIF_CHAT_ROLES, NOTIF_REACT_ROLES, PERSONAL_TASK_ROLES,
+  NOTIF_PEER_ROLES, NOTIF_DOWNWARD_TARGETS,
   isAdmin, isOpsUnrestricted, isMaintUnrestricted, isStaffRole,
 };

@@ -2,20 +2,33 @@ const db = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const roles = require('../roles');
 
-// Usuarios a los que un Admin/Gerente/Supervisor le puede mandar una
-// notificación: Admin/Gerente de Operaciones/Gerente de Mantenimiento a
-// cualquiera, el supervisor solo a la gente que comparte alguna de sus
-// áreas (mismo criterio que Api.users() para supervisores).
+// Usuarios a los que alguien autorizado a mandar notificaciones le puede
+// mandar una: el Administrador General no tiene restricción (llega a
+// cualquiera). El resto (Gerente de Mantenimiento, Gerente de Operaciones,
+// Supervisor) se puede mandar notificaciones entre sí sin restricción, pero
+// "hacia abajo" solo le llega a su línea directa de Staff: Gerente de
+// Mantenimiento -> Staff de Mantenimiento; Gerente de Operaciones y
+// Supervisor -> Staff de Operaciones (roles.NOTIF_PEER_ROLES /
+// roles.NOTIF_DOWNWARD_TARGETS).
 async function sendableUserIds(user) {
-  if (roles.isAdmin(user.role) || roles.isOpsUnrestricted(user.role) || roles.MAINT_MANAGE_ROLES.includes(user.role)) {
+  if (roles.isAdmin(user.role)) {
     const rows = await db.all('SELECT id FROM users WHERE active = 1');
     return rows.map((r) => r.id);
   }
+  const roleTargets = new Set();
+  if (roles.NOTIF_PEER_ROLES.includes(user.role)) {
+    for (const r of roles.NOTIF_PEER_ROLES) {
+      if (r !== user.role) roleTargets.add(r);
+    }
+  }
+  for (const r of roles.NOTIF_DOWNWARD_TARGETS[user.role] || []) {
+    roleTargets.add(r);
+  }
+  if (roleTargets.size === 0) return [];
+  const targetRoles = [...roleTargets];
   const rows = await db.all(
-    `SELECT DISTINCT u.id FROM users u
-     JOIN user_areas ua ON ua.user_id = u.id
-     WHERE u.active = 1 AND ua.area_id IN (SELECT area_id FROM user_areas WHERE user_id = ?)`,
-    [user.id]
+    `SELECT id FROM users WHERE active = 1 AND role IN (${targetRoles.map(() => '?').join(',')})`,
+    targetRoles
   );
   return rows.map((r) => r.id);
 }
@@ -151,6 +164,14 @@ function register(router) {
     await db.run(
       'UPDATE notification_recipients SET read_at = COALESCE(read_at, ?) WHERE notification_id = ? AND user_id = ?',
       [new Date().toISOString(), req.params.id, user.id]
+    );
+    // Por cada respuesta hay que avisar a los demás involucrados que entró
+    // un mensaje nuevo: a los destinatarios (que no sean quien acaba de
+    // responder) se les vuelve a marcar como "no leída" esa notificación,
+    // así el aviso (🔵 / "no leída") reaparece en su bandeja de Recibidas.
+    await db.run(
+      'UPDATE notification_recipients SET read_at = NULL WHERE notification_id = ? AND user_id != ?',
+      [req.params.id, user.id]
     );
     res.json({ id: result.lastInsertRowid });
   });

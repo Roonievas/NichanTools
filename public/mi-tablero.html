@@ -11,7 +11,10 @@
 <div class="container">
   <div class="board-toolbar">
     <h1 style="margin:0">Mis tareas personales</h1>
-    <button class="btn" id="newPersonalBtn">+ Nueva tarea personal</button>
+    <div style="display:flex; gap:10px; align-items:center;">
+      <button class="btn secondary small" id="toggleCompletedBtn">Ver completadas</button>
+      <button class="btn" id="newPersonalBtn">+ Nueva tarea personal</button>
+    </div>
   </div>
   <p style="color:var(--muted); font-size:13px; margin-top:-10px;">
     Son privadas: solo vos las ves, para organizarte el día a día. Tienen las mismas opciones que las
@@ -42,6 +45,7 @@
 <script>
 let currentUser = null;
 let personalTasks = [];
+let showCompletedPersonal = false;
 const P_STATUS_LABEL = { pendiente: 'Pendiente', en_progreso: 'En progreso', completada: 'Completada' };
 const P_STATUS_CYCLE = { pendiente: 'en_progreso', en_progreso: 'completada', completada: 'pendiente' };
 
@@ -57,6 +61,11 @@ const P_STATUS_CYCLE = { pendiente: 'en_progreso', en_progreso: 'completada', co
   document.getElementById('newPersonalBtn').addEventListener('click', () => {
     TaskForm.open({ mode: 'personal', onSaved: loadPersonal });
   });
+  document.getElementById('toggleCompletedBtn').addEventListener('click', () => {
+    showCompletedPersonal = !showCompletedPersonal;
+    document.getElementById('toggleCompletedBtn').textContent = showCompletedPersonal ? 'Ocultar completadas' : 'Ver completadas';
+    renderPersonalBoard();
+  });
 })();
 
 async function loadPersonal() {
@@ -65,7 +74,9 @@ async function loadPersonal() {
 }
 
 function renderPersonalBoard() {
-  const cols = ['pendiente', 'en_progreso', 'completada'];
+  // Las tareas completadas quedan ocultas por defecto; "Ver completadas"
+  // las muestra sin perder de vista las que siguen pendientes/en curso.
+  const cols = showCompletedPersonal ? ['pendiente', 'en_progreso', 'completada'] : ['pendiente', 'en_progreso'];
   const board = document.getElementById('personalBoard');
   board.innerHTML = cols.map((status) => {
     const items = personalTasks.filter((t) => t.status === status);

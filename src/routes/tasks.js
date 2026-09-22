@@ -21,6 +21,19 @@ async function isAssignee(taskId, userId) {
   return !!row;
 }
 
+// Un Supervisor no puede asignar tareas a Gerente de Operaciones / Admin
+// General, ni borrar una tarea que alguno de ellos creó. Devuelve el id del
+// primer asignado "prohibido" encontrado, o null si la lista es válida.
+async function findRestrictedAssignee(assigneeIds) {
+  const ids = [...new Set((assigneeIds || []).map(Number).filter((n) => !Number.isNaN(n)))];
+  if (ids.length === 0) return null;
+  const rows = await db.all(
+    `SELECT id FROM users WHERE id IN (${ids.map(() => '?').join(',')}) AND role IN (?, ?)`,
+    [...ids, ...roles.OPS_SUPERVISOR_RESTRICTED_ROLES]
+  );
+  return rows.length > 0 ? rows[0].id : null;
+}
+
 // Admin General / Gerente de Operaciones: acceso total. Resto (Supervisor,
 // Gerente de Mantenimiento sin áreas propias, Staff): solo dentro de sus
 // áreas asignadas.
@@ -225,6 +238,12 @@ function register(router) {
       }
       if (area_id) { clauses.push('t.area_id = ?'); params.push(area_id); }
       if (sucursal_id) { clauses.push('t.sucursal_id = ?'); params.push(sucursal_id); }
+      // Staff de Operaciones: solo sus propias tareas asignadas, nunca las
+      // de otras personas (ni siquiera dentro de su misma área/sucursal).
+      if (roles.isStaffRole(user.role)) {
+        clauses.push('t.id IN (SELECT task_id FROM task_assignees WHERE user_id = ?)');
+        params.push(user.id);
+      }
     }
     if (status) { clauses.push('t.status = ?'); params.push(status); }
     if (priority) { clauses.push('t.priority = ?'); params.push(priority); }
@@ -235,10 +254,11 @@ function register(router) {
     }
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
     const tasks = await db.all(
-      `SELECT t.*, a.name AS area_name, s.name AS sucursal_name
+      `SELECT t.*, a.name AS area_name, s.name AS sucursal_name, cu.name AS creator_name
        FROM tasks t
        LEFT JOIN areas a ON a.id = t.area_id
        LEFT JOIN sucursales s ON s.id = t.sucursal_id
+       LEFT JOIN users cu ON cu.id = t.created_by
        ${where}
        ORDER BY (t.due_date IS NULL), t.due_date ASC, t.id DESC`,
       params
@@ -251,13 +271,17 @@ function register(router) {
     const user = requireAuth(req, res);
     if (!user) return;
     const task = await db.get(
-      `SELECT t.*, a.name AS area_name, s.name AS sucursal_name
+      `SELECT t.*, a.name AS area_name, s.name AS sucursal_name, cu.name AS creator_name
        FROM tasks t LEFT JOIN areas a ON a.id = t.area_id LEFT JOIN sucursales s ON s.id = t.sucursal_id
+       LEFT JOIN users cu ON cu.id = t.created_by
        WHERE t.id = ?`,
       [req.params.id]
     );
     if (!task) { res.json({ error: 'Tarea no encontrada' }, 404); return; }
     if (!(await canAccessTask(user, task))) { res.json({ error: 'No tenés acceso a esta tarea' }, 403); return; }
+    if (roles.isStaffRole(user.role) && !task.is_personal && !(await isAssignee(task.id, user.id))) {
+      res.json({ error: 'No tenés acceso a esta tarea' }, 403); return;
+    }
 
     task.assignees = await db.all(
       `SELECT u.id, u.name FROM users u JOIN task_assignees ta ON ta.user_id = u.id WHERE ta.task_id = ? ORDER BY u.name`,
@@ -296,16 +320,23 @@ function register(router) {
     let finalSucursalId = sucursal_id || null;
     let ownerId = null;
     if (is_personal) {
-      // Mi Tablero: tarea 100% privada del que la crea, en el área/sucursal
-      // "placeholder" reservada (no participa de ningún tablero compartido).
+      // Mi Tablero: tarea 100% privada del que la crea, en el área
+      // "placeholder" reservada (no participa de ningún tablero
+      // compartido). La sucursal sí es un dato real, elegible por la
+      // persona (para saber de qué sucursal es su tarea personal).
       const placeholder = await getPersonalPlaceholderIds();
       finalAreaId = placeholder.areaId;
-      finalSucursalId = placeholder.sucursalId;
       ownerId = user.id;
+      if (finalSucursalId && !(await canAccessSucursal(user, finalSucursalId))) {
+        res.json({ error: 'No podés elegir una sucursal fuera de tu acceso' }, 403); return;
+      }
     } else {
       if (!area_id) { res.json({ error: 'El área es obligatoria' }, 400); return; }
       if (!(await canAccessArea(user, area_id))) { res.json({ error: 'No podés crear tareas fuera de tu área' }, 403); return; }
       if (finalSucursalId && !(await canAccessSucursal(user, finalSucursalId))) { res.json({ error: 'No podés crear tareas fuera de tu sucursal' }, 403); return; }
+      if (user.role === 'supervisor' && (await findRestrictedAssignee(assignee_ids))) {
+        res.json({ error: 'Un Supervisor no puede asignar tareas a Gerencia ni al Administrador' }, 403); return;
+      }
     }
 
     const result = await db.run(
@@ -355,16 +386,20 @@ function register(router) {
       title, description, source, due_date, status, area_id, sucursal_id, priority, shift, assignee_ids,
       recurrence_freq, recurrence_weekdays, recurrence_until,
     } = req.body || {};
-    // Las tareas personales nunca cambian de área/sucursal (viven en la
-    // placeholder reservada), así que ese chequeo no aplica para ellas.
+    // Las tareas personales nunca cambian de área (vive en la placeholder
+    // reservada), así que ese chequeo no aplica para ellas. La sucursal sí
+    // es editable en una tarea personal (es un dato real, no placeholder).
     if (!task.is_personal && area_id !== undefined && !(await canAccessArea(user, area_id))) {
       res.json({ error: 'No podés mover la tarea a esa área' }, 403); return;
     }
-    if (!task.is_personal && sucursal_id !== undefined && sucursal_id !== null && !(await canAccessSucursal(user, sucursal_id))) {
+    if (sucursal_id !== undefined && sucursal_id !== null && !(await canAccessSucursal(user, sucursal_id))) {
       res.json({ error: 'No podés mover la tarea a esa sucursal' }, 403); return;
     }
     if (priority !== undefined && priority !== null && !PRIORITIES.includes(priority)) { res.json({ error: 'Prioridad inválida' }, 400); return; }
     if (shift !== undefined && shift !== null && !SHIFTS.includes(shift)) { res.json({ error: 'Turno inválido' }, 400); return; }
+    if (!task.is_personal && user.role === 'supervisor' && assignee_ids !== undefined && (await findRestrictedAssignee(assignee_ids))) {
+      res.json({ error: 'Un Supervisor no puede asignar tareas a Gerencia ni al Administrador' }, 403); return;
+    }
     if (recurrence_freq !== undefined) {
       const recError = validateRecurrence({
         recurrence_freq,
@@ -381,7 +416,7 @@ function register(router) {
     if (source !== undefined) { fields.push('source = ?'); params.push(source || null); }
     if (due_date !== undefined) { fields.push('due_date = ?'); params.push(due_date); }
     if (!task.is_personal && area_id !== undefined) { fields.push('area_id = ?'); params.push(area_id); }
-    if (!task.is_personal && sucursal_id !== undefined) { fields.push('sucursal_id = ?'); params.push(sucursal_id); }
+    if (sucursal_id !== undefined) { fields.push('sucursal_id = ?'); params.push(sucursal_id); }
     if (priority !== undefined) { fields.push('priority = ?'); params.push(priority); }
     if (shift !== undefined) { fields.push('shift = ?'); params.push(shift); }
     if (recurrence_freq !== undefined) { fields.push('recurrence_freq = ?'); params.push(recurrence_freq || null); }
@@ -411,6 +446,12 @@ function register(router) {
     const task = await db.get('SELECT * FROM tasks WHERE id = ?', [id]);
     if (!task) { res.json({ error: 'Tarea no encontrada' }, 404); return; }
     if (!(await canAccessTask(user, task))) { res.json({ error: 'No podés borrar tareas fuera de tu área o sucursal' }, 403); return; }
+    if (user.role === 'supervisor' && task.created_by) {
+      const creator = await db.get('SELECT role FROM users WHERE id = ?', [task.created_by]);
+      if (creator && roles.OPS_SUPERVISOR_RESTRICTED_ROLES.includes(creator.role)) {
+        res.json({ error: 'No podés borrar una tarea creada por Gerencia o el Administrador' }, 403); return;
+      }
+    }
     await db.run('DELETE FROM tasks WHERE id = ?', [id]);
     res.json({ ok: true });
   });

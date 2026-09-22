@@ -20,9 +20,14 @@
 //   });
 
 const TaskForm = (() => {
-  function open({ mode, sucursalId, areaId, people = [], onSaved }) {
+  async function open({ mode, sucursalId, areaId, people = [], onSaved }) {
     const backdrop = document.createElement('div');
     backdrop.className = 'drawer-backdrop';
+
+    // Mi Tablero (personal): no elige área ni asignados (es privada), pero
+    // sí puede elegir la sucursal a la que corresponde la tarea.
+    const personalSucursales = mode === 'personal' ? await Api.sucursales() : [];
+
     backdrop.innerHTML = `
       <div class="drawer">
         <div class="drawer-header">
@@ -32,6 +37,16 @@ const TaskForm = (() => {
 
         <div class="field"><label>Título</label><input type="text" id="tfTitle" /></div>
         <div class="field"><label>Descripción</label><textarea id="tfDesc"></textarea></div>
+
+        ${mode === 'personal' ? `
+          <div class="field">
+            <label>Sucursal</label>
+            <select id="tfSucursal">
+              <option value="">Sin especificar</option>
+              ${personalSucursales.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('')}
+            </select>
+          </div>
+        ` : ''}
 
         <div class="grid-2">
           <div class="field"><label>Prioridad</label><select id="tfPriority"></select></div>
@@ -108,6 +123,8 @@ const TaskForm = (() => {
       };
       if (mode === 'personal') {
         payload.is_personal = true;
+        const sucursalVal = backdrop.querySelector('#tfSucursal').value;
+        payload.sucursal_id = sucursalVal ? Number(sucursalVal) : null;
       } else {
         payload.area_id = areaId;
         payload.sucursal_id = sucursalId;

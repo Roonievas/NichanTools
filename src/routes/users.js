@@ -27,10 +27,10 @@ function register(router) {
     const seesAllUsers = roles.isAdmin(user.role) || roles.isOpsUnrestricted(user.role) || roles.MAINT_MANAGE_ROLES.includes(user.role);
     let users;
     if (seesAllUsers) {
-      users = await db.all('SELECT id, name, username, role, active FROM users ORDER BY name');
+      users = await db.all('SELECT id, name, username, role, active, birth_date FROM users ORDER BY name');
     } else {
       users = await db.all(
-        `SELECT DISTINCT u.id, u.name, u.username, u.role, u.active
+        `SELECT DISTINCT u.id, u.name, u.username, u.role, u.active, u.birth_date
          FROM users u
          JOIN user_areas ua ON ua.user_id = u.id
          WHERE u.active = 1 AND ua.area_id IN (
@@ -47,7 +47,7 @@ function register(router) {
   router.post('/api/users', async (req, res) => {
     const user = requireRole(req, res, roles.ADMIN_ROLES);
     if (!user) return;
-    const { name, username, password, role, area_ids = [], sucursal_ids = [] } = req.body || {};
+    const { name, username, password, role, area_ids = [], sucursal_ids = [], birth_date } = req.body || {};
     if (!name || !username || !password || !role) {
       res.json({ error: 'Faltan datos (nombre, usuario, contraseña, rol)' }, 400);
       return;
@@ -58,9 +58,12 @@ function register(router) {
     }
     try {
       const hash = hashPassword(password);
+      // La fecha de nacimiento (si se cargó) hace que el cumpleaños de la
+      // persona aparezca solo en el Calendario, todos los años, sin tener
+      // que crear un evento a mano (ver GET /api/calendar-events).
       const result = await db.run(
-        'INSERT INTO users (name, username, password_hash, role) VALUES (?, ?, ?, ?)',
-        [name.trim(), username.trim(), hash, role]
+        'INSERT INTO users (name, username, password_hash, role, birth_date) VALUES (?, ?, ?, ?, ?)',
+        [name.trim(), username.trim(), hash, role, birth_date || null]
       );
       const userId = result.lastInsertRowid;
       for (const areaId of area_ids) {
@@ -78,11 +81,12 @@ function register(router) {
   router.patch('/api/users/:id', async (req, res) => {
     const user = requireRole(req, res, roles.ADMIN_ROLES);
     if (!user) return;
-    const { name, role, active, password, area_ids, sucursal_ids } = req.body || {};
+    const { name, role, active, password, area_ids, sucursal_ids, birth_date } = req.body || {};
     const id = req.params.id;
     if (role !== undefined && !roles.ROLES.includes(role)) { res.json({ error: 'Rol inválido' }, 400); return; }
     if (name !== undefined) await db.run('UPDATE users SET name = ? WHERE id = ?', [name, id]);
     if (role !== undefined) await db.run('UPDATE users SET role = ? WHERE id = ?', [role, id]);
+    if (birth_date !== undefined) await db.run('UPDATE users SET birth_date = ? WHERE id = ?', [birth_date || null, id]);
     if (active !== undefined) await db.run('UPDATE users SET active = ? WHERE id = ?', [active ? 1 : 0, id]);
     if (password) await db.run('UPDATE users SET password_hash = ? WHERE id = ?', [hashPassword(password), id]);
     if (area_ids !== undefined) {

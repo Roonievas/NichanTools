@@ -59,11 +59,6 @@ const Api = {
   evaluations: () => api('/api/evaluations'),
   createEvaluation: (e) => api('/api/evaluations', { method: 'POST', body: JSON.stringify(e) }),
 
-  personalTasks: () => api('/api/personal-tasks'),
-  createPersonalTask: (t) => api('/api/personal-tasks', { method: 'POST', body: JSON.stringify(t) }),
-  updatePersonalTask: (id, t) => api(`/api/personal-tasks/${id}`, { method: 'PATCH', body: JSON.stringify(t) }),
-  deletePersonalTask: (id) => api(`/api/personal-tasks/${id}`, { method: 'DELETE' }),
-
   notifications: () => api('/api/notifications'),
   markNotificationRead: (id) => api(`/api/notifications/${id}/read`, { method: 'POST' }),
   sentNotifications: () => api('/api/notifications/sent'),
@@ -75,6 +70,11 @@ const Api = {
 
   settings: () => api('/api/settings'),
   updateSettings: (s) => api('/api/settings', { method: 'PATCH', body: JSON.stringify(s) }),
+
+  calendarEvents: (year, month) => api(`/api/calendar-events?year=${year}&month=${month}`),
+  createCalendarEvent: (e) => api('/api/calendar-events', { method: 'POST', body: JSON.stringify(e) }),
+  updateCalendarEvent: (id, e) => api(`/api/calendar-events/${id}`, { method: 'PATCH', body: JSON.stringify(e) }),
+  deleteCalendarEvent: (id) => api(`/api/calendar-events/${id}`, { method: 'DELETE' }),
 
   maintenanceAreas: () => api('/api/maintenance/areas'),
   maintenanceReports: () => api('/api/maintenance'),

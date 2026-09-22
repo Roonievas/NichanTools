@@ -68,6 +68,10 @@
   </div>
 
   <div class="board" id="board"></div>
+  <div class="staff-section" id="staffSection" style="display:none;">
+    <button class="staff-toggle" id="staffToggleBtn">▸ Ver tareas asignadas al Staff</button>
+    <div class="board" id="staffBoard" style="display:none;"></div>
+  </div>
   <div class="card-panel" id="listViewWrap" style="display:none;">
     <div class="table-scroll">
       <table class="list-table">
@@ -131,6 +135,15 @@ let currentView = 'board';
   document.getElementById('viewBoardBtn').addEventListener('click', () => switchView('board'));
   document.getElementById('viewListBtn').addEventListener('click', () => switchView('list'));
   document.getElementById('newTaskBtn').addEventListener('click', openNewTaskModal);
+  document.getElementById('staffToggleBtn').addEventListener('click', toggleStaffSection);
+
+  if (isStaffRole(currentUser.role)) {
+    // Staff de Operaciones: solo puede ver sus propias tareas (el backend ya
+    // las filtra), en modo Lista únicamente, y no puede crear tareas nuevas.
+    document.getElementById('newTaskBtn').style.display = 'none';
+    document.querySelector('.view-toggle').style.display = 'none';
+    switchView('list');
+  }
 })();
 
 // ---------------------------------------------------------------------
@@ -244,28 +257,38 @@ function renderCurrentView() {
   else renderList(filtered);
 }
 
+function renderColumn(person, filtered) {
+  const personTasks = filtered.filter((t) => t.assignees.some((a) => a.id === person.id));
+  const cards = personTasks.map(renderCard).join('') || '<div class="empty-state" style="padding:16px">Sin tareas</div>';
+  return `
+    <div class="column" data-person-id="${person.id}">
+      <div class="column-header">
+        <span>${escapeHtml(person.name)}</span>
+        <span class="count">${personTasks.length}</span>
+      </div>
+      <div class="column-body" data-person-id="${person.id}">${cards}</div>
+    </div>
+  `;
+}
+
+// El tablero de Gerencia/Supervisor separa las columnas de Staff en una
+// sección aparte, minimizada al fondo: al abrir el tablero se ven primero
+// las tareas de gerencia/supervisión, y el Staff queda oculto hasta que se
+// despliega esa sección.
 function renderBoard(filtered) {
   const board = document.getElementById('board');
-  const canDrag = OPS_MANAGE_ROLES.includes(currentUser.role);
 
   if (people.length === 0) {
     board.innerHTML = '<div class="empty-state">No hay personas asignadas a esta área y sucursal todavía.<br>El gerente puede agregarlas en Administración.</div>';
+    document.getElementById('staffSection').style.display = 'none';
     return;
   }
 
-  board.innerHTML = people.map((person) => {
-    const personTasks = filtered.filter((t) => t.assignees.some((a) => a.id === person.id));
-    const cards = personTasks.map(renderCard).join('') || '<div class="empty-state" style="padding:16px">Sin tareas</div>';
-    return `
-      <div class="column" data-person-id="${person.id}">
-        <div class="column-header">
-          <span>${escapeHtml(person.name)}</span>
-          <span class="count">${personTasks.length}</span>
-        </div>
-        <div class="column-body" data-person-id="${person.id}">${cards}</div>
-      </div>
-    `;
-  }).join('');
+  const isManagerRole = OPS_MANAGE_ROLES.includes(currentUser.role);
+  const nonStaffPeople = isManagerRole ? people.filter((p) => !isStaffRole(p.role)) : people;
+  const staffPeople = isManagerRole ? people.filter((p) => isStaffRole(p.role)) : [];
+
+  board.innerHTML = nonStaffPeople.map((person) => renderColumn(person, filtered)).join('');
 
   const unassigned = filtered.filter((t) => t.assignees.length === 0);
   board.insertAdjacentHTML('beforeend', `
@@ -275,8 +298,27 @@ function renderBoard(filtered) {
     </div>
   `);
 
-  if (canDrag) attachDragAndDrop();
+  const staffSection = document.getElementById('staffSection');
+  const staffBoard = document.getElementById('staffBoard');
+  if (staffPeople.length > 0) {
+    staffSection.style.display = 'block';
+    staffBoard.innerHTML = staffPeople.map((person) => renderColumn(person, filtered)).join('');
+  } else {
+    staffSection.style.display = 'none';
+    staffBoard.innerHTML = '';
+  }
+
+  if (OPS_MANAGE_ROLES.includes(currentUser.role)) attachDragAndDrop();
   attachCardClicks();
+}
+
+function toggleStaffSection() {
+  const staffBoard = document.getElementById('staffBoard');
+  const btn = document.getElementById('staffToggleBtn');
+  const expanded = staffBoard.style.display !== 'none';
+  staffBoard.style.display = expanded ? 'none' : 'flex';
+  btn.textContent = expanded ? '▸ Ver tareas asignadas al Staff' : '▾ Ocultar tareas asignadas al Staff';
+  if (!expanded) staffBoard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
 function renderCard(t) {
@@ -357,11 +399,15 @@ function attachDragAndDrop() {
 }
 
 function openNewTaskModal() {
+  // Un Supervisor no puede asignarle tareas a Gerencia ni al Administrador.
+  const assignablePeople = currentUser.role === 'supervisor'
+    ? people.filter((p) => !OPS_SUPERVISOR_RESTRICTED_ROLES.includes(p.role))
+    : people;
   TaskForm.open({
     mode: 'board',
     sucursalId: currentSucursalId,
     areaId: currentAreaId,
-    people,
+    people: assignablePeople,
     onSaved: loadAreaData,
   });
 }
