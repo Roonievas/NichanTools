@@ -206,7 +206,9 @@ async function init() {
   await migrateNewAppSettingsColumns(isPg);
   await migrateNewAreaSucursalColumns(isPg);
   await migrateNewNotificationRecipientColumns(isPg);
+  await migrateNewNotificationColumns(isPg);
   await migrateNewPersonalTaskColumns(isPg);
+  await migrateObjectivesTables(isPg);
   await backfillTaskAssignees();
   await backfillDefaultSucursal();
   await ensureAppSettingsRow();
@@ -356,6 +358,82 @@ async function migrateNewNotificationRecipientColumns(isPg) {
   if (!(await columnExists('notification_recipients', 'reaction', isPg))) {
     await db.exec('ALTER TABLE notification_recipients ADD COLUMN reaction TEXT');
   }
+}
+
+// "related_event_id": para que una notificación de "evento requiere
+// mantenimiento" (ver routes/calendar_events.js) pueda enlazar al detalle
+// completo del evento del Calendario, en vez de mostrar solo el texto
+// genérico. Se agrega por ALTER (no en el CREATE TABLE de más arriba)
+// porque calendar_events se define más abajo en este mismo script: en
+// Postgres el CREATE TABLE de notifications se ejecutaría antes de que
+// exista la tabla referenciada.
+async function migrateNewNotificationColumns(isPg) {
+  if (!(await columnExists('notifications', 'related_event_id', isPg))) {
+    await db.exec('ALTER TABLE notifications ADD COLUMN related_event_id INTEGER REFERENCES calendar_events(id) ON DELETE SET NULL');
+  }
+}
+
+// ---------------------------------------------------------------------
+// Objetivos individuales (nueva lógica jerárquica, ADITIVA a la existente
+// de percap/sub-objetivos por período, que sigue igual y solo la edita
+// Admin): Gerente de Operaciones -> Supervisores, Supervisor -> Staff de
+// Operaciones. Cada objetivo tiene checklist de subtareas, imágenes, un
+// link externo opcional ("Visualizar en") y seguimiento diario
+// (observación + foto) que va calculando el progreso.
+// ---------------------------------------------------------------------
+async function migrateObjectivesTables(isPg) {
+  const idType = isPg ? 'SERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
+  const ts = isPg ? 'TIMESTAMP' : 'TEXT';
+  const now = isPg ? '(NOW())' : "(datetime('now'))";
+
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS personal_objectives (
+      id ${idType},
+      title TEXT NOT NULL,
+      description TEXT,
+      start_date TEXT,
+      end_date TEXT,
+      assigned_to INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      assigned_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      external_link TEXT,
+      created_at ${ts} DEFAULT ${now}
+    );
+
+    CREATE TABLE IF NOT EXISTS personal_objective_images (
+      id ${idType},
+      objective_id INTEGER NOT NULL REFERENCES personal_objectives(id) ON DELETE CASCADE,
+      data_url TEXT NOT NULL,
+      created_at ${ts} DEFAULT ${now}
+    );
+
+    CREATE TABLE IF NOT EXISTS personal_objective_subtasks (
+      id ${idType},
+      objective_id INTEGER NOT NULL REFERENCES personal_objectives(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      completed INTEGER NOT NULL DEFAULT 0,
+      position INTEGER NOT NULL DEFAULT 0,
+      created_at ${ts} DEFAULT ${now}
+    );
+
+    CREATE TABLE IF NOT EXISTS personal_objective_checkins (
+      id ${idType},
+      objective_id INTEGER NOT NULL REFERENCES personal_objectives(id) ON DELETE CASCADE,
+      note TEXT NOT NULL,
+      photo_data_url TEXT,
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at ${ts} DEFAULT ${now}
+    );
+
+    CREATE TABLE IF NOT EXISTS staff_evaluations (
+      id ${idType},
+      staff_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      evaluated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      period_label TEXT NOT NULL,
+      score REAL NOT NULL,
+      notes TEXT,
+      created_at ${ts} DEFAULT ${now}
+    );
+  `);
 }
 
 // "migrated": para no volver a copiar una tarea personal vieja dos veces.

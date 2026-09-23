@@ -23,11 +23,12 @@
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  /* Fondo de toda la app (detrás de tableros, tablas, etc.): un lavado muy
-     suave con los 3 colores de marca, para que se sienta la paleta sin
-     competir con el contenido (las tarjetas y tablas siguen en blanco). */
+  /* Fondo de toda la app (detrás de tableros, tablas, etc.): degradé con
+     los 3 colores de marca. El header (.topbar) tiene su propio fondo
+     claro/pastel más abajo, así que se mantiene legible y el logo resalta
+     por contraste con este fondo más marcado. */
   background:
-    linear-gradient(165deg, rgba(0,51,153,.07) 0%, rgba(0,102,255,.05) 45%, rgba(153,51,255,.06) 100%),
+    linear-gradient(165deg, rgba(0,51,153,.16) 0%, rgba(0,102,255,.12) 45%, rgba(153,51,255,.14) 100%),
     var(--bg);
   background-attachment: fixed;
   color: var(--text);
@@ -38,6 +39,20 @@ a { color: var(--accent); }
 .visually-hidden {
   position: absolute; width: 1px; height: 1px; overflow: hidden;
   clip: rect(0,0,0,0); white-space: nowrap; border: 0; padding: 0; margin: -1px;
+}
+
+/* Checkboxes: tamaño y color consistentes en toda la app (el estilo por
+   defecto del navegador varía de tamaño entre navegadores/celulares, lo que
+   se veía como "checkbox mal alineado"). No cambia el layout de los
+   contenedores (que ya usan flex + gap), solo el tamaño del control. */
+input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  flex-shrink: 0;
+  accent-color: var(--brand-blue);
+  cursor: pointer;
+  margin: 0;
 }
 
 .topbar {
@@ -57,8 +72,22 @@ a { color: var(--accent); }
   flex-wrap: wrap;
 }
 
-.topbar .brand { font-weight: 700; font-size: 18px; display: flex; align-items: center; color: var(--brand-navy); }
+.topbar .brand { font-weight: 700; font-size: 18px; display: flex; align-items: center; color: var(--brand-navy); min-height: 28px; }
 .brand-logo-img { max-height: 52px; max-width: 240px; background: var(--panel); border-radius: 6px; padding: 3px 8px; border: 1px solid var(--border); }
+.brand-placeholder { display: inline-block; width: 120px; }
+.topbar-hamburger {
+  display: none;
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  width: 38px;
+  height: 38px;
+  font-size: 18px;
+  cursor: pointer;
+  color: var(--brand-navy);
+  align-items: center;
+  justify-content: center;
+}
 .topbar nav { display: flex; gap: 6px; flex-wrap: wrap; overflow-x: auto; }
 .topbar nav a {
   color: var(--muted);
@@ -264,12 +293,14 @@ textarea { width: 100%; min-height: 60px; resize: vertical; }
 
 .modal-backdrop {
   position: fixed; inset: 0; background: rgba(20,25,40,.45);
-  display: flex; align-items: center; justify-content: center; z-index: 100;
-  padding: 16px;
+  display: flex; align-items: flex-start; justify-content: center; z-index: 100;
+  padding: 40px 16px;
+  overflow-y: auto;
 }
 .modal {
   background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
-  padding: 22px; width: 420px; max-width: 100%; max-height: 90vh; overflow-y: auto;
+  padding: 22px; width: 420px; max-width: 100%; max-height: none; overflow-y: visible;
+  margin-bottom: 40px;
 }
 .modal h3 { margin-top: 0; }
 .field { margin-bottom: 12px; display: flex; flex-direction: column; gap: 6px; }
@@ -324,13 +355,19 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: upp
 .multiselect-panel {
   display: none; position: absolute; top: calc(100% + 4px); left: 0; right: 0;
   background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
-  box-shadow: 0 6px 20px rgba(20,30,60,.12); padding: 4px; max-height: 210px; overflow-y: auto; z-index: 50;
+  box-shadow: 0 6px 20px rgba(20,30,60,.12); padding: 4px; max-height: 210px;
+  overflow-y: auto; overflow-x: hidden; z-index: 50; width: 100%; box-sizing: border-box;
 }
 .multiselect-panel.open { display: block; }
-.multiselect-panel label { display: flex; align-items: center; gap: 7px; padding: 5px 6px; font-size: 13px; cursor: pointer; border-radius: 6px; line-height: 1.3; }
+.multiselect-panel label {
+  display: flex; align-items: center; gap: 9px; padding: 8px 8px; font-size: 13px;
+  cursor: pointer; border-radius: 6px; line-height: 1.3; width: 100%; box-sizing: border-box;
+  text-align: left;
+}
 .multiselect-panel label:hover { background: var(--panel-2); }
-.ms-dot { width: 8px; height: 8px; min-width: 8px; border-radius: 50%; display: inline-block; }
-.ms-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.multiselect-panel input[type="checkbox"] { flex: 0 0 16px; }
+.ms-dot { width: 8px; height: 8px; min-width: 8px; flex: 0 0 8px; border-radius: 50%; display: inline-block; }
+.ms-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------- Barra de progreso con colores ---------- */
 .task-progress { background: var(--panel-2); border-radius: 999px; height: 7px; overflow: hidden; border: 1px solid var(--border); margin-top: 6px; }
@@ -356,6 +393,7 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: upp
 }
 .filter-bar .field { margin: 0; min-width: 130px; }
 .filter-bar .field label { font-size: 11px; }
+.filter-toggle-btn { display: none; margin-bottom: 10px; }
 .staff-section { margin-top: 18px; border-top: 1px solid var(--border); padding-top: 14px; }
 .staff-toggle {
   width: 100%; text-align: left; background: var(--panel-2); border: 1px solid var(--border);
@@ -419,17 +457,49 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: upp
 /* ---------- Responsive ---------- */
 @media (max-width: 900px) {
   .container { padding: 14px; }
-  .topbar { padding: 10px 14px; }
+  .topbar { padding: 10px 14px; position: relative; }
   .topbar .who span { display: none; }
   .drawer { width: 100vw; min-width: 0; max-width: 100vw; }
   .meta-grid { grid-template-columns: 1fr; }
   .filter-bar .field { min-width: 45%; flex: 1 1 45%; }
   .board-toolbar h1 { font-size: 18px; }
   .column { min-width: 220px; }
+
+  /* Menú hamburguesa: la navegación se oculta y aparece como un panel
+     desplegable debajo del header, para no ocupar todo el ancho ni tapar
+     contenido. Muestra solo las opciones habilitadas para el rol (ya
+     filtradas por renderTopbar antes de armar el HTML). */
+  .topbar-hamburger { display: flex; }
+  .topbar nav {
+    display: none;
+    position: absolute;
+    top: 100%;
+    left: 14px;
+    right: 14px;
+    margin-top: 6px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 14px 34px rgba(20,30,60,.18);
+    padding: 8px;
+    flex-direction: column;
+    z-index: 60;
+    max-height: calc(100vh - 80px);
+    overflow-y: auto;
+  }
+  .topbar nav.open { display: flex; }
+  .topbar nav a { padding: 12px 14px; }
+
+  /* Filtros: ocultos por defecto, se muestran con el botón "Filtros". No se
+     elimina ningún filtro, solo se pliega el bloque completo. */
+  .filter-toggle-btn { display: inline-flex; }
+  .filter-bar { display: none; }
+  .filter-bar.open { display: flex; }
 }
 @media (max-width: 520px) {
   .filter-bar .field { flex: 1 1 100%; }
   .modal { padding: 16px; }
+  .login-card { padding: 24px 20px; }
 }
 
 /* Calendario: grilla mensual (public/calendario.html). */
@@ -449,14 +519,14 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: upp
 .cal-cell {
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  min-height: 92px;
-  padding: 6px;
+  border-radius: 8px;
+  min-height: 58px;
+  padding: 5px;
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  transition: border-color .12s ease, box-shadow .12s ease;
+  gap: 3px;
+  transition: border-color .12s ease, box-shadow .12s ease, background .12s ease;
 }
 .cal-cell:hover { border-color: var(--accent); }
 .cal-cell.empty {
@@ -468,35 +538,46 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: upp
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent) inset;
 }
+/* Días con eventos/tareas: fondo levemente marcado con el color de la
+   paleta, para verlo de un vistazo sin tener que abrir cada día. El
+   detalle completo (títulos, sucursal, mantenimiento) sigue disponible al
+   hacer click, no se pierde información, solo se resume en la celda. */
+.cal-cell.has-events {
+  background: rgba(153,51,255,.06);
+  border-color: rgba(153,51,255,.35);
+}
+.cal-cell.has-tasks {
+  background: rgba(0,102,255,.06);
+  border-color: rgba(0,102,255,.3);
+}
+.cal-cell.has-events.has-tasks {
+  background: linear-gradient(160deg, rgba(153,51,255,.08), rgba(0,102,255,.08));
+}
 .cal-daynum {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--text);
 }
 .cal-cell.today .cal-daynum { color: var(--accent); }
-.cal-items {
+.cal-dots {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
   gap: 3px;
-  overflow: hidden;
+  align-items: center;
 }
-.cal-item {
-  font-size: 11px;
-  line-height: 1.3;
-  padding: 2px 5px;
-  border-radius: 6px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  background: var(--panel-2);
-  color: var(--text);
+.cal-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: inline-block;
 }
-.cal-item-task { background: rgba(0,102,255,.12); color: var(--brand-blue); }
-.cal-item-event { background: rgba(153,51,255,.12); color: var(--brand-violet); }
-.cal-item-more {
-  font-size: 11px;
+.cal-dot-task { background: var(--brand-blue); }
+.cal-dot-event { background: var(--brand-violet); }
+.cal-dot-birthday { background: var(--warn); }
+.cal-count {
+  font-size: 10px;
   color: var(--muted);
-  padding: 0 5px;
+  margin-left: 2px;
 }
 
 /* Panel de detalle de un día del calendario (drawer). */
@@ -523,6 +604,7 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: upp
 }
 
 @media (max-width: 700px) {
-  .cal-cell { min-height: 64px; }
-  .cal-item { font-size: 10px; }
+  .cal-cell { min-height: 42px; padding: 3px; }
+  .cal-daynum { font-size: 11px; }
+  .cal-grid { gap: 3px; }
 }

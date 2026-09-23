@@ -100,8 +100,8 @@ const TaskDetail = (() => {
             <div class="image-grid" id="imageGrid"></div>
             ${canManage ? `
               <div style="margin-top:10px;">
-                <label for="imageInput" class="btn secondary small file-label">📷 Subir foto</label>
-                <input type="file" accept="image/*" id="imageInput" class="visually-hidden" />
+                <label for="imageInput" class="btn secondary small file-label">📷 Subir fotos</label>
+                <input type="file" accept="image/*" id="imageInput" class="visually-hidden" multiple />
               </div>
             ` : ''}
           </div>
@@ -160,14 +160,20 @@ const TaskDetail = (() => {
           notifyChange();
         });
         backdrop.querySelector('#imageInput').addEventListener('change', async (e) => {
-          const file = e.target.files[0];
-          if (!file) return;
-          try {
-            const dataUrl = await compressImage(file);
-            const { id } = await Api.addImage(taskId, dataUrl);
-            task.images.push({ id, data_url: dataUrl });
-            renderImages();
-          } catch (err) { alert(err.message); }
+          // Selección múltiple: se suben todas de una, sin tener que volver
+          // a abrir el picker por cada foto. Se procesan una por una (cada
+          // una comprimida y mandada por separado, como antes) pero en una
+          // sola tanda; el borrado individual sigue funcionando igual.
+          const files = [...e.target.files];
+          if (files.length === 0) return;
+          for (const file of files) {
+            try {
+              const dataUrl = await compressImage(file);
+              const { id } = await Api.addImage(taskId, dataUrl);
+              task.images.push({ id, data_url: dataUrl });
+              renderImages();
+            } catch (err) { alert(`${file.name}: ${err.message}`); }
+          }
           e.target.value = '';
         });
         backdrop.querySelector('#deleteTaskBtn').addEventListener('click', async () => {

@@ -113,7 +113,15 @@ function createApp({ staticDir }) {
     req.cookies = parseCookies(req.headers.cookie);
 
     res.json = (obj, status = 200) => {
-      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+      // "no-store" en todas las respuestas de /api/*: sin esto, algunos
+      // navegadores/hostings pueden servir una respuesta GET vieja desde su
+      // caché HTTP en un reload, mostrando datos que ya cambiaron en el
+      // servidor (ej. una fila borrada que "reaparece" hasta que se hace un
+      // hard refresh). No había ningún header de cache configurado antes.
+      res.writeHead(status, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+      });
       res.end(JSON.stringify(obj));
     };
     res.setCookie = (name, value, opts = {}) => {

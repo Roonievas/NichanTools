@@ -73,7 +73,7 @@ function register(router) {
     if (!user) return;
     await cleanupOldConversations();
     const rows = await db.all(
-      `SELECT n.id, n.title, n.body, n.created_at, n.sender_id, u.name AS sender_name, nr.read_at, nr.reaction
+      `SELECT n.id, n.title, n.body, n.created_at, n.sender_id, n.related_event_id, u.name AS sender_name, nr.read_at, nr.reaction
        FROM notification_recipients nr
        JOIN notifications n ON n.id = nr.notification_id
        LEFT JOIN users u ON u.id = n.sender_id

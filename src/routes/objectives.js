@@ -83,7 +83,7 @@ function register(router) {
     const user = requireAuth(req, res);
     if (!user) return;
     let rows;
-    if (roles.isAdmin(user.role)) {
+    if (roles.isAdmin(user.role) || user.role === 'gerente_operaciones') {
       rows = await db.all(
         `SELECT e.*, u.name AS supervisor_name FROM evaluations e
          JOIN users u ON u.id = e.supervisor_id ORDER BY e.id DESC`
@@ -100,8 +100,12 @@ function register(router) {
     res.json(rows);
   });
 
+  // El documento de referencia describe esta jerarquía (Ger.Op evalúa
+  // Supervisores) como "ya existente", pero el código solo lo permitía a
+  // Admin General. Se amplía a Gerente de Operaciones para que coincida
+  // con la jerarquía documentada (ver informe final, sección de permisos).
   router.post('/api/evaluations', async (req, res) => {
-    const user = requireRole(req, res, roles.ADMIN_ROLES);
+    const user = requireRole(req, res, roles.EVAL_SUPERVISOR_ROLES);
     if (!user) return;
     const { supervisor_id, period_label, score, notes } = req.body || {};
     if (!supervisor_id || !period_label || score === undefined) {

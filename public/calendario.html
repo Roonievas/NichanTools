@@ -59,6 +59,7 @@ const EVENT_TYPE_LABEL = {
   viewMonth = now.getMonth() + 1;
 
   if (CAN_MANAGE_EVENTS_ROLES.includes(currentUser.role)) {
+    document.getElementById('newEventBtn').dataset.canManage = '1';
     document.getElementById('newEventBtn').style.display = 'inline-flex';
     sucursalesCache = await Api.sucursales();
   }
@@ -84,8 +85,23 @@ function changeMonth(delta) {
 
 const MONTH_NAMES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 
+// Meses pasados: no se pueden crear eventos nuevos ahí (aunque sí se
+// pueden seguir viendo, con toda su información, y los ya cargados se
+// pueden editar/borrar como antes — la restricción es solo sobre crear).
+function isPastMonth(year, month) {
+  const now = new Date();
+  const curY = now.getFullYear();
+  const curM = now.getMonth() + 1;
+  return year < curY || (year === curY && month < curM);
+}
+
 async function loadMonth() {
   document.getElementById('calTitle').textContent = `${MONTH_NAMES[viewMonth - 1]} ${viewYear}`;
+  const pastMonth = isPastMonth(viewYear, viewMonth);
+  const newEventBtn = document.getElementById('newEventBtn');
+  if (newEventBtn.dataset.canManage === '1') {
+    newEventBtn.style.display = pastMonth ? 'none' : 'inline-flex';
+  }
   const mm = String(viewMonth).padStart(2, '0');
   const from = `${viewYear}-${mm}-01`;
   const lastDay = new Date(Date.UTC(viewYear, viewMonth, 0)).getUTCDate();
@@ -117,15 +133,28 @@ function renderGrid() {
     const dateStr = `${viewYear}-${String(viewMonth).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
     const items = itemsForDay(dateStr);
     const isToday = dateStr === todayStr;
-    const shown = items.slice(0, 3);
-    const extra = items.length - shown.length;
+    // Celdas chicas y sin abarrotar: en vez de listar los títulos adentro
+    // (lo que las hacía altas y recargadas), se marca el día con un punto
+    // de color por tipo (evento/tarea/cumpleaños) + la cantidad total. El
+    // detalle completo (títulos, sucursal, mantenimiento) sigue disponible
+    // al abrir el día con un click, no se pierde nada.
+    const hasEvents = items.some((it) => it.kind === 'event');
+    const hasTasks = items.some((it) => it.kind === 'task');
+    const hasBirthday = items.some((it) => it.kind === 'event' && it.data.is_birthday);
+    const cellClasses = ['cal-cell'];
+    if (isToday) cellClasses.push('today');
+    if (hasEvents) cellClasses.push('has-events');
+    if (hasTasks) cellClasses.push('has-tasks');
     html += `
-      <div class="cal-cell ${isToday ? 'today' : ''}" data-date="${dateStr}">
+      <div class="${cellClasses.join(' ')}" data-date="${dateStr}" title="${items.length ? escapeHtml(items.map(itemTitle).join(' · ')) : ''}">
         <div class="cal-daynum">${day}</div>
-        <div class="cal-items">
-          ${shown.map((it) => `<div class="cal-item cal-item-${it.kind}" title="${escapeHtml(itemTitle(it))}">${escapeHtml(itemTitle(it))}</div>`).join('')}
-          ${extra > 0 ? `<div class="cal-item-more">+${extra} más</div>` : ''}
-        </div>
+        ${items.length ? `
+          <div class="cal-dots">
+            ${hasBirthday ? '<span class="cal-dot cal-dot-birthday"></span>' : (hasEvents ? '<span class="cal-dot cal-dot-event"></span>' : '')}
+            ${hasTasks ? '<span class="cal-dot cal-dot-task"></span>' : ''}
+            <span class="cal-count">${items.length}</span>
+          </div>
+        ` : ''}
       </div>
     `;
   }
@@ -146,6 +175,8 @@ function openDayDrawer(dateStr) {
   const backdrop = document.createElement('div');
   backdrop.className = 'drawer-backdrop';
   const canManage = CAN_MANAGE_EVENTS_ROLES.includes(currentUser.role);
+  const [dY, dM] = dateStr.split('-').map(Number);
+  const canCreateHere = canManage && !isPastMonth(dY, dM);
   backdrop.innerHTML = `
     <div class="drawer">
       <div class="drawer-header">
@@ -153,7 +184,8 @@ function openDayDrawer(dateStr) {
         <button class="drawer-close">&times;</button>
       </div>
       <div id="dayItemsList"></div>
-      ${canManage ? '<button class="btn small" id="dayNewEventBtn" style="margin-top:14px;">+ Nuevo evento este día</button>' : ''}
+      ${canCreateHere ? '<button class="btn small" id="dayNewEventBtn" style="margin-top:14px;">+ Nuevo evento este día</button>' : ''}
+      ${canManage && !canCreateHere ? '<p style="color:var(--muted); font-size:12px; margin-top:14px;">Este mes ya pasó: no se pueden cargar eventos nuevos acá (los existentes se pueden seguir editando).</p>' : ''}
     </div>
   `;
   document.body.appendChild(backdrop);
@@ -183,7 +215,7 @@ function openDayDrawer(dateStr) {
     });
   });
 
-  if (canManage) {
+  if (canCreateHere) {
     backdrop.querySelector('#dayNewEventBtn').addEventListener('click', () => {
       close();
       openEventForm(null, dateStr);

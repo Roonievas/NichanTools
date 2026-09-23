@@ -10,7 +10,21 @@
 <div class="login-wrap">
   <div class="login-watermark" id="loginWatermark"></div>
   <div class="login-card">
-    <h1 id="loginBrand">🎬 Cine Gestión</h1>
+    <h1 id="loginBrand"></h1>
+    <script>
+      // Pinta el logo (o el texto) desde la caché local ANTES de que se
+      // dispare ningún fetch, para no mostrar "🎬 Cine Gestión" un instante
+      // y después reemplazarlo por el logo configurado (parpadeo). La
+      // caché la llenan esta misma página y renderTopbar() (api.js) cada
+      // vez que confirman el logo real desde el servidor.
+      (function () {
+        var cached = null;
+        try { cached = localStorage.getItem('cg_logo_cache_v1'); } catch (e) { /* no disponible */ }
+        var brand = document.getElementById('loginBrand');
+        if (cached === 'none') brand.textContent = '🎬 Cine Gestión';
+        else if (cached) brand.innerHTML = '<img src="' + cached + '" style="max-width:100%; max-height:70px;" />';
+      })();
+    </script>
     <form id="loginForm" autocomplete="on">
       <div class="field">
         <label>Usuario</label>
@@ -42,13 +56,20 @@
   try { await Api.me(); window.location.href = '/board.html'; return; } catch {}
   try {
     const { logo_data_url, watermark_data_url } = await Api.settings();
+    try { localStorage.setItem('cg_logo_cache_v1', logo_data_url || 'none'); } catch { /* no disponible */ }
+    const brand = document.getElementById('loginBrand');
     if (logo_data_url) {
-      document.getElementById('loginBrand').innerHTML = `<img src="${logo_data_url}" style="max-width:100%; max-height:70px;" />`;
+      const currentImg = brand.querySelector('img');
+      if (!currentImg || currentImg.src !== logo_data_url) {
+        brand.innerHTML = `<img src="${logo_data_url}" style="max-width:100%; max-height:70px;" />`;
+      }
+    } else if (!brand.querySelector('img')) {
+      brand.textContent = '🎬 Cine Gestión';
     }
     if (watermark_data_url) {
       document.getElementById('loginWatermark').style.backgroundImage = `url(${watermark_data_url})`;
     }
-  } catch { /* si falla, se queda con el texto por defecto */ }
+  } catch { /* si falla, se queda con lo que ya se mostró desde la caché */ }
 })();
 
 // Recordar el usuario (no la contraseña: esa la guarda el navegador de forma

@@ -37,6 +37,54 @@
       <tbody id="evalTableBody"></tbody>
     </table>
   </div>
+
+  <!-- ===================================================================
+       Objetivos individuales (nueva lógica jerárquica): Gerente de
+       Operaciones asigna a Supervisores; Supervisor asigna a su Staff de
+       Operaciones. Aditivo al percap/sub-objetivos de arriba, que sigue
+       exactamente igual.
+       =================================================================== -->
+  <h1 style="margin-top:36px;">Objetivos individuales</h1>
+
+  <div class="card-panel" id="newPersonalObjPanel" style="display:none">
+    <h2 id="newPersonalObjTitle">Asignar objetivo</h2>
+    <div class="grid-2">
+      <div class="field"><label>Título</label><input id="poTitle" /></div>
+      <div class="field"><label>Persona asignada</label><select id="poAssignee"></select></div>
+      <div class="field"><label>Fecha de inicio</label><input id="poStart" type="date" /></div>
+      <div class="field"><label>Fecha de fin</label><input id="poEnd" type="date" /></div>
+    </div>
+    <div class="field"><label>Descripción</label><textarea id="poDesc"></textarea></div>
+    <div class="field"><label>Visualizar en (link externo, opcional)</label><input id="poLink" placeholder="https://..." /></div>
+    <div class="field">
+      <label>Imágenes adjuntas (opcional, podés elegir varias)</label>
+      <input type="file" accept="image/*" id="poImages" multiple />
+    </div>
+    <div class="error-msg" id="poError"></div>
+    <button class="btn" id="createPersonalObjBtn">Asignar objetivo</button>
+  </div>
+
+  <div class="board" id="personalObjBoard"></div>
+  <div class="empty-state" id="personalObjEmpty" style="display:none">Todavía no hay objetivos individuales asignados.</div>
+
+  <!-- ===================================================================
+       Evaluación de Staff de Operaciones (Supervisor -> su Staff). Las
+       evaluaciones de Supervisor (arriba) no se tocan.
+       =================================================================== -->
+  <div class="card-panel" id="staffEvalPanel" style="display:none; margin-top:28px;">
+    <h2>Evaluación de Staff de Operaciones</h2>
+    <div id="staffEvalForm" class="grid-2" style="margin-bottom:14px;">
+      <div class="field"><label>Staff de Operaciones</label><select id="staffEvalPerson"></select></div>
+      <div class="field"><label>Período</label><input id="staffEvalPeriod" placeholder="Octubre 2026" /></div>
+      <div class="field"><label>Puntaje (0-10)</label><input id="staffEvalScore" type="number" min="0" max="10" step="0.5" /></div>
+      <div class="field"><label>Notas</label><input id="staffEvalNotes" /></div>
+    </div>
+    <button class="btn" id="saveStaffEvalBtn">Guardar evaluación</button>
+    <table style="margin-top:16px">
+      <thead><tr><th>Staff</th><th>Evaluado por</th><th>Período</th><th>Puntaje</th><th>Notas</th></tr></thead>
+      <tbody id="staffEvalTableBody"></tbody>
+    </table>
+  </div>
 </div>
 
 <script src="/js/api.js"></script>
@@ -56,11 +104,15 @@ let currentUser = null;
 
   await loadObjectives();
 
-  if (isAdmin(currentUser.role) || currentUser.role === 'supervisor') {
+  const allUsers = await Api.users();
+
+  // Evaluación de Supervisores: Admin y Gerente de Operaciones pueden
+  // cargarlas (antes solo Admin, ver nota en src/routes/objectives.js);
+  // Supervisor solo ve las propias, sin poder cargar.
+  if (EVAL_SUPERVISOR_ROLES.includes(currentUser.role) || currentUser.role === 'supervisor') {
     document.getElementById('evalPanel').style.display = 'block';
-    if (isAdmin(currentUser.role)) {
-      const users = await Api.users();
-      const supervisors = users.filter((u) => u.role === 'supervisor' && u.active);
+    if (EVAL_SUPERVISOR_ROLES.includes(currentUser.role)) {
+      const supervisors = allUsers.filter((u) => u.role === 'supervisor' && u.active);
       document.getElementById('evalSupervisor').innerHTML = supervisors.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
       document.getElementById('saveEvalBtn').addEventListener('click', saveEvaluation);
     } else {
@@ -68,6 +120,39 @@ let currentUser = null;
       document.getElementById('saveEvalBtn').style.display = 'none';
     }
     await loadEvaluations();
+  }
+
+  // Objetivos individuales: quién puede asignar (Ger.Op/Admin ->
+  // Supervisores; Supervisor/Admin -> Staff de Operaciones) determina el
+  // combo de "Persona asignada" y el título del panel.
+  const canAssignToSupervisor = OBJ_ASSIGN_TO_SUPERVISOR_ROLES.includes(currentUser.role);
+  const canAssignToStaff = OBJ_ASSIGN_TO_STAFF_ROLES.includes(currentUser.role);
+  if (canAssignToSupervisor || canAssignToStaff) {
+    let assignableTargets = [];
+    if (canAssignToSupervisor) assignableTargets = assignableTargets.concat(allUsers.filter((u) => u.role === 'supervisor' && u.active));
+    if (canAssignToStaff) {
+      const staffTargets = currentUser.role === 'supervisor'
+        ? allUsers.filter((u) => u.role === 'staff_operaciones' && u.active && u.areas.some((a) => currentUser.areas && currentUser.areas.some((ca) => ca.id === a.id)))
+        : allUsers.filter((u) => u.role === 'staff_operaciones' && u.active);
+      assignableTargets = assignableTargets.concat(staffTargets);
+    }
+    if (assignableTargets.length > 0) {
+      document.getElementById('newPersonalObjPanel').style.display = 'block';
+      document.getElementById('poAssignee').innerHTML = assignableTargets.map((u) => `<option value="${u.id}">${escapeHtml(u.name)} (${ROLE_LABEL[u.role] || u.role})</option>`).join('');
+      document.getElementById('createPersonalObjBtn').addEventListener('click', createPersonalObjective);
+    }
+  }
+  await loadPersonalObjectives();
+
+  // Evaluación de Staff de Operaciones: Supervisor (su propio Staff) y Admin.
+  if (EVAL_STAFF_ROLES.includes(currentUser.role)) {
+    document.getElementById('staffEvalPanel').style.display = 'block';
+    const staffOptions = currentUser.role === 'supervisor'
+      ? allUsers.filter((u) => u.role === 'staff_operaciones' && u.active && u.areas.some((a) => currentUser.areas && currentUser.areas.some((ca) => ca.id === a.id)))
+      : allUsers.filter((u) => u.role === 'staff_operaciones' && u.active);
+    document.getElementById('staffEvalPerson').innerHTML = staffOptions.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
+    document.getElementById('saveStaffEvalBtn').addEventListener('click', saveStaffEvaluation);
+    await loadStaffEvaluations();
   }
 })();
 
@@ -176,6 +261,297 @@ async function saveEvaluation() {
   document.getElementById('evalScore').value = '';
   document.getElementById('evalNotes').value = '';
   await loadEvaluations();
+}
+
+// ---------------------------------------------------------------------
+// Objetivos individuales
+// ---------------------------------------------------------------------
+async function loadPersonalObjectives() {
+  const objectives = await Api.personalObjectives();
+  const board = document.getElementById('personalObjBoard');
+  const empty = document.getElementById('personalObjEmpty');
+  empty.style.display = objectives.length === 0 ? 'block' : 'none';
+  board.innerHTML = objectives.map((o) => `
+    <div class="card" data-id="${o.id}" style="min-width:240px; max-width:260px; cursor:pointer;">
+      <div class="title card-title-clamp">${escapeHtml(o.title)}</div>
+      <div class="meta" style="margin-top:4px;">
+        <span>👤 ${escapeHtml(o.assigned_to_name || '—')}</span>
+        <span>${fmtDate(o.start_date)} – ${fmtDate(o.end_date)}</span>
+      </div>
+      ${o.assigned_by_name ? `<div class="meta" style="margin-top:2px;">Asignado por ${escapeHtml(o.assigned_by_name)}</div>` : ''}
+      <div class="task-progress"><div class="fill ${progressColor(o.progress)}" style="width:${o.progress}%"></div></div>
+      <div class="progress-label"><span>Progreso</span><span>${o.progress}%</span></div>
+    </div>
+  `).join('');
+  board.querySelectorAll('.card').forEach((card) => {
+    card.addEventListener('click', () => openObjectiveDetail(Number(card.dataset.id)));
+  });
+}
+
+async function createPersonalObjective() {
+  const errorMsg = document.getElementById('poError');
+  const title = document.getElementById('poTitle').value.trim();
+  const assigned_to = document.getElementById('poAssignee').value;
+  const start_date = document.getElementById('poStart').value;
+  const end_date = document.getElementById('poEnd').value;
+  const description = document.getElementById('poDesc').value.trim();
+  const external_link = document.getElementById('poLink').value.trim();
+  if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
+  if (!start_date || !end_date) { errorMsg.textContent = 'Las fechas de inicio y fin son obligatorias'; return; }
+  const files = [...document.getElementById('poImages').files];
+  const images = [];
+  for (const file of files) {
+    try { images.push(await compressImage(file)); } catch { /* se omite si falla una imagen */ }
+  }
+  try {
+    await Api.createPersonalObjective({ title, description, start_date, end_date, assigned_to, external_link, images });
+    document.getElementById('poTitle').value = '';
+    document.getElementById('poDesc').value = '';
+    document.getElementById('poStart').value = '';
+    document.getElementById('poEnd').value = '';
+    document.getElementById('poLink').value = '';
+    document.getElementById('poImages').value = '';
+    errorMsg.textContent = '';
+    await loadPersonalObjectives();
+  } catch (err) { errorMsg.textContent = err.message; }
+}
+
+async function openObjectiveDetail(id) {
+  let obj;
+  try { obj = await Api.personalObjective(id); } catch (err) { alert(err.message); return; }
+  const isAssigner = obj.assigned_by === currentUser.id || isAdmin(currentUser.role);
+  const isAssignee = obj.assigned_to === currentUser.id;
+
+  const backdrop = document.createElement('div');
+  backdrop.className = 'drawer-backdrop';
+  document.body.appendChild(backdrop);
+  function close() { backdrop.remove(); }
+
+  function render() {
+    backdrop.innerHTML = `
+      <div class="drawer">
+        <div class="drawer-header">
+          <h2>${escapeHtml(obj.title)}</h2>
+          <button class="drawer-close">&times;</button>
+        </div>
+        <div class="task-progress"><div class="fill ${progressColor(obj.progress)}" style="width:${obj.progress}%"></div></div>
+        <div class="progress-label"><span>Progreso (días con observación / días del período)</span><span>${obj.progress}%</span></div>
+
+        <div class="drawer-section">
+          <h3>Detalles</h3>
+          <div class="meta-grid">
+            <div class="field"><label>Asignado a</label><div>${escapeHtml(obj.assigned_to_name || '—')}</div></div>
+            <div class="field"><label>Asignado por</label><div>${escapeHtml(obj.assigned_by_name || '—')}</div></div>
+            <div class="field"><label>Fecha de inicio</label><div>${fmtDate(obj.start_date)}</div></div>
+            <div class="field"><label>Fecha de fin</label><div>${fmtDate(obj.end_date)}</div></div>
+          </div>
+          ${obj.description ? `<div class="desc-readonly" style="margin-top:8px;">${escapeHtml(obj.description)}</div>` : ''}
+          ${obj.external_link ? `<p style="margin-top:8px;"><a href="${escapeHtml(obj.external_link)}" target="_blank" rel="noopener">🔗 Visualizar en enlace externo</a></p>` : ''}
+        </div>
+
+        <div class="drawer-section">
+          <h3>Subtareas</h3>
+          <div id="objSubtaskList"></div>
+          ${isAssigner ? `
+            <div style="display:flex; gap:8px; margin-top:8px;">
+              <input type="text" id="newObjSubtaskInput" placeholder="Nueva subtarea" style="flex:1" />
+              <button class="btn small" id="addObjSubtaskBtn">Agregar</button>
+            </div>
+          ` : ''}
+        </div>
+
+        <div class="drawer-section">
+          <h3>Imágenes de referencia</h3>
+          <div class="image-grid" id="objImageGrid"></div>
+          ${isAssigner ? `
+            <div style="margin-top:10px;">
+              <label for="objImageInput" class="btn secondary small file-label">📷 Agregar imágenes</label>
+              <input type="file" accept="image/*" id="objImageInput" class="visually-hidden" multiple />
+            </div>
+          ` : ''}
+        </div>
+
+        <div class="drawer-section">
+          <h3>Seguimiento diario</h3>
+          ${isAssignee ? `
+            <div class="field"><label>Observación de hoy (mínimo 30 caracteres)</label><textarea id="checkinNote"></textarea></div>
+            <div style="font-size:11px; color:var(--muted); margin:-6px 0 8px;" id="checkinCharCount">0 / 30</div>
+            <div class="field">
+              <label for="checkinPhoto" class="btn secondary small file-label">📷 Foto de evidencia (obligatoria)</label>
+              <input type="file" accept="image/*" id="checkinPhoto" class="visually-hidden" />
+              <span id="checkinPhotoName" style="font-size:12px; color:var(--muted); margin-left:8px;"></span>
+            </div>
+            <div class="error-msg" id="checkinError"></div>
+            <button class="btn small" id="addCheckinBtn">Guardar observación de hoy</button>
+            <div style="border-top:1px solid var(--border); margin:16px 0;"></div>
+          ` : ''}
+          <div id="checkinList"></div>
+        </div>
+      </div>
+    `;
+    attachHandlers();
+    renderSubtasks();
+    renderImages();
+    renderCheckins();
+  }
+
+  function attachHandlers() {
+    backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
+    backdrop.querySelector('.drawer-close').addEventListener('click', close);
+
+    if (isAssigner) {
+      backdrop.querySelector('#addObjSubtaskBtn').addEventListener('click', async () => {
+        const input = backdrop.querySelector('#newObjSubtaskInput');
+        const title = input.value.trim();
+        if (!title) return;
+        const { id: subId } = await Api.addObjectiveSubtask(obj.id, title);
+        obj.subtasks.push({ id: subId, title, completed: 0 });
+        input.value = '';
+        renderSubtasks();
+        loadPersonalObjectives();
+      });
+      backdrop.querySelector('#objImageInput').addEventListener('change', async (e) => {
+        const files = [...e.target.files];
+        for (const file of files) {
+          try {
+            const dataUrl = await compressImage(file);
+            const { id: imgId } = await Api.addObjectiveImage(obj.id, dataUrl);
+            obj.images.push({ id: imgId, data_url: dataUrl });
+            renderImages();
+          } catch (err) { alert(err.message); }
+        }
+        e.target.value = '';
+      });
+    }
+
+    if (isAssignee) {
+      const noteEl = backdrop.querySelector('#checkinNote');
+      const countEl = backdrop.querySelector('#checkinCharCount');
+      noteEl.addEventListener('input', () => { countEl.textContent = `${noteEl.value.trim().length} / 30`; });
+      let checkinPhotoDataUrl = null;
+      backdrop.querySelector('#checkinPhoto').addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        checkinPhotoDataUrl = await compressImage(file);
+        backdrop.querySelector('#checkinPhotoName').textContent = file.name;
+      });
+      backdrop.querySelector('#addCheckinBtn').addEventListener('click', async () => {
+        const errorMsg = backdrop.querySelector('#checkinError');
+        const note = noteEl.value.trim();
+        if (note.length < 30) { errorMsg.textContent = 'La observación debe tener al menos 30 caracteres'; return; }
+        if (!checkinPhotoDataUrl) { errorMsg.textContent = 'La foto de evidencia es obligatoria'; return; }
+        try {
+          await Api.addObjectiveCheckin(obj.id, note, checkinPhotoDataUrl);
+          obj = await Api.personalObjective(obj.id);
+          errorMsg.textContent = '';
+          render();
+          loadPersonalObjectives();
+        } catch (err) { errorMsg.textContent = err.message; }
+      });
+    }
+  }
+
+  function renderSubtasks() {
+    const el = backdrop.querySelector('#objSubtaskList');
+    el.innerHTML = obj.subtasks.map((s) => `
+      <div class="subtask-row ${s.completed ? 'completed' : ''}" data-id="${s.id}">
+        <input type="checkbox" ${s.completed ? 'checked' : ''} ${(isAssigner || isAssignee) ? '' : 'disabled'} />
+        <span class="subtask-title">${escapeHtml(s.title)}</span>
+        ${isAssigner ? '<button class="delObjSubBtn" title="Borrar">🗑</button>' : ''}
+      </div>
+    `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin subtareas todavía</div>';
+    el.querySelectorAll('input[type=checkbox]').forEach((cb) => {
+      cb.addEventListener('change', async () => {
+        const id = Number(cb.closest('.subtask-row').dataset.id);
+        await Api.updateObjectiveSubtask(id, { completed: cb.checked });
+        const sub = obj.subtasks.find((s) => s.id === id);
+        sub.completed = cb.checked;
+        renderSubtasks();
+      });
+    });
+    el.querySelectorAll('.delObjSubBtn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = Number(btn.closest('.subtask-row').dataset.id);
+        await Api.deleteObjectiveSubtask(id);
+        obj.subtasks = obj.subtasks.filter((s) => s.id !== id);
+        renderSubtasks();
+      });
+    });
+  }
+
+  function renderImages() {
+    const grid = backdrop.querySelector('#objImageGrid');
+    grid.innerHTML = obj.images.map((img) => `
+      <div class="thumb" data-id="${img.id}">
+        <img src="${img.data_url}" />
+        ${isAssigner ? '<button class="remove-img">&times;</button>' : ''}
+      </div>
+    `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin imágenes todavía</div>';
+    grid.querySelectorAll('.thumb img').forEach((imgEl) => {
+      imgEl.addEventListener('click', () => {
+        const lb = document.createElement('div');
+        lb.className = 'lightbox-backdrop';
+        lb.innerHTML = `<img src="${imgEl.src}" />`;
+        lb.addEventListener('click', () => lb.remove());
+        document.body.appendChild(lb);
+      });
+    });
+    grid.querySelectorAll('.remove-img').forEach((btn) => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const id = Number(btn.closest('.thumb').dataset.id);
+        await Api.deleteObjectiveImage(id);
+        obj.images = obj.images.filter((i) => i.id !== id);
+        renderImages();
+      });
+    });
+  }
+
+  function renderCheckins() {
+    const list = backdrop.querySelector('#checkinList');
+    list.innerHTML = obj.checkins.map((c) => `
+      <div class="comment" style="display:flex; gap:10px; align-items:flex-start;">
+        ${c.photo_data_url ? `<img src="${c.photo_data_url}" style="width:52px; height:52px; object-fit:cover; border-radius:6px; border:1px solid var(--border); flex-shrink:0;" />` : ''}
+        <div>
+          <div class="comment-meta">${escapeHtml(c.created_by_name || 'Usuario')} · ${fmtDateTime(c.created_at)}</div>
+          <div>${escapeHtml(c.note)}</div>
+        </div>
+      </div>
+    `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin observaciones cargadas todavía</div>';
+  }
+
+  render();
+}
+
+// ---------------------------------------------------------------------
+// Evaluación de Staff de Operaciones (Supervisor -> su Staff)
+// ---------------------------------------------------------------------
+async function loadStaffEvaluations() {
+  const evals = await Api.staffEvaluations();
+  document.getElementById('staffEvalTableBody').innerHTML = evals.map((e) => `
+    <tr>
+      <td>${escapeHtml(e.staff_name)}</td>
+      <td>${escapeHtml(e.evaluated_by_name || '—')}</td>
+      <td>${escapeHtml(e.period_label)}</td>
+      <td>${e.score}</td>
+      <td>${escapeHtml(e.notes || '')}</td>
+    </tr>
+  `).join('') || '<tr><td colspan="5" style="color:var(--muted)">Sin evaluaciones todavía</td></tr>';
+}
+
+async function saveStaffEvaluation() {
+  const staff_id = document.getElementById('staffEvalPerson').value;
+  const period_label = document.getElementById('staffEvalPeriod').value.trim();
+  const score = document.getElementById('staffEvalScore').value;
+  const notes = document.getElementById('staffEvalNotes').value.trim();
+  if (!staff_id || !period_label || score === '') return alert('Completá persona, período y puntaje');
+  try {
+    await Api.createStaffEvaluation({ staff_id, period_label, score: Number(score), notes });
+    document.getElementById('staffEvalPeriod').value = '';
+    document.getElementById('staffEvalScore').value = '';
+    document.getElementById('staffEvalNotes').value = '';
+    await loadStaffEvaluations();
+  } catch (err) { alert(err.message); }
 }
 </script>
 </body>

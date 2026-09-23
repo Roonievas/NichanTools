@@ -79,6 +79,22 @@ const PERSONAL_TASK_ROLES = ['admin_general', 'gerente_mantenimiento', 'gerente_
 // tareas a ellos.
 const OPS_SUPERVISOR_RESTRICTED_ROLES = ['admin_general', 'gerente_operaciones'];
 
+// ---------------------------------------------------------------------
+// Objetivos individuales (nueva lógica jerárquica, ronda 3): quién puede
+// evaluar a quién. Ger.Op (y Admin, sin restricción) evalúan Supervisores;
+// Supervisor evalúa a SU Staff de Operaciones (nunca a otro Supervisor).
+// ---------------------------------------------------------------------
+const EVAL_SUPERVISOR_ROLES = ['admin_general', 'gerente_operaciones'];
+const EVAL_STAFF_ROLES = ['admin_general', 'supervisor'];
+// Quién puede asignar un objetivo individual a un Supervisor.
+const OBJ_ASSIGN_TO_SUPERVISOR_ROLES = ['admin_general', 'gerente_operaciones'];
+// Quién puede asignar un objetivo individual a Staff de Operaciones.
+const OBJ_ASSIGN_TO_STAFF_ROLES = ['admin_general', 'supervisor'];
+
+// Reportes: todos los roles "gerenciales", nunca Staff (ni de Operaciones
+// ni de Mantenimiento), que no tienen paneles de gestión para reportar.
+const REPORTS_NAV_ROLES = ['admin_general', 'gerente_mantenimiento', 'gerente_operaciones', 'supervisor'];
+
 // Jerarquía de Notificaciones: quién puede mandarle un mensaje a quién.
 // Entre sí, sin restricción: Admin, Gerente de Mantenimiento, Gerente de
 // Operaciones y Supervisor. Hacia abajo, cada uno solo llega a "su" Staff:
@@ -103,5 +119,7 @@ module.exports = {
   MAINT_CREATE_ROLES, MAINT_MANAGE_ROLES, MAINT_UNRESTRICTED_VIEW_ROLES, MAINT_SCOPED_VIEW_ROLES,
   NOTIF_CHAT_ROLES, NOTIF_REACT_ROLES, PERSONAL_TASK_ROLES,
   NOTIF_PEER_ROLES, NOTIF_DOWNWARD_TARGETS,
+  EVAL_SUPERVISOR_ROLES, EVAL_STAFF_ROLES, OBJ_ASSIGN_TO_SUPERVISOR_ROLES, OBJ_ASSIGN_TO_STAFF_ROLES,
+  REPORTS_NAV_ROLES,
   isAdmin, isOpsUnrestricted, isMaintUnrestricted, isStaffRole,
 };

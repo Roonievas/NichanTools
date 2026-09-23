@@ -40,7 +40,17 @@ function register(router) {
   router.delete('/api/areas/:id', async (req, res) => {
     const user = requireRole(req, res, roles.ADMIN_ROLES);
     if (!user) return;
-    await db.run('DELETE FROM areas WHERE id = ? AND is_system = 0', [req.params.id]);
+    const id = Number(req.params.id);
+    if (!id) { res.json({ error: 'Id de área inválido' }, 400); return; }
+    // Antes esto no chequeaba result.changes: si por lo que fuera no se
+    // borraba ninguna fila (id inexistente, ya borrada, o is_system=1), la
+    // respuesta igual decía {ok:true} y en el navegador parecía haber
+    // funcionado hasta el siguiente reload, cuando volvía a aparecer.
+    const result = await db.run('DELETE FROM areas WHERE id = ? AND is_system = 0', [id]);
+    if (!result.changes) {
+      res.json({ error: 'No se pudo eliminar el área (no existe o es un área del sistema)' }, 400);
+      return;
+    }
     res.json({ ok: true });
   });
 }

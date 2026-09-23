@@ -42,7 +42,15 @@ function register(router) {
   router.delete('/api/sucursales/:id', async (req, res) => {
     const user = requireRole(req, res, roles.ADMIN_ROLES);
     if (!user) return;
-    await db.run('DELETE FROM sucursales WHERE id = ? AND is_system = 0', [req.params.id]);
+    const id = Number(req.params.id);
+    if (!id) { res.json({ error: 'Id de sucursal inválido' }, 400); return; }
+    // Mismo fix que en areas.js: chequear filas afectadas antes de
+    // responder {ok:true}, para no ocultar un borrado que en realidad falló.
+    const result = await db.run('DELETE FROM sucursales WHERE id = ? AND is_system = 0', [id]);
+    if (!result.changes) {
+      res.json({ error: 'No se pudo eliminar la sucursal (no existe o es una sucursal del sistema)' }, 400);
+      return;
+    }
     res.json({ ok: true });
   });
 }

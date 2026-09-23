@@ -1,0 +1,346 @@
+const db = require('../db');
+const { requireAuth } = require('../middleware/auth');
+const roles = require('../roles');
+const { buildXlsxBuffer } = require('../xlsx-writer');
+
+// ---------------------------------------------------------------------
+// Reportes: 4 paneles (Tablero de Operaciones, Mi Tablero, Tablero de
+// Mantenimiento, Objetivos), cada uno con filtro de rango de fechas +
+// checkboxes de estado (Completadas/Pendientes/En curso), exportables a
+// Excel con TODOS los campos disponibles del módulo salvo imágenes. La
+// vista previa en pantalla (GET /data) y la exportación (GET /export)
+// comparten exactamente el mismo filtrado, para que lo que se ve sea lo
+// que se descarga.
+// ---------------------------------------------------------------------
+
+const STATUS_MAP = {
+  // Checkbox del reporte -> valor real de "status" en cada tabla.
+  tasks: { completadas: 'completada', pendientes: 'pendiente', en_curso: 'en_progreso' },
+  maintenance: { completadas: 'finalizada', pendientes: 'pendiente', en_curso: 'asignada' },
+};
+
+function parseStatusFilter(req) {
+  const raw = req.query.status || '';
+  return raw.split(',').map((s) => s.trim()).filter(Boolean);
+}
+
+async function userAreaIds(userId) {
+  const rows = await db.all('SELECT area_id FROM user_areas WHERE user_id = ?', [userId]);
+  return rows.map((r) => r.area_id);
+}
+async function userSucursalIds(userId) {
+  const rows = await db.all('SELECT sucursal_id FROM user_sucursales WHERE user_id = ?', [userId]);
+  return rows.map((r) => r.sucursal_id);
+}
+
+// ---------------------------------------------------------------------
+// Tablero de Operaciones (tasks, is_personal = 0). Mismo criterio de
+// alcance por área/sucursal que ya usa el tablero (routes/tasks.js).
+// ---------------------------------------------------------------------
+async function fetchOperacionesRows(user, { from, to, statuses }) {
+  const clauses = ['t.is_personal = 0'];
+  const params = [];
+  if (!roles.isAdmin(user.role) && !roles.isOpsUnrestricted(user.role)) {
+    const allowedAreas = await userAreaIds(user.id);
+    const allowedSucursales = await userSucursalIds(user.id);
+    if (allowedAreas.length === 0 || allowedSucursales.length === 0) return [];
+    clauses.push(`t.area_id IN (${allowedAreas.map(() => '?').join(',')})`);
+    params.push(...allowedAreas);
+    clauses.push(`t.sucursal_id IN (${allowedSucursales.map(() => '?').join(',')})`);
+    params.push(...allowedSucursales);
+  }
+  if (from) { clauses.push('t.created_at >= ?'); params.push(from); }
+  if (to) { clauses.push('t.created_at <= ?'); params.push(`${to} 23:59:59`); }
+  if (statuses.length > 0) {
+    const mapped = statuses.map((s) => STATUS_MAP.tasks[s]).filter(Boolean);
+    if (mapped.length > 0) { clauses.push(`t.status IN (${mapped.map(() => '?').join(',')})`); params.push(...mapped); }
+  }
+  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+  const rows = await db.all(
+    `SELECT t.*, a.name AS area_name, s.name AS sucursal_name, cu.name AS creator_name
+     FROM tasks t
+     LEFT JOIN areas a ON a.id = t.area_id
+     LEFT JOIN sucursales s ON s.id = t.sucursal_id
+     LEFT JOIN users cu ON cu.id = t.created_by
+     ${where} ORDER BY t.created_at DESC`,
+    params
+  );
+  for (const t of rows) {
+    const assignees = await db.all(
+      `SELECT u.name FROM users u JOIN task_assignees ta ON ta.user_id = u.id WHERE ta.task_id = ?`,
+      [t.id]
+    );
+    t.assignee_names = assignees.map((a) => a.name).join(', ');
+    const subtasks = await db.all('SELECT completed FROM subtasks WHERE task_id = ?', [t.id]);
+    t.subtask_total = subtasks.length;
+    t.subtask_done = subtasks.filter((s) => s.completed).length;
+  }
+  return rows;
+}
+function operacionesToSheetRows(rows) {
+  const header = ['ID', 'Título', 'Descripción', 'Área', 'Sucursal', 'Prioridad', 'Turno', 'Estado', 'Asignados', 'Creada por', 'Fecha límite', 'Creada', 'Finalizada', 'Subtareas hechas', 'Subtareas total'];
+  const body = rows.map((t) => [
+    t.id, t.title, t.description || '', t.area_name || '', t.sucursal_name || '', t.priority, t.shift || '',
+    t.status, t.assignee_names || '', t.creator_name || '', t.due_date || '', t.created_at || '', t.completed_at || '',
+    t.subtask_done, t.subtask_total,
+  ]);
+  return [header, ...body];
+}
+
+// ---------------------------------------------------------------------
+// Mi Tablero (tasks, is_personal = 1, owner_id = usuario actual). Es
+// privado: cada quien exporta solo lo suyo, sin excepción de rol.
+// ---------------------------------------------------------------------
+async function fetchMiTableroRows(user, { from, to, statuses }) {
+  const clauses = ['t.is_personal = 1', 't.owner_id = ?'];
+  const params = [user.id];
+  if (from) { clauses.push('t.created_at >= ?'); params.push(from); }
+  if (to) { clauses.push('t.created_at <= ?'); params.push(`${to} 23:59:59`); }
+  if (statuses.length > 0) {
+    const mapped = statuses.map((s) => STATUS_MAP.tasks[s]).filter(Boolean);
+    if (mapped.length > 0) { clauses.push(`t.status IN (${mapped.map(() => '?').join(',')})`); params.push(...mapped); }
+  }
+  const rows = await db.all(
+    `SELECT t.*, s.name AS sucursal_name FROM tasks t LEFT JOIN sucursales s ON s.id = t.sucursal_id
+     WHERE ${clauses.join(' AND ')} ORDER BY t.created_at DESC`,
+    params
+  );
+  for (const t of rows) {
+    const subtasks = await db.all('SELECT completed FROM subtasks WHERE task_id = ?', [t.id]);
+    t.subtask_total = subtasks.length;
+    t.subtask_done = subtasks.filter((s) => s.completed).length;
+  }
+  return rows;
+}
+function miTableroToSheetRows(rows) {
+  const header = ['ID', 'Título', 'Descripción', 'Sucursal', 'Prioridad', 'Estado', 'Fecha límite', 'Creada', 'Finalizada', 'Subtareas hechas', 'Subtareas total'];
+  const body = rows.map((t) => [
+    t.id, t.title, t.description || '', t.sucursal_name || '', t.priority, t.status,
+    t.due_date || '', t.created_at || '', t.completed_at || '', t.subtask_done, t.subtask_total,
+  ]);
+  return [header, ...body];
+}
+
+// ---------------------------------------------------------------------
+// Tablero de Mantenimiento (maintenance_reports). Mismo alcance que
+// routes/maintenance.js (Admin/Gte.Mant: todo; Gte.Op/Supervisor: sus
+// sucursales; Staff de Mantenimiento: solo lo asignado).
+// ---------------------------------------------------------------------
+async function fetchMantenimientoRows(user, { from, to, statuses }) {
+  const clauses = [];
+  const params = [];
+  if (user.role === 'staff_mantenimiento') {
+    clauses.push('m.assigned_to = ?'); params.push(user.id);
+  } else if (user.role === 'staff_operaciones') {
+    return [];
+  } else if (roles.MAINT_SCOPED_VIEW_ROLES.includes(user.role)) {
+    const allowed = await userSucursalIds(user.id);
+    if (allowed.length === 0) return [];
+    clauses.push(`m.sucursal_id IN (${allowed.map(() => '?').join(',')})`);
+    params.push(...allowed);
+  }
+  if (from) { clauses.push('m.created_at >= ?'); params.push(from); }
+  if (to) { clauses.push('m.created_at <= ?'); params.push(`${to} 23:59:59`); }
+  if (statuses.length > 0) {
+    const mapped = statuses.map((s) => STATUS_MAP.maintenance[s]).filter(Boolean);
+    if (mapped.length > 0) { clauses.push(`m.status IN (${mapped.map(() => '?').join(',')})`); params.push(...mapped); }
+  }
+  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+  return db.all(
+    `SELECT m.*, s.name AS sucursal_name, cb.name AS created_by_name, ab.name AS assigned_to_name
+     FROM maintenance_reports m
+     LEFT JOIN sucursales s ON s.id = m.sucursal_id
+     LEFT JOIN users cb ON cb.id = m.created_by
+     LEFT JOIN users ab ON ab.id = m.assigned_to
+     ${where} ORDER BY m.created_at DESC`,
+    params
+  );
+}
+function mantenimientoToSheetRows(rows) {
+  const header = [
+    'ID', 'Sucursal', 'Área (lugar)', 'Descripción', 'Urgente', 'Peligroso', 'Visible al cliente', 'Impide operar',
+    'Prioridad', 'Estado', 'Cargada por', 'Cargada', 'Leída', 'Materiales', 'Fecha programada', 'Fecha límite',
+    'Notas de gerencia', 'Asignada a', 'Asignada', 'Notas del Staff', 'Finalizada',
+  ];
+  const body = rows.map((m) => [
+    m.id, m.sucursal_name || '', m.area, m.description, m.urgent ? 'Sí' : 'No', m.dangerous ? 'Sí' : 'No',
+    m.visible_to_client ? 'Sí' : 'No', m.blocks_operation ? 'Sí' : 'No', m.priority, m.status,
+    m.created_by_name || '', m.created_at || '', m.is_read ? 'Sí' : 'No', m.materials || '', m.scheduled_date || '',
+    m.due_date || '', m.manager_notes || '', m.assigned_to_name || '', m.assigned_at || '', m.staff_notes || '', m.completed_at || '',
+  ]);
+  return [header, ...body];
+}
+
+// ---------------------------------------------------------------------
+// Objetivos: combina el sistema existente (percap/sub-objetivos +
+// evaluaciones de Supervisor) con el nuevo (objetivos individuales +
+// evaluaciones de Staff), cada uno en su propia hoja del Excel.
+// ---------------------------------------------------------------------
+async function fetchObjetivosSheets(user, { from, to, statuses }) {
+  const canSeeAll = roles.isAdmin(user.role) || user.role === 'gerente_operaciones';
+
+  // Hoja 1: períodos (percap + sub-objetivos), visibles para todos (como en
+  // la pantalla de Objetivos existente).
+  const periods = await db.all('SELECT * FROM objectives ORDER BY id DESC');
+  const periodRows = [['ID', 'Período', '% Percap objetivo', '% Percap actual', 'Notas']];
+  for (const p of periods) periodRows.push([p.id, p.period_label, p.percap_target ?? '', p.percap_actual ?? '', p.notes || '']);
+
+  const subRows = [['ID', 'Período', 'Área', 'Nombre', 'Meta', 'Actual']];
+  for (const p of periods) {
+    const subs = await db.all(
+      `SELECT so.*, a.name AS area_name FROM sub_objectives so LEFT JOIN areas a ON a.id = so.area_id WHERE so.objective_id = ?`,
+      [p.id]
+    );
+    for (const s of subs) subRows.push([s.id, p.period_label, s.area_name || '', s.name, s.target || '', s.actual || '']);
+  }
+
+  // Hoja 2: evaluaciones de Supervisor (Ger.Op -> Supervisor).
+  let evalRows = [['ID', 'Supervisor', 'Período', 'Puntaje', 'Notas']];
+  if (canSeeAll || user.role === 'supervisor') {
+    const clauses = [];
+    const params = [];
+    if (user.role === 'supervisor') { clauses.push('e.supervisor_id = ?'); params.push(user.id); }
+    if (from) { clauses.push('e.created_at >= ?'); params.push(from); }
+    if (to) { clauses.push('e.created_at <= ?'); params.push(`${to} 23:59:59`); }
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const evals = await db.all(
+      `SELECT e.*, u.name AS supervisor_name FROM evaluations e JOIN users u ON u.id = e.supervisor_id ${where} ORDER BY e.id DESC`,
+      params
+    );
+    for (const e of evals) evalRows.push([e.id, e.supervisor_name, e.period_label, e.score, e.notes || '']);
+  }
+
+  // Hoja 3: objetivos individuales (nueva lógica jerárquica).
+  const objClauses = [];
+  const objParams = [];
+  if (!roles.isAdmin(user.role)) {
+    if (user.role === 'gerente_operaciones') {
+      objClauses.push(`(po.assigned_to IN (SELECT id FROM users WHERE role = 'supervisor') OR po.assigned_by = ?)`);
+      objParams.push(user.id);
+    } else {
+      objClauses.push('(po.assigned_to = ? OR po.assigned_by = ?)');
+      objParams.push(user.id, user.id);
+    }
+  }
+  if (from) { objClauses.push('po.start_date >= ?'); objParams.push(from); }
+  if (to) { objClauses.push('po.end_date <= ?'); objParams.push(to); }
+  const objWhere = objClauses.length ? `WHERE ${objClauses.join(' AND ')}` : '';
+  const objectives = await db.all(
+    `SELECT po.*, ua.name AS assigned_to_name, ub.name AS assigned_by_name
+     FROM personal_objectives po
+     LEFT JOIN users ua ON ua.id = po.assigned_to
+     LEFT JOIN users ub ON ub.id = po.assigned_by
+     ${objWhere} ORDER BY po.id DESC`,
+    objParams
+  );
+  const objRows = [['ID', 'Título', 'Descripción', 'Asignado a', 'Asignado por', 'Fecha inicio', 'Fecha fin', 'Link externo', 'Subtareas hechas', 'Subtareas total', 'Observaciones diarias cargadas', 'Progreso (%)', 'Estado (estimado)']];
+  const today = new Date().toISOString().slice(0, 10);
+  for (const o of objectives) {
+    const subs = await db.all('SELECT completed FROM personal_objective_subtasks WHERE objective_id = ?', [o.id]);
+    const checkinCount = await db.get('SELECT COUNT(*) AS c FROM personal_objective_checkins WHERE objective_id = ?', [o.id]);
+    const totalDays = (() => {
+      const a = new Date(`${o.start_date}T00:00:00Z`); const b = new Date(`${o.end_date}T00:00:00Z`);
+      return isNaN(a) || isNaN(b) || b < a ? 0 : Math.round((b - a) / 86400000) + 1;
+    })();
+    const distinctDays = await db.all('SELECT DISTINCT substr(created_at, 1, 10) AS d FROM personal_objective_checkins WHERE objective_id = ?', [o.id]);
+    const progress = totalDays > 0 ? Math.min(100, Math.round((distinctDays.length / totalDays) * 100)) : 0;
+    // Estado estimado (no hay un campo de estado guardado para objetivos
+    // individuales): antes de la fecha de inicio = "pendiente"; después de
+    // la fecha de fin = "completado" si llegó a 100%, si no "vencido"; en
+    // el medio = "en curso". Es un criterio propio, documentado acá y en
+    // el informe final (no había ninguna lógica de estado previa a seguir).
+    let estado = 'en_curso';
+    if (today < o.start_date) estado = 'pendiente';
+    else if (today > o.end_date) estado = progress >= 100 ? 'completado' : 'vencido';
+    if (statuses.length > 0) {
+      const wants = statuses.includes('completadas') ? 'completado' : statuses.includes('pendientes') ? 'pendiente' : statuses.includes('en_curso') ? 'en_curso' : null;
+      // Filtro simple: si se tildó algo y no calza con ninguno de los
+      // estados pedidos, se omite la fila.
+      const requestedEstados = statuses.map((s) => STATUS_MAP.tasks[s] === 'completada' ? 'completado' : s === 'pendientes' ? 'pendiente' : s === 'en_curso' ? 'en_curso' : null).filter(Boolean);
+      if (requestedEstados.length > 0 && !requestedEstados.includes(estado)) continue;
+    }
+    objRows.push([
+      o.id, o.title, o.description || '', o.assigned_to_name || '', o.assigned_by_name || '',
+      o.start_date, o.end_date, o.external_link || '',
+      subs.filter((s) => s.completed).length, subs.length, Number(checkinCount.c), progress, estado,
+    ]);
+  }
+
+  // Hoja 4: evaluaciones de Staff (Supervisor -> Staff de Operaciones).
+  let staffEvalRows = [['ID', 'Staff', 'Evaluado por', 'Período', 'Puntaje', 'Notas']];
+  if (canSeeAll || user.role === 'supervisor' || user.role === 'staff_operaciones') {
+    const clauses = [];
+    const params = [];
+    if (user.role === 'supervisor') { clauses.push('se.evaluated_by = ?'); params.push(user.id); }
+    if (user.role === 'staff_operaciones') { clauses.push('se.staff_id = ?'); params.push(user.id); }
+    if (from) { clauses.push('se.created_at >= ?'); params.push(from); }
+    if (to) { clauses.push('se.created_at <= ?'); params.push(`${to} 23:59:59`); }
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const evs = await db.all(
+      `SELECT se.*, us.name AS staff_name, ub.name AS evaluated_by_name FROM staff_evaluations se
+       JOIN users us ON us.id = se.staff_id LEFT JOIN users ub ON ub.id = se.evaluated_by ${where} ORDER BY se.id DESC`,
+      params
+    );
+    for (const e of evs) staffEvalRows.push([e.id, e.staff_name, e.evaluated_by_name || '', e.period_label, e.score, e.notes || '']);
+  }
+
+  return [
+    { name: 'Percap', rows: periodRows },
+    { name: 'Sub-objetivos', rows: subRows },
+    { name: 'Eval. Supervisores', rows: evalRows },
+    { name: 'Objetivos individuales', rows: objRows },
+    { name: 'Eval. Staff', rows: staffEvalRows },
+  ];
+}
+
+const MODULES = {
+  operaciones: { fetch: fetchOperacionesRows, toSheet: operacionesToSheetRows, sheetName: 'Operaciones', roles: roles.OPS_MANAGE_ROLES },
+  mitablero: { fetch: fetchMiTableroRows, toSheet: miTableroToSheetRows, sheetName: 'MiTablero', roles: roles.PERSONAL_TASK_ROLES },
+  mantenimiento: { fetch: fetchMantenimientoRows, toSheet: mantenimientoToSheetRows, sheetName: 'Mantenimiento', roles: null },
+  objetivos: { multi: fetchObjetivosSheets, roles: null },
+};
+
+function register(router) {
+  router.get('/api/reports/data', async (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const mod = MODULES[req.query.module];
+    if (!mod) { res.json({ error: 'Módulo de reporte inválido' }, 400); return; }
+    if (mod.roles && !mod.roles.includes(user.role)) { res.json({ error: 'No tenés acceso a este reporte' }, 403); return; }
+    const filters = { from: req.query.from || null, to: req.query.to || null, statuses: parseStatusFilter(req) };
+    if (mod.multi) {
+      const sheets = await mod.multi(user, filters);
+      res.json({ sheets: sheets.map((s) => ({ name: s.name, header: s.rows[0] || [], rows: s.rows.slice(1) })) });
+      return;
+    }
+    const rows = await mod.fetch(user, filters);
+    const sheetRows = mod.toSheet(rows);
+    res.json({ header: sheetRows[0] || [], rows: sheetRows.slice(1) });
+  });
+
+  router.get('/api/reports/export', async (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const mod = MODULES[req.query.module];
+    if (!mod) { res.json({ error: 'Módulo de reporte inválido' }, 400); return; }
+    if (mod.roles && !mod.roles.includes(user.role)) { res.json({ error: 'No tenés acceso a este reporte' }, 403); return; }
+    const filters = { from: req.query.from || null, to: req.query.to || null, statuses: parseStatusFilter(req) };
+
+    let sheets;
+    if (mod.multi) {
+      sheets = await mod.multi(user, filters);
+    } else {
+      const rows = await mod.fetch(user, filters);
+      sheets = [{ name: mod.sheetName, rows: mod.toSheet(rows) }];
+    }
+    const buf = buildXlsxBuffer(sheets);
+    res.writeHead(200, {
+      'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Content-Disposition': `attachment; filename="reporte-${req.query.module}-${new Date().toISOString().slice(0, 10)}.xlsx"`,
+      'Content-Length': buf.length,
+    });
+    res.end(buf);
+  });
+}
+
+module.exports = { register };

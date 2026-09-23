@@ -52,6 +52,39 @@ async function birthdayEventsForMonth(year, month) {
   return events;
 }
 
+// El mes/año actual, para saber si una fecha cae en un mes ya pasado (no se
+// pueden crear eventos nuevos ahí). Se compara solo año+mes, no día: un
+// evento cargado hoy con fecha de ayer sigue siendo "este mes".
+function isPastMonth(dateStr) {
+  const [y, m] = dateStr.split('-').map(Number);
+  const now = new Date();
+  const curY = now.getFullYear();
+  const curM = now.getMonth() + 1;
+  return y < curY || (y === curY && m < curM);
+}
+
+// Notifica (de nuevo) al Gerente de Mantenimiento cuando un evento requiere
+// mantenimiento: se usa tanto al crear como al editar el evento. Guarda
+// related_event_id en la notificación para que quien la reciba pueda abrir
+// el detalle completo del evento (no solo el texto genérico) desde
+// Notificaciones.
+async function notifyMaintenance(user, event, isEdit) {
+  const maintUsers = await db.all(`SELECT id FROM users WHERE active = 1 AND role = 'gerente_mantenimiento'`);
+  if (maintUsers.length === 0) return;
+  const notif = await db.run(
+    'INSERT INTO notifications (sender_id, title, body, related_event_id) VALUES (?, ?, ?, ?)',
+    [
+      user.id,
+      `${isEdit ? 'Evento actualizado, requiere mantenimiento' : 'Evento requiere mantenimiento'}: ${event.title}`,
+      (event.maintenance_description || '').trim() || `El evento "${event.title}" del ${event.event_date} necesita atención de Mantenimiento.`,
+      event.id,
+    ]
+  );
+  for (const m of maintUsers) {
+    await db.run('INSERT INTO notification_recipients (notification_id, user_id) VALUES (?, ?)', [notif.lastInsertRowid, m.id]);
+  }
+}
+
 function register(router) {
   router.get('/api/calendar-events', async (req, res) => {
     const user = requireRole(req, res, roles.OPS_NAV_ROLES);
@@ -91,6 +124,25 @@ function register(router) {
     res.json([...events, ...birthdays].sort((a, b) => a.event_date.localeCompare(b.event_date)));
   });
 
+  // Detalle completo de un evento (para el botón "Ver evento completo" de
+  // una notificación de mantenimiento, y para cualquier otro uso futuro).
+  // A diferencia del listado mensual (que es solo para quien navega el
+  // Calendario, roles.OPS_NAV_ROLES), esto también lo necesita el Gerente
+  // de Mantenimiento: es quien recibe la notificación de "evento requiere
+  // mantenimiento" y no tiene por qué tener acceso al módulo Calendario.
+  router.get('/api/calendar-events/:id', async (req, res) => {
+    const user = requireRole(req, res, [...roles.OPS_NAV_ROLES, ...roles.MAINT_MANAGE_ROLES]);
+    if (!user) return;
+    const event = await db.get(
+      `SELECT e.*, s.name AS sucursal_name FROM calendar_events e
+       LEFT JOIN sucursales s ON s.id = e.sucursal_id WHERE e.id = ?`,
+      [req.params.id]
+    );
+    if (!event) { res.json({ error: 'Evento no encontrado' }, 404); return; }
+    if (!(await canAccessSucursal(user, event.sucursal_id))) { res.json({ error: 'No tenés acceso a este evento' }, 403); return; }
+    res.json(event);
+  });
+
   // Quién puede crear/borrar eventos del Calendario: los mismos roles que
   // gestionan Operaciones (Admin, Gerente de Operaciones, Supervisor) — el
   // documento no lo especifica explícitamente, se tomó el mismo criterio
@@ -105,6 +157,10 @@ function register(router) {
     if (sucursal_id && !(await canAccessSucursal(user, sucursal_id))) {
       res.json({ error: 'No podés crear un evento fuera de tu sucursal' }, 403); return;
     }
+    // Meses pasados: solo lectura, no se pueden cargar eventos nuevos ahí.
+    if (isPastMonth(event_date)) {
+      res.json({ error: 'No se pueden crear eventos en un mes que ya pasó' }, 400); return;
+    }
     const result = await db.run(
       `INSERT INTO calendar_events (title, description, sucursal_id, event_date, event_type, requires_maintenance, maintenance_description, created_by)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -116,22 +172,7 @@ function register(router) {
     const eventId = result.lastInsertRowid;
 
     if (requires_maintenance) {
-      const maintUsers = await db.all(
-        `SELECT id FROM users WHERE active = 1 AND role = 'gerente_mantenimiento'`
-      );
-      if (maintUsers.length > 0) {
-        const notif = await db.run(
-          'INSERT INTO notifications (sender_id, title, body) VALUES (?, ?, ?)',
-          [
-            user.id,
-            `Evento requiere mantenimiento: ${title.trim()}`,
-            (maintenance_description || '').trim() || `El evento "${title.trim()}" del ${event_date} necesita atención de Mantenimiento.`,
-          ]
-        );
-        for (const m of maintUsers) {
-          await db.run('INSERT INTO notification_recipients (notification_id, user_id) VALUES (?, ?)', [notif.lastInsertRowid, m.id]);
-        }
-      }
+      await notifyMaintenance(user, { id: eventId, title: title.trim(), event_date, maintenance_description }, false);
     }
 
     res.json({ id: eventId });
@@ -161,6 +202,14 @@ function register(router) {
     if (fields.length > 0) {
       params.push(req.params.id);
       await db.run(`UPDATE calendar_events SET ${fields.join(', ')} WHERE id = ?`, params);
+    }
+
+    // Si el evento (ya editado) requiere mantenimiento, se vuelve a avisar
+    // al Gerente de Mantenimiento — no solo la primera vez que se creó —
+    // para que no se pierda un cambio en lo que necesita.
+    const fresh = await db.get('SELECT * FROM calendar_events WHERE id = ?', [req.params.id]);
+    if (fields.length > 0 && fresh.requires_maintenance) {
+      await notifyMaintenance(user, fresh, true);
     }
     res.json({ ok: true });
   });

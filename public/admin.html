@@ -68,10 +68,12 @@
 
   <div class="card-panel">
     <h2>Usuarios</h2>
+    <div class="table-scroll">
     <table id="usersTable">
       <thead><tr><th>Nombre</th><th>Usuario</th><th>Rol</th><th>Áreas</th><th>Sucursales</th><th>Activo</th><th></th></tr></thead>
       <tbody></tbody>
     </table>
+    </div>
   </div>
 
   <div class="card-panel">
@@ -194,9 +196,11 @@ async function loadAreas() {
   `).join('') || '<tr><td colspan="2" style="color:var(--muted)">Sin áreas</td></tr>';
   document.querySelectorAll('#areasTable button').forEach((btn) => btn.addEventListener('click', async () => {
     if (!confirm('¿Borrar esta área? Se perderán sus tareas asociadas.')) return;
-    await Api.deleteArea(btn.dataset.id);
-    await loadAreas();
-    await loadUsers();
+    try {
+      await Api.deleteArea(btn.dataset.id);
+      await loadAreas();
+      await loadUsers();
+    } catch (err) { alert(err.message); }
   }));
   document.getElementById('newUserAreas').innerHTML = areas.map((a) => `
     <label><input type="checkbox" value="${a.id}" /> ${escapeHtml(a.name)}</label>
@@ -213,9 +217,11 @@ async function loadSucursales() {
   `).join('') || '<tr><td colspan="2" style="color:var(--muted)">Sin sucursales</td></tr>';
   document.querySelectorAll('#sucursalesTable button').forEach((btn) => btn.addEventListener('click', async () => {
     if (!confirm('¿Borrar esta sucursal? Se perderán sus tareas asociadas.')) return;
-    await Api.deleteSucursal(btn.dataset.id);
-    await loadSucursales();
-    await loadUsers();
+    try {
+      await Api.deleteSucursal(btn.dataset.id);
+      await loadSucursales();
+      await loadUsers();
+    } catch (err) { alert(err.message); }
   }));
   document.getElementById('newUserSucursales').innerHTML = sucursales.map((s) => `
     <label><input type="checkbox" value="${s.id}" /> ${escapeHtml(s.name)}</label>
@@ -369,7 +375,7 @@ async function uploadLogo(e) {
   const file = e.target.files[0];
   if (!file) return;
   try {
-    const dataUrl = await compressImage(file, 400, 0.85);
+    const dataUrl = await compressImage(file, 400, 0.85, { preserveAlpha: true });
     await Api.updateSettings({ logo_data_url: dataUrl });
     await loadLogo();
     await applyBrandLogo();
@@ -396,7 +402,7 @@ async function uploadWatermark(e) {
   if (!file) return;
   try {
     // Es una imagen de fondo grande, se permite más resolución que el logo.
-    const dataUrl = await compressImage(file, 1600, 0.75);
+    const dataUrl = await compressImage(file, 1600, 0.75, { preserveAlpha: true });
     await Api.updateSettings({ watermark_data_url: dataUrl });
     await loadWatermark();
   } catch (err) { alert(err.message); }

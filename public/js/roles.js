@@ -47,6 +47,13 @@ const OPS_NAV_ROLES = ['admin_general', 'gerente_operaciones', 'supervisor', 'st
 // Un Supervisor no puede asignar tareas a estos roles, ni borrar tareas creadas por ellos.
 const OPS_SUPERVISOR_RESTRICTED_ROLES = ['admin_general', 'gerente_operaciones'];
 
+// Objetivos individuales (jerarquía) — espejo de src/roles.js.
+const EVAL_SUPERVISOR_ROLES = ['admin_general', 'gerente_operaciones'];
+const EVAL_STAFF_ROLES = ['admin_general', 'supervisor'];
+const OBJ_ASSIGN_TO_SUPERVISOR_ROLES = ['admin_general', 'gerente_operaciones'];
+const OBJ_ASSIGN_TO_STAFF_ROLES = ['admin_general', 'supervisor'];
+const REPORTS_NAV_ROLES = ['admin_general', 'gerente_mantenimiento', 'gerente_operaciones', 'supervisor'];
+
 function isAdmin(role) { return ADMIN_ROLES.includes(role); }
 function isOpsUnrestricted(role) { return OPS_UNRESTRICTED_ROLES.includes(role); }
 function isMaintUnrestricted(role) { return MAINT_UNRESTRICTED_VIEW_ROLES.includes(role); }

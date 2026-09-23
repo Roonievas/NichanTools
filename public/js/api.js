@@ -59,6 +59,24 @@ const Api = {
   evaluations: () => api('/api/evaluations'),
   createEvaluation: (e) => api('/api/evaluations', { method: 'POST', body: JSON.stringify(e) }),
 
+  personalObjectives: () => api('/api/personal-objectives'),
+  personalObjective: (id) => api(`/api/personal-objectives/${id}`),
+  createPersonalObjective: (o) => api('/api/personal-objectives', { method: 'POST', body: JSON.stringify(o) }),
+  updatePersonalObjective: (id, o) => api(`/api/personal-objectives/${id}`, { method: 'PATCH', body: JSON.stringify(o) }),
+  deletePersonalObjective: (id) => api(`/api/personal-objectives/${id}`, { method: 'DELETE' }),
+  addObjectiveSubtask: (objId, title) => api(`/api/personal-objectives/${objId}/subtasks`, { method: 'POST', body: JSON.stringify({ title }) }),
+  updateObjectiveSubtask: (id, s) => api(`/api/personal-objective-subtasks/${id}`, { method: 'PATCH', body: JSON.stringify(s) }),
+  deleteObjectiveSubtask: (id) => api(`/api/personal-objective-subtasks/${id}`, { method: 'DELETE' }),
+  addObjectiveImage: (objId, dataUrl) => api(`/api/personal-objectives/${objId}/images`, { method: 'POST', body: JSON.stringify({ data_url: dataUrl }) }),
+  deleteObjectiveImage: (id) => api(`/api/personal-objective-images/${id}`, { method: 'DELETE' }),
+  addObjectiveCheckin: (objId, note, photoDataUrl) => api(`/api/personal-objectives/${objId}/checkins`, { method: 'POST', body: JSON.stringify({ note, photo_data_url: photoDataUrl }) }),
+
+  staffEvaluations: () => api('/api/staff-evaluations'),
+  createStaffEvaluation: (e) => api('/api/staff-evaluations', { method: 'POST', body: JSON.stringify(e) }),
+
+  reportData: (params) => api(`/api/reports/data?${new URLSearchParams(params).toString()}`),
+  reportExportUrl: (params) => `/api/reports/export?${new URLSearchParams(params).toString()}`,
+
   notifications: () => api('/api/notifications'),
   markNotificationRead: (id) => api(`/api/notifications/${id}/read`, { method: 'POST' }),
   sentNotifications: () => api('/api/notifications/sent'),
@@ -72,6 +90,7 @@ const Api = {
   updateSettings: (s) => api('/api/settings', { method: 'PATCH', body: JSON.stringify(s) }),
 
   calendarEvents: (year, month) => api(`/api/calendar-events?year=${year}&month=${month}`),
+  calendarEvent: (id) => api(`/api/calendar-events/${id}`),
   createCalendarEvent: (e) => api('/api/calendar-events', { method: 'POST', body: JSON.stringify(e) }),
   updateCalendarEvent: (id, e) => api(`/api/calendar-events/${id}`, { method: 'PATCH', body: JSON.stringify(e) }),
   deleteCalendarEvent: (id) => api(`/api/calendar-events/${id}`, { method: 'DELETE' }),
@@ -148,7 +167,15 @@ function progressColor(pct) {
 // Redimensiona y comprime una foto en el navegador antes de subirla, para
 // no llenar la base de datos con fotos pesadas de celular. Devuelve un
 // data URL (base64) listo para mandar a la API.
-function compressImage(file, maxWidth = 1000, quality = 0.6) {
+//
+// opts.preserveAlpha: si el archivo de origen es un PNG, exporta también a
+// PNG (en vez del JPEG por defecto) para conservar el canal alfa. Un PNG
+// convertido a JPEG pierde la transparencia y el navegador le agrega un
+// fondo negro o blanco según su propio criterio de compositing (visible,
+// por ejemplo, en el logo/marca de agua sobre el diseño del login). Las
+// fotos normales (tareas, mantenimiento) no pasan esta opción y se siguen
+// comprimiendo a JPEG como antes.
+function compressImage(file, maxWidth = 1000, quality = 0.6, opts = {}) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('No se pudo leer la imagen'));
@@ -162,7 +189,8 @@ function compressImage(file, maxWidth = 1000, quality = 0.6) {
         canvas.height = Math.round(img.height * scale);
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL('image/jpeg', quality));
+        const keepPng = opts.preserveAlpha && /image\/png/i.test(file.type || '');
+        resolve(keepPng ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', quality));
       };
       img.src = reader.result;
     };
@@ -281,16 +309,25 @@ function renderTopbar(user, activePage) {
     { href: '/calendario.html', label: 'Calendario', roles: OPS_NAV_ROLES },
     { href: '/objetivos.html', label: 'Objetivos', roles: OPS_NAV_ROLES },
     { href: '/mantenimiento.html', label: 'Mantenimiento', roles: MAINT_NAV_ROLES },
+    { href: '/reportes.html', label: 'Reportes', roles: REPORTS_NAV_ROLES },
     { href: '/notificaciones.html', label: 'Notificaciones', roles: ROLES },
     { href: '/admin.html', label: 'Administración', roles: ADMIN_ROLES },
   ].filter((l) => l.roles.includes(user.role));
 
   const nav = links.map((l) => `<a href="${l.href}" class="${activePage === l.href ? 'active' : ''}">${l.label}${l.href === '/notificaciones.html' ? '<span class="notif-badge" id="notifBadge" style="display:none"></span>' : ''}</a>`).join('');
 
+  // Logo: se cachea en localStorage para poder mostrarlo de entrada, sin
+  // esperar el fetch de /api/settings. Así se evita que en cada navegación
+  // entre páginas (esta app no es una SPA: cada link recarga la página)
+  // aparezca primero el texto "🎬 Cine Gestión" y recién después el logo
+  // configurado, generando un parpadeo. La primera vez que se abre la app
+  // (sin nada todavía en caché) se muestra un espacio neutro en vez de
+  // texto, hasta que se sepa si hay logo o no.
   document.getElementById('topbar').innerHTML = `
-    <div class="brand" id="brandLogo">🎬 Cine Gestión</div>
-    <nav>${nav}</nav>
+    <div class="brand" id="brandLogo">${brandLogoInitialHtml()}</div>
+    <nav id="topbarNav">${nav}</nav>
     <div class="who">
+      <button class="topbar-hamburger" id="topbarHamburgerBtn" title="Menú" aria-label="Abrir menú">☰</button>
       <span>${escapeHtml(user.name)} · <span class="pill">${escapeHtml(ROLE_LABEL[user.role] || user.role)}</span></span>
       <button class="btn secondary small" id="logoutBtn">Salir</button>
     </div>
@@ -300,18 +337,52 @@ function renderTopbar(user, activePage) {
     window.location.href = '/login.html';
   });
 
+  // Menú hamburguesa (solo visible en pantallas chicas, vía CSS): abre/cierra
+  // la navegación como un panel desplegable con las mismas opciones ya
+  // filtradas por rol de arriba. Se cierra al elegir una opción, al hacer
+  // click afuera, o al agrandar la ventana.
+  const hamburgerBtn = document.getElementById('topbarHamburgerBtn');
+  const topbarNav = document.getElementById('topbarNav');
+  hamburgerBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    topbarNav.classList.toggle('open');
+  });
+  topbarNav.addEventListener('click', (e) => e.stopPropagation());
+  document.addEventListener('click', () => topbarNav.classList.remove('open'));
+
   applyBrandLogo();
   refreshNotifBadge();
+}
+
+const BRAND_LOGO_CACHE_KEY = 'cg_logo_cache_v1';
+function brandLogoInitialHtml() {
+  let cached = null;
+  try { cached = localStorage.getItem(BRAND_LOGO_CACHE_KEY); } catch { /* localStorage no disponible */ }
+  if (cached === 'none') return '🎬 Cine Gestión';
+  if (cached) return `<img src="${cached}" alt="Logo" class="brand-logo-img" />`;
+  // Todavía no sabemos si hay logo configurado: ni texto ni imagen, para no
+  // mostrar algo que después haya que reemplazar (eso es justamente el
+  // parpadeo que se busca eliminar). Un espacio en blanco del mismo alto es
+  // imperceptible y dura, como máximo, un solo primer load.
+  return '<span class="brand-placeholder">&nbsp;</span>';
 }
 
 async function applyBrandLogo() {
   try {
     const { logo_data_url } = await Api.settings();
+    try { localStorage.setItem(BRAND_LOGO_CACHE_KEY, logo_data_url || 'none'); } catch { /* localStorage no disponible */ }
     const brand = document.getElementById('brandLogo');
-    if (brand && logo_data_url) {
-      brand.innerHTML = `<img src="${logo_data_url}" alt="Logo" class="brand-logo-img" />`;
+    if (!brand) return;
+    if (logo_data_url) {
+      // Evita re-pintar si ya se había mostrado el mismo logo desde caché.
+      const currentImg = brand.querySelector('img.brand-logo-img');
+      if (!currentImg || currentImg.src !== logo_data_url) {
+        brand.innerHTML = `<img src="${logo_data_url}" alt="Logo" class="brand-logo-img" />`;
+      }
+    } else if (!brand.querySelector('img.brand-logo-img')) {
+      brand.textContent = '🎬 Cine Gestión';
     }
-  } catch { /* si falla, se queda con el texto por defecto */ }
+  } catch { /* si falla, se queda con lo que ya se mostró desde la caché */ }
 }
 
 async function refreshNotifBadge() {

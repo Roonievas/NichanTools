@@ -89,6 +89,8 @@ async function loadReceived() {
       ${n.body ? `<div style="margin-top:6px; font-size:14px;">${escapeHtml(n.body)}</div>` : ''}
       <div style="margin-top:8px; color:var(--muted); font-size:12px;">De: ${escapeHtml(n.sender_name || 'Sistema')} ${n.read_at ? `· Leída ${fmtDateTime(n.read_at)}` : ''}</div>
 
+      ${n.related_event_id ? `<button class="btn secondary small viewEventBtn" data-event-id="${n.related_event_id}" style="margin-top:8px;">📅 Ver evento completo</button>` : ''}
+
       ${n.can_react ? `
         <div style="margin-top:10px; display:flex; gap:8px;">
           <button class="btn secondary small reactBtn ${n.reaction === 'up' ? 'active' : ''}" data-id="${n.id}" data-reaction="up">👍</button>
@@ -125,6 +127,12 @@ async function loadReceived() {
       if (opening) await loadThread(id);
     });
   });
+  wrap.querySelectorAll('.viewEventBtn').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      try { await showEventDetail(btn.dataset.eventId); } catch (err) { alert(err.message); }
+    });
+  });
   wrap.querySelectorAll('.reactBtn').forEach((btn) => {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
@@ -149,7 +157,7 @@ async function loadReceived() {
       } catch (err) { alert(err.message); }
     });
   });
-  wrap.querySelectorAll('.notif-thread, .replyInput, .sendReplyBtn, .reactBtn').forEach((el) => {
+  wrap.querySelectorAll('.notif-thread, .replyInput, .sendReplyBtn, .reactBtn, .viewEventBtn').forEach((el) => {
     el.addEventListener('click', (e) => e.stopPropagation());
   });
 }
@@ -246,6 +254,42 @@ async function loadSent() {
       } catch (err) { alert(err.message); }
     });
   });
+}
+
+// Detalle completo de un evento del Calendario, para la notificación de
+// "requiere mantenimiento" (en vez de mostrar solo el texto genérico).
+const EVENT_TYPE_LABEL_SHORT = {
+  cumpleanos_cliente: 'Reserva de cumpleaños', avant_premiere: 'Avant premiere',
+  colegio_empresa: 'Colegio / Empresa', alquiler_sala: 'Alquiler de sala',
+  reserva_aliado: 'Reserva de aliados', show: 'Show', feriado: 'Feriado',
+  no_laborable: 'Día no laborable', cumpleanos_usuario: 'Cumpleaños', otro: 'Otro',
+};
+async function showEventDetail(eventId) {
+  const ev = await Api.calendarEvent(eventId);
+  const backdrop = document.createElement('div');
+  backdrop.className = 'modal-backdrop';
+  backdrop.innerHTML = `
+    <div class="modal">
+      <h3>${escapeHtml(ev.title)}</h3>
+      <div class="meta-grid" style="margin-bottom:12px;">
+        <div class="field"><label>Fecha</label><div>${fmtDate(ev.event_date)}</div></div>
+        <div class="field"><label>Tipo</label><div>${EVENT_TYPE_LABEL_SHORT[ev.event_type] || ev.event_type}</div></div>
+        <div class="field"><label>Sucursal</label><div>${escapeHtml(ev.sucursal_name || 'Todas / sin especificar')}</div></div>
+      </div>
+      ${ev.description ? `<div class="field"><label>Descripción</label><div>${escapeHtml(ev.description)}</div></div>` : ''}
+      ${ev.requires_maintenance ? `
+        <div class="field">
+          <label>Qué necesita (Mantenimiento)</label>
+          <div>${escapeHtml(ev.maintenance_description || 'Sin detalle adicional.')}</div>
+        </div>
+      ` : ''}
+      <div class="modal-actions"><button class="btn secondary" id="closeEventDetailBtn">Cerrar</button></div>
+    </div>
+  `;
+  document.body.appendChild(backdrop);
+  function close() { backdrop.remove(); }
+  backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
+  backdrop.querySelector('#closeEventDetailBtn').addEventListener('click', close);
 }
 
 async function sendNotif() {
