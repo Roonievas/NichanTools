@@ -12,7 +12,45 @@ instalado. Guarda los datos en SQLite (un archivo) por defecto, y también
 puede usar una base PostgreSQL gratuita (Supabase) si querés que los datos
 persistan sí o sí en un hosting gratuito.
 
-## Novedades de esta versión (v6)
+## Novedades de esta versión (v8 / Ronda 4)
+
+Ronda de cambios sobre el documento "PROMPT — IMPLEMENTACIÓN DE CAMBIOS CINE
+GESTIÓN / Ronda 3 — 29/09/2026" (41 secciones). El detalle completo,
+archivo por archivo y con qué se verificó de cada punto, está en el informe
+de esta entrega. Resumen:
+
+- **Operaciones**: se corrigió que las áreas eliminadas volvían a aparecer
+  después de un reseed/redeploy; nueva pill "Filtros"; solo quien creó una
+  tarea (o Gerencia/Admin) puede editarla cuando la creó un Gerente de
+  Operaciones o Admin; el tablero oculta a quienes no tienen tareas
+  asignadas; se corrigió un parpadeo tablero→lista al entrar como Staff.
+- **Calendario**: la grilla compacta (puntos de color) ahora es solo para
+  pantallas chicas — en escritorio vuelve a mostrar una lista de títulos por
+  día, como el diseño original.
+- **Objetivos**: pantalla rediseñada en dos pills, "Objetivos" (tabla, con
+  filtros Rol/Usuario/Fecha, estados explícitos Pendiente/En
+  proceso/Finalizado y detección automática de "vencido sin cumplir") y
+  "Evaluación" (un único flujo Rol→Usuario que reemplaza los dos formularios
+  separados de antes); se eliminó por completo "Nuevo período"; un Gerente
+  de Operaciones ya puede asignar objetivos directamente a Staff de
+  Operaciones.
+- **Mantenimiento**: pantalla dividida en pills "Mantenimiento" y
+  "Evaluaciones" (esta última solo para Admin/Gerente de Mantenimiento);
+  nuevo sistema de evaluación de Staff de Mantenimiento (9 criterios de 1 a
+  10 + área + observación) una vez finalizada una tarea, con tabla de
+  resultados y resumen por áreas.
+- **Visual**: corregido un bug de fondo blanco detrás del logo cuando es un
+  PNG transparente; el checkbox "Recordar usuario" del login ahora queda
+  agrupado correctamente dentro de su caja; los checkboxes de Estado en
+  Reportes se reordenaron con una clase dedicada en vez de estilos inline.
+- **Bugs encontrados y corregidos al verificar lo anterior**: el detalle de
+  una observación de Mantenimiento (`GET /api/maintenance/:id`) no traía el
+  nombre de la sucursal ni el del Staff asignado (le faltaba el JOIN que sí
+  tiene el listado); una ruta fija (`/api/maintenance/eval-areas`) estaba
+  registrada después de una ruta con parámetro (`/api/maintenance/:id`), que
+  la interceptaba antes de llegar a ella.
+
+## Novedades de la versión anterior (v6)
 
 Ronda de cambios pedida sobre el documento de especificación anotado en rojo.
 Resumen (el detalle completo, con antes/ahora y qué se verificó de cada rol,

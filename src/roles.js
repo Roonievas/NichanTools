@@ -88,8 +88,12 @@ const EVAL_SUPERVISOR_ROLES = ['admin_general', 'gerente_operaciones'];
 const EVAL_STAFF_ROLES = ['admin_general', 'supervisor'];
 // Quién puede asignar un objetivo individual a un Supervisor.
 const OBJ_ASSIGN_TO_SUPERVISOR_ROLES = ['admin_general', 'gerente_operaciones'];
-// Quién puede asignar un objetivo individual a Staff de Operaciones.
-const OBJ_ASSIGN_TO_STAFF_ROLES = ['admin_general', 'supervisor'];
+// Quién puede asignar un objetivo individual a Staff de Operaciones. Ronda 4
+// (sección 15): el Gerente de Operaciones ahora también asigna objetivos
+// DIRECTAMENTE a Staff de Operaciones (antes solo lo hacía a través de un
+// Supervisor), sin restricción de área (es un rol "sin restricción" como en
+// el resto de Operaciones).
+const OBJ_ASSIGN_TO_STAFF_ROLES = ['admin_general', 'supervisor', 'gerente_operaciones'];
 
 // Reportes: todos los roles "gerenciales", nunca Staff (ni de Operaciones
 // ni de Mantenimiento), que no tienen paneles de gestión para reportar.

@@ -8,6 +8,13 @@ const roles = require('../roles');
 const MAINT_AREAS = ['Cocina', 'Cabina', 'Oficina', 'Pasillos', 'Salas', 'Baños', 'Cuarto de aseo', 'Depósito'];
 const MAINT_PRIORITIES = ['baja', 'media', 'alta'];
 
+// Sección 30: lista de "Área" para la EVALUACIÓN de Mantenimiento — un
+// concepto distinto de MAINT_AREAS de arriba (que describe el lugar físico
+// donde ocurrió el problema). Esta es la especialidad/rubro del trabajo
+// realizado, para el formulario de evaluación del Staff.
+const MAINT_EVAL_AREAS = ['MTM General', 'Electricidad', 'Plomería', 'Durlock y/o Pintura', 'Otros', 'Máquinas/Candy', 'Otra'];
+const MAINT_EVAL_CRITERIA = ['diagnostico', 'calidad', 'orden', 'limpieza', 'materiales', 'seguridad', 'tiempo', 'resultado', 'documentacion'];
+
 async function userSucursalIds(userId) {
   const rows = await db.all('SELECT sucursal_id FROM user_sucursales WHERE user_id = ?', [userId]);
   return rows.map((r) => r.sucursal_id);
@@ -79,10 +86,36 @@ function register(router) {
     res.json(reports);
   });
 
+  // IMPORTANTE: esta ruta de path fijo tiene que registrarse ANTES que
+  // '/api/maintenance/:id' de abajo — el router hace match en el orden de
+  // registro, así que si quedara después, '/api/maintenance/eval-areas'
+  // matchearía primero contra ':id' (con id="eval-areas") y devolvería 404
+  // "No encontrada" en vez de la lista de áreas de evaluación (bug real
+  // encontrado al probar la sección 29-33 end-to-end).
+  router.get('/api/maintenance/eval-areas', async (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    res.json(MAINT_EVAL_AREAS);
+  });
+
   router.get('/api/maintenance/:id', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
-    const report = await db.get('SELECT * FROM maintenance_reports WHERE id = ?', [req.params.id]);
+    // Bug real encontrado al probar la sección 29 end-to-end: a diferencia
+    // del listado (GET /api/maintenance), este detalle hacía un SELECT *
+    // sin JOIN, así que el drawer siempre mostraba en blanco la sucursal y
+    // el nombre del Staff asignado (¡ambos ya usados en el HTML del drawer
+    // desde antes de esta ronda!). Se corrige agregando el mismo JOIN que
+    // ya usa el listado.
+    const report = await db.get(
+      `SELECT m.*, s.name AS sucursal_name, cb.name AS created_by_name, ab.name AS assigned_to_name
+       FROM maintenance_reports m
+       LEFT JOIN sucursales s ON s.id = m.sucursal_id
+       LEFT JOIN users cb ON cb.id = m.created_by
+       LEFT JOIN users ab ON ab.id = m.assigned_to
+       WHERE m.id = ?`,
+      [req.params.id]
+    );
     if (!report) { res.json({ error: 'No encontrada' }, 404); return; }
     if (!(await canAccessReport(user, report))) { res.json({ error: 'No tenés acceso a esta observación' }, 403); return; }
 
@@ -181,6 +214,73 @@ function register(router) {
       [new Date().toISOString(), (staff_notes || '').trim() || null, report.id]
     );
     res.json({ ok: true });
+  });
+
+  // ---------------------------------------------------------------------
+  // Evaluación de Staff de Mantenimiento (ronda 4, secciones 29-33): una vez
+  // que una tarea está "finalizada", Admin/Gerente de Mantenimiento puede
+  // evaluar al Staff que la hizo con 9 criterios de 1 a 10 + área +
+  // observación. Se relaciona con la tarea (maintenance_report_id) para
+  // poder rastrearla, con el Staff evaluado, quien evalúa y la fecha.
+  // (La ruta GET /api/maintenance/eval-areas está registrada más arriba,
+  // antes de '/api/maintenance/:id', para que no quede shadowed por ella.)
+  // ---------------------------------------------------------------------
+  router.get('/api/maintenance-evaluations', async (req, res) => {
+    const user = requireRole(req, res, roles.MAINT_MANAGE_ROLES);
+    if (!user) return;
+    const rows = await db.all(
+      `SELECT me.*, s.name AS sucursal_name, m.description AS task_description, m.completed_at AS task_completed_at,
+              us.name AS staff_name, ub.name AS evaluated_by_name
+       FROM maintenance_evaluations me
+       LEFT JOIN maintenance_reports m ON m.id = me.maintenance_report_id
+       LEFT JOIN sucursales s ON s.id = m.sucursal_id
+       LEFT JOIN users us ON us.id = me.staff_id
+       LEFT JOIN users ub ON ub.id = me.evaluated_by
+       ORDER BY me.id DESC`
+    );
+    for (const r of rows) {
+      r.total = MAINT_EVAL_CRITERIA.reduce((sum, key) => sum + Number(r[key] || 0), 0);
+    }
+    res.json(rows);
+  });
+
+  router.post('/api/maintenance-evaluations', async (req, res) => {
+    const user = requireRole(req, res, roles.MAINT_MANAGE_ROLES);
+    if (!user) return;
+    const { maintenance_report_id, area, notes, ...scores } = req.body || {};
+    if (!maintenance_report_id) { res.json({ error: 'Falta la tarea de mantenimiento' }, 400); return; }
+    const report = await db.get('SELECT * FROM maintenance_reports WHERE id = ?', [maintenance_report_id]);
+    if (!report) { res.json({ error: 'Tarea de mantenimiento no encontrada' }, 404); return; }
+    // Sección 29: el botón "Evaluar Staff" solo debe aparecer cuando la
+    // tarea está finalizada — se vuelve a validar acá, para no depender
+    // solo de que el frontend lo oculte.
+    if (report.status !== 'finalizada') { res.json({ error: 'Solo se puede evaluar una tarea ya finalizada' }, 400); return; }
+    if (!report.assigned_to) { res.json({ error: 'Esta tarea no tiene Staff asignado' }, 400); return; }
+    if (!area || !MAINT_EVAL_AREAS.includes(area)) { res.json({ error: 'Área de evaluación inválida' }, 400); return; }
+
+    // Sección 31: cada criterio SOLO acepta de 1 a 10, validado también acá
+    // (nunca solo en el HTML/JS) — rechaza 0, negativos, >10 o inválidos.
+    const values = {};
+    for (const key of MAINT_EVAL_CRITERIA) {
+      const n = Number(scores[key]);
+      if (!Number.isFinite(n) || n < 1 || n > 10) {
+        res.json({ error: `El criterio "${key}" debe ser un número entre 1 y 10` }, 400); return;
+      }
+      values[key] = n;
+    }
+
+    const result = await db.run(
+      `INSERT INTO maintenance_evaluations
+         (maintenance_report_id, staff_id, evaluated_by, area, diagnostico, calidad, orden, limpieza, materiales, seguridad, tiempo, resultado, documentacion, notes)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        maintenance_report_id, report.assigned_to, user.id, area,
+        values.diagnostico, values.calidad, values.orden, values.limpieza, values.materiales,
+        values.seguridad, values.tiempo, values.resultado, values.documentacion,
+        (notes || '').trim() || null,
+      ]
+    );
+    res.json({ id: result.lastInsertRowid });
   });
 }
 

@@ -12,6 +12,32 @@ async function upsertArea(name) {
   return r.lastInsertRowid;
 }
 
+// Sección 3 de la ronda 4: las áreas por defecto (Mantenimiento,
+// Operaciones, Administración) reaparecían después de borrarlas, porque
+// upsertArea() las volvía a insertar por nombre cada vez que este script se
+// ejecutaba de nuevo (ej. si el hosting corre "npm run seed" en cada
+// build/deploy, no solo la primera vez). upsertArea() sigue existiendo (la
+// usan sucursales/usuarios, y sirve para agregar áreas nuevas a mano), pero
+// las áreas de arranque ahora se crean SOLO si la tabla está completamente
+// vacía (primer arranque real): si alguien borró una a propósito desde
+// Administración, un reseed posterior nunca vuelve a insertarla.
+async function seedDefaultAreasIfEmpty(names) {
+  const countRow = await db.get('SELECT COUNT(*) AS c FROM areas WHERE is_system = 0');
+  if (Number(countRow.c) > 0) {
+    // Ya hay áreas (creadas por el seed o por un administrador): no se toca
+    // nada, para no revivir una que se haya borrado a propósito.
+    const existing = {};
+    for (const name of names) {
+      const row = await db.get('SELECT * FROM areas WHERE name = ?', [name]);
+      if (row) existing[name] = row.id;
+    }
+    return existing;
+  }
+  const ids = {};
+  for (const name of names) ids[name] = await upsertArea(name);
+  return ids;
+}
+
 async function upsertUser({ name, username, password, role }) {
   const existing = await db.get('SELECT * FROM users WHERE username = ?', [username]);
   if (existing) return existing.id;
@@ -23,6 +49,10 @@ async function upsertUser({ name, username, password, role }) {
 }
 
 async function linkArea(userId, areaId) {
+  // areaId puede venir undefined si esa área por defecto ya no existe (fue
+  // borrada a propósito desde Administración y seedDefaultAreasIfEmpty no la
+  // recreó, ver más arriba): en ese caso no hay nada para vincular.
+  if (!areaId) return;
   const existing = await db.get('SELECT * FROM user_areas WHERE user_id = ? AND area_id = ?', [userId, areaId]);
   if (existing) return;
   await db.run('INSERT INTO user_areas (user_id, area_id) VALUES (?, ?)', [userId, areaId]);
@@ -44,9 +74,10 @@ async function linkSucursal(userId, sucursalId) {
 async function main() {
   await schema.init();
 
-  const mantenimiento = await upsertArea('Mantenimiento');
-  const operaciones = await upsertArea('Operaciones');
-  const administracion = await upsertArea('Administración');
+  const defaultAreas = await seedDefaultAreasIfEmpty(['Mantenimiento', 'Operaciones', 'Administración']);
+  const mantenimiento = defaultAreas['Mantenimiento'];
+  const operaciones = defaultAreas['Operaciones'];
+  const administracion = defaultAreas['Administración'];
 
   const rutaVeinte = await upsertSucursal('Ruta 20');
   await upsertSucursal('Alto Verde');

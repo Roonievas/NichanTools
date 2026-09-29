@@ -209,6 +209,8 @@ async function init() {
   await migrateNewNotificationColumns(isPg);
   await migrateNewPersonalTaskColumns(isPg);
   await migrateObjectivesTables(isPg);
+  await migrateObjectiveStatusColumn(isPg);
+  await migrateMaintenanceEvaluationsTable(isPg);
   await backfillTaskAssignees();
   await backfillDefaultSucursal();
   await ensureAppSettingsRow();
@@ -430,6 +432,48 @@ async function migrateObjectivesTables(isPg) {
       evaluated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
       period_label TEXT NOT NULL,
       score REAL NOT NULL,
+      notes TEXT,
+      created_at ${ts} DEFAULT ${now}
+    );
+  `);
+}
+
+// "status": estado explícito del objetivo individual (ronda 4, sección 18),
+// independiente del progreso por check-ins. PENDIENTE/EN_PROCESO/FINALIZADO;
+// "sin cumplir" (sección 19) se calcula al vuelo (fecha de fin vencida sin
+// llegar a finalizado), no se guarda como estado propio.
+async function migrateObjectiveStatusColumn(isPg) {
+  if (!(await columnExists('personal_objectives', 'status', isPg))) {
+    await db.exec("ALTER TABLE personal_objectives ADD COLUMN status TEXT NOT NULL DEFAULT 'pendiente'");
+  }
+}
+
+// Evaluaciones de Mantenimiento (ronda 4, secciones 29-33): a diferencia de
+// las evaluaciones de Objetivos (que reutilizan tablas existentes), esta es
+// una funcionalidad nueva sin tabla previa. Se relaciona con la tarea de
+// mantenimiento finalizada (maintenance_report_id) para poder rastrearla
+// desde ahí, con el Staff evaluado, quien evalúa, el área (de la lista de
+// evaluación, distinta de MAINT_AREAS) y la fecha (created_at).
+async function migrateMaintenanceEvaluationsTable(isPg) {
+  const idType = isPg ? 'SERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
+  const ts = isPg ? 'TIMESTAMP' : 'TEXT';
+  const now = isPg ? '(NOW())' : "(datetime('now'))";
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS maintenance_evaluations (
+      id ${idType},
+      maintenance_report_id INTEGER REFERENCES maintenance_reports(id) ON DELETE CASCADE,
+      staff_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      evaluated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      area TEXT NOT NULL,
+      diagnostico REAL NOT NULL,
+      calidad REAL NOT NULL,
+      orden REAL NOT NULL,
+      limpieza REAL NOT NULL,
+      materiales REAL NOT NULL,
+      seguridad REAL NOT NULL,
+      tiempo REAL NOT NULL,
+      resultado REAL NOT NULL,
+      documentacion REAL NOT NULL,
       notes TEXT,
       created_at ${ts} DEFAULT ${now}
     );

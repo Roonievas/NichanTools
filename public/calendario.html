@@ -145,10 +145,21 @@ function renderGrid() {
     if (isToday) cellClasses.push('today');
     if (hasEvents) cellClasses.push('has-events');
     if (hasTasks) cellClasses.push('has-tasks');
+    // Escritorio: se ve una lista de títulos (con tope + "y N más", igual
+    // que el diseño original) directamente en la celda. Pantallas chicas:
+    // eso no entra, así que se resume con puntos de color + cantidad total
+    // (el detalle completo sigue disponible al hacer click, en ambos casos).
+    const MAX_TITLES_DESKTOP = 3;
+    const visibleTitles = items.slice(0, MAX_TITLES_DESKTOP);
+    const extraCount = items.length - visibleTitles.length;
     html += `
       <div class="${cellClasses.join(' ')}" data-date="${dateStr}" title="${items.length ? escapeHtml(items.map(itemTitle).join(' · ')) : ''}">
         <div class="cal-daynum">${day}</div>
         ${items.length ? `
+          <div class="cal-titles">
+            ${visibleTitles.map((it) => `<div class="cal-title-item cal-title-${it.kind}${it.kind === 'event' && it.data.is_birthday ? ' cal-title-birthday' : ''}">${escapeHtml(itemTitle(it))}</div>`).join('')}
+            ${extraCount > 0 ? `<div class="cal-title-more">y ${extraCount} más</div>` : ''}
+          </div>
           <div class="cal-dots">
             ${hasBirthday ? '<span class="cal-dot cal-dot-birthday"></span>' : (hasEvents ? '<span class="cal-dot cal-dot-event"></span>' : '')}
             ${hasTasks ? '<span class="cal-dot cal-dot-task"></span>' : ''}

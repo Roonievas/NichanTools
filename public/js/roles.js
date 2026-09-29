@@ -51,7 +51,7 @@ const OPS_SUPERVISOR_RESTRICTED_ROLES = ['admin_general', 'gerente_operaciones']
 const EVAL_SUPERVISOR_ROLES = ['admin_general', 'gerente_operaciones'];
 const EVAL_STAFF_ROLES = ['admin_general', 'supervisor'];
 const OBJ_ASSIGN_TO_SUPERVISOR_ROLES = ['admin_general', 'gerente_operaciones'];
-const OBJ_ASSIGN_TO_STAFF_ROLES = ['admin_general', 'supervisor'];
+const OBJ_ASSIGN_TO_STAFF_ROLES = ['admin_general', 'supervisor', 'gerente_operaciones'];
 const REPORTS_NAV_ROLES = ['admin_general', 'gerente_mantenimiento', 'gerente_operaciones', 'supervisor'];
 
 function isAdmin(role) { return ADMIN_ROLES.includes(role); }

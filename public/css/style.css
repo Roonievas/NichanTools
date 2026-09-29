@@ -27,8 +27,13 @@ body {
      los 3 colores de marca. El header (.topbar) tiene su propio fondo
      claro/pastel más abajo, así que se mantiene legible y el logo resalta
      por contraste con este fondo más marcado. */
+  /* Sección 24: el degradé no se distinguía casi nada (opacidades muy
+     bajas). Se sube la intensidad para que sea claramente perceptible pero
+     sigue siendo profesional (pastel, no saturado) — el header (.topbar)
+     tiene su propio fondo claro aparte, así que el logo sigue teniendo
+     buen contraste ahí, y no se tocó ningún otro color de componente. */
   background:
-    linear-gradient(165deg, rgba(0,51,153,.16) 0%, rgba(0,102,255,.12) 45%, rgba(153,51,255,.14) 100%),
+    linear-gradient(165deg, rgba(0,51,153,.32) 0%, rgba(0,102,255,.24) 45%, rgba(153,51,255,.28) 100%),
     var(--bg);
   background-attachment: fixed;
   color: var(--text);
@@ -73,7 +78,13 @@ input[type="checkbox"] {
 }
 
 .topbar .brand { font-weight: 700; font-size: 18px; display: flex; align-items: center; color: var(--brand-navy); min-height: 28px; }
-.brand-logo-img { max-height: 52px; max-width: 240px; background: var(--panel); border-radius: 6px; padding: 3px 8px; border: 1px solid var(--border); }
+/* Sección 21: esta caja tenía background:var(--panel) (blanco) detrás de la
+   imagen — eso es justamente lo que hacía ver "fondo blanco" en un logo PNG
+   con transparencia real, sin que tuviera nada que ver con cómo se
+   comprime/guarda la imagen (compressImage ya preserva el canal alfa
+   correctamente al exportar a PNG). Se quita ese fondo para que la
+   transparencia del PNG se vea de verdad contra el degradé del header. */
+.brand-logo-img { max-height: 52px; max-width: 240px; background: transparent; border-radius: 6px; }
 .brand-placeholder { display: inline-block; width: 120px; }
 .topbar-hamburger {
   display: none;
@@ -385,6 +396,14 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: upp
 .priority-alta { background: #ffe4d5; color: #b45309; }
 .priority-urgente { background: #fee2e2; color: #b91c1c; }
 
+/* Objetivos individuales: estado explícito (sección 18) + "sin cumplir"
+   calculado (sección 19). Mismo patrón visual que .priority-badge. */
+.status-badge { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .02em; white-space: nowrap; }
+.status-pendiente { background: #e2e8f0; color: #475569; }
+.status-en_proceso { background: #fef3c7; color: #92400e; }
+.status-finalizado { background: #dcfce7; color: #15803d; }
+.status-sin_cumplir { background: #fee2e2; color: #b91c1c; }
+
 /* ---------- Barra de filtros ---------- */
 .filter-bar {
   display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end;
@@ -394,6 +413,25 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: upp
 .filter-bar .field { margin: 0; min-width: 130px; }
 .filter-bar .field label { font-size: 11px; }
 .filter-toggle-btn { display: none; margin-bottom: 10px; }
+
+/* Sección 25: checkboxes de Estado en Reportes — antes usaban estilos
+   inline ad hoc y heredaban `.field input { width:100% }`, lo que
+   estiraba cada checkbox a todo el ancho de su fila y desalineaba el
+   texto. Con clases dedicadas y flex-wrap, se ven agrupados prolijamente
+   y se acomodan solos en pantallas angostas. */
+.status-checks { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding-top: 6px; }
+.status-check-item { display: flex; align-items: center; gap: 5px; font-size: 13px; color: var(--text); white-space: nowrap; cursor: pointer; }
+.status-check-item input[type="checkbox"] { flex: 0 0 auto; width: auto; margin: 0; }
+
+/* Sección 2 y 4: "Ocultar completadas" en columna, debajo de "Limpiar
+   filtros" (no lado a lado); y barra de filtros controlada por la pill
+   "Filtros" del view-toggle, en cualquier tamaño de pantalla — nunca se
+   borra, solo se oculta/muestra. */
+.filter-actions-col { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.hide-completed-label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.filter-bar.pill-controlled { display: none; }
+.filter-bar.pill-controlled.open { display: flex; }
+#viewFiltersBtn.active { background: var(--accent); color: white; }
 .staff-section { margin-top: 18px; border-top: 1px solid var(--border); padding-top: 14px; }
 .staff-toggle {
   width: 100%; text-align: left; background: var(--panel-2); border: 1px solid var(--border);
@@ -447,7 +485,29 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: upp
 .password-field-wrap { position: relative; }
 .password-field-wrap input { width: 100%; padding-right: 40px; }
 .toggle-eye { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); background: none; border: none; color: var(--muted); cursor: pointer; font-size: 16px; }
-.remember-row { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); margin-bottom: 14px; }
+.remember-box {
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  box-sizing: border-box;
+  width: 100%;
+  overflow: hidden;
+}
+.remember-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 0;
+  width: 100%;
+  box-sizing: border-box;
+  cursor: pointer;
+}
+.remember-row input[type="checkbox"] { flex: 0 0 auto; width: auto; margin: 0; }
+.remember-row span { flex: 1 1 auto; min-width: 0; word-break: break-word; }
 
 /* ---------- Notificaciones ---------- */
 .notif-item { cursor: default; }
@@ -520,7 +580,7 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: upp
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 8px;
-  min-height: 58px;
+  min-height: 92px;
   padding: 5px;
   cursor: pointer;
   display: flex;
@@ -559,8 +619,34 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: upp
   color: var(--text);
 }
 .cal-cell.today .cal-daynum { color: var(--accent); }
-.cal-dots {
+/* Lista de títulos por celda: diseño original de escritorio. Oculta en
+   pantallas chicas (ahí se usa .cal-dots en su lugar, ver media query). */
+.cal-titles {
   display: flex;
+  flex-direction: column;
+  gap: 1px;
+  overflow: hidden;
+}
+.cal-title-item {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(0,102,255,.08);
+}
+.cal-title-item.cal-title-event { background: rgba(153,51,255,.1); }
+.cal-title-item.cal-title-birthday { background: rgba(255,170,0,.14); }
+.cal-title-more {
+  font-size: 10px;
+  color: var(--muted);
+  padding: 0 4px;
+}
+.cal-dots {
+  display: none;
   flex-wrap: wrap;
   gap: 3px;
   align-items: center;
@@ -607,4 +693,8 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: upp
   .cal-cell { min-height: 42px; padding: 3px; }
   .cal-daynum { font-size: 11px; }
   .cal-grid { gap: 3px; }
+  /* Pantallas chicas: no entra una lista de títulos, así que se vuelve al
+     resumen compacto (puntos de color + cantidad) en su lugar. */
+  .cal-titles { display: none; }
+  .cal-dots { display: flex; }
 }

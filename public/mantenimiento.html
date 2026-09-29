@@ -11,30 +11,69 @@
 <div class="container">
   <div class="board-toolbar">
     <h1 style="margin:0" id="pageTitle">Mantenimiento</h1>
-    <button class="btn" id="newReportBtn" style="display:none;">+ Nueva observación</button>
+    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+      <!-- Sección 28: pills "Mantenimiento" / "Evaluaciones", esta última
+           gateada a MAINT_MANAGE_ROLES (Admin / Gerente de Mantenimiento).
+           El resto de los roles (Ger.Op, Supervisor, Staff de Mant.) no ve
+           el selector: van directo a su vista de siempre. -->
+      <div class="view-toggle" id="maintViewToggle" style="display:none;">
+        <button id="viewMaintBtn" class="active" data-view="mantenimiento">Mantenimiento</button>
+        <button id="viewMaintEvalBtn" data-view="evaluaciones">Evaluaciones</button>
+      </div>
+      <button class="btn" id="newReportBtn" style="display:none;">+ Nueva observación</button>
+    </div>
   </div>
 
-  <!-- Vista Gerente/Supervisor: tabla -->
-  <div class="card-panel" id="managerView" style="display:none;">
-    <div class="table-scroll">
+  <div id="maintPillView">
+    <!-- Vista Gerente/Supervisor: tabla -->
+    <div class="card-panel" id="managerView" style="display:none;">
+      <div class="table-scroll">
+        <table class="list-table">
+          <thead>
+            <tr>
+              <th>Estado</th><th>Descripción</th><th>Sucursal</th><th>Área</th>
+              <th>Urg.</th><th>Pelig.</th><th>Visible</th><th>Impide</th>
+              <th>Prioridad</th><th>Foto</th><th>Cargada</th><th>Por</th><th>Asignado</th><th>Tarea</th>
+            </tr>
+          </thead>
+          <tbody id="reportsBody"></tbody>
+        </table>
+      </div>
+      <div class="empty-state" id="reportsEmpty" style="display:none">No hay observaciones cargadas todavía.</div>
+    </div>
+
+    <!-- Vista Staff: tarjetas simples de lo asignado -->
+    <div id="staffView" style="display:none;">
+      <p style="color:var(--muted); font-size:13px;">Estas son las tareas de mantenimiento que Gerencia te asignó.</p>
+      <div class="board" id="staffBoard"></div>
+    </div>
+  </div>
+
+  <!-- ===================== Pill EVALUACIONES (secciones 29-33) ===================== -->
+  <div id="maintEvalPillView" style="display:none;">
+    <div class="card-panel">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+        <h2 style="margin:0">Evaluaciones de Staff de Mantenimiento</h2>
+        <button class="btn secondary small" id="toggleAreaSummaryBtn">Ver resumen por áreas</button>
+      </div>
+      <div class="table-scroll">
+        <table class="list-table" id="maintEvalTable">
+          <thead>
+            <tr><th>Fecha</th><th>Staff</th><th>Sucursal</th><th>Tarea</th><th>Área</th><th>Total</th><th>Notas</th></tr>
+          </thead>
+          <tbody id="maintEvalTableBody"></tbody>
+        </table>
+      </div>
+      <div class="empty-state" id="maintEvalEmpty" style="display:none">Todavía no hay evaluaciones cargadas.</div>
+    </div>
+
+    <div class="card-panel" id="areaSummaryPanel" style="display:none;">
+      <h2>Resumen por áreas</h2>
       <table class="list-table">
-        <thead>
-          <tr>
-            <th>Estado</th><th>Descripción</th><th>Sucursal</th><th>Área</th>
-            <th>Urg.</th><th>Pelig.</th><th>Visible</th><th>Impide</th>
-            <th>Prioridad</th><th>Foto</th><th>Cargada</th><th>Por</th><th>Asignado</th><th>Tarea</th>
-          </tr>
-        </thead>
-        <tbody id="reportsBody"></tbody>
+        <thead><tr><th>Área</th><th>Cantidad de tareas</th><th>Promedio</th></tr></thead>
+        <tbody id="areaSummaryBody"></tbody>
       </table>
     </div>
-    <div class="empty-state" id="reportsEmpty" style="display:none">No hay observaciones cargadas todavía.</div>
-  </div>
-
-  <!-- Vista Staff: tarjetas simples de lo asignado -->
-  <div id="staffView" style="display:none;">
-    <p style="color:var(--muted); font-size:13px;">Estas son las tareas de mantenimiento que Gerencia te asignó.</p>
-    <div class="board" id="staffBoard"></div>
   </div>
 </div>
 
@@ -80,16 +119,58 @@
   </div>
 </div>
 
+<!-- Modal: evaluar Staff (secciones 29-31) -->
+<div class="modal-backdrop" id="evalStaffModalBackdrop" style="display:none;">
+  <div class="modal">
+    <h3>Evaluar Staff de Mantenimiento</h3>
+    <p id="evalStaffTarget" style="color:var(--muted); font-size:13px; margin-top:-8px;"></p>
+    <div class="field"><label>Área</label><select id="eaArea"></select></div>
+    <div class="grid-2" id="eaCriteriaGrid"></div>
+    <div class="field"><label>Observación</label><textarea id="eaNotes"></textarea></div>
+    <div class="error-msg" id="eaError"></div>
+    <div class="modal-actions">
+      <button class="btn secondary" id="eaCancelBtn">Cancelar</button>
+      <button class="btn" id="eaSaveBtn">Guardar evaluación</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: detalle de una evaluación (ver los 9 criterios) -->
+<div class="modal-backdrop" id="evalDetailModalBackdrop" style="display:none;">
+  <div class="modal">
+    <h3>Detalle de evaluación</h3>
+    <div id="evalDetailBody"></div>
+    <div class="modal-actions">
+      <button class="btn secondary" id="edCloseBtn">Cerrar</button>
+    </div>
+  </div>
+</div>
+
 <script src="/js/api.js"></script>
 <script src="/js/roles.js"></script>
 <script>
 let currentUser = null;
 let sucursales = [];
 let maintAreas = [];
+let maintEvalAreas = [];
 let reports = [];
+let maintEvaluations = [];
 let completingId = null;
+let evaluatingReportId = null;
 const MAINT_PRIORITY_LABEL = { baja: 'Baja', media: 'Media', alta: 'Alta' };
 const MAINT_STATUS_LABEL = { pendiente: 'Pendiente', asignada: 'Asignada', finalizada: 'Finalizada' };
+const MAINT_EVAL_CRITERIA = ['diagnostico', 'calidad', 'orden', 'limpieza', 'materiales', 'seguridad', 'tiempo', 'resultado', 'documentacion'];
+const MAINT_EVAL_CRITERIA_LABEL = {
+  diagnostico: 'Diagnóstico',
+  calidad: 'Calidad del trabajo',
+  orden: 'Orden',
+  limpieza: 'Limpieza',
+  materiales: 'Uso de materiales',
+  seguridad: 'Seguridad',
+  tiempo: 'Tiempo de resolución',
+  resultado: 'Resultado final',
+  documentacion: 'Documentación',
+};
 
 (async () => {
   currentUser = await requireSession();
@@ -100,6 +181,23 @@ const MAINT_STATUS_LABEL = { pendiente: 'Pendiente', asignada: 'Asignada', final
 
   maintAreas = await Api.maintenanceAreas();
   document.getElementById('mArea').innerHTML = maintAreas.map((a) => `<option value="${a}">${a}</option>`).join('');
+
+  const isManager = MAINT_MANAGE_ROLES.includes(currentUser.role);
+
+  if (isManager) {
+    document.getElementById('maintViewToggle').style.display = 'flex';
+    document.getElementById('viewMaintBtn').addEventListener('click', () => switchMaintView('mantenimiento'));
+    document.getElementById('viewMaintEvalBtn').addEventListener('click', () => switchMaintView('evaluaciones'));
+    maintEvalAreas = await Api.maintenanceEvalAreas();
+    document.getElementById('eaArea').innerHTML = maintEvalAreas.map((a) => `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`).join('');
+    document.getElementById('eaCriteriaGrid').innerHTML = MAINT_EVAL_CRITERIA.map((key) => `
+      <div class="field">
+        <label>${MAINT_EVAL_CRITERIA_LABEL[key]} (1-10)</label>
+        <input type="number" min="1" max="10" step="1" class="eaCriteriaInput" data-key="${key}" />
+      </div>
+    `).join('');
+    document.getElementById('toggleAreaSummaryBtn').addEventListener('click', toggleAreaSummary);
+  }
 
   if (currentUser.role === 'staff_mantenimiento') {
     // Staff de Mantenimiento: SOLO ve lo que ya le asignaron ("Tareas asignadas").
@@ -124,7 +222,19 @@ const MAINT_STATUS_LABEL = { pendiente: 'Pendiente', asignada: 'Asignada', final
   document.getElementById('mPhotoInput').addEventListener('change', onPhotoChosen);
   document.getElementById('cCancelBtn').addEventListener('click', closeCompleteModal);
   document.getElementById('cSaveBtn').addEventListener('click', saveComplete);
+  document.getElementById('eaCancelBtn').addEventListener('click', closeEvalStaffModal);
+  document.getElementById('eaSaveBtn').addEventListener('click', saveStaffEvaluation);
+  document.getElementById('edCloseBtn').addEventListener('click', closeEvalDetailModal);
 })();
+
+function switchMaintView(view) {
+  document.getElementById('viewMaintBtn').classList.toggle('active', view === 'mantenimiento');
+  document.getElementById('viewMaintEvalBtn').classList.toggle('active', view === 'evaluaciones');
+  document.getElementById('maintPillView').style.display = view === 'mantenimiento' ? 'block' : 'none';
+  document.getElementById('maintEvalPillView').style.display = view === 'evaluaciones' ? 'block' : 'none';
+  document.getElementById('newReportBtn').style.display = (view === 'mantenimiento' && MAINT_CREATE_ROLES.includes(currentUser.role)) ? 'inline-block' : 'none';
+  if (view === 'evaluaciones' && maintEvaluations.length === 0) loadMaintEvaluations();
+}
 
 // -----------------------------------------------------------------------
 // Gerente / Supervisor
@@ -221,6 +331,9 @@ async function openDetail(id) {
     const staff = allUsers.filter((u) => u.active && u.role === 'staff_mantenimiento' && u.sucursales.some((s) => s.id === r.sucursal_id));
     staffOptions += staff.map((s) => `<option value="${s.id}" ${s.id === r.assigned_to ? 'selected' : ''}>${escapeHtml(s.name)}</option>`).join('');
   }
+  // Sección 29: el botón "Evaluar Staff" solo aparece cuando la tarea ya
+  // está finalizada y tiene Staff asignado (si no, no hay a quién evaluar).
+  const canEvaluate = isManager && r.status === 'finalizada' && !!r.assigned_to;
 
   backdrop.innerHTML = `
     <div class="drawer">
@@ -282,6 +395,7 @@ async function openDetail(id) {
             <div class="field"><label>Finalizada</label><div>${fmtDateTime(r.completed_at)}</div></div>
           </div>
           ${r.staff_notes ? `<div class="desc-readonly" style="margin-top:8px;">${escapeHtml(r.staff_notes)}</div>` : ''}
+          ${canEvaluate ? '<button class="btn small" id="evaluateStaffBtn" style="margin-top:10px;">Evaluar Staff</button>' : ''}
         </div>
       ` : ''}
     </div>
@@ -310,6 +424,18 @@ async function openDetail(id) {
         close();
         await loadReports();
       } catch (err) { backdrop.querySelector('#dError').textContent = err.message; }
+    });
+  }
+
+  if (canEvaluate) {
+    // El modal "Evaluar Staff" (.modal-backdrop, z-index 100) queda DEBAJO
+    // del drawer de detalle (.drawer-backdrop, z-index 200) si se abre
+    // encima sin cerrarlo primero — sus clicks quedarían interceptados por
+    // el drawer. Se cierra el drawer antes de abrir el modal (encontrado al
+    // probar el flujo end-to-end con Playwright).
+    backdrop.querySelector('#evaluateStaffBtn').addEventListener('click', () => {
+      close();
+      openEvalStaffModal(r);
     });
   }
 
@@ -386,6 +512,113 @@ async function saveComplete() {
     closeCompleteModal();
     await loadStaffReports();
   } catch (err) { alert(err.message); }
+}
+
+// -----------------------------------------------------------------------
+// Evaluación de Staff de Mantenimiento (secciones 29-33)
+// -----------------------------------------------------------------------
+function openEvalStaffModal(report) {
+  evaluatingReportId = report.id;
+  document.getElementById('evalStaffTarget').textContent = `${report.assigned_to_name || 'Staff'} · ${report.area} · ${report.sucursal_name || ''}`;
+  document.getElementById('eaArea').value = maintEvalAreas[0] || '';
+  document.querySelectorAll('.eaCriteriaInput').forEach((el) => { el.value = ''; });
+  document.getElementById('eaNotes').value = '';
+  document.getElementById('eaError').textContent = '';
+  document.getElementById('evalStaffModalBackdrop').style.display = 'flex';
+}
+function closeEvalStaffModal() { document.getElementById('evalStaffModalBackdrop').style.display = 'none'; }
+
+async function saveStaffEvaluation() {
+  const errorMsg = document.getElementById('eaError');
+  if (!evaluatingReportId) return;
+  const area = document.getElementById('eaArea').value;
+  const payload = { maintenance_report_id: evaluatingReportId, area, notes: document.getElementById('eaNotes').value.trim() };
+  for (const el of document.querySelectorAll('.eaCriteriaInput')) {
+    const n = Number(el.value);
+    if (!el.value || !Number.isFinite(n) || n < 1 || n > 10) {
+      errorMsg.textContent = `"${MAINT_EVAL_CRITERIA_LABEL[el.dataset.key]}" debe ser un número entre 1 y 10`;
+      return;
+    }
+    payload[el.dataset.key] = n;
+  }
+  try {
+    await Api.createMaintenanceEvaluation(payload);
+    closeEvalStaffModal();
+    maintEvaluations = [];
+    await loadMaintEvaluations();
+  } catch (err) { errorMsg.textContent = err.message; }
+}
+
+async function loadMaintEvaluations() {
+  maintEvaluations = await Api.maintenanceEvaluations();
+  renderMaintEvalTable();
+  renderAreaSummary();
+}
+
+function renderMaintEvalTable() {
+  const body = document.getElementById('maintEvalTableBody');
+  const empty = document.getElementById('maintEvalEmpty');
+  empty.style.display = maintEvaluations.length === 0 ? 'block' : 'none';
+  body.innerHTML = maintEvaluations.map((e) => `
+    <tr data-id="${e.id}">
+      <td>${fmtDateTime(e.created_at)}</td>
+      <td>${escapeHtml(e.staff_name || '—')}</td>
+      <td>${escapeHtml(e.sucursal_name || '—')}</td>
+      <td style="max-width:220px;">${escapeHtml(e.task_description || '—')}</td>
+      <td>${escapeHtml(e.area)}</td>
+      <td>${e.total} / 90</td>
+      <td>${escapeHtml(e.notes || '')}</td>
+    </tr>
+  `).join('');
+  body.querySelectorAll('tr[data-id]').forEach((row) => {
+    row.addEventListener('click', () => openEvalDetail(Number(row.dataset.id)));
+  });
+}
+
+function openEvalDetail(id) {
+  const e = maintEvaluations.find((x) => x.id === id);
+  if (!e) return;
+  document.getElementById('evalDetailBody').innerHTML = `
+    <div class="meta-grid" style="margin-bottom:10px;">
+      <div class="field"><label>Staff</label><div>${escapeHtml(e.staff_name || '—')}</div></div>
+      <div class="field"><label>Evaluado por</label><div>${escapeHtml(e.evaluated_by_name || '—')}</div></div>
+      <div class="field"><label>Sucursal</label><div>${escapeHtml(e.sucursal_name || '—')}</div></div>
+      <div class="field"><label>Área</label><div>${escapeHtml(e.area)}</div></div>
+      <div class="field"><label>Fecha</label><div>${fmtDateTime(e.created_at)}</div></div>
+      <div class="field"><label>Total</label><div>${e.total} / 90</div></div>
+    </div>
+    <table class="list-table">
+      <thead><tr><th>Criterio</th><th>Puntaje</th></tr></thead>
+      <tbody>
+        ${MAINT_EVAL_CRITERIA.map((key) => `<tr><td>${MAINT_EVAL_CRITERIA_LABEL[key]}</td><td>${e[key]}</td></tr>`).join('')}
+      </tbody>
+    </table>
+    ${e.notes ? `<div class="desc-readonly" style="margin-top:10px;">${escapeHtml(e.notes)}</div>` : ''}
+  `;
+  document.getElementById('evalDetailModalBackdrop').style.display = 'flex';
+}
+function closeEvalDetailModal() { document.getElementById('evalDetailModalBackdrop').style.display = 'none'; }
+
+function toggleAreaSummary() {
+  const panel = document.getElementById('areaSummaryPanel');
+  const open = panel.style.display === 'none';
+  panel.style.display = open ? 'block' : 'none';
+  document.getElementById('toggleAreaSummaryBtn').textContent = open ? 'Ocultar resumen por áreas' : 'Ver resumen por áreas';
+}
+
+function renderAreaSummary() {
+  const byArea = new Map();
+  for (const e of maintEvaluations) {
+    if (!byArea.has(e.area)) byArea.set(e.area, []);
+    byArea.get(e.area).push(e.total);
+  }
+  const body = document.getElementById('areaSummaryBody');
+  const rows = maintEvalAreas.filter((a) => byArea.has(a)).map((a) => {
+    const totals = byArea.get(a);
+    const avg = totals.reduce((s, t) => s + t, 0) / totals.length;
+    return `<tr><td>${escapeHtml(a)}</td><td>${totals.length}</td><td>${avg.toFixed(1)} / 90</td></tr>`;
+  }).join('');
+  body.innerHTML = rows || '<tr><td colspan="3" style="color:var(--muted)">Sin evaluaciones todavía</td></tr>';
 }
 </script>
 </body>

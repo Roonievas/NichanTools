@@ -20,13 +20,13 @@
       <div class="view-toggle">
         <button id="viewBoardBtn" class="active">Tablero</button>
         <button id="viewListBtn">Lista</button>
+        <button id="viewFiltersBtn">☰ Filtros</button>
       </div>
       <button class="btn" id="newTaskBtn">+ Nueva tarea</button>
     </div>
   </div>
 
-  <button class="btn secondary small filter-toggle-btn" id="filterToggleBtn">☰ Filtros</button>
-  <div class="filter-bar" id="filterBar">
+  <div class="filter-bar pill-controlled" id="filterBar">
     <div class="field">
       <label>Prioridad</label>
       <select id="fPriority"><option value="">Todas</option></select>
@@ -45,7 +45,6 @@
         <option value="">Todos</option>
         <option value="none">Sin empezar</option>
         <option value="partial">En curso</option>
-        <option value="done">Completo</option>
       </select>
     </div>
     <div class="field">
@@ -56,15 +55,14 @@
       <label>Vencimiento hasta</label>
       <input type="date" id="fDueTo" />
     </div>
-    <div class="field">
-      <label>&nbsp;</label>
-      <label style="display:flex; align-items:center; gap:6px; font-size:13px; color:var(--muted); white-space:nowrap;">
-        <input type="checkbox" id="hideCompleted" /> Ocultar completadas
-      </label>
-    </div>
-    <div class="field">
+    <!-- Sección 2: "Ocultar completadas" va debajo de "Limpiar filtros",
+         en columna (no lado a lado) -->
+    <div class="field filter-actions-col">
       <label>&nbsp;</label>
       <button class="btn secondary small" id="clearFiltersBtn">Limpiar filtros</button>
+      <label class="hide-completed-label">
+        <input type="checkbox" id="hideCompleted" /> Ocultar completadas
+      </label>
     </div>
   </div>
 
@@ -127,6 +125,26 @@ let currentView = 'board';
   document.getElementById('fPriority').innerHTML += PRIORITIES.map((p) => `<option value="${p}">${PRIORITY_LABEL[p]}</option>`).join('');
   document.getElementById('fShift').innerHTML += SHIFTS.map((s) => `<option value="${s}">${SHIFT_LABEL[s]}</option>`).join('');
 
+  // Las tareas completadas quedan ocultas del tablero/lista por defecto;
+  // para volver a verlas está el archivo de "Tareas finalizadas" más abajo.
+  document.getElementById('hideCompleted').checked = true;
+
+  // Sección 22: para Staff de Operaciones hay que decidir la vista (Lista,
+  // nunca Tablero) y ocultar los controles de Tablero ANTES del primer
+  // renderCurrentView() de más abajo (loadAreaData), no después — así el
+  // componente ya "sabe" el rol al momento de renderizar por primera vez y
+  // nunca llega a mostrar la vista de tarjetas ni un instante.
+  if (isStaffRole(currentUser.role)) {
+    // Staff de Operaciones: solo puede ver sus propias tareas (el backend ya
+    // las filtra), en modo Lista únicamente, y no puede crear tareas nuevas.
+    currentView = 'list';
+    document.getElementById('newTaskBtn').style.display = 'none';
+    document.getElementById('viewBoardBtn').style.display = 'none';
+    document.getElementById('viewListBtn').classList.add('active');
+    document.getElementById('board').style.display = 'none';
+    document.getElementById('listViewWrap').style.display = 'block';
+  }
+
   sucursales = await Api.sucursales();
   if (sucursales.length === 0) {
     document.getElementById('board').innerHTML = '<div class="empty-state">Todavía no hay sucursales creadas. Pedile al gerente que cree una en Administración.</div>';
@@ -157,24 +175,15 @@ let currentView = 'board';
   document.getElementById('viewListBtn').addEventListener('click', () => switchView('list'));
   document.getElementById('newTaskBtn').addEventListener('click', openNewTaskModal);
   document.getElementById('staffToggleBtn').addEventListener('click', toggleStaffSection);
-  document.getElementById('filterToggleBtn').addEventListener('click', () => {
-    document.getElementById('filterBar').classList.toggle('open');
+  // Sección 4: pill "Filtros" (junto a Tablero/Lista) que muestra/oculta la
+  // barra de filtros, sin borrarla nunca — reemplaza al botón chico que
+  // antes solo existía en responsive; ahora funciona igual en cualquier
+  // tamaño de pantalla.
+  document.getElementById('viewFiltersBtn').addEventListener('click', () => {
+    const open = document.getElementById('filterBar').classList.toggle('open');
+    document.getElementById('viewFiltersBtn').classList.toggle('active', open);
   });
   document.getElementById('archiveSearchBtn').addEventListener('click', searchFinishedArchive);
-
-  // Las tareas completadas quedan ocultas del tablero/lista por defecto;
-  // para volver a verlas está el archivo de "Tareas finalizadas" más abajo,
-  // con su propio filtro por rango de fechas (no comparte estado con este
-  // checkbox, que sigue disponible por si alguien quiere desmarcarlo).
-  document.getElementById('hideCompleted').checked = true;
-
-  if (isStaffRole(currentUser.role)) {
-    // Staff de Operaciones: solo puede ver sus propias tareas (el backend ya
-    // las filtra), en modo Lista únicamente, y no puede crear tareas nuevas.
-    document.getElementById('newTaskBtn').style.display = 'none';
-    document.querySelector('.view-toggle').style.display = 'none';
-    switchView('list');
-  }
 })();
 
 // ---------------------------------------------------------------------
@@ -275,7 +284,6 @@ function matchesFilters(t) {
   if (assigneeId && !t.assignees.some((a) => a.id === Number(assigneeId))) return false;
   if (progress === 'none' && t.progress !== 0) return false;
   if (progress === 'partial' && (t.progress === 0 || t.progress === 100)) return false;
-  if (progress === 'done' && t.progress !== 100) return false;
   if ((dueFrom || dueTo) && !t.due_date) return false;
   if (dueFrom && t.due_date < dueFrom) return false;
   if (dueTo && t.due_date > dueTo) return false;
@@ -302,6 +310,19 @@ function renderColumn(person, filtered) {
   `;
 }
 
+// Sección 7: el Tablero solo muestra columnas de personas que TIENEN al
+// menos una tarea asignada actualmente (según el estado real de
+// asignación, no según los filtros de arriba — así tildar/destildar un
+// filtro no hace aparecer/desaparecer columnas por su cuenta). Es dinámico:
+// aparece sola apenas se le asigna una primera tarea (desde el formulario,
+// que sigue listando a todo el mundo) y desaparece si se queda sin
+// ninguna. Nunca se elimina a nadie del sistema, solo se oculta del
+// tablero. Se calcula sobre "tasks" (todas las de esta área/sucursal, sin
+// filtrar), nunca sobre "filtered".
+function peopleWithAssignedTasks(list) {
+  return list.filter((p) => tasks.some((t) => t.assignees.some((a) => a.id === p.id)));
+}
+
 // El tablero de Gerencia/Supervisor separa las columnas de Staff en una
 // sección aparte, minimizada al fondo: al abrir el tablero se ven primero
 // las tareas de gerencia/supervisión, y el Staff queda oculto hasta que se
@@ -315,9 +336,10 @@ function renderBoard(filtered) {
     return;
   }
 
+  const visiblePeople = peopleWithAssignedTasks(people);
   const isManagerRole = OPS_MANAGE_ROLES.includes(currentUser.role);
-  const nonStaffPeople = isManagerRole ? people.filter((p) => !isStaffRole(p.role)) : people;
-  const staffPeople = isManagerRole ? people.filter((p) => isStaffRole(p.role)) : [];
+  const nonStaffPeople = isManagerRole ? visiblePeople.filter((p) => !isStaffRole(p.role)) : visiblePeople;
+  const staffPeople = isManagerRole ? visiblePeople.filter((p) => isStaffRole(p.role)) : [];
 
   board.innerHTML = nonStaffPeople.map((person) => renderColumn(person, filtered)).join('');
 

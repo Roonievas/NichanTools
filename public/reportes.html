@@ -24,10 +24,10 @@
     <div class="field"><label>Hasta</label><input type="date" id="rTo" /></div>
     <div class="field">
       <label>Estado</label>
-      <div style="display:flex; gap:10px; align-items:center; padding-top:6px;">
-        <label style="display:flex; align-items:center; gap:5px; font-size:13px;"><input type="checkbox" class="statusCb" value="completadas" /> Completadas</label>
-        <label style="display:flex; align-items:center; gap:5px; font-size:13px;"><input type="checkbox" class="statusCb" value="pendientes" /> Pendientes</label>
-        <label style="display:flex; align-items:center; gap:5px; font-size:13px;"><input type="checkbox" class="statusCb" value="en_curso" /> En curso</label>
+      <div class="status-checks">
+        <label class="status-check-item"><input type="checkbox" class="statusCb" value="completadas" /><span>Completadas</span></label>
+        <label class="status-check-item"><input type="checkbox" class="statusCb" value="pendientes" /><span>Pendientes</span></label>
+        <label class="status-check-item"><input type="checkbox" class="statusCb" value="en_curso" /><span>En curso</span></label>
       </div>
     </div>
     <div class="field"><label>&nbsp;</label><button class="btn small" id="runReportBtn">Ver</button></div>

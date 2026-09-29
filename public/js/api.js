@@ -50,8 +50,10 @@ const Api = {
 
   addComment: (taskId, body) => api(`/api/tasks/${taskId}/comments`, { method: 'POST', body: JSON.stringify({ body }) }),
 
+  // "Nuevo período" (creación) se eliminó en la ronda 4, sección 9: ya no
+  // hay createObjective. GET/PATCH de períodos existentes se conservan
+  // porque Reportes todavía los usa (sección 34: no tocar Reportes).
   objectives: () => api('/api/objectives'),
-  createObjective: (o) => api('/api/objectives', { method: 'POST', body: JSON.stringify(o) }),
   updateObjective: (id, o) => api(`/api/objectives/${id}`, { method: 'PATCH', body: JSON.stringify(o) }),
   addSubObjective: (objId, s) => api(`/api/objectives/${objId}/sub`, { method: 'POST', body: JSON.stringify(s) }),
   updateSubObjective: (id, s) => api(`/api/sub_objectives/${id}`, { method: 'PATCH', body: JSON.stringify(s) }),
@@ -73,6 +75,15 @@ const Api = {
 
   staffEvaluations: () => api('/api/staff-evaluations'),
   createStaffEvaluation: (e) => api('/api/staff-evaluations', { method: 'POST', body: JSON.stringify(e) }),
+
+  // Evaluación unificada Rol -> Usuario (ronda 4, sección 13).
+  objectiveEvaluations: () => api('/api/objective-evaluations'),
+  createObjectiveEvaluation: (e) => api('/api/objective-evaluations', { method: 'POST', body: JSON.stringify(e) }),
+
+  // Evaluaciones de Mantenimiento (ronda 4, secciones 29-33).
+  maintenanceEvaluations: () => api('/api/maintenance-evaluations'),
+  createMaintenanceEvaluation: (e) => api('/api/maintenance-evaluations', { method: 'POST', body: JSON.stringify(e) }),
+  maintenanceEvalAreas: () => api('/api/maintenance/eval-areas'),
 
   reportData: (params) => api(`/api/reports/data?${new URLSearchParams(params).toString()}`),
   reportExportUrl: (params) => `/api/reports/export?${new URLSearchParams(params).toString()}`,
@@ -147,6 +158,20 @@ function isDueSoon(iso, hoursAhead = 48) {
 
 function escapeHtml(str) {
   return String(str ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// Sección 11.1: los links dentro de una descripción deben verse como
+// hyperlinks clickeables, no como texto plano. Escapa primero (igual que
+// escapeHtml, para que no se pueda inyectar HTML) y recién después envuelve
+// las URLs (http/https/www.) en <a target=_blank>, así nunca se interpreta
+// como markup lo que el usuario escribió.
+function linkifyHtml(str) {
+  const escaped = escapeHtml(str);
+  const urlPattern = /((https?:\/\/|www\.)[^\s<]+)/gi;
+  return escaped.replace(urlPattern, (match) => {
+    const href = match.startsWith('http') ? match : `https://${match}`;
+    return `<a href="${href}" target="_blank" rel="noopener">${match}</a>`;
+  });
 }
 
 const PRIORITIES = ['baja', 'media', 'alta', 'urgente'];

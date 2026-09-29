@@ -28,16 +28,27 @@ async function sharesAreaWithSupervisor(supervisorId, staffId) {
 }
 
 // A quién puede asignarle un objetivo individual quien hace el pedido:
-// Admin y Gerente de Operaciones -> cualquier Supervisor (sin restricción,
-// como responsables generales de Operaciones). Supervisor -> Staff de
-// Operaciones de su(s) misma(s) área(s).
+// Admin -> cualquiera. Gerente de Operaciones -> cualquier Supervisor Y,
+// desde la ronda 4 (sección 15), también directamente a cualquier Staff de
+// Operaciones (sin restricción de área, como responsable general de
+// Operaciones). Supervisor -> Staff de Operaciones de su(s) misma(s) área(s).
 async function canAssignObjectiveTo(assigner, targetUser) {
   if (roles.isAdmin(assigner.role)) return true;
-  if (assigner.role === 'gerente_operaciones') return targetUser.role === 'supervisor';
+  if (assigner.role === 'gerente_operaciones') {
+    return targetUser.role === 'supervisor' || targetUser.role === 'staff_operaciones';
+  }
   if (assigner.role === 'supervisor') {
     return targetUser.role === 'staff_operaciones' && (await sharesAreaWithSupervisor(assigner.id, targetUser.id));
   }
   return false;
+}
+
+// Estado "vencido sin cumplir" (sección 19): no es un estado guardado en la
+// columna "status", se calcula al vuelo comparando la fecha de fin con hoy.
+// Se aplica solo si el objetivo todavía no llegó a "finalizado".
+function computeDisplayStatus(obj, todayStr) {
+  if (obj.status !== 'finalizado' && obj.end_date && obj.end_date < todayStr) return 'sin_cumplir';
+  return obj.status || 'pendiente';
 }
 
 function daysBetweenInclusive(from, to) {
@@ -75,17 +86,29 @@ async function attachExtras(obj) {
     [obj.id]
   );
   obj.progress = await computeObjectiveProgress(obj);
+  // El detalle (GET /:id) no traía nombres/rol de asignado ni asignador (solo
+  // el listado los agregaba aparte): se completan acá para que el drawer de
+  // detalle siempre los tenga, y de paso quedan disponibles para las
+  // secciones 17 (foto opcional si el asignado es Staff) y 19 (estado
+  // visible, que necesita status/end_date, ya presentes en obj).
+  const ua = obj.assigned_to ? await db.get('SELECT name, role FROM users WHERE id = ?', [obj.assigned_to]) : null;
+  const ub = obj.assigned_by ? await db.get('SELECT name FROM users WHERE id = ?', [obj.assigned_by]) : null;
+  obj.assigned_to_name = ua ? ua.name : null;
+  obj.assigned_to_role = ua ? ua.role : null;
+  obj.assigned_by_name = ub ? ub.name : null;
+  obj.display_status = computeDisplayStatus(obj, new Date().toISOString().slice(0, 10));
   return obj;
 }
 
 async function canAccessObjective(user, obj) {
   if (roles.isAdmin(user.role)) return true;
   if (obj.assigned_to === user.id || obj.assigned_by === user.id) return true;
-  // Un Gerente de Operaciones ve todos los objetivos de Supervisores (rol
-  // sin restricción de área/sucursal en Operaciones).
+  // Un Gerente de Operaciones ve todos los objetivos de Supervisores Y de
+  // Staff de Operaciones (sección 16: ve todo dentro de su alcance, que es
+  // toda Operaciones, sin restricción de área/sucursal).
   if (user.role === 'gerente_operaciones') {
     const target = await db.get('SELECT role FROM users WHERE id = ?', [obj.assigned_to]);
-    return !!target && target.role === 'supervisor';
+    return !!target && (target.role === 'supervisor' || target.role === 'staff_operaciones');
   }
   return false;
 }
@@ -98,10 +121,13 @@ function register(router) {
     if (roles.isAdmin(user.role)) {
       rows = await db.all('SELECT * FROM personal_objectives ORDER BY id DESC');
     } else if (user.role === 'gerente_operaciones') {
+      // Sección 16: ve todos los objetivos dentro de su alcance (toda
+      // Operaciones: Supervisores Y Staff de Operaciones, sin restricción de
+      // área), más los que él mismo asignó.
       rows = await db.all(
         `SELECT po.* FROM personal_objectives po
          JOIN users u ON u.id = po.assigned_to
-         WHERE u.role = 'supervisor' OR po.assigned_by = ?
+         WHERE u.role IN ('supervisor', 'staff_operaciones') OR po.assigned_by = ?
          ORDER BY po.id DESC`,
         [user.id]
       );
@@ -114,17 +140,20 @@ function register(router) {
       rows = [];
     }
     const withNames = await db.all(
-      `SELECT po.id, ua.name AS assigned_to_name, ub.name AS assigned_by_name
+      `SELECT po.id, ua.name AS assigned_to_name, ua.role AS assigned_to_role, ub.name AS assigned_by_name
        FROM personal_objectives po
        LEFT JOIN users ua ON ua.id = po.assigned_to
        LEFT JOIN users ub ON ub.id = po.assigned_by`
     );
     const nameMap = new Map(withNames.map((r) => [r.id, r]));
+    const todayStr = new Date().toISOString().slice(0, 10);
     for (const o of rows) {
       const n = nameMap.get(o.id);
       o.assigned_to_name = n ? n.assigned_to_name : null;
+      o.assigned_to_role = n ? n.assigned_to_role : null;
       o.assigned_by_name = n ? n.assigned_by_name : null;
       o.progress = await computeObjectiveProgress(o);
+      o.display_status = computeDisplayStatus(o, todayStr);
     }
     res.json(rows);
   });
@@ -168,15 +197,37 @@ function register(router) {
     res.json({ id: objId });
   });
 
+  const OBJ_STATUSES = ['pendiente', 'en_proceso', 'finalizado'];
+
+  // Sección 18 (estados explícitos) + sección 20 (los plazos SOLO los edita
+  // quien creó el objetivo): quien asignó el objetivo (o Admin) puede editar
+  // cualquier campo, incluidas las fechas. La persona asignada (que no sea
+  // además quien lo asignó) únicamente puede cambiar el "status" — nunca
+  // fechas, título, descripción ni el link — y el backend lo rechaza si
+  // intenta mandar cualquier otro campo (nunca confiar solo en que el
+  // frontend no muestre esos campos).
   router.patch('/api/personal-objectives/:id', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
     const obj = await db.get('SELECT * FROM personal_objectives WHERE id = ?', [req.params.id]);
     if (!obj) { res.json({ error: 'Objetivo no encontrado' }, 404); return; }
-    if (!roles.isAdmin(user.role) && obj.assigned_by !== user.id) {
-      res.json({ error: 'Solo quien asignó el objetivo (o Admin) puede editarlo' }, 403); return;
+    const isCreatorOrAdmin = roles.isAdmin(user.role) || obj.assigned_by === user.id;
+    const isAssignee = obj.assigned_to === user.id;
+    if (!isCreatorOrAdmin && !isAssignee) {
+      res.json({ error: 'No tenés acceso a este objetivo' }, 403); return;
     }
-    const { title, description, start_date, end_date, external_link } = req.body || {};
+
+    const bodyKeys = Object.keys(req.body || {});
+    if (!isCreatorOrAdmin && isAssignee) {
+      if (bodyKeys.some((k) => k !== 'status')) {
+        res.json({ error: 'Solo podés cambiar el estado de este objetivo' }, 403); return;
+      }
+    }
+
+    const { title, description, start_date, end_date, external_link, status } = req.body || {};
+    if (status !== undefined && !OBJ_STATUSES.includes(status)) {
+      res.json({ error: 'Estado inválido' }, 400); return;
+    }
     const fields = [];
     const params = [];
     if (title !== undefined) { fields.push('title = ?'); params.push(title.trim()); }
@@ -184,6 +235,7 @@ function register(router) {
     if (start_date !== undefined) { fields.push('start_date = ?'); params.push(start_date); }
     if (end_date !== undefined) { fields.push('end_date = ?'); params.push(end_date); }
     if (external_link !== undefined) { fields.push('external_link = ?'); params.push((external_link || '').trim() || null); }
+    if (status !== undefined) { fields.push('status = ?'); params.push(status); }
     if (fields.length > 0) {
       params.push(obj.id);
       await db.run(`UPDATE personal_objectives SET ${fields.join(', ')} WHERE id = ?`, params);
@@ -287,11 +339,21 @@ function register(router) {
     if (obj.assigned_to !== user.id) { res.json({ error: 'Solo la persona asignada puede cargar su seguimiento diario' }, 403); return; }
     const { note, photo_data_url } = req.body || {};
     if (!note || note.trim().length < 30) { res.json({ error: 'La observación debe tener al menos 30 caracteres' }, 400); return; }
-    if (!photo_data_url || !photo_data_url.startsWith('data:image/')) { res.json({ error: 'La foto de evidencia es obligatoria' }, 400); return; }
-    if (photo_data_url.length > 3_500_000) { res.json({ error: 'La imagen es muy pesada, probá con otra' }, 400); return; }
+    // Sección 17: la foto de evidencia sigue siendo obligatoria para
+    // objetivos asignados a un Supervisor (los de mayor responsabilidad,
+    // asignados por Gerencia/Admin), pero es OPCIONAL cuando la persona
+    // asignada es Staff de Operaciones — para no exigirle todos los días una
+    // foto en su seguimiento diario. Si igual manda una, se valida el formato.
+    const assignee = await db.get('SELECT role FROM users WHERE id = ?', [obj.assigned_to]);
+    const photoRequired = !assignee || assignee.role !== 'staff_operaciones';
+    if (photoRequired && (!photo_data_url || !photo_data_url.startsWith('data:image/'))) {
+      res.json({ error: 'La foto de evidencia es obligatoria' }, 400); return;
+    }
+    if (photo_data_url && !photo_data_url.startsWith('data:image/')) { res.json({ error: 'Imagen inválida' }, 400); return; }
+    if (photo_data_url && photo_data_url.length > 3_500_000) { res.json({ error: 'La imagen es muy pesada, probá con otra' }, 400); return; }
     const result = await db.run(
       'INSERT INTO personal_objective_checkins (objective_id, note, photo_data_url, created_by) VALUES (?, ?, ?, ?)',
-      [obj.id, note.trim(), photo_data_url, user.id]
+      [obj.id, note.trim(), photo_data_url || null, user.id]
     );
     res.json({ id: result.lastInsertRowid, progress: await computeObjectiveProgress(obj) });
   });
@@ -352,6 +414,89 @@ function register(router) {
       [staff_id, user.id, period_label, scoreNum, notes || null]
     );
     res.json({ id: result.lastInsertRowid });
+  });
+
+  // ---------------------------------------------------------------------
+  // Sección 13/14 (ronda 4): pill "EVALUACIÓN" única para Objetivos, con un
+  // único flujo Rol -> Usuario en vez de dos formularios separados. En vez
+  // de migrar/fusionar las tablas "evaluations" (Ger.Op/Admin -> Supervisor)
+  // y "staff_evaluations" (Supervisor/Admin -> Staff) — lo que arriesgaría
+  // datos históricos con period_label ya cargado — este endpoint unificado
+  // LEE de ambas (con un solo GET) y ESCRIBE en la que corresponda según el
+  // rol elegido, reutilizando toda la lógica de permisos ya existente
+  // (EVAL_SUPERVISOR_ROLES / EVAL_STAFF_ROLES / sharesAreaWithSupervisor).
+  // "Fecha de evaluación" = la fecha real en la que se cargó (created_at),
+  // no un campo a elegir; period_label ya no lo pide el formulario nuevo,
+  // así que a las filas nuevas se les guarda la fecha del día en ese campo
+  // (las tablas lo tienen NOT NULL), sin afectar el texto de período de las
+  // filas viejas (que Reportes sigue mostrando tal cual, sin cambios).
+  router.get('/api/objective-evaluations', async (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+
+    const supRows = (roles.isAdmin(user.role) || user.role === 'gerente_operaciones')
+      ? await db.all(`SELECT e.*, u.name AS user_name, cb.name AS evaluated_by_name FROM evaluations e
+                       JOIN users u ON u.id = e.supervisor_id LEFT JOIN users cb ON cb.id = e.created_by ORDER BY e.id DESC`)
+      : (user.role === 'supervisor'
+        ? await db.all(`SELECT e.*, u.name AS user_name, cb.name AS evaluated_by_name FROM evaluations e
+                         JOIN users u ON u.id = e.supervisor_id LEFT JOIN users cb ON cb.id = e.created_by
+                         WHERE e.supervisor_id = ? ORDER BY e.id DESC`, [user.id])
+        : []);
+    const staffRows = (roles.isAdmin(user.role) || user.role === 'supervisor' || user.role === 'staff_operaciones')
+      ? await db.all(`SELECT se.*, u.name AS user_name, cb.name AS evaluated_by_name FROM staff_evaluations se
+                       JOIN users u ON u.id = se.staff_id LEFT JOIN users cb ON cb.id = se.evaluated_by
+                       ${user.role === 'supervisor' ? 'WHERE se.evaluated_by = ?' : (user.role === 'staff_operaciones' ? 'WHERE se.staff_id = ?' : '')}
+                       ORDER BY se.id DESC`, user.role === 'supervisor' ? [user.id] : (user.role === 'staff_operaciones' ? [user.id] : []))
+      : [];
+
+    const merged = [
+      ...supRows.map((r) => ({ id: `sup-${r.id}`, role: 'supervisor', user_id: r.supervisor_id, user_name: r.user_name, evaluated_by_name: r.evaluated_by_name, date: r.created_at, score: r.score, notes: r.notes })),
+      ...staffRows.map((r) => ({ id: `staff-${r.id}`, role: 'staff_operaciones', user_id: r.staff_id, user_name: r.user_name, evaluated_by_name: r.evaluated_by_name, date: r.created_at, score: r.score, notes: r.notes })),
+    ].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    res.json(merged);
+  });
+
+  router.post('/api/objective-evaluations', async (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const { role, user_id, score, notes } = req.body || {};
+    if (!role || !user_id || score === undefined) {
+      res.json({ error: 'Faltan datos (rol, persona, puntaje)' }, 400); return;
+    }
+    if (!['supervisor', 'staff_operaciones'].includes(role)) { res.json({ error: 'Rol inválido' }, 400); return; }
+    // Sección 13: "Puntaje 1-10" (antes 0-10 en la tabla vieja de
+    // Supervisores, que no tenía validación alguna). Se unifica en 1-10
+    // para ambos, en frontend y acá en backend.
+    const scoreNum = Number(score);
+    if (!Number.isFinite(scoreNum) || scoreNum < 1 || scoreNum > 10) {
+      res.json({ error: 'El puntaje debe ser un número entre 1 y 10' }, 400); return;
+    }
+    const today = new Date().toISOString().slice(0, 10);
+
+    if (role === 'supervisor') {
+      if (!roles.EVAL_SUPERVISOR_ROLES.includes(user.role)) { res.json({ error: 'No tenés permiso para evaluar Supervisores' }, 403); return; }
+      const target = await db.get('SELECT * FROM users WHERE id = ? AND active = 1', [user_id]);
+      if (!target || target.role !== 'supervisor') { res.json({ error: 'Elegí un Supervisor válido' }, 400); return; }
+      const result = await db.run(
+        `INSERT INTO evaluations (supervisor_id, period_label, score, notes, created_by) VALUES (?, ?, ?, ?, ?)`,
+        [user_id, today, scoreNum, notes || null, user.id]
+      );
+      res.json({ id: `sup-${result.lastInsertRowid}` });
+      return;
+    }
+
+    // role === 'staff_operaciones'
+    if (!roles.EVAL_STAFF_ROLES.includes(user.role)) { res.json({ error: 'No tenés permiso para evaluar Staff de Operaciones' }, 403); return; }
+    const target = await db.get('SELECT * FROM users WHERE id = ? AND active = 1', [user_id]);
+    if (!target || target.role !== 'staff_operaciones') { res.json({ error: 'Elegí un Staff de Operaciones válido' }, 400); return; }
+    if (user.role === 'supervisor' && !(await sharesAreaWithSupervisor(user.id, target.id))) {
+      res.json({ error: 'Ese Staff no pertenece a tu área' }, 403); return;
+    }
+    const result = await db.run(
+      `INSERT INTO staff_evaluations (staff_id, evaluated_by, period_label, score, notes) VALUES (?, ?, ?, ?, ?)`,
+      [user_id, user.id, today, scoreNum, notes || null]
+    );
+    res.json({ id: `staff-${result.lastInsertRowid}` });
   });
 }
 

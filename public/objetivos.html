@@ -9,81 +9,113 @@
 <body>
 <div class="topbar" id="topbar"></div>
 <div class="container">
-  <h1>Objetivos y evaluación</h1>
-
-  <div class="card-panel" id="newPeriodPanel" style="display:none">
-    <h2>Nuevo período</h2>
-    <div class="grid-2">
-      <div class="field"><label>Nombre del período (ej: Octubre 2026)</label><input id="periodLabel" /></div>
-      <div class="field"><label>% percap objetivo (ej: 8 para +8%)</label><input id="periodTarget" type="number" step="0.1" /></div>
+  <div class="board-toolbar">
+    <h1 style="margin:0">Objetivos</h1>
+    <div class="view-toggle" id="viewToggle">
+      <button id="viewObjBtn" class="active" data-view="objetivos">Objetivos</button>
+      <button id="viewEvalBtn" data-view="evaluacion">Evaluación</button>
+      <button id="viewFiltersBtn">☰ Filtros</button>
     </div>
-    <div class="field"><label>Notas</label><textarea id="periodNotes"></textarea></div>
-    <button class="btn" id="createPeriodBtn">Crear período</button>
   </div>
 
-  <div id="periods"></div>
-
-  <div class="card-panel" id="evalPanel" style="display:none">
-    <h2>Evaluación de supervisores</h2>
-    <div id="evalForm" class="grid-2" style="margin-bottom:14px;">
-      <div class="field"><label>Supervisor</label><select id="evalSupervisor"></select></div>
-      <div class="field"><label>Período</label><input id="evalPeriod" placeholder="Octubre 2026" /></div>
-      <div class="field"><label>Puntaje (0-10)</label><input id="evalScore" type="number" min="0" max="10" step="0.5" /></div>
-      <div class="field"><label>Notas</label><input id="evalNotes" /></div>
-    </div>
-    <button class="btn" id="saveEvalBtn">Guardar evaluación</button>
-    <table style="margin-top:16px">
-      <thead><tr><th>Supervisor</th><th>Período</th><th>Puntaje</th><th>Notas</th></tr></thead>
-      <tbody id="evalTableBody"></tbody>
-    </table>
-  </div>
-
-  <!-- ===================================================================
-       Objetivos individuales (nueva lógica jerárquica): Gerente de
-       Operaciones asigna a Supervisores; Supervisor asigna a su Staff de
-       Operaciones. Aditivo al percap/sub-objetivos de arriba, que sigue
-       exactamente igual.
-       =================================================================== -->
-  <h1 style="margin-top:36px;">Objetivos individuales</h1>
-
-  <div class="card-panel" id="newPersonalObjPanel" style="display:none">
-    <h2 id="newPersonalObjTitle">Asignar objetivo</h2>
-    <div class="grid-2">
-      <div class="field"><label>Título</label><input id="poTitle" /></div>
-      <div class="field"><label>Persona asignada</label><select id="poAssignee"></select></div>
-      <div class="field"><label>Fecha de inicio</label><input id="poStart" type="date" /></div>
-      <div class="field"><label>Fecha de fin</label><input id="poEnd" type="date" /></div>
-    </div>
-    <div class="field"><label>Descripción</label><textarea id="poDesc"></textarea></div>
-    <div class="field"><label>Visualizar en (link externo, opcional)</label><input id="poLink" placeholder="https://..." /></div>
+  <!-- Sección 11.1 / 14: filtros Rol → Usuario (en cascada) + Fecha,
+       compartidos por las dos pills (controlados por la pill "Filtros",
+       igual patrón que Operaciones). -->
+  <div class="filter-bar pill-controlled" id="filterBar">
     <div class="field">
-      <label>Imágenes adjuntas (opcional, podés elegir varias)</label>
-      <input type="file" accept="image/*" id="poImages" multiple />
+      <label>Rol</label>
+      <select id="fRole">
+        <option value="">Todos</option>
+        <option value="supervisor">Supervisor</option>
+        <option value="staff_operaciones">Staff de Operaciones</option>
+      </select>
     </div>
-    <div class="error-msg" id="poError"></div>
-    <button class="btn" id="createPersonalObjBtn">Asignar objetivo</button>
+    <div class="field">
+      <label>Usuario</label>
+      <select id="fUser"><option value="">Todos</option></select>
+    </div>
+    <div class="field">
+      <label>Fecha</label>
+      <input type="date" id="fDate" />
+    </div>
+    <div class="field">
+      <label>&nbsp;</label>
+      <button class="btn secondary small" id="clearFiltersBtn">Limpiar filtros</button>
+    </div>
   </div>
 
-  <div class="board" id="personalObjBoard"></div>
-  <div class="empty-state" id="personalObjEmpty" style="display:none">Todavía no hay objetivos individuales asignados.</div>
-
-  <!-- ===================================================================
-       Evaluación de Staff de Operaciones (Supervisor -> su Staff). Las
-       evaluaciones de Supervisor (arriba) no se tocan.
-       =================================================================== -->
-  <div class="card-panel" id="staffEvalPanel" style="display:none; margin-top:28px;">
-    <h2>Evaluación de Staff de Operaciones</h2>
-    <div id="staffEvalForm" class="grid-2" style="margin-bottom:14px;">
-      <div class="field"><label>Staff de Operaciones</label><select id="staffEvalPerson"></select></div>
-      <div class="field"><label>Período</label><input id="staffEvalPeriod" placeholder="Octubre 2026" /></div>
-      <div class="field"><label>Puntaje (0-10)</label><input id="staffEvalScore" type="number" min="0" max="10" step="0.5" /></div>
-      <div class="field"><label>Notas</label><input id="staffEvalNotes" /></div>
+  <!-- ===================== Pill OBJETIVOS ===================== -->
+  <div id="objView">
+    <div class="card-panel" id="newPersonalObjPanel" style="display:none">
+      <h2>Asignar objetivo</h2>
+      <div class="grid-2">
+        <div class="field"><label>Título</label><input id="poTitle" /></div>
+        <div class="field"><label>Persona asignada</label><select id="poAssignee"></select></div>
+        <div class="field"><label>Fecha de inicio</label><input id="poStart" type="date" /></div>
+        <div class="field"><label>Fecha de fin</label><input id="poEnd" type="date" /></div>
+      </div>
+      <div class="field"><label>Descripción</label><textarea id="poDesc"></textarea></div>
+      <div class="field"><label>Visualizar en (link externo, opcional)</label><input id="poLink" placeholder="https://..." /></div>
+      <div class="field">
+        <label>Imágenes adjuntas (opcional, podés elegir varias)</label>
+        <input type="file" accept="image/*" id="poImages" multiple />
+      </div>
+      <div class="error-msg" id="poError"></div>
+      <button class="btn" id="createPersonalObjBtn">Asignar objetivo</button>
     </div>
-    <button class="btn" id="saveStaffEvalBtn">Guardar evaluación</button>
-    <table style="margin-top:16px">
-      <thead><tr><th>Staff</th><th>Evaluado por</th><th>Período</th><th>Puntaje</th><th>Notas</th></tr></thead>
-      <tbody id="staffEvalTableBody"></tbody>
-    </table>
+
+    <div class="card-panel">
+      <div class="table-scroll">
+        <table class="list-table" id="objTable">
+          <thead>
+            <tr>
+              <th>Título</th>
+              <th>Rol asignado</th>
+              <th>Usuario asignado</th>
+              <th>Fecha de inicio</th>
+              <th>Fecha de fin</th>
+              <th>Estado</th>
+            </tr>
+          </thead>
+          <tbody id="objTableBody"></tbody>
+        </table>
+      </div>
+      <div class="empty-state" id="objEmpty" style="display:none">Todavía no hay objetivos individuales asignados.</div>
+    </div>
+  </div>
+
+  <!-- ===================== Pill EVALUACIÓN ===================== -->
+  <div id="evalView" style="display:none">
+    <div class="card-panel" id="newEvalPanel" style="display:none">
+      <h2>Nueva evaluación</h2>
+      <div class="grid-2">
+        <div class="field"><label>Rol</label><select id="evRole"></select></div>
+        <div class="field"><label>Usuario</label><select id="evUser"></select></div>
+        <div class="field"><label>Puntaje (1-10)</label><input id="evScore" type="number" min="1" max="10" step="0.5" /></div>
+        <div class="field"><label>Notas</label><input id="evNotes" /></div>
+      </div>
+      <div class="error-msg" id="evError"></div>
+      <button class="btn" id="saveEvalBtn">Guardar evaluación</button>
+    </div>
+
+    <div class="card-panel">
+      <div class="table-scroll">
+        <table class="list-table" id="evalTable">
+          <thead>
+            <tr>
+              <th>Persona</th>
+              <th>Rol</th>
+              <th>Evaluado por</th>
+              <th>Fecha</th>
+              <th>Puntaje</th>
+              <th>Notas</th>
+            </tr>
+          </thead>
+          <tbody id="evalTableBody"></tbody>
+        </table>
+      </div>
+      <div class="empty-state" id="evalEmpty" style="display:none">Sin evaluaciones todavía.</div>
+    </div>
   </div>
 </div>
 
@@ -91,40 +123,40 @@
 <script src="/js/roles.js"></script>
 <script>
 let currentUser = null;
+let allUsers = [];
+let allObjectives = [];
+let allEvaluations = [];
+let currentView = 'objetivos';
+let canEvalSupervisor = false;
+let canEvalStaff = false;
+
+const STATUS_LABEL = { pendiente: 'Pendiente', en_proceso: 'En proceso', finalizado: 'Finalizado', sin_cumplir: 'Sin cumplir' };
+
 (async () => {
   currentUser = await requireSession();
   if (!currentUser) return;
   if (!OPS_NAV_ROLES.includes(currentUser.role)) { window.location.href = roleHome(currentUser.role); return; }
   renderTopbar(currentUser, '/objetivos.html');
 
-  if (isAdmin(currentUser.role)) {
-    document.getElementById('newPeriodPanel').style.display = 'block';
-    document.getElementById('createPeriodBtn').addEventListener('click', createPeriod);
-  }
+  allUsers = await Api.users();
 
-  await loadObjectives();
+  document.getElementById('viewObjBtn').addEventListener('click', () => switchView('objetivos'));
+  document.getElementById('viewEvalBtn').addEventListener('click', () => switchView('evaluacion'));
+  document.getElementById('viewFiltersBtn').addEventListener('click', () => {
+    const open = document.getElementById('filterBar').classList.toggle('open');
+    document.getElementById('viewFiltersBtn').classList.toggle('active', open);
+  });
+  document.getElementById('fRole').addEventListener('change', () => { populateUserFilter(); applyFilters(); });
+  document.getElementById('fUser').addEventListener('change', applyFilters);
+  document.getElementById('fDate').addEventListener('change', applyFilters);
+  document.getElementById('clearFiltersBtn').addEventListener('click', () => {
+    document.getElementById('fRole').value = '';
+    document.getElementById('fDate').value = '';
+    populateUserFilter();
+    applyFilters();
+  });
 
-  const allUsers = await Api.users();
-
-  // Evaluación de Supervisores: Admin y Gerente de Operaciones pueden
-  // cargarlas (antes solo Admin, ver nota en src/routes/objectives.js);
-  // Supervisor solo ve las propias, sin poder cargar.
-  if (EVAL_SUPERVISOR_ROLES.includes(currentUser.role) || currentUser.role === 'supervisor') {
-    document.getElementById('evalPanel').style.display = 'block';
-    if (EVAL_SUPERVISOR_ROLES.includes(currentUser.role)) {
-      const supervisors = allUsers.filter((u) => u.role === 'supervisor' && u.active);
-      document.getElementById('evalSupervisor').innerHTML = supervisors.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
-      document.getElementById('saveEvalBtn').addEventListener('click', saveEvaluation);
-    } else {
-      document.getElementById('evalForm').style.display = 'none';
-      document.getElementById('saveEvalBtn').style.display = 'none';
-    }
-    await loadEvaluations();
-  }
-
-  // Objetivos individuales: quién puede asignar (Ger.Op/Admin ->
-  // Supervisores; Supervisor/Admin -> Staff de Operaciones) determina el
-  // combo de "Persona asignada" y el título del panel.
+  // ---------------- Objetivos: quién puede asignar ----------------
   const canAssignToSupervisor = OBJ_ASSIGN_TO_SUPERVISOR_ROLES.includes(currentUser.role);
   const canAssignToStaff = OBJ_ASSIGN_TO_STAFF_ROLES.includes(currentUser.role);
   if (canAssignToSupervisor || canAssignToStaff) {
@@ -142,149 +174,107 @@ let currentUser = null;
       document.getElementById('createPersonalObjBtn').addEventListener('click', createPersonalObjective);
     }
   }
-  await loadPersonalObjectives();
 
-  // Evaluación de Staff de Operaciones: Supervisor (su propio Staff) y Admin.
-  if (EVAL_STAFF_ROLES.includes(currentUser.role)) {
-    document.getElementById('staffEvalPanel').style.display = 'block';
-    const staffOptions = currentUser.role === 'supervisor'
-      ? allUsers.filter((u) => u.role === 'staff_operaciones' && u.active && u.areas.some((a) => currentUser.areas && currentUser.areas.some((ca) => ca.id === a.id)))
-      : allUsers.filter((u) => u.role === 'staff_operaciones' && u.active);
-    document.getElementById('staffEvalPerson').innerHTML = staffOptions.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
-    document.getElementById('saveStaffEvalBtn').addEventListener('click', saveStaffEvaluation);
-    await loadStaffEvaluations();
+  // ---------------- Evaluación: quién puede cargar ----------------
+  canEvalSupervisor = EVAL_SUPERVISOR_ROLES.includes(currentUser.role);
+  canEvalStaff = EVAL_STAFF_ROLES.includes(currentUser.role);
+  if (canEvalSupervisor || canEvalStaff) {
+    document.getElementById('newEvalPanel').style.display = 'block';
+    const roleOpts = [];
+    if (canEvalSupervisor) roleOpts.push('supervisor');
+    if (canEvalStaff) roleOpts.push('staff_operaciones');
+    document.getElementById('evRole').innerHTML = roleOpts.map((r) => `<option value="${r}">${ROLE_LABEL[r]}</option>`).join('');
+    document.getElementById('evRole').addEventListener('change', populateEvalUserSelect);
+    populateEvalUserSelect();
+    document.getElementById('saveEvalBtn').addEventListener('click', saveEvaluation);
   }
+
+  populateUserFilter();
+  await Promise.all([loadObjectives(), loadEvaluations()]);
 })();
 
-async function loadObjectives() {
-  const objectives = await Api.objectives();
-  const container = document.getElementById('periods');
-  if (objectives.length === 0) {
-    container.innerHTML = '<div class="empty-state">Todavía no se cargó ningún período de objetivos.</div>';
+function switchView(view) {
+  currentView = view;
+  document.getElementById('viewObjBtn').classList.toggle('active', view === 'objetivos');
+  document.getElementById('viewEvalBtn').classList.toggle('active', view === 'evaluacion');
+  document.getElementById('objView').style.display = view === 'objetivos' ? 'block' : 'none';
+  document.getElementById('evalView').style.display = view === 'evaluacion' ? 'block' : 'none';
+}
+
+// Usuario del filtro depende del Rol elegido (cascada Rol -> Usuario).
+function populateUserFilter() {
+  const role = document.getElementById('fRole').value;
+  const sel = document.getElementById('fUser');
+  if (!role) {
+    sel.innerHTML = '<option value="">Todos</option>';
+    sel.value = '';
+    sel.disabled = true;
     return;
   }
-  const isGerente = isAdmin(currentUser.role);
-  container.innerHTML = objectives.map((o) => {
-    const pct = o.percap_target ? Math.min(100, Math.max(0, (o.percap_actual || 0) / o.percap_target * 100)) : 0;
-    return `
-    <div class="card-panel">
-      <h2>${escapeHtml(o.period_label)}</h2>
-      <p style="color:var(--muted); margin-top:-8px;">Objetivo: subir el percap ${o.percap_target ?? '—'}% · Actual: ${o.percap_actual ?? '—'}%</p>
-      <div class="progress-bar"><div class="fill" style="width:${pct}%"></div></div>
-      ${isGerente ? `
-        <div class="grid-2" style="margin-top:14px;">
-          <div class="field"><label>Percap actual (%)</label><input type="number" step="0.1" value="${o.percap_actual ?? ''}" data-obj-id="${o.id}" class="percapActualInput" /></div>
-          <div class="field"><label>Notas</label><input value="${escapeHtml(o.notes || '')}" data-obj-id="${o.id}" class="notesInput" /></div>
-        </div>
-      ` : (o.notes ? `<p>${escapeHtml(o.notes)}</p>` : '')}
-      <h3 style="font-size:13px; color:var(--muted); text-transform:uppercase; margin-top:18px;">Sub-objetivos</h3>
-      <table>
-        <thead><tr><th>Nombre</th><th>Meta</th><th>Actual</th></tr></thead>
-        <tbody>
-          ${o.sub_objectives.map((s) => `
-            <tr>
-              <td>${escapeHtml(s.name)}${s.area_name ? ` <span class="pill">${escapeHtml(s.area_name)}</span>` : ''}</td>
-              <td>${isGerente ? `<input value="${escapeHtml(s.target || '')}" data-sub-id="${s.id}" class="subTargetInput" style="width:100px">` : escapeHtml(s.target || '—')}</td>
-              <td>${isGerente ? `<input value="${escapeHtml(s.actual || '')}" data-sub-id="${s.id}" class="subActualInput" style="width:100px">` : escapeHtml(s.actual || '—')}</td>
-            </tr>
-          `).join('') || '<tr><td colspan="3" style="color:var(--muted)">Sin sub-objetivos cargados</td></tr>'}
-        </tbody>
-      </table>
-      ${isGerente ? `
-        <div style="display:flex; gap:8px; margin-top:10px;">
-          <input placeholder="Nuevo sub-objetivo (ej: Tiempo por cajero)" class="newSubName" data-obj-id="${o.id}" style="flex:1">
-          <button class="btn small addSubBtn" data-obj-id="${o.id}">Agregar</button>
-        </div>
-        <button class="btn secondary small savePeriodBtn" data-obj-id="${o.id}" style="margin-top:10px;">Guardar cambios</button>
-      ` : ''}
-    </div>
-  `}).join('');
+  sel.disabled = false;
+  const options = allUsers.filter((u) => u.role === role);
+  sel.innerHTML = '<option value="">Todos</option>' + options.map((u) => `<option value="${u.id}">${escapeHtml(u.name)}</option>`).join('');
+}
 
-  if (isGerente) {
-    document.querySelectorAll('.addSubBtn').forEach((btn) => btn.addEventListener('click', async () => {
-      const objId = btn.dataset.objId;
-      const input = document.querySelector(`.newSubName[data-obj-id="${objId}"]`);
-      const name = input.value.trim();
-      if (!name) return;
-      await Api.addSubObjective(objId, { name });
-      await loadObjectives();
-    }));
-    document.querySelectorAll('.savePeriodBtn').forEach((btn) => btn.addEventListener('click', async () => {
-      const objId = btn.dataset.objId;
-      const actual = document.querySelector(`.percapActualInput[data-obj-id="${objId}"]`).value;
-      const notes = document.querySelector(`.notesInput[data-obj-id="${objId}"]`).value;
-      await Api.updateObjective(objId, { percap_actual: actual === '' ? null : Number(actual), notes });
-      document.querySelectorAll(`.subTargetInput[data-sub-id]`).forEach(async () => {});
-      for (const el of document.querySelectorAll('.subTargetInput')) {
-        await Api.updateSubObjective(el.dataset.subId, { target: el.value });
-      }
-      for (const el of document.querySelectorAll('.subActualInput')) {
-        await Api.updateSubObjective(el.dataset.subId, { actual: el.value });
-      }
-      await loadObjectives();
-    }));
+function populateEvalUserSelect() {
+  const role = document.getElementById('evRole').value;
+  const sel = document.getElementById('evUser');
+  let targets = [];
+  if (role === 'supervisor') {
+    targets = allUsers.filter((u) => u.role === 'supervisor' && u.active);
+  } else if (role === 'staff_operaciones') {
+    targets = currentUser.role === 'supervisor'
+      ? allUsers.filter((u) => u.role === 'staff_operaciones' && u.active && u.areas.some((a) => currentUser.areas && currentUser.areas.some((ca) => ca.id === a.id)))
+      : allUsers.filter((u) => u.role === 'staff_operaciones' && u.active);
   }
+  sel.innerHTML = targets.map((u) => `<option value="${u.id}">${escapeHtml(u.name)}</option>`).join('') || '<option value="">Sin personas disponibles</option>';
 }
 
-async function createPeriod() {
-  const period_label = document.getElementById('periodLabel').value.trim();
-  const percap_target = document.getElementById('periodTarget').value;
-  const notes = document.getElementById('periodNotes').value.trim();
-  if (!period_label) return alert('Poné un nombre de período');
-  await Api.createObjective({ period_label, percap_target: percap_target ? Number(percap_target) : null, notes });
-  document.getElementById('periodLabel').value = '';
-  document.getElementById('periodTarget').value = '';
-  document.getElementById('periodNotes').value = '';
-  await loadObjectives();
+function applyFilters() {
+  renderObjTable();
+  renderEvalTable();
 }
 
-async function loadEvaluations() {
-  const evals = await Api.evaluations();
-  document.getElementById('evalTableBody').innerHTML = evals.map((e) => `
-    <tr>
-      <td>${escapeHtml(e.supervisor_name)}</td>
-      <td>${escapeHtml(e.period_label)}</td>
-      <td>${e.score}</td>
-      <td>${escapeHtml(e.notes || '')}</td>
+function matchesCommonFilters(role, userId, dateInRange) {
+  const fRole = document.getElementById('fRole').value;
+  const fUser = document.getElementById('fUser').value;
+  const fDate = document.getElementById('fDate').value;
+  if (fRole && role !== fRole) return false;
+  if (fUser && String(userId) !== fUser) return false;
+  if (fDate && !dateInRange(fDate)) return false;
+  return true;
+}
+
+// ---------------------------------------------------------------------
+// Objetivos individuales — tabla (sección 10/11/12)
+// ---------------------------------------------------------------------
+async function loadObjectives() {
+  allObjectives = await Api.personalObjectives();
+  renderObjTable();
+}
+
+function renderObjTable() {
+  const rows = allObjectives.filter((o) => matchesCommonFilters(
+    o.assigned_to_role,
+    o.assigned_to,
+    (d) => o.start_date && o.end_date && o.start_date <= d && d <= o.end_date
+  ));
+  const body = document.getElementById('objTableBody');
+  const empty = document.getElementById('objEmpty');
+  empty.style.display = rows.length === 0 ? 'block' : 'none';
+  document.getElementById('objTable').style.display = rows.length === 0 && allObjectives.length === 0 ? 'none' : '';
+  body.innerHTML = rows.map((o) => `
+    <tr data-id="${o.id}">
+      <td>${escapeHtml(o.title)}</td>
+      <td>${ROLE_LABEL[o.assigned_to_role] || o.assigned_to_role || '—'}</td>
+      <td>${escapeHtml(o.assigned_to_name || '—')}</td>
+      <td>${fmtDate(o.start_date)}</td>
+      <td>${fmtDate(o.end_date)}</td>
+      <td><span class="status-badge status-${o.display_status}">${STATUS_LABEL[o.display_status] || o.display_status}</span></td>
     </tr>
-  `).join('') || '<tr><td colspan="4" style="color:var(--muted)">Sin evaluaciones todavía</td></tr>';
-}
-
-async function saveEvaluation() {
-  const supervisor_id = document.getElementById('evalSupervisor').value;
-  const period_label = document.getElementById('evalPeriod').value.trim();
-  const score = document.getElementById('evalScore').value;
-  const notes = document.getElementById('evalNotes').value.trim();
-  if (!supervisor_id || !period_label || score === '') return alert('Completá supervisor, período y puntaje');
-  await Api.createEvaluation({ supervisor_id, period_label, score: Number(score), notes });
-  document.getElementById('evalPeriod').value = '';
-  document.getElementById('evalScore').value = '';
-  document.getElementById('evalNotes').value = '';
-  await loadEvaluations();
-}
-
-// ---------------------------------------------------------------------
-// Objetivos individuales
-// ---------------------------------------------------------------------
-async function loadPersonalObjectives() {
-  const objectives = await Api.personalObjectives();
-  const board = document.getElementById('personalObjBoard');
-  const empty = document.getElementById('personalObjEmpty');
-  empty.style.display = objectives.length === 0 ? 'block' : 'none';
-  board.innerHTML = objectives.map((o) => `
-    <div class="card" data-id="${o.id}" style="min-width:240px; max-width:260px; cursor:pointer;">
-      <div class="title card-title-clamp">${escapeHtml(o.title)}</div>
-      <div class="meta" style="margin-top:4px;">
-        <span>👤 ${escapeHtml(o.assigned_to_name || '—')}</span>
-        <span>${fmtDate(o.start_date)} – ${fmtDate(o.end_date)}</span>
-      </div>
-      ${o.assigned_by_name ? `<div class="meta" style="margin-top:2px;">Asignado por ${escapeHtml(o.assigned_by_name)}</div>` : ''}
-      <div class="task-progress"><div class="fill ${progressColor(o.progress)}" style="width:${o.progress}%"></div></div>
-      <div class="progress-label"><span>Progreso</span><span>${o.progress}%</span></div>
-    </div>
-  `).join('');
-  board.querySelectorAll('.card').forEach((card) => {
-    card.addEventListener('click', () => openObjectiveDetail(Number(card.dataset.id)));
+  `).join('') || (allObjectives.length ? '' : `<tr><td colspan="6" style="color:var(--muted)">Sin resultados</td></tr>`);
+  body.querySelectorAll('tr[data-id]').forEach((row) => {
+    row.addEventListener('click', () => openObjectiveDetail(Number(row.dataset.id)));
   });
 }
 
@@ -312,7 +302,7 @@ async function createPersonalObjective() {
     document.getElementById('poLink').value = '';
     document.getElementById('poImages').value = '';
     errorMsg.textContent = '';
-    await loadPersonalObjectives();
+    await loadObjectives();
   } catch (err) { errorMsg.textContent = err.message; }
 }
 
@@ -321,6 +311,7 @@ async function openObjectiveDetail(id) {
   try { obj = await Api.personalObjective(id); } catch (err) { alert(err.message); return; }
   const isAssigner = obj.assigned_by === currentUser.id || isAdmin(currentUser.role);
   const isAssignee = obj.assigned_to === currentUser.id;
+  const canChangeStatus = isAssigner || isAssignee;
 
   const backdrop = document.createElement('div');
   backdrop.className = 'drawer-backdrop';
@@ -331,7 +322,7 @@ async function openObjectiveDetail(id) {
     backdrop.innerHTML = `
       <div class="drawer">
         <div class="drawer-header">
-          <h2>${escapeHtml(obj.title)}</h2>
+          <h2>${escapeHtml(obj.title)} ${obj.display_status === 'sin_cumplir' ? '<span class="status-badge status-sin_cumplir">Sin cumplir</span>' : ''}</h2>
           <button class="drawer-close">&times;</button>
         </div>
         <div class="task-progress"><div class="fill ${progressColor(obj.progress)}" style="width:${obj.progress}%"></div></div>
@@ -340,13 +331,23 @@ async function openObjectiveDetail(id) {
         <div class="drawer-section">
           <h3>Detalles</h3>
           <div class="meta-grid">
-            <div class="field"><label>Asignado a</label><div>${escapeHtml(obj.assigned_to_name || '—')}</div></div>
+            <div class="field"><label>Asignado a</label><div>${escapeHtml(obj.assigned_to_name || '—')} ${obj.assigned_to_role ? `<span class="pill">${escapeHtml(ROLE_LABEL[obj.assigned_to_role] || obj.assigned_to_role)}</span>` : ''}</div></div>
             <div class="field"><label>Asignado por</label><div>${escapeHtml(obj.assigned_by_name || '—')}</div></div>
             <div class="field"><label>Fecha de inicio</label><div>${fmtDate(obj.start_date)}</div></div>
             <div class="field"><label>Fecha de fin</label><div>${fmtDate(obj.end_date)}</div></div>
           </div>
-          ${obj.description ? `<div class="desc-readonly" style="margin-top:8px;">${escapeHtml(obj.description)}</div>` : ''}
+          ${obj.description ? `<div class="desc-readonly" style="margin-top:8px;">${linkifyHtml(obj.description)}</div>` : ''}
           ${obj.external_link ? `<p style="margin-top:8px;"><a href="${escapeHtml(obj.external_link)}" target="_blank" rel="noopener">🔗 Visualizar en enlace externo</a></p>` : ''}
+          ${canChangeStatus ? `
+            <div class="field" style="margin-top:12px; max-width:220px;">
+              <label>Estado</label>
+              <select id="objStatusSelect">
+                <option value="pendiente" ${obj.status === 'pendiente' ? 'selected' : ''}>Pendiente</option>
+                <option value="en_proceso" ${obj.status === 'en_proceso' ? 'selected' : ''}>En proceso</option>
+                <option value="finalizado" ${obj.status === 'finalizado' ? 'selected' : ''}>Finalizado</option>
+              </select>
+            </div>
+          ` : `<div class="field" style="margin-top:12px;"><label>Estado</label><div><span class="status-badge status-${obj.status}">${STATUS_LABEL[obj.status] || obj.status}</span></div></div>`}
         </div>
 
         <div class="drawer-section">
@@ -377,7 +378,7 @@ async function openObjectiveDetail(id) {
             <div class="field"><label>Observación de hoy (mínimo 30 caracteres)</label><textarea id="checkinNote"></textarea></div>
             <div style="font-size:11px; color:var(--muted); margin:-6px 0 8px;" id="checkinCharCount">0 / 30</div>
             <div class="field">
-              <label for="checkinPhoto" class="btn secondary small file-label">📷 Foto de evidencia (obligatoria)</label>
+              <label for="checkinPhoto" class="btn secondary small file-label">📷 Foto de evidencia${obj.assigned_to_role === 'staff_operaciones' ? ' (opcional)' : ' (obligatoria)'}</label>
               <input type="file" accept="image/*" id="checkinPhoto" class="visually-hidden" />
               <span id="checkinPhotoName" style="font-size:12px; color:var(--muted); margin-left:8px;"></span>
             </div>
@@ -399,6 +400,19 @@ async function openObjectiveDetail(id) {
     backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
     backdrop.querySelector('.drawer-close').addEventListener('click', close);
 
+    if (canChangeStatus) {
+      backdrop.querySelector('#objStatusSelect').addEventListener('change', async (e) => {
+        const status = e.target.value;
+        try {
+          await Api.updatePersonalObjective(obj.id, { status });
+          obj.status = status;
+          obj.display_status = status === 'finalizado' ? status : (obj.end_date && obj.end_date < new Date().toISOString().slice(0, 10) ? 'sin_cumplir' : status);
+          render();
+          loadObjectives();
+        } catch (err) { alert(err.message); }
+      });
+    }
+
     if (isAssigner) {
       backdrop.querySelector('#addObjSubtaskBtn').addEventListener('click', async () => {
         const input = backdrop.querySelector('#newObjSubtaskInput');
@@ -408,7 +422,7 @@ async function openObjectiveDetail(id) {
         obj.subtasks.push({ id: subId, title, completed: 0 });
         input.value = '';
         renderSubtasks();
-        loadPersonalObjectives();
+        loadObjectives();
       });
       backdrop.querySelector('#objImageInput').addEventListener('change', async (e) => {
         const files = [...e.target.files];
@@ -439,13 +453,14 @@ async function openObjectiveDetail(id) {
         const errorMsg = backdrop.querySelector('#checkinError');
         const note = noteEl.value.trim();
         if (note.length < 30) { errorMsg.textContent = 'La observación debe tener al menos 30 caracteres'; return; }
-        if (!checkinPhotoDataUrl) { errorMsg.textContent = 'La foto de evidencia es obligatoria'; return; }
+        const photoRequired = obj.assigned_to_role !== 'staff_operaciones';
+        if (photoRequired && !checkinPhotoDataUrl) { errorMsg.textContent = 'La foto de evidencia es obligatoria'; return; }
         try {
           await Api.addObjectiveCheckin(obj.id, note, checkinPhotoDataUrl);
           obj = await Api.personalObjective(obj.id);
           errorMsg.textContent = '';
           render();
-          loadPersonalObjectives();
+          loadObjectives();
         } catch (err) { errorMsg.textContent = err.message; }
       });
     }
@@ -524,34 +539,48 @@ async function openObjectiveDetail(id) {
 }
 
 // ---------------------------------------------------------------------
-// Evaluación de Staff de Operaciones (Supervisor -> su Staff)
+// Evaluación unificada Rol -> Usuario (secciones 13/14)
 // ---------------------------------------------------------------------
-async function loadStaffEvaluations() {
-  const evals = await Api.staffEvaluations();
-  document.getElementById('staffEvalTableBody').innerHTML = evals.map((e) => `
+async function loadEvaluations() {
+  allEvaluations = await Api.objectiveEvaluations();
+  renderEvalTable();
+}
+
+function renderEvalTable() {
+  const rows = allEvaluations.filter((e) => matchesCommonFilters(
+    e.role,
+    e.user_id,
+    (d) => String(e.date).slice(0, 10) === d
+  ));
+  const body = document.getElementById('evalTableBody');
+  const empty = document.getElementById('evalEmpty');
+  empty.style.display = rows.length === 0 ? 'block' : 'none';
+  body.innerHTML = rows.map((e) => `
     <tr>
-      <td>${escapeHtml(e.staff_name)}</td>
+      <td>${escapeHtml(e.user_name)}</td>
+      <td>${ROLE_LABEL[e.role] || e.role}</td>
       <td>${escapeHtml(e.evaluated_by_name || '—')}</td>
-      <td>${escapeHtml(e.period_label)}</td>
+      <td>${fmtDate(e.date)}</td>
       <td>${e.score}</td>
       <td>${escapeHtml(e.notes || '')}</td>
     </tr>
-  `).join('') || '<tr><td colspan="5" style="color:var(--muted)">Sin evaluaciones todavía</td></tr>';
+  `).join('') || (allEvaluations.length ? '' : '<tr><td colspan="6" style="color:var(--muted)">Sin evaluaciones todavía</td></tr>');
 }
 
-async function saveStaffEvaluation() {
-  const staff_id = document.getElementById('staffEvalPerson').value;
-  const period_label = document.getElementById('staffEvalPeriod').value.trim();
-  const score = document.getElementById('staffEvalScore').value;
-  const notes = document.getElementById('staffEvalNotes').value.trim();
-  if (!staff_id || !period_label || score === '') return alert('Completá persona, período y puntaje');
+async function saveEvaluation() {
+  const errorMsg = document.getElementById('evError');
+  const role = document.getElementById('evRole').value;
+  const user_id = document.getElementById('evUser').value;
+  const score = document.getElementById('evScore').value;
+  const notes = document.getElementById('evNotes').value.trim();
+  if (!role || !user_id || score === '') { errorMsg.textContent = 'Completá rol, persona y puntaje'; return; }
   try {
-    await Api.createStaffEvaluation({ staff_id, period_label, score: Number(score), notes });
-    document.getElementById('staffEvalPeriod').value = '';
-    document.getElementById('staffEvalScore').value = '';
-    document.getElementById('staffEvalNotes').value = '';
-    await loadStaffEvaluations();
-  } catch (err) { alert(err.message); }
+    await Api.createObjectiveEvaluation({ role, user_id, score: Number(score), notes });
+    document.getElementById('evScore').value = '';
+    document.getElementById('evNotes').value = '';
+    errorMsg.textContent = '';
+    await loadEvaluations();
+  } catch (err) { errorMsg.textContent = err.message; }
 }
 </script>
 </body>

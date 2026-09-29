@@ -21,22 +21,11 @@ function register(router) {
     res.json(objectives);
   });
 
-  router.post('/api/objectives', async (req, res) => {
-    const user = requireRole(req, res, roles.ADMIN_ROLES);
-    if (!user) return;
-    const { period_label, percap_target, percap_actual, notes } = req.body || {};
-    if (!period_label) {
-      res.json({ error: 'Falta el período (ej: Septiembre 2026)' }, 400);
-      return;
-    }
-    const result = await db.run(
-      `INSERT INTO objectives (period_label, percap_target, percap_actual, notes, created_by)
-       VALUES (?, ?, ?, ?, ?)`,
-      [period_label, percap_target ?? null, percap_actual ?? null, notes || null, user.id]
-    );
-    res.json({ id: result.lastInsertRowid });
-  });
-
+  // Sección 9 (ronda 4): se elimina por completo "Nuevo período" — el botón,
+  // el modal y este endpoint de creación (POST /api/objectives). Los
+  // períodos que ya existían siguen viéndose/editándose (GET y PATCH acá
+  // abajo, que Reportes también sigue usando sin cambios), pero ya no se
+  // pueden crear períodos nuevos desde ningún lado de la app.
   router.patch('/api/objectives/:id', async (req, res) => {
     const user = requireRole(req, res, roles.ADMIN_ROLES);
     if (!user) return;

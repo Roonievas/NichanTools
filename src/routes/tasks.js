@@ -271,7 +271,7 @@ function register(router) {
     const user = requireAuth(req, res);
     if (!user) return;
     const task = await db.get(
-      `SELECT t.*, a.name AS area_name, s.name AS sucursal_name, cu.name AS creator_name
+      `SELECT t.*, a.name AS area_name, s.name AS sucursal_name, cu.name AS creator_name, cu.role AS creator_role
        FROM tasks t LEFT JOIN areas a ON a.id = t.area_id LEFT JOIN sucursales s ON s.id = t.sucursal_id
        LEFT JOIN users cu ON cu.id = t.created_by
        WHERE t.id = ?`,
@@ -381,6 +381,19 @@ function register(router) {
 
     // Resto de roles con acceso a Mantenimiento/Operaciones (no-staff).
     if (!(await canAccessTask(user, task))) { res.json({ error: 'No podés modificar tareas fuera de tu área o sucursal' }, 403); return; }
+
+    // Sección 6 (ronda 4): una tarea creada por el Gerente de Operaciones o
+    // el Administrador General SOLO puede modificarla quien la creó (además
+    // de Admin General, que conserva su acceso sin restricción como en el
+    // resto del sistema — ej. igual que personal_objectives.js con sus
+    // objetivos). No alcanza con ocultar el botón "Editar" en el frontend:
+    // se valida acá también, contra cualquier PATCH armado a mano.
+    if (!task.is_personal && task.created_by && !roles.isAdmin(user.role) && task.created_by !== user.id) {
+      const creator = await db.get('SELECT role FROM users WHERE id = ?', [task.created_by]);
+      if (creator && roles.OPS_SUPERVISOR_RESTRICTED_ROLES.includes(creator.role)) {
+        res.json({ error: 'Solo quien creó esta tarea puede modificarla' }, 403); return;
+      }
+    }
 
     const {
       title, description, source, due_date, status, area_id, sucursal_id, priority, shift, assignee_ids,

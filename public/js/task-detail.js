@@ -33,6 +33,14 @@ const TaskDetail = (() => {
     const isAssignee = task.assignees.some((a) => a.id === currentUser.id);
     const canManage = !isStaff; // roles no-Staff (el backend valida el área/sucursal/rol igual)
     const canTouchProgress = canManage || isAssignee;
+    // Sección 6: una tarea creada por Gerente de Operaciones o Admin General
+    // SOLO la puede editar quien la creó (Admin General conserva su acceso
+    // total, igual que en el resto del sistema). El backend ya rechaza el
+    // PATCH igual si alguien lo intenta sin este botón — esto es solo para
+    // no mostrar un botón que el servidor va a rechazar.
+    const isRestrictedCreator = !!task.creator_role && OPS_SUPERVISOR_RESTRICTED_ROLES.includes(task.creator_role);
+    const isCreator = task.created_by === currentUser.id;
+    const canEditTask = canManage && (!isRestrictedCreator || isCreator || isAdmin(currentUser.role));
 
     const backdrop = document.createElement('div');
     backdrop.className = 'drawer-backdrop';
@@ -47,7 +55,7 @@ const TaskDetail = (() => {
           <div class="drawer-header">
             <h2>${escapeHtml(task.title)}</h2>
             <div style="display:flex; gap:8px; align-items:flex-start;">
-              ${canManage ? '<button class="btn secondary small" id="editTaskBtn">✎ Editar</button>' : ''}
+              ${canEditTask ? '<button class="btn secondary small" id="editTaskBtn">✎ Editar</button>' : ''}
               <button class="drawer-close">&times;</button>
             </div>
           </div>
@@ -129,7 +137,7 @@ const TaskDetail = (() => {
     function attachViewHandlers() {
       backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
       backdrop.querySelector('.drawer-close').addEventListener('click', close);
-      if (canManage) backdrop.querySelector('#editTaskBtn').addEventListener('click', renderEditForm);
+      if (canEditTask) backdrop.querySelector('#editTaskBtn').addEventListener('click', renderEditForm);
 
       backdrop.querySelector('#statusBtn').addEventListener('click', async () => {
         if (!canTouchProgress) return;
