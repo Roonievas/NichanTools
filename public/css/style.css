@@ -139,8 +139,34 @@ h2 { font-size: 16px; margin: 0 0 10px; color: var(--muted); font-weight: 600; t
 .btn.secondary { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
 .btn.danger { background: var(--danger); color: white; }
 .btn.small { padding: 4px 10px; font-size: 12px; }
+/* Ronda 5, sección 4: estado de "guardando" real (no solo ocultar el botón
+   un segundo) — se ve claramente deshabilitado mientras la request está en
+   vuelo, para cualquier botón de guardar de la app. */
+.btn:disabled { opacity: .55; cursor: not-allowed; filter: none; }
 
 .file-label { cursor: pointer; }
+
+/* Ronda 5, sección 8: separador arrastrable para ensanchar/angostar la
+   columna "Descripción" de la tabla de Mantenimiento a mano, sin romper el
+   resto de las columnas ni forzar scroll horizontal innecesario. */
+.col-resizer {
+  display: inline-block;
+  width: 8px;
+  margin-right: -8px;
+  cursor: col-resize;
+  user-select: none;
+  touch-action: none;
+}
+.col-resizer::after { content: ''; display: block; width: 2px; height: 14px; margin: 0 auto; background: var(--border); }
+th.resizable-th { position: relative; }
+/* table-layout:auto (el valor por defecto que usa el resto de la app)
+   redistribuye el ancho de las columnas según el contenido de TODAS las
+   filas, así que un ancho fijo puesto a mano en un <th> no siempre se
+   respetaba (quedaba angosta igual). table-layout:fixed sí lo respeta —
+   se aplica solo a esta tabla puntual (la de Mantenimiento), no al resto
+   de las .list-table de la app, para no cambiarles el comportamiento. */
+.mant-table-fixed { table-layout: fixed; }
+.mant-table-fixed td { overflow-wrap: break-word; }
 
 select, input, textarea {
   background: var(--panel);

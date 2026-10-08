@@ -211,6 +211,9 @@ async function init() {
   await migrateObjectivesTables(isPg);
   await migrateObjectiveStatusColumn(isPg);
   await migrateMaintenanceEvaluationsTable(isPg);
+  await migrateMaintenanceReportsColumns(isPg);
+  await migrateMaintenanceReportImagesTable(isPg);
+  await migratePerformanceIndexes();
   await backfillTaskAssignees();
   await backfillDefaultSucursal();
   await ensureAppSettingsRow();
@@ -477,6 +480,92 @@ async function migrateMaintenanceEvaluationsTable(isPg) {
       notes TEXT,
       created_at ${ts} DEFAULT ${now}
     );
+  `);
+}
+
+// Ronda 5: columnas nuevas de maintenance_reports.
+//  - request_token: para el bloqueo REAL de tareas duplicadas (sección 4).
+//    El frontend genera un token nuevo cada vez que se abre el formulario
+//    y lo manda en el POST; si llega dos veces (doble click antes de que
+//    la primera respuesta vuelva), el índice UNIQUE de abajo hace que la
+//    segunda inserción falle y el backend devuelve la tarea YA creada en
+//    vez de crear una segunda — no es una pantalla que "oculta el botón",
+//    es imposible crear dos filas con el mismo token.
+//  - completion_photo_data_url: foto obligatoria al finalizar (sección 9),
+//    columna aparte de photo_data_url (que es la foto inicial del
+//    problema) para no mezclar ambos momentos.
+async function migrateMaintenanceReportsColumns(isPg) {
+  const newColumns = [
+    { name: 'request_token', ddl: 'TEXT' },
+    { name: 'completion_photo_data_url', ddl: 'TEXT' },
+    // Sección 13: marca una tarea cargada por Staff de Mantenimiento para
+    // registrar trabajo propio ya realizado (vía /api/maintenance/self-report),
+    // distinta de una observación cargada por gerencia. Sirve para
+    // reportes/auditoría; los permisos de ESE endpoint no dependen de esta
+    // columna (están fijados en el código del endpoint), es solo un dato.
+    { name: 'self_reported', ddl: 'INTEGER NOT NULL DEFAULT 0' },
+  ];
+  for (const col of newColumns) {
+    if (!(await columnExists('maintenance_reports', col.name, isPg))) {
+      await db.exec(`ALTER TABLE maintenance_reports ADD COLUMN ${col.name} ${col.ddl}`);
+    }
+  }
+  // Único salvo NULL (sucursales/reportes viejos no tienen request_token).
+  // IF NOT EXISTS hace que correrlo de nuevo en cada arranque no rompa nada.
+  await db.exec(
+    `CREATE UNIQUE INDEX IF NOT EXISTS maintenance_reports_request_token_uidx
+     ON maintenance_reports(request_token) WHERE request_token IS NOT NULL`
+  );
+}
+
+// Ronda 5, secciones 2-3: fotos múltiples (varias a la vez y agregadas
+// después de creada la tarea), tanto para la foto inicial del problema
+// como para la(s) foto(s) de finalización — mismo patrón ya usado para
+// task_images/personal_objective_images. "kind" distingue el momento
+// ('inicial' | 'finalizacion') sin necesitar dos tablas. photo_data_url y
+// completion_photo_data_url en maintenance_reports se conservan (no se
+// borran) como "foto de portada" de cada momento, para no romper nada que
+// ya las use (miniaturas de listado, tarjetas de Staff); esta tabla nueva
+// es la fuente para la GALERÍA completa.
+async function migrateMaintenanceReportImagesTable(isPg) {
+  const idType = isPg ? 'SERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
+  const ts = isPg ? 'TIMESTAMP' : 'TEXT';
+  const now = isPg ? '(NOW())' : "(datetime('now'))";
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS maintenance_report_images (
+      id ${idType},
+      maintenance_report_id INTEGER NOT NULL REFERENCES maintenance_reports(id) ON DELETE CASCADE,
+      data_url TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'inicial' CHECK (kind IN ('inicial','finalizacion')),
+      uploaded_by INTEGER REFERENCES users(id),
+      created_at ${ts} DEFAULT ${now}
+    );
+  `);
+}
+
+// Ronda 5, sección 15 (rendimiento): hasta ahora NINGUNA tabla tenía un
+// índice propio además de su clave primaria/UNIQUE — toda consulta que
+// filtra por sucursal, asignado, estado, área, etc. (las que más se usan:
+// tableros, listado de Mantenimiento, "mis tareas") hacía un recorrido
+// completo de la tabla. Son todas idempotentes (CREATE INDEX IF NOT
+// EXISTS), así que correrlas en cada arranque no tiene costo.
+async function migratePerformanceIndexes() {
+  await db.exec(`
+    CREATE INDEX IF NOT EXISTS tasks_area_id_idx ON tasks(area_id);
+    CREATE INDEX IF NOT EXISTS tasks_sucursal_id_idx ON tasks(sucursal_id);
+    CREATE INDEX IF NOT EXISTS tasks_assignee_id_idx ON tasks(assignee_id);
+    CREATE INDEX IF NOT EXISTS tasks_status_idx ON tasks(status);
+    CREATE INDEX IF NOT EXISTS tasks_owner_id_idx ON tasks(owner_id);
+    CREATE INDEX IF NOT EXISTS task_assignees_user_id_idx ON task_assignees(user_id);
+    CREATE INDEX IF NOT EXISTS maintenance_reports_sucursal_id_idx ON maintenance_reports(sucursal_id);
+    CREATE INDEX IF NOT EXISTS maintenance_reports_assigned_to_idx ON maintenance_reports(assigned_to);
+    CREATE INDEX IF NOT EXISTS maintenance_reports_status_idx ON maintenance_reports(status);
+    CREATE INDEX IF NOT EXISTS maintenance_reports_created_by_idx ON maintenance_reports(created_by);
+    CREATE INDEX IF NOT EXISTS maintenance_report_images_report_id_idx ON maintenance_report_images(maintenance_report_id);
+    CREATE INDEX IF NOT EXISTS notification_recipients_user_id_idx ON notification_recipients(user_id);
+    CREATE INDEX IF NOT EXISTS personal_objectives_assigned_to_idx ON personal_objectives(assigned_to);
+    CREATE INDEX IF NOT EXISTS staff_evaluations_staff_id_idx ON staff_evaluations(staff_id);
+    CREATE INDEX IF NOT EXISTS maintenance_evaluations_report_id_idx ON maintenance_evaluations(maintenance_report_id);
   `);
 }
 

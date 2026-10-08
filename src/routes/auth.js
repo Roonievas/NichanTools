@@ -1,5 +1,5 @@
 const db = require('../db');
-const { verifyPassword, makeToken } = require('../auth');
+const { verifyPassword, makeToken, createSession, destroySession, verify } = require('../auth');
 const { requireAuth } = require('../middleware/auth');
 
 const MAX_ATTEMPTS = 5;
@@ -42,13 +42,28 @@ function register(router) {
       await db.run('UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = ?', [user.id]);
     }
 
-    const token = makeToken(user);
+    // sid = id de sesión en memoria, usado para el cierre real por
+    // inactividad (ver src/auth.js: createSession/isSessionActive).
+    const sid = createSession();
+    const token = makeToken(user, sid);
     res.setCookie('session', token, { maxAge: 60 * 60 * 24 * 30 });
     res.json({ id: user.id, name: user.name, role: user.role });
   });
 
   router.post('/api/logout', async (req, res) => {
+    const current = verify(req.cookies.session);
+    if (current) destroySession(current.sid);
     res.clearCookie('session');
+    res.json({ ok: true });
+  });
+
+  // Sección 16: "ping" liviano que el frontend llama ante actividad real
+  // (clicks, movimiento, scroll, navegación) para renovar los 10 minutos.
+  // No hace nada propio: basta con pasar por requireAuth, que ya valida Y
+  // renueva la sesión en cada request autenticada.
+  router.post('/api/auth/touch', async (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
     res.json({ ok: true });
   });
 

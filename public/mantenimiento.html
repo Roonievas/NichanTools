@@ -12,14 +12,35 @@
   <div class="board-toolbar">
     <h1 style="margin:0" id="pageTitle">Mantenimiento</h1>
     <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-      <!-- Sección 28: pills "Mantenimiento" / "Evaluaciones", esta última
-           gateada a MAINT_MANAGE_ROLES (Admin / Gerente de Mantenimiento).
-           El resto de los roles (Ger.Op, Supervisor, Staff de Mant.) no ve
-           el selector: van directo a su vista de siempre. -->
+      <!-- Sección 28 (ronda 4): pills "Mantenimiento" / "Evaluaciones", esta
+           última gateada a MAINT_MANAGE_ROLES (Admin / Gerente de
+           Mantenimiento). El resto de los roles (Ger.Op, Supervisor, Staff
+           de Mant.) no ve el selector: van directo a su vista de siempre. -->
       <div class="view-toggle" id="maintViewToggle" style="display:none;">
         <button id="viewMaintBtn" class="active" data-view="mantenimiento">Mantenimiento</button>
         <button id="viewMaintEvalBtn" data-view="evaluaciones">Evaluaciones</button>
       </div>
+      <!-- Ronda 5, sección 11: Staff de Mantenimiento elige Lista o Cuadro,
+           igual que en Operaciones. Oculto para el resto de los roles. -->
+      <div class="view-toggle" id="staffViewToggle" style="display:none;">
+        <button id="viewStaffCuadroBtn" class="active" data-view="cuadro">Cuadro</button>
+        <button id="viewStaffListaBtn" data-view="lista">Lista</button>
+      </div>
+      <!-- Sección 7: pill "Filtros" para la tabla de Gerencia/Supervisor. -->
+      <div class="view-toggle" id="managerFiltersToggle" style="display:none;">
+        <button id="viewManagerFiltersBtn">☰ Filtros</button>
+      </div>
+      <!-- Sección 10: filtro de prioridad para Staff de Mantenimiento. -->
+      <div class="field" id="staffPriorityFilterWrap" style="display:none; margin:0; min-width:140px;">
+        <select id="staffPriorityFilter">
+          <option value="">Todas las prioridades</option>
+          <option value="alta">Prioridad alta</option>
+          <option value="media">Prioridad media</option>
+          <option value="baja">Prioridad baja</option>
+        </select>
+      </div>
+      <!-- Sección 13: Staff registra trabajo propio ya realizado. -->
+      <button class="btn secondary" id="selfReportBtn" style="display:none;">+ Agregar tarea realizada</button>
       <button class="btn" id="newReportBtn" style="display:none;">+ Nueva observación</button>
     </div>
   </div>
@@ -27,11 +48,31 @@
   <div id="maintPillView">
     <!-- Vista Gerente/Supervisor: tabla -->
     <div class="card-panel" id="managerView" style="display:none;">
+      <div class="filter-bar pill-controlled" id="managerFilterBar">
+        <div class="field"><label>Estado</label>
+          <select id="fStatus"><option value="">Todos</option><option value="pendiente">Pendiente</option><option value="asignada">Asignada</option><option value="finalizada">Finalizada</option></select>
+        </div>
+        <div class="field"><label>Prioridad</label>
+          <select id="fPriority"><option value="">Todas</option><option value="alta">Alta</option><option value="media">Media</option><option value="baja">Baja</option></select>
+        </div>
+        <div class="field"><label>Sucursal</label><select id="fSucursal"><option value="">Todas</option></select></div>
+        <div class="field"><label>Área</label><select id="fArea"><option value="">Todas</option></select></div>
+        <div class="field"><label>Descripción</label><input type="text" id="fDescription" placeholder="Buscar..." /></div>
+        <div class="field"><label>Creador</label><select id="fCreator"><option value="">Todos</option></select></div>
+        <div class="field"><label>Asignado</label><select id="fAssignedTo"><option value="">Todos</option></select></div>
+        <div class="field"><label>Leída</label><select id="fReadState"><option value="">Todas</option><option value="leida">Leída</option><option value="no_leida">No leída</option></select></div>
+        <div class="field"><label>Cargada desde</label><input type="date" id="fDateFrom" /></div>
+        <div class="field"><label>Cargada hasta</label><input type="date" id="fDateTo" /></div>
+        <div class="field filter-actions-col">
+          <label>&nbsp;</label>
+          <button class="btn secondary small" id="clearManagerFiltersBtn">Limpiar filtros</button>
+        </div>
+      </div>
       <div class="table-scroll">
-        <table class="list-table">
+        <table class="list-table mant-table-fixed">
           <thead>
             <tr>
-              <th>Estado</th><th>Descripción</th><th>Sucursal</th><th>Área</th>
+              <th style="width:70px;">Estado</th><th class="resizable-th" id="descTh" style="width:260px;">Descripción<span class="col-resizer" id="descResizer"></span></th><th style="width:110px;">Sucursal</th><th style="width:90px;">Área</th>
               <th>Urg.</th><th>Pelig.</th><th>Visible</th><th>Impide</th>
               <th>Prioridad</th><th>Foto</th><th>Cargada</th><th>Por</th><th>Asignado</th><th>Tarea</th>
             </tr>
@@ -42,10 +83,19 @@
       <div class="empty-state" id="reportsEmpty" style="display:none">No hay observaciones cargadas todavía.</div>
     </div>
 
-    <!-- Vista Staff: tarjetas simples de lo asignado -->
+    <!-- Vista Staff: tarjetas (Cuadro) o tabla (Lista) de lo asignado -->
     <div id="staffView" style="display:none;">
-      <p style="color:var(--muted); font-size:13px;">Estas son las tareas de mantenimiento que Gerencia te asignó.</p>
-      <div class="board" id="staffBoard"></div>
+      <p style="color:var(--muted); font-size:13px;">Estas son las tareas de mantenimiento que Gerencia te asignó (y las que registraste vos), ordenadas por fecha.</p>
+      <div class="board" id="staffBoard" style="display:none;"></div>
+      <div class="card-panel" id="staffListWrap" style="display:none;">
+        <div class="table-scroll">
+          <table class="list-table">
+            <thead><tr><th>Estado</th><th>Descripción</th><th>Sucursal</th><th>Área</th><th>Prioridad</th><th>Fecha</th></tr></thead>
+            <tbody id="staffListBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="empty-state" id="staffEmpty" style="display:none">No tenés tareas de mantenimiento asignadas por ahora.</div>
     </div>
   </div>
 
@@ -94,10 +144,18 @@
     </div>
     <div class="field"><label>Prioridad</label><select id="mPriority"><option value="baja">Baja</option><option value="media" selected>Media</option><option value="alta">Alta</option></select></div>
     <div class="field">
-      <label>Foto (obligatoria)</label>
-      <div id="mPhotoPreview" style="margin-bottom:8px;"></div>
-      <label for="mPhotoInput" class="btn secondary small file-label">📷 Elegir foto</label>
-      <input type="file" accept="image/*" id="mPhotoInput" class="visually-hidden" />
+      <label>Fotos (al menos una, obligatoria)</label>
+      <div id="mPhotoPreview" class="image-grid" style="margin-bottom:8px;"></div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <label for="mPhotoInput" class="btn secondary small file-label">🖼️ Elegir de la galería</label>
+        <label for="mPhotoCamera" class="btn secondary small file-label">📷 Tomar foto</label>
+      </div>
+      <!-- Sección 2-3: "multiple" permite elegir varias fotos a la vez desde
+           la galería; el input separado con "capture" abre la cámara
+           directamente en el celular (no se puede combinar capture con
+           multiple en la mayoría de los navegadores móviles). -->
+      <input type="file" accept="image/*" id="mPhotoInput" multiple class="visually-hidden" />
+      <input type="file" accept="image/*" capture="environment" id="mPhotoCamera" class="visually-hidden" />
     </div>
     <div class="error-msg" id="mError"></div>
     <div class="modal-actions">
@@ -107,14 +165,72 @@
   </div>
 </div>
 
+<!-- Modal: agregar más fotos a una tarea ya creada (sección 3) -->
+<div class="modal-backdrop" id="addPhotosModalBackdrop" style="display:none;">
+  <div class="modal">
+    <h3>Agregar fotos</h3>
+    <div class="field">
+      <div id="apPhotoPreview" class="image-grid" style="margin-bottom:8px;"></div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <label for="apPhotoInput" class="btn secondary small file-label">🖼️ Elegir de la galería</label>
+        <label for="apPhotoCamera" class="btn secondary small file-label">📷 Tomar foto</label>
+      </div>
+      <input type="file" accept="image/*" id="apPhotoInput" multiple class="visually-hidden" />
+      <input type="file" accept="image/*" capture="environment" id="apPhotoCamera" class="visually-hidden" />
+    </div>
+    <div class="error-msg" id="apError"></div>
+    <div class="modal-actions">
+      <button class="btn secondary" id="apCancelBtn">Cancelar</button>
+      <button class="btn" id="apSaveBtn">Agregar</button>
+    </div>
+  </div>
+</div>
+
 <!-- Modal: finalizar (Staff) -->
 <div class="modal-backdrop" id="completeModalBackdrop" style="display:none;">
   <div class="modal">
     <h3>Finalizar tarea</h3>
     <div class="field"><label>Observación (opcional)</label><textarea id="cNotes" placeholder="Ej: se cambió la canilla y se verificó que no pierda agua"></textarea></div>
+    <div class="field">
+      <label>Foto del trabajo terminado (obligatoria)</label>
+      <div id="cPhotoPreview" class="image-grid" style="margin-bottom:8px;"></div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <label for="cPhotoInput" class="btn secondary small file-label">🖼️ Elegir de la galería</label>
+        <label for="cPhotoCamera" class="btn secondary small file-label">📷 Tomar foto</label>
+      </div>
+      <input type="file" accept="image/*" id="cPhotoInput" multiple class="visually-hidden" />
+      <input type="file" accept="image/*" capture="environment" id="cPhotoCamera" class="visually-hidden" />
+    </div>
+    <div class="error-msg" id="cError"></div>
     <div class="modal-actions">
       <button class="btn secondary" id="cCancelBtn">Cancelar</button>
       <button class="btn" id="cSaveBtn">Trabajo realizado ✓</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: Staff registra trabajo propio ya realizado (sección 13) -->
+<div class="modal-backdrop" id="selfReportModalBackdrop" style="display:none;">
+  <div class="modal">
+    <h3>Agregar tarea realizada</h3>
+    <p style="color:var(--muted); font-size:12px; margin-top:-8px;">Para registrar un trabajo que ya hiciste y todavía no estaba cargado en el sistema.</p>
+    <div class="field"><label>Sucursal</label><select id="srSucursal"></select></div>
+    <div class="field"><label>Área</label><select id="srArea"></select></div>
+    <div class="field"><label>Descripción del trabajo realizado</label><textarea id="srDescription" placeholder="Ej: se destapó la rejilla del baño de empleados"></textarea></div>
+    <div class="field">
+      <label>Fotos (al menos una, obligatoria)</label>
+      <div id="srPhotoPreview" class="image-grid" style="margin-bottom:8px;"></div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <label for="srPhotoInput" class="btn secondary small file-label">🖼️ Elegir de la galería</label>
+        <label for="srPhotoCamera" class="btn secondary small file-label">📷 Tomar foto</label>
+      </div>
+      <input type="file" accept="image/*" id="srPhotoInput" multiple class="visually-hidden" />
+      <input type="file" accept="image/*" capture="environment" id="srPhotoCamera" class="visually-hidden" />
+    </div>
+    <div class="error-msg" id="srError"></div>
+    <div class="modal-actions">
+      <button class="btn secondary" id="srCancelBtn">Cancelar</button>
+      <button class="btn" id="srSaveBtn">Guardar</button>
     </div>
   </div>
 </div>
@@ -154,9 +270,43 @@ let sucursales = [];
 let maintAreas = [];
 let maintEvalAreas = [];
 let reports = [];
+let staffReports = [];
 let maintEvaluations = [];
 let completingId = null;
 let evaluatingReportId = null;
+let addPhotosId = null;
+let staffView = 'cuadro'; // 'cuadro' | 'lista' — sección 11
+
+// ---------------------------------------------------------------------
+// Sección 12 (bug de parpadeo al recargar): se decide qué contenedor
+// mostrar (managerView vs staffView, y Cuadro vs Lista para Staff) ANTES
+// de esperar la respuesta de Api.me(), usando la última combinación
+// rol/vista que funcionó para ESTE navegador (cache en localStorage, mismo
+// truco ya usado para el logo en renderTopbar/login.html). Si el usuario
+// que termina logueado es otro (rol distinto), se corrige apenas se sabe
+// el rol real — pero en el caso normal (mismo usuario recargando la
+// página) la vista correcta ya está pintada desde el primer frame, nunca
+// se ve la tabla de Gerencia ni el Cuadro "por defecto" un instante.
+const MAINT_VIEW_CACHE_KEY = 'cg_maint_view_cache_v1';
+function paintCachedMaintView() {
+  let cached = null;
+  try { cached = JSON.parse(localStorage.getItem(MAINT_VIEW_CACHE_KEY) || 'null'); } catch { /* no disponible */ }
+  if (!cached) return;
+  if (cached.role === 'staff_mantenimiento') {
+    document.getElementById('staffView').style.display = 'block';
+    document.getElementById('managerView').style.display = 'none';
+    staffView = cached.staffView === 'lista' ? 'lista' : 'cuadro';
+    document.getElementById('staffBoard').style.display = staffView === 'cuadro' ? 'block' : 'none';
+    document.getElementById('staffListWrap').style.display = staffView === 'lista' ? 'block' : 'none';
+  } else if (cached.role) {
+    document.getElementById('managerView').style.display = 'block';
+    document.getElementById('staffView').style.display = 'none';
+  }
+}
+function cacheMaintView(role, view) {
+  try { localStorage.setItem(MAINT_VIEW_CACHE_KEY, JSON.stringify({ role, staffView: view || null })); } catch { /* no disponible */ }
+}
+paintCachedMaintView();
 const MAINT_PRIORITY_LABEL = { baja: 'Baja', media: 'Media', alta: 'Alta' };
 const MAINT_STATUS_LABEL = { pendiente: 'Pendiente', asignada: 'Asignada', finalizada: 'Finalizada' };
 const MAINT_EVAL_CRITERIA = ['diagnostico', 'calidad', 'orden', 'limpieza', 'materiales', 'seguridad', 'tiempo', 'resultado', 'documentacion'];
@@ -172,6 +322,61 @@ const MAINT_EVAL_CRITERIA_LABEL = {
   documentacion: 'Documentación',
 };
 
+// ---------------------------------------------------------------------
+// Picker de fotos reutilizable (secciones 2, 3, 9 y 13): elegir varias de
+// la galería a la vez y/o sacar fotos con la cámara, de a una o varias
+// veces (se van acumulando, nunca se reemplazan entre sí). Cada foto se
+// comprime en el cliente (compressImage, igual que el resto de la app)
+// antes de guardarse en memoria, así el payload real que termina viajando
+// al backend queda chico incluso con varias fotos juntas.
+function makePhotoPicker(galleryInputId, cameraInputId, previewId) {
+  let photos = [];
+  const preview = document.getElementById(previewId);
+  function render() {
+    preview.innerHTML = photos.map((p, i) => `
+      <div class="thumb" style="width:72px; height:72px; position:relative;">
+        <img src="${p}" style="width:100%; height:100%; object-fit:cover; border-radius:6px;" />
+        <button type="button" class="photo-remove-btn" data-i="${i}" title="Quitar"
+          style="position:absolute; top:-6px; right:-6px; background:var(--danger); color:#fff; border:none; border-radius:50%; width:20px; height:20px; cursor:pointer; font-size:12px; line-height:1;">&times;</button>
+      </div>
+    `).join('');
+    preview.querySelectorAll('.photo-remove-btn').forEach((btn) => {
+      btn.addEventListener('click', () => { photos.splice(Number(btn.dataset.i), 1); render(); });
+    });
+  }
+  async function onFilesChosen(e) {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    for (const file of files) {
+      try { photos.push(await compressImage(file)); } catch (err) { alert(err.message); }
+    }
+    render();
+  }
+  document.getElementById(galleryInputId).addEventListener('change', onFilesChosen);
+  document.getElementById(cameraInputId).addEventListener('change', onFilesChosen);
+  return { reset() { photos = []; render(); }, getPhotos() { return photos; } };
+}
+const newReportPhotos = makePhotoPicker('mPhotoInput', 'mPhotoCamera', 'mPhotoPreview');
+const addPhotosPicker = makePhotoPicker('apPhotoInput', 'apPhotoCamera', 'apPhotoPreview');
+const completePhotos = makePhotoPicker('cPhotoInput', 'cPhotoCamera', 'cPhotoPreview');
+const selfReportPhotos = makePhotoPicker('srPhotoInput', 'srPhotoCamera', 'srPhotoPreview');
+
+// Sección 4: deshabilita un botón de guardar mientras la request está en
+// vuelo, y lo restaura al terminar (éxito o error) — bloqueo real contra
+// clicks repetidos, no solo "ocultarlo un segundo".
+async function withSaveGuard(btn, fn) {
+  if (btn.disabled) return; // ya hay una request en curso para este mismo click
+  const original = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Guardando...';
+  try {
+    await fn();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = original;
+  }
+}
+
 (async () => {
   currentUser = await requireSession();
   if (!currentUser) return;
@@ -181,6 +386,8 @@ const MAINT_EVAL_CRITERIA_LABEL = {
 
   maintAreas = await Api.maintenanceAreas();
   document.getElementById('mArea').innerHTML = maintAreas.map((a) => `<option value="${a}">${a}</option>`).join('');
+  document.getElementById('srArea').innerHTML = maintAreas.map((a) => `<option value="${a}">${a}</option>`).join('');
+  document.getElementById('fArea').innerHTML += maintAreas.map((a) => `<option value="${a}">${a}</option>`).join('');
 
   const isManager = MAINT_MANAGE_ROLES.includes(currentUser.role);
 
@@ -200,28 +407,50 @@ const MAINT_EVAL_CRITERIA_LABEL = {
   }
 
   if (currentUser.role === 'staff_mantenimiento') {
-    // Staff de Mantenimiento: SOLO ve lo que ya le asignaron ("Tareas asignadas").
+    // Staff de Mantenimiento: SOLO ve lo que ya le asignaron + lo que
+    // registró como "tarea realizada" (ambas cosas vienen en el mismo
+    // listado, ver GET /api/maintenance para este rol).
+    cacheMaintView('staff_mantenimiento', staffView);
     document.getElementById('staffView').style.display = 'block';
+    document.getElementById('managerView').style.display = 'none';
+    document.getElementById('staffViewToggle').style.display = 'flex';
+    document.getElementById('staffPriorityFilterWrap').style.display = 'block';
+    document.getElementById('selfReportBtn').style.display = 'inline-block';
+    setStaffView(staffView);
+    document.getElementById('viewStaffCuadroBtn').addEventListener('click', () => setStaffView('cuadro'));
+    document.getElementById('viewStaffListaBtn').addEventListener('click', () => setStaffView('lista'));
+    document.getElementById('staffPriorityFilter').addEventListener('change', renderStaffCurrentView);
+    document.getElementById('selfReportBtn').addEventListener('click', openSelfReportModal);
     await loadStaffReports();
   } else {
     // Admin/Gerente de Mantenimiento (gestión completa) o Gerente de
     // Operaciones/Supervisor (pueden cargar observaciones, pero no
     // gestionarlas/asignarlas — ver isManager más abajo).
+    cacheMaintView(currentUser.role, null);
     document.getElementById('managerView').style.display = 'block';
+    document.getElementById('staffView').style.display = 'none';
+    document.getElementById('managerFiltersToggle').style.display = 'flex';
     if (MAINT_CREATE_ROLES.includes(currentUser.role)) {
       document.getElementById('newReportBtn').style.display = 'inline-block';
     }
     sucursales = await Api.sucursales();
     document.getElementById('mSucursal').innerHTML = sucursales.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
+    document.getElementById('srSucursal').innerHTML = sucursales.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
+    document.getElementById('fSucursal').innerHTML += sucursales.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
     await loadReports();
+    setupManagerFilters();
+    setupDescriptionResizer();
   }
 
   document.getElementById('newReportBtn').addEventListener('click', openNewModal);
   document.getElementById('mCancelBtn').addEventListener('click', closeNewModal);
-  document.getElementById('mSaveBtn').addEventListener('click', saveReport);
-  document.getElementById('mPhotoInput').addEventListener('change', onPhotoChosen);
+  document.getElementById('mSaveBtn').addEventListener('click', () => withSaveGuard(document.getElementById('mSaveBtn'), saveReport));
+  document.getElementById('apCancelBtn').addEventListener('click', closeAddPhotosModal);
+  document.getElementById('apSaveBtn').addEventListener('click', () => withSaveGuard(document.getElementById('apSaveBtn'), saveAddPhotos));
   document.getElementById('cCancelBtn').addEventListener('click', closeCompleteModal);
-  document.getElementById('cSaveBtn').addEventListener('click', saveComplete);
+  document.getElementById('cSaveBtn').addEventListener('click', () => withSaveGuard(document.getElementById('cSaveBtn'), saveComplete));
+  document.getElementById('srCancelBtn').addEventListener('click', closeSelfReportModal);
+  document.getElementById('srSaveBtn').addEventListener('click', () => withSaveGuard(document.getElementById('srSaveBtn'), saveSelfReport));
   document.getElementById('eaCancelBtn').addEventListener('click', closeEvalStaffModal);
   document.getElementById('eaSaveBtn').addEventListener('click', saveStaffEvaluation);
   document.getElementById('edCloseBtn').addEventListener('click', closeEvalDetailModal);
@@ -233,20 +462,99 @@ function switchMaintView(view) {
   document.getElementById('maintPillView').style.display = view === 'mantenimiento' ? 'block' : 'none';
   document.getElementById('maintEvalPillView').style.display = view === 'evaluaciones' ? 'block' : 'none';
   document.getElementById('newReportBtn').style.display = (view === 'mantenimiento' && MAINT_CREATE_ROLES.includes(currentUser.role)) ? 'inline-block' : 'none';
+  document.getElementById('managerFiltersToggle').style.display = view === 'mantenimiento' ? 'flex' : 'none';
   if (view === 'evaluaciones' && maintEvaluations.length === 0) loadMaintEvaluations();
 }
 
 // -----------------------------------------------------------------------
 // Gerente / Supervisor
 // -----------------------------------------------------------------------
+
+// Sección 7: filtros por columna + pill "Filtros" (igual patrón que
+// Operaciones: la barra existe siempre, el pill solo la muestra/oculta —
+// ningún filtro "desaparece" permanentemente). Sección 8 además pide una
+// columna Descripción más ancha / redimensionable, ver setupDescriptionResizer.
+function setupManagerFilters() {
+  document.getElementById('viewManagerFiltersBtn').addEventListener('click', () => {
+    const open = document.getElementById('managerFilterBar').classList.toggle('open');
+    document.getElementById('viewManagerFiltersBtn').classList.toggle('active', open);
+  });
+  ['fStatus', 'fPriority', 'fSucursal', 'fArea', 'fDescription', 'fCreator', 'fAssignedTo', 'fReadState', 'fDateFrom', 'fDateTo'].forEach((id) => {
+    document.getElementById(id).addEventListener('input', renderReportsTable);
+    document.getElementById(id).addEventListener('change', renderReportsTable);
+  });
+  document.getElementById('clearManagerFiltersBtn').addEventListener('click', () => {
+    ['fStatus', 'fPriority', 'fSucursal', 'fArea', 'fDescription', 'fCreator', 'fAssignedTo', 'fReadState'].forEach((id) => document.getElementById(id).value = '');
+    document.getElementById('fDateFrom').value = '';
+    document.getElementById('fDateTo').value = '';
+    renderReportsTable();
+  });
+}
+
+function matchesManagerFilters(r) {
+  const status = document.getElementById('fStatus').value;
+  const priority = document.getElementById('fPriority').value;
+  const sucursalId = document.getElementById('fSucursal').value;
+  const area = document.getElementById('fArea').value;
+  const description = document.getElementById('fDescription').value.trim().toLowerCase();
+  const creator = document.getElementById('fCreator').value;
+  const assignedTo = document.getElementById('fAssignedTo').value;
+  const readState = document.getElementById('fReadState').value;
+  const dateFrom = document.getElementById('fDateFrom').value;
+  const dateTo = document.getElementById('fDateTo').value;
+
+  if (status && r.status !== status) return false;
+  if (priority && r.priority !== priority) return false;
+  if (sucursalId && String(r.sucursal_id) !== sucursalId) return false;
+  if (area && r.area !== area) return false;
+  if (description && !r.description.toLowerCase().includes(description)) return false;
+  if (creator && String(r.created_by) !== creator) return false;
+  if (assignedTo && String(r.assigned_to || '') !== assignedTo) return false;
+  if (readState === 'leida' && !r.is_read) return false;
+  if (readState === 'no_leida' && r.is_read) return false;
+  // created_at puede venir como string (SQLite) o Date (Postgres) según el
+  // motor — toJsDate (api.js) ya normaliza eso para fmtDate/fmtDateTime,
+  // así que se reusa acá en vez de comparar strings a mano.
+  if (dateFrom || dateTo) {
+    const created = toJsDate(r.created_at);
+    if (dateFrom && created < toJsDate(dateFrom)) return false;
+    if (dateTo && created > new Date(`${dateTo}T23:59:59`)) return false;
+  }
+  return true;
+}
+
+// Se completan acá (no en el HTML fijo) porque dependen de quién cargó y
+// a quién se le asignó cada observación — listas que solo se conocen
+// después de tener "reports" cargado.
+function populateManagerFilterPeople() {
+  const creators = new Map();
+  const assignees = new Map();
+  for (const r of reports) {
+    if (r.created_by) creators.set(r.created_by, r.created_by_name || `#${r.created_by}`);
+    if (r.assigned_to) assignees.set(r.assigned_to, r.assigned_to_name || `#${r.assigned_to}`);
+  }
+  const fCreator = document.getElementById('fCreator');
+  const fAssignedTo = document.getElementById('fAssignedTo');
+  const curCreator = fCreator.value, curAssignee = fAssignedTo.value;
+  fCreator.innerHTML = '<option value="">Todos</option>' + [...creators].map(([id, name]) => `<option value="${id}">${escapeHtml(name)}</option>`).join('');
+  fAssignedTo.innerHTML = '<option value="">Todos</option>' + [...assignees].map(([id, name]) => `<option value="${id}">${escapeHtml(name)}</option>`).join('');
+  fCreator.value = curCreator; fAssignedTo.value = curAssignee;
+}
+
 async function loadReports() {
   reports = await Api.maintenanceReports();
+  populateManagerFilterPeople();
+  renderReportsTable();
+}
+
+function renderReportsTable() {
+  const filtered = reports.filter(matchesManagerFilters);
   const tbody = document.getElementById('reportsBody');
-  document.getElementById('reportsEmpty').style.display = reports.length === 0 ? 'block' : 'none';
-  tbody.innerHTML = reports.map((r) => `
+  document.getElementById('reportsEmpty').style.display = filtered.length === 0 ? 'block' : 'none';
+  tbody.innerHTML = filtered.map((r) => `
     <tr data-id="${r.id}">
       <td>${r.is_read ? '🟢' : '🔴'}</td>
-      <td style="max-width:220px;">${escapeHtml(r.description)}</td>
+      <td>${escapeHtml(r.description)}</td>
       <td>${escapeHtml(r.sucursal_name || '—')}</td>
       <td>${escapeHtml(r.area)}</td>
       <td>${r.urgent ? 'Sí' : 'No'}</td>
@@ -266,6 +574,44 @@ async function loadReports() {
   });
 }
 
+// Sección 8: la columna Descripción se puede agrandar/achicar arrastrando
+// el separador de su encabezado. El ancho elegido se recuerda por
+// navegador (localStorage), así vuelve a quedar como lo dejó la persona.
+function setupDescriptionResizer() {
+  const th = document.getElementById('descTh');
+  const handle = document.getElementById('descResizer');
+  const saved = Number(localStorage.getItem('cg_maint_desc_width_v1'));
+  if (saved && saved > 80) th.style.width = `${saved}px`;
+  let startX = 0, startWidth = 0, dragging = false;
+  function onMove(e) {
+    if (!dragging) return;
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const width = Math.max(100, Math.min(640, startWidth + (clientX - startX)));
+    th.style.width = `${width}px`;
+  }
+  function onUp() {
+    if (!dragging) return;
+    dragging = false;
+    try { localStorage.setItem('cg_maint_desc_width_v1', String(th.offsetWidth)); } catch { /* no disponible */ }
+    document.removeEventListener('mousemove', onMove);
+    document.removeEventListener('mouseup', onUp);
+    document.removeEventListener('touchmove', onMove);
+    document.removeEventListener('touchend', onUp);
+  }
+  function onDown(e) {
+    dragging = true;
+    startX = e.touches ? e.touches[0].clientX : e.clientX;
+    startWidth = th.offsetWidth;
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+    document.addEventListener('touchmove', onMove, { passive: true });
+    document.addEventListener('touchend', onUp);
+    e.preventDefault();
+  }
+  handle.addEventListener('mousedown', onDown);
+  handle.addEventListener('touchstart', onDown, { passive: false });
+}
+
 function openNewModal() {
   document.getElementById('mDescription').value = '';
   document.getElementById('mUrgent').value = '0';
@@ -273,31 +619,24 @@ function openNewModal() {
   document.getElementById('mVisible').value = '0';
   document.getElementById('mBlocks').value = '0';
   document.getElementById('mPriority').value = 'media';
-  document.getElementById('mPhotoPreview').innerHTML = '';
-  document.getElementById('mPhotoInput').value = '';
-  document.getElementById('mPhotoInput').dataset.dataUrl = '';
+  newReportPhotos.reset();
   document.getElementById('mError').textContent = '';
   if (sucursales.length) document.getElementById('mSucursal').value = sucursales[0].id;
+  // Sección 4: un token nuevo por cada apertura del formulario — si el
+  // guardado de ESTE token ya existe en el servidor (doble click antes de
+  // que vuelva la primera respuesta), el backend devuelve la tarea ya
+  // creada en vez de crear una segunda.
+  document.getElementById('newModalBackdrop').dataset.requestToken = crypto.randomUUID();
   document.getElementById('newModalBackdrop').style.display = 'flex';
 }
 function closeNewModal() { document.getElementById('newModalBackdrop').style.display = 'none'; }
 
-async function onPhotoChosen(e) {
-  const file = e.target.files[0];
-  if (!file) return;
-  try {
-    const dataUrl = await compressImage(file);
-    document.getElementById('mPhotoInput').dataset.dataUrl = dataUrl;
-    document.getElementById('mPhotoPreview').innerHTML = `<img src="${dataUrl}" style="max-width:160px; border-radius:8px;" />`;
-  } catch (err) { alert(err.message); }
-}
-
 async function saveReport() {
   const errorMsg = document.getElementById('mError');
-  const photoDataUrl = document.getElementById('mPhotoInput').dataset.dataUrl;
+  const photos = newReportPhotos.getPhotos();
   const description = document.getElementById('mDescription').value.trim();
   if (!description) { errorMsg.textContent = 'La descripción es obligatoria'; return; }
-  if (!photoDataUrl) { errorMsg.textContent = 'La foto es obligatoria'; return; }
+  if (photos.length === 0) { errorMsg.textContent = 'La foto es obligatoria'; return; }
   try {
     await Api.createMaintenanceReport({
       sucursal_id: Number(document.getElementById('mSucursal').value),
@@ -308,10 +647,32 @@ async function saveReport() {
       visible_to_client: document.getElementById('mVisible').value === '1',
       blocks_operation: document.getElementById('mBlocks').value === '1',
       priority: document.getElementById('mPriority').value,
-      photo_data_url: photoDataUrl,
+      photos,
+      request_token: document.getElementById('newModalBackdrop').dataset.requestToken,
     });
     closeNewModal();
     await loadReports();
+  } catch (err) { errorMsg.textContent = err.message; }
+}
+
+function openAddPhotosModal(id) {
+  addPhotosId = id;
+  addPhotosPicker.reset();
+  document.getElementById('apError').textContent = '';
+  document.getElementById('addPhotosModalBackdrop').style.display = 'flex';
+}
+function closeAddPhotosModal() { document.getElementById('addPhotosModalBackdrop').style.display = 'none'; }
+
+async function saveAddPhotos() {
+  const errorMsg = document.getElementById('apError');
+  const photos = addPhotosPicker.getPhotos();
+  if (!addPhotosId) return;
+  if (photos.length === 0) { errorMsg.textContent = 'Elegí al menos una foto'; return; }
+  try {
+    await Api.addMaintenancePhotos(addPhotosId, photos);
+    closeAddPhotosModal();
+    if (MAINT_MANAGE_ROLES.includes(currentUser.role) || MAINT_CREATE_ROLES.includes(currentUser.role)) await loadReports();
+    await openDetail(addPhotosId);
   } catch (err) { errorMsg.textContent = err.message; }
 }
 
@@ -334,6 +695,15 @@ async function openDetail(id) {
   // Sección 29: el botón "Evaluar Staff" solo aparece cuando la tarea ya
   // está finalizada y tiene Staff asignado (si no, no hay a quién evaluar).
   const canEvaluate = isManager && r.status === 'finalizada' && !!r.assigned_to;
+  // Sección 1: eliminar de verdad, solo Admin General / Gerente de
+  // Mantenimiento (MAINT_MANAGE_ROLES) — ningún otro rol ve el botón, y el
+  // backend lo rechaza igual aunque alguien intentara llamarlo directo.
+  const canDelete = isManager;
+  // Sección 3: agregar más fotos — mismos roles que pueden cargar
+  // observaciones (creadores + gerencia).
+  const canAddPhotos = roles_maintCreate().includes(currentUser.role);
+  const images = (r.images && r.images.length) ? r.images : (r.photo_data_url ? [{ data_url: r.photo_data_url }] : []);
+  const completionImages = (r.completion_images && r.completion_images.length) ? r.completion_images : (r.completion_photo_data_url ? [{ data_url: r.completion_photo_data_url }] : []);
 
   backdrop.innerHTML = `
     <div class="drawer">
@@ -361,8 +731,9 @@ async function openDetail(id) {
       </div>
 
       <div class="drawer-section">
-        <h3>Foto</h3>
-        <div class="image-grid"><div class="thumb" style="width:140px; height:140px;"><img id="maintPhoto" src="${r.photo_data_url}" /></div></div>
+        <h3>Fotos${r.self_reported ? ' (trabajo registrado por Staff)' : ''}</h3>
+        <div class="image-grid">${images.map((img) => `<div class="thumb maintPhotoThumb" style="width:110px; height:110px;" data-src="${img.data_url}"><img src="${img.data_url}" style="width:100%; height:100%; object-fit:cover; border-radius:8px; cursor:zoom-in;" /></div>`).join('') || '<div class="empty-state">Sin fotos</div>'}</div>
+        ${canAddPhotos ? '<button class="btn secondary small" id="addPhotosBtn" style="margin-top:8px;">+ Agregar fotos</button>' : ''}
       </div>
 
       <div class="drawer-section">
@@ -394,8 +765,15 @@ async function openDetail(id) {
           <div class="meta-grid">
             <div class="field"><label>Finalizada</label><div>${fmtDateTime(r.completed_at)}</div></div>
           </div>
+          ${completionImages.length ? `<div class="image-grid" style="margin-top:8px;">${completionImages.map((img) => `<div class="thumb maintPhotoThumb" style="width:110px; height:110px;" data-src="${img.data_url}"><img src="${img.data_url}" style="width:100%; height:100%; object-fit:cover; border-radius:8px; cursor:zoom-in;" /></div>`).join('')}</div>` : ''}
           ${r.staff_notes ? `<div class="desc-readonly" style="margin-top:8px;">${escapeHtml(r.staff_notes)}</div>` : ''}
           ${canEvaluate ? '<button class="btn small" id="evaluateStaffBtn" style="margin-top:10px;">Evaluar Staff</button>' : ''}
+        </div>
+      ` : ''}
+
+      ${canDelete ? `
+        <div class="drawer-section">
+          <button class="btn danger small" id="deleteReportBtn">Eliminar tarea</button>
         </div>
       ` : ''}
     </div>
@@ -403,13 +781,22 @@ async function openDetail(id) {
 
   backdrop.querySelector('.drawer-close').addEventListener('click', close);
   backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
-  backdrop.querySelector('#maintPhoto')?.addEventListener('click', () => {
-    const lb = document.createElement('div');
-    lb.className = 'lightbox-backdrop';
-    lb.innerHTML = `<img src="${r.photo_data_url}" />`;
-    lb.addEventListener('click', () => lb.remove());
-    document.body.appendChild(lb);
+  backdrop.querySelectorAll('.maintPhotoThumb').forEach((thumb) => {
+    thumb.addEventListener('click', () => {
+      const lb = document.createElement('div');
+      lb.className = 'lightbox-backdrop';
+      lb.innerHTML = `<img src="${thumb.dataset.src}" />`;
+      lb.addEventListener('click', () => lb.remove());
+      document.body.appendChild(lb);
+    });
   });
+
+  if (canAddPhotos) {
+    backdrop.querySelector('#addPhotosBtn').addEventListener('click', () => {
+      close();
+      openAddPhotosModal(r.id);
+    });
+  }
 
   if (isManager) {
     backdrop.querySelector('#dSaveBtn').addEventListener('click', async () => {
@@ -424,6 +811,17 @@ async function openDetail(id) {
         close();
         await loadReports();
       } catch (err) { backdrop.querySelector('#dError').textContent = err.message; }
+    });
+  }
+
+  if (canDelete) {
+    backdrop.querySelector('#deleteReportBtn').addEventListener('click', async () => {
+      if (!confirm('¿Eliminar definitivamente esta tarea de mantenimiento? Esta acción no se puede deshacer.')) return;
+      try {
+        await Api.deleteMaintenanceReport(r.id);
+        close();
+        await loadReports();
+      } catch (err) { alert(err.message); }
     });
   }
 
@@ -444,16 +842,57 @@ async function openDetail(id) {
   if (isManager && !r.is_read) await loadReports();
 }
 
+// Helper chico para no repetir el array de roles en el drawer (coincide
+// con MAINT_CREATE_ROLES, ya cargado por roles.js).
+function roles_maintCreate() { return MAINT_CREATE_ROLES; }
+
 // -----------------------------------------------------------------------
-// Staff
+// Staff de Mantenimiento
 // -----------------------------------------------------------------------
+
+// Sección 10: orden cronológico — se usa la fecha más específica que haya
+// para cada tarea (fecha límite si la fijó Gerencia, si no la fecha para
+// realizarla, si no cuándo se cargó), de más próxima/antigua a más lejana,
+// para que lo más urgente por fecha quede primero.
+function staffSortDate(r) { return r.due_date || r.scheduled_date || r.created_at; }
+function sortStaffReports(list) {
+  // toJsDate (api.js) normaliza string (SQLite) vs Date (Postgres) por
+  // igual — comparar como string rompía el orden cuando created_at venía
+  // como objeto Date (motor Postgres) en vez de texto ISO.
+  return [...list].sort((a, b) => toJsDate(staffSortDate(a)) - toJsDate(staffSortDate(b)));
+}
+function filteredStaffReports() {
+  const priority = document.getElementById('staffPriorityFilter').value;
+  const sorted = sortStaffReports(staffReports);
+  return priority ? sorted.filter((r) => r.priority === priority) : sorted;
+}
+
 async function loadStaffReports() {
-  const list = await Api.maintenanceReports();
+  staffReports = await Api.maintenanceReports();
+  renderStaffCurrentView();
+}
+
+// Sección 11: selector Cuadro/Lista (igual patrón que Operaciones).
+function setStaffView(view) {
+  staffView = view;
+  cacheMaintView('staff_mantenimiento', view);
+  document.getElementById('viewStaffCuadroBtn').classList.toggle('active', view === 'cuadro');
+  document.getElementById('viewStaffListaBtn').classList.toggle('active', view === 'lista');
+  document.getElementById('staffBoard').style.display = view === 'cuadro' ? 'block' : 'none';
+  document.getElementById('staffListWrap').style.display = view === 'lista' ? 'block' : 'none';
+  renderStaffCurrentView();
+}
+
+function renderStaffCurrentView() {
+  const list = filteredStaffReports();
+  document.getElementById('staffEmpty').style.display = list.length === 0 ? 'block' : 'none';
+  document.getElementById('staffBoard').style.display = (staffView === 'cuadro' && list.length) ? 'block' : 'none';
+  document.getElementById('staffListWrap').style.display = (staffView === 'lista' && list.length) ? 'block' : 'none';
+  if (staffView === 'cuadro') renderStaffBoard(list); else renderStaffList(list);
+}
+
+function renderStaffBoard(list) {
   const board = document.getElementById('staffBoard');
-  if (list.length === 0) {
-    board.innerHTML = '<div class="empty-state">No tenés tareas de mantenimiento asignadas por ahora.</div>';
-    return;
-  }
   board.innerHTML = `
     <div class="column" style="min-width:100%;">
       <div class="column-body" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(280px,1fr)); gap:12px;">
@@ -461,26 +900,29 @@ async function loadStaffReports() {
       </div>
     </div>
   `;
-  board.querySelectorAll('.finalizeBtn').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      openCompleteModal(Number(btn.dataset.id));
-    });
-  });
-  board.querySelectorAll('.staff-maint-card img').forEach((img) => {
-    img.addEventListener('click', () => {
-      const lb = document.createElement('div');
-      lb.className = 'lightbox-backdrop';
-      lb.innerHTML = `<img src="${img.src}" />`;
-      lb.addEventListener('click', () => lb.remove());
-      document.body.appendChild(lb);
-    });
+  wireStaffCardEvents(board);
+}
+
+function renderStaffList(list) {
+  const tbody = document.getElementById('staffListBody');
+  tbody.innerHTML = list.map((r) => `
+    <tr data-id="${r.id}">
+      <td>${r.status === 'finalizada' ? '<span class="pill">✓ Finalizada</span>' : escapeHtml(MAINT_STATUS_LABEL[r.status])}</td>
+      <td>${escapeHtml(r.description)}</td>
+      <td>${escapeHtml(r.sucursal_name || '—')}</td>
+      <td>${escapeHtml(r.area)}</td>
+      <td><span class="priority-badge priority-${r.priority}">${MAINT_PRIORITY_LABEL[r.priority]}</span></td>
+      <td>${fmtDate(staffSortDate(r))}</td>
+    </tr>
+  `).join('');
+  tbody.querySelectorAll('tr').forEach((row) => {
+    row.addEventListener('click', () => openDetail(Number(row.dataset.id)));
   });
 }
 
 function renderStaffCard(r) {
   return `
-    <div class="card staff-maint-card" data-id="${r.id}" style="cursor:default;">
+    <div class="card staff-maint-card" data-id="${r.id}">
       <div class="title">${escapeHtml(r.area)} · ${escapeHtml(r.sucursal_name || '')}</div>
       <div class="desc-readonly" style="margin:6px 0;">${escapeHtml(r.description)}</div>
       <img src="${r.photo_data_url}" style="width:100%; max-height:160px; object-fit:cover; border-radius:8px; cursor:zoom-in;" />
@@ -498,20 +940,90 @@ function renderStaffCard(r) {
   `;
 }
 
+// Sección 11: tocar la tarjeta (fuera de la foto y del botón de finalizar)
+// abre el mismo detalle completo que usa Gerencia (openDetail ya tiene una
+// rama de solo-lectura para roles que no son MAINT_MANAGE_ROLES).
+function wireStaffCardEvents(container) {
+  container.querySelectorAll('.staff-maint-card').forEach((card) => {
+    card.addEventListener('click', (e) => {
+      if (e.target.closest('.finalizeBtn') || e.target.tagName === 'IMG') return;
+      openDetail(Number(card.dataset.id));
+    });
+  });
+  container.querySelectorAll('.finalizeBtn').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openCompleteModal(Number(btn.dataset.id));
+    });
+  });
+  container.querySelectorAll('.staff-maint-card img').forEach((img) => {
+    img.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const lb = document.createElement('div');
+      lb.className = 'lightbox-backdrop';
+      lb.innerHTML = `<img src="${img.src}" />`;
+      lb.addEventListener('click', () => lb.remove());
+      document.body.appendChild(lb);
+    });
+  });
+}
+
 function openCompleteModal(id) {
   completingId = id;
   document.getElementById('cNotes').value = '';
+  completePhotos.reset();
+  document.getElementById('cError').textContent = '';
   document.getElementById('completeModalBackdrop').style.display = 'flex';
 }
 function closeCompleteModal() { document.getElementById('completeModalBackdrop').style.display = 'none'; }
 
+// Sección 9: la foto de finalización es obligatoria — se valida también
+// acá (no solo en el backend) para dar feedback inmediato, pero el
+// bloqueo real está del lado del servidor (ver POST /api/maintenance/:id/complete).
 async function saveComplete() {
+  const errorMsg = document.getElementById('cError');
   if (!completingId) return;
+  const photos = completePhotos.getPhotos();
+  if (photos.length === 0) { errorMsg.textContent = 'La foto del trabajo terminado es obligatoria'; return; }
   try {
-    await Api.completeMaintenanceReport(completingId, document.getElementById('cNotes').value.trim());
+    await Api.completeMaintenanceReport(completingId, { staff_notes: document.getElementById('cNotes').value.trim(), photos });
     closeCompleteModal();
     await loadStaffReports();
-  } catch (err) { alert(err.message); }
+  } catch (err) { errorMsg.textContent = err.message; }
+}
+
+// -----------------------------------------------------------------------
+// Sección 13: Staff registra un trabajo propio ya realizado.
+// -----------------------------------------------------------------------
+function openSelfReportModal() {
+  document.getElementById('srDescription').value = '';
+  selfReportPhotos.reset();
+  document.getElementById('srError').textContent = '';
+  if (currentUser.sucursales && currentUser.sucursales.length) {
+    document.getElementById('srSucursal').innerHTML = currentUser.sucursales.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
+  }
+  document.getElementById('selfReportModalBackdrop').dataset.requestToken = crypto.randomUUID();
+  document.getElementById('selfReportModalBackdrop').style.display = 'flex';
+}
+function closeSelfReportModal() { document.getElementById('selfReportModalBackdrop').style.display = 'none'; }
+
+async function saveSelfReport() {
+  const errorMsg = document.getElementById('srError');
+  const description = document.getElementById('srDescription').value.trim();
+  const photos = selfReportPhotos.getPhotos();
+  if (!description) { errorMsg.textContent = 'La descripción es obligatoria'; return; }
+  if (photos.length === 0) { errorMsg.textContent = 'La foto es obligatoria'; return; }
+  try {
+    await Api.selfReportMaintenance({
+      sucursal_id: Number(document.getElementById('srSucursal').value),
+      area: document.getElementById('srArea').value,
+      description,
+      photos,
+      request_token: document.getElementById('selfReportModalBackdrop').dataset.requestToken,
+    });
+    closeSelfReportModal();
+    await loadStaffReports();
+  } catch (err) { errorMsg.textContent = err.message; }
 }
 
 // -----------------------------------------------------------------------

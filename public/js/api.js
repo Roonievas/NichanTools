@@ -8,6 +8,18 @@ async function api(path, options = {}) {
   });
   let data = null;
   try { data = await res.json(); } catch { /* respuesta no-JSON */ }
+  // Sección 17: si el backend ya cerró la sesión (por inactividad o
+  // cualquier otro motivo), ninguna pantalla protegida puede seguir
+  // mostrándose como si la sesión siguiera activa — se redirige a Login
+  // apenas se detecta, en vez de dejar al usuario "adentro" con requests
+  // que van a seguir fallando. Se excluye /api/login (ahí un 401 es
+  // "usuario o contraseña incorrectos", un error normal del formulario,
+  // no una sesión vencida) y la propia login.html.
+  if (res.status === 401 && path !== '/api/login' && !/\/login\.html/.test(window.location.pathname)) {
+    stopSessionWatch();
+    window.location.href = '/login.html?motivo=sesion';
+    throw new Error((data && data.error) || 'Sesión expirada');
+  }
   if (!res.ok) {
     throw new Error((data && data.error) || `Error ${res.status}`);
   }
@@ -18,6 +30,7 @@ const Api = {
   me: () => api('/api/me'),
   login: (username, password) => api('/api/login', { method: 'POST', body: JSON.stringify({ username, password }) }),
   logout: () => api('/api/logout', { method: 'POST' }),
+  touch: () => api('/api/auth/touch', { method: 'POST' }),
 
   areas: () => api('/api/areas'),
   createArea: (name) => api('/api/areas', { method: 'POST', body: JSON.stringify({ name }) }),
@@ -111,7 +124,17 @@ const Api = {
   maintenanceReport: (id) => api(`/api/maintenance/${id}`),
   createMaintenanceReport: (m) => api('/api/maintenance', { method: 'POST', body: JSON.stringify(m) }),
   updateMaintenanceReport: (id, m) => api(`/api/maintenance/${id}`, { method: 'PATCH', body: JSON.stringify(m) }),
-  completeMaintenanceReport: (id, staff_notes) => api(`/api/maintenance/${id}/complete`, { method: 'POST', body: JSON.stringify({ staff_notes }) }),
+  deleteMaintenanceReport: (id) => api(`/api/maintenance/${id}`, { method: 'DELETE' }),
+  addMaintenancePhotos: (id, photos) => api(`/api/maintenance/${id}/photos`, { method: 'POST', body: JSON.stringify({ photos }) }),
+  // staff_notes y photos van en un objeto para no romper a quien ya llamaba
+  // completeMaintenanceReport(id, notas) con un string suelto (sigue andando).
+  completeMaintenanceReport: (id, staffNotesOrOpts, maybePhotos) => {
+    const opts = (staffNotesOrOpts && typeof staffNotesOrOpts === 'object')
+      ? staffNotesOrOpts
+      : { staff_notes: staffNotesOrOpts, photos: maybePhotos };
+    return api(`/api/maintenance/${id}/complete`, { method: 'POST', body: JSON.stringify(opts) });
+  },
+  selfReportMaintenance: (m) => api('/api/maintenance/self-report', { method: 'POST', body: JSON.stringify(m) }),
 };
 
 // Las columnas de fecha/hora llegan distinto según el motor: en SQLite
@@ -226,11 +249,66 @@ function compressImage(file, maxWidth = 1000, quality = 0.6, opts = {}) {
 // Redirige a /login.html si no hay sesión. Devuelve el usuario logueado.
 async function requireSession() {
   try {
-    return await Api.me();
+    const user = await Api.me();
+    startSessionWatch();
+    return user;
   } catch {
     window.location.href = '/login.html';
     return null;
   }
+}
+
+// ---------------------------------------------------------------------
+// Cierre automático de sesión por inactividad (ronda 5, secciones 16-17).
+// Se arranca una sola vez por página, justo después de confirmar que hay
+// sesión (requireSession, arriba) — así corre en TODAS las pantallas
+// protegidas sin tener que agregar nada en cada HTML.
+//
+// "Actividad" = clicks, teclado, movimiento de mouse/touch relevante,
+// scroll y navegación (cualquier llamada a la API). El backend es quien
+// de verdad hace cumplir el límite de 10 minutos (ver src/auth.js e
+// isSessionActive en el middleware): esto de acá es la parte visible
+// (avisar y mandar a Login apenas se cumple el plazo, en vez de esperar a
+// que falle la próxima request) + mantener la sesión viva en el backend
+// mientras haya actividad real, llamando a /api/auth/touch.
+// ---------------------------------------------------------------------
+const SESSION_IDLE_LIMIT_MS = 10 * 60 * 1000; // 10 minutos
+const SESSION_TOUCH_MIN_INTERVAL_MS = 60 * 1000; // no más de 1 ping/minuto
+let _sessionWatchStarted = false;
+let _sessionLastActivity = Date.now();
+let _sessionLastTouch = 0;
+let _sessionIdleInterval = null;
+const SESSION_ACTIVITY_EVENTS = ['click', 'keydown', 'mousemove', 'wheel', 'scroll', 'touchstart'];
+
+function _onSessionActivity() {
+  _sessionLastActivity = Date.now();
+  if (_sessionLastActivity - _sessionLastTouch >= SESSION_TOUCH_MIN_INTERVAL_MS) {
+    _sessionLastTouch = _sessionLastActivity;
+    Api.touch().catch(() => { /* si falla, el chequeo de abajo o la próxima request ya lo detectan */ });
+  }
+}
+
+async function _onSessionIdleTimeout() {
+  stopSessionWatch();
+  try { await Api.logout(); } catch { /* igual redirigimos */ }
+  window.location.href = '/login.html?motivo=inactividad';
+}
+
+function startSessionWatch() {
+  if (_sessionWatchStarted) return;
+  _sessionWatchStarted = true;
+  _sessionLastActivity = Date.now();
+  SESSION_ACTIVITY_EVENTS.forEach((evt) => document.addEventListener(evt, _onSessionActivity, { passive: true }));
+  _sessionIdleInterval = setInterval(() => {
+    if (Date.now() - _sessionLastActivity >= SESSION_IDLE_LIMIT_MS) _onSessionIdleTimeout();
+  }, 15 * 1000);
+}
+
+function stopSessionWatch() {
+  if (!_sessionWatchStarted) return;
+  _sessionWatchStarted = false;
+  SESSION_ACTIVITY_EVENTS.forEach((evt) => document.removeEventListener(evt, _onSessionActivity));
+  if (_sessionIdleInterval) { clearInterval(_sessionIdleInterval); _sessionIdleInterval = null; }
 }
 
 // ---------------------------------------------------------------------

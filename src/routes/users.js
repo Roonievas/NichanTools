@@ -3,16 +3,44 @@ const { hashPassword } = require('../auth');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const roles = require('../roles');
 
+// Ronda 5, sección 15 (rendimiento): esto hacía 2 queries POR USUARIO (una
+// de áreas, una de sucursales) en un loop — con N usuarios, 1 + 2N queries
+// cada vez que se pedía /api/users (que se llama todo el tiempo: tableros,
+// Mantenimiento, Administración). Se reemplaza por 2 queries en total
+// (una de áreas, una de sucursales, con WHERE user_id IN (...)) sin
+// importar cuántos usuarios haya, agrupando el resultado en JS — mismo
+// resultado final, mucho menos ida y vuelta a la base.
 async function attachAreas(users) {
+  if (users.length === 0) return users;
+  const ids = users.map((u) => u.id);
+  const placeholders = ids.map(() => '?').join(',');
+  const [areaRows, sucRows] = await Promise.all([
+    db.all(
+      `SELECT ua.user_id AS user_id, a.id AS id, a.name AS name
+       FROM user_areas ua JOIN areas a ON a.id = ua.area_id
+       WHERE ua.user_id IN (${placeholders})`,
+      ids
+    ),
+    db.all(
+      `SELECT us.user_id AS user_id, s.id AS id, s.name AS name
+       FROM user_sucursales us JOIN sucursales s ON s.id = us.sucursal_id
+       WHERE us.user_id IN (${placeholders})`,
+      ids
+    ),
+  ]);
+  const byUser = (rows) => {
+    const map = new Map();
+    for (const r of rows) {
+      if (!map.has(r.user_id)) map.set(r.user_id, []);
+      map.get(r.user_id).push({ id: r.id, name: r.name });
+    }
+    return map;
+  };
+  const areasByUser = byUser(areaRows);
+  const sucByUser = byUser(sucRows);
   for (const u of users) {
-    u.areas = await db.all(
-      `SELECT a.id, a.name FROM areas a JOIN user_areas ua ON ua.area_id = a.id WHERE ua.user_id = ?`,
-      [u.id]
-    );
-    u.sucursales = await db.all(
-      `SELECT s.id, s.name FROM sucursales s JOIN user_sucursales us ON us.sucursal_id = s.id WHERE us.user_id = ?`,
-      [u.id]
-    );
+    u.areas = areasByUser.get(u.id) || [];
+    u.sucursales = sucByUser.get(u.id) || [];
   }
   return users;
 }

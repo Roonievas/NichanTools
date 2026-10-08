@@ -165,22 +165,52 @@ async function maybeSpawnRecurrence(task) {
   }
 }
 
+// Ronda 5, sección 15 (rendimiento): esta función hacía 4 queries POR
+// TAREA (asignados, subtareas, cantidad de fotos, cantidad de
+// comentarios) en un loop secuencial — con N tareas en el tablero, 4N
+// queries cada vez que se abría un área/sucursal. Es la causa más
+// probable de la lentitud reportada en Operaciones/Mi Tablero (listados
+// que antes podían tardar segundos con pocas decenas de tareas). Se
+// reemplaza por 4 queries en total (con WHERE task_id IN (...) y GROUP BY
+// donde corresponde), agrupadas en JS — mismo resultado por tarea, sin
+// importar cuántas tareas tenga el listado.
 async function attachExtras(tasks) {
+  if (tasks.length === 0) return tasks;
+  const ids = tasks.map((t) => t.id);
+  const placeholders = ids.map(() => '?').join(',');
+  const [assigneeRows, subtaskRows, imgRows, cmRows] = await Promise.all([
+    db.all(
+      `SELECT ta.task_id AS task_id, u.id AS id, u.name AS name
+       FROM task_assignees ta JOIN users u ON u.id = ta.user_id
+       WHERE ta.task_id IN (${placeholders}) ORDER BY u.name`,
+      ids
+    ),
+    db.all(`SELECT task_id, completed FROM subtasks WHERE task_id IN (${placeholders})`, ids),
+    db.all(`SELECT task_id, COUNT(*) AS c FROM task_images WHERE task_id IN (${placeholders}) GROUP BY task_id`, ids),
+    db.all(`SELECT task_id, COUNT(*) AS c FROM task_comments WHERE task_id IN (${placeholders}) GROUP BY task_id`, ids),
+  ]);
+
+  const groupByTask = (rows) => {
+    const map = new Map();
+    for (const r of rows) {
+      if (!map.has(r.task_id)) map.set(r.task_id, []);
+      map.get(r.task_id).push(r);
+    }
+    return map;
+  };
+  const assigneesByTask = groupByTask(assigneeRows);
+  const subtasksByTask = groupByTask(subtaskRows);
+  const imgByTask = new Map(imgRows.map((r) => [r.task_id, Number(r.c)]));
+  const cmByTask = new Map(cmRows.map((r) => [r.task_id, Number(r.c)]));
+
   for (const t of tasks) {
-    t.assignees = await db.all(
-      `SELECT u.id, u.name FROM users u
-       JOIN task_assignees ta ON ta.user_id = u.id
-       WHERE ta.task_id = ? ORDER BY u.name`,
-      [t.id]
-    );
-    const subtasks = await db.all('SELECT completed FROM subtasks WHERE task_id = ?', [t.id]);
+    t.assignees = (assigneesByTask.get(t.id) || []).map((r) => ({ id: r.id, name: r.name }));
+    const subtasks = subtasksByTask.get(t.id) || [];
     t.subtask_total = subtasks.length;
     t.subtask_done = subtasks.filter((s) => s.completed).length;
     t.progress = computeProgress(t.status, subtasks);
-    const imgCount = await db.get('SELECT COUNT(*) AS c FROM task_images WHERE task_id = ?', [t.id]);
-    t.image_count = Number(imgCount.c);
-    const cmCount = await db.get('SELECT COUNT(*) AS c FROM task_comments WHERE task_id = ?', [t.id]);
-    t.comment_count = Number(cmCount.c);
+    t.image_count = imgByTask.get(t.id) || 0;
+    t.comment_count = cmByTask.get(t.id) || 0;
   }
   return tasks;
 }

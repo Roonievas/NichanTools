@@ -12,7 +12,14 @@
   <div class="board-toolbar">
     <h1 style="margin:0">Mis tareas personales</h1>
     <div style="display:flex; gap:10px; align-items:center;">
-      <button class="btn secondary small" id="toggleCompletedBtn">Ver completadas</button>
+      <!-- Sección 14: "Completadas" es una pestaña que SIEMPRE está
+           visible (nunca se oculta) — no es un botón que a veces aparece y
+           a veces no. Lo que cambia según el día es qué tareas se listan
+           en "Pendientes" (ver renderPersonalBoard), nunca la pestaña. -->
+      <div class="view-toggle" id="personalViewToggle">
+        <button id="personalPendientesBtn" class="active" data-view="pendientes">Pendientes</button>
+        <button id="personalCompletadasBtn" data-view="completadas">Completadas</button>
+      </div>
       <button class="btn" id="newPersonalBtn">+ Nueva tarea personal</button>
     </div>
   </div>
@@ -22,6 +29,19 @@
   </p>
 
   <div class="board" id="personalBoard"></div>
+  <div class="card-panel" id="personalCompletedPanel" style="display:none;">
+    <p style="color:var(--muted); font-size:13px; margin-top:0;">
+      Historial completo de tareas personales completadas (no se borran de la base; una tarea completada
+      deja de listarse en "Pendientes" al otro día, pero siempre se puede consultar acá).
+    </p>
+    <div class="table-scroll">
+      <table class="list-table">
+        <thead><tr><th>Tarea</th><th>Completada</th><th>Vencimiento</th></tr></thead>
+        <tbody id="personalCompletedBody"></tbody>
+      </table>
+    </div>
+    <div class="empty-state" id="personalCompletedEmpty" style="display:none">Todavía no completaste ninguna tarea personal.</div>
+  </div>
 
   <h1 style="margin:36px 0 4px;">Asignadas a mí (todas las sucursales)</h1>
   <p style="color:var(--muted); font-size:13px; margin-top:0;">
@@ -45,7 +65,7 @@
 <script>
 let currentUser = null;
 let personalTasks = [];
-let showCompletedPersonal = false;
+let personalView = 'pendientes'; // 'pendientes' | 'completadas' — sección 14
 const P_STATUS_LABEL = { pendiente: 'Pendiente', en_progreso: 'En progreso', completada: 'Completada' };
 const P_STATUS_CYCLE = { pendiente: 'en_progreso', en_progreso: 'completada', completada: 'pendiente' };
 
@@ -61,32 +81,52 @@ const P_STATUS_CYCLE = { pendiente: 'en_progreso', en_progreso: 'completada', co
   document.getElementById('newPersonalBtn').addEventListener('click', () => {
     TaskForm.open({ mode: 'personal', onSaved: loadPersonal });
   });
-  document.getElementById('toggleCompletedBtn').addEventListener('click', () => {
-    showCompletedPersonal = !showCompletedPersonal;
-    document.getElementById('toggleCompletedBtn').textContent = showCompletedPersonal ? 'Ocultar completadas' : 'Ver completadas';
-    renderPersonalBoard();
-  });
+  document.getElementById('personalPendientesBtn').addEventListener('click', () => setPersonalView('pendientes'));
+  document.getElementById('personalCompletadasBtn').addEventListener('click', () => setPersonalView('completadas'));
 })();
+
+function setPersonalView(view) {
+  personalView = view;
+  document.getElementById('personalPendientesBtn').classList.toggle('active', view === 'pendientes');
+  document.getElementById('personalCompletadasBtn').classList.toggle('active', view === 'completadas');
+  document.getElementById('personalBoard').style.display = view === 'pendientes' ? 'flex' : 'none';
+  document.getElementById('personalCompletedPanel').style.display = view === 'completadas' ? 'block' : 'none';
+  renderPersonalBoard();
+}
 
 async function loadPersonal() {
   personalTasks = await Api.tasks({ personal: 1 });
   renderPersonalBoard();
 }
 
+// Sección 14: una tarea completada HOY todavía se ve en "Pendientes" (en su
+// propia columna, para no perderla de vista el mismo día); a partir del
+// día siguiente deja de listarse ahí — pero sigue existiendo en la base
+// (nunca se borra) y siempre se puede consultar en la pestaña
+// "Completadas" (ver renderPersonalCompletedPanel), que lista TODO el
+// historial sin límite de fecha.
+function isToday(value) {
+  if (!value) return false;
+  const d = toJsDate(value);
+  const now = new Date();
+  return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+}
+
 function renderPersonalBoard() {
-  // Las tareas completadas quedan ocultas por defecto; "Ver completadas"
-  // las muestra sin perder de vista las que siguen pendientes/en curso.
-  const cols = showCompletedPersonal ? ['pendiente', 'en_progreso', 'completada'] : ['pendiente', 'en_progreso'];
+  if (personalView === 'completadas') { renderPersonalCompletedPanel(); return; }
+  const completedToday = personalTasks.filter((t) => t.status === 'completada' && isToday(t.completed_at));
+  const cols = [
+    { status: 'pendiente', label: P_STATUS_LABEL.pendiente, items: personalTasks.filter((t) => t.status === 'pendiente') },
+    { status: 'en_progreso', label: P_STATUS_LABEL.en_progreso, items: personalTasks.filter((t) => t.status === 'en_progreso') },
+    { status: 'completada', label: 'Completadas hoy', items: completedToday },
+  ];
   const board = document.getElementById('personalBoard');
-  board.innerHTML = cols.map((status) => {
-    const items = personalTasks.filter((t) => t.status === status);
-    return `
+  board.innerHTML = cols.map(({ status, label, items }) => `
       <div class="column" data-status="${status}">
-        <div class="column-header"><span>${P_STATUS_LABEL[status]}</span><span class="count">${items.length}</span></div>
+        <div class="column-header"><span>${label}</span><span class="count">${items.length}</span></div>
         <div class="column-body">${items.map(renderPersonalCard).join('') || '<div class="empty-state" style="padding:16px">Sin tareas</div>'}</div>
       </div>
-    `;
-  }).join('');
+  `).join('');
   board.querySelectorAll('.p-card').forEach((card) => {
     card.addEventListener('click', (e) => {
       if (e.target.closest('.p-status-btn')) return;
@@ -102,6 +142,24 @@ function renderPersonalBoard() {
       await Api.updateTask(id, { status: next });
       await loadPersonal();
     });
+  });
+}
+
+function renderPersonalCompletedPanel() {
+  const completed = personalTasks
+    .filter((t) => t.status === 'completada')
+    .sort((a, b) => toJsDate(b.completed_at || b.created_at) - toJsDate(a.completed_at || a.created_at));
+  const tbody = document.getElementById('personalCompletedBody');
+  document.getElementById('personalCompletedEmpty').style.display = completed.length === 0 ? 'block' : 'none';
+  tbody.innerHTML = completed.map((t) => `
+    <tr data-id="${t.id}">
+      <td>${escapeHtml(t.title)}</td>
+      <td>${t.completed_at ? fmtDateTime(t.completed_at) : '—'}</td>
+      <td>${t.due_date ? fmtDate(t.due_date) : '—'}</td>
+    </tr>
+  `).join('');
+  tbody.querySelectorAll('tr').forEach((row) => {
+    row.addEventListener('click', () => TaskDetail.open(Number(row.dataset.id), currentUser, { onChange: loadPersonal }));
   });
 }
 

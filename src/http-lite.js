@@ -73,7 +73,13 @@ function readBody(req) {
     let data = '';
     req.on('data', (chunk) => {
       data += chunk;
-      if (data.length > 5 * 1024 * 1024) {
+      // 20MB: antes eran 5MB, que alcanzaban para una sola foto pero no
+      // para varias fotos de mantenimiento en un mismo POST (ronda 5,
+      // sección 3: "varias a la vez, ej. 5 imágenes"). Las fotos se
+      // comprimen en el cliente antes de mandarse (ver compressImage en
+      // api.js), así que en la práctica el body real queda muy por debajo
+      // de este límite incluso con varias fotos juntas.
+      if (data.length > 20 * 1024 * 1024) {
         reject(new Error('Body demasiado grande'));
         req.destroy();
       }

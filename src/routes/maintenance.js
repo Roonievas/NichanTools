@@ -4,9 +4,94 @@ const roles = require('../roles');
 
 // Lista fija de "dónde" ocurrió el problema (distinta de las Áreas de la
 // empresa como Mantenimiento/Operaciones/Administración: acá es un lugar
-// físico del cine).
-const MAINT_AREAS = ['Cocina', 'Cabina', 'Oficina', 'Pasillos', 'Salas', 'Baños', 'Cuarto de aseo', 'Depósito'];
+// físico del cine). Ronda 5, sección 6: se agrega "Lobby". Al ser un
+// array fijo en el código (no una tabla en la base), el cambio queda
+// disponible para crear/editar/filtrar apenas se reinicia el servidor, y
+// se mantiene en cada reinicio (no hay forma de que "desaparezca" como
+// pasaba con las Áreas/Sucursales borrables de Operaciones).
+const MAINT_AREAS = ['Cocina', 'Cabina', 'Oficina', 'Pasillos', 'Salas', 'Baños', 'Cuarto de aseo', 'Depósito', 'Lobby'];
 const MAINT_PRIORITIES = ['baja', 'media', 'alta'];
+
+// Ronda 5: límites para las fotos de mantenimiento (inicial y de
+// finalización). MAX_PHOTO_BYTES es por imagen YA comprimida en el
+// cliente (ver compressImage en public/js/api.js) — una foto de cámara sin
+// comprimir puede pesar varios MB, así que este tope se valida en serio
+// en el backend (nunca solo mirando si el frontend "la achicó").
+const MAX_PHOTO_BYTES = 2_800_000;
+const MAX_PHOTOS_PER_REQUEST = 8;
+
+// Acepta tanto el campo viejo "photo_data_url" (una sola foto, para no
+// romper a ningún cliente/integración vieja) como el nuevo "photos"
+// (array, sección 2-3: selección múltiple y/o cámara).
+function photosFromBody(body) {
+  if (Array.isArray(body.photos) && body.photos.length) return body.photos;
+  if (body.photo_data_url) return [body.photo_data_url];
+  return [];
+}
+
+// Devuelve un mensaje de error si las fotos no son válidas, o null si está
+// todo bien. Se usa tanto al crear como al agregar fotos después y al
+// finalizar — la validación real es SIEMPRE esta, nunca solo que el
+// frontend haya mostrado el campo como obligatorio.
+function validatePhotos(photos, { required = true, label = 'La foto' } = {}) {
+  if (!Array.isArray(photos) || photos.length === 0) {
+    return required ? `${label} es obligatoria` : null;
+  }
+  if (photos.length > MAX_PHOTOS_PER_REQUEST) return `Máximo ${MAX_PHOTOS_PER_REQUEST} fotos por vez`;
+  for (const p of photos) {
+    if (typeof p !== 'string' || !p.startsWith('data:image/')) return 'Una de las fotos no es una imagen válida';
+    if (p.length > MAX_PHOTO_BYTES) return 'Una de las imágenes es muy pesada, probá con otra';
+  }
+  return null;
+}
+
+async function insertImages(reportId, photos, kind, uploadedBy) {
+  for (const p of photos) {
+    await db.run(
+      'INSERT INTO maintenance_report_images (maintenance_report_id, data_url, kind, uploaded_by) VALUES (?, ?, ?, ?)',
+      [reportId, p, kind, uploadedBy]
+    );
+  }
+}
+
+// Sección 4: bloqueo REAL de tareas duplicadas por doble click. El
+// frontend genera un "request_token" nuevo cada vez que abre el
+// formulario y lo manda en el POST. Como maintenance_reports tiene un
+// índice UNIQUE sobre request_token (ver schema.js), si dos clicks mandan
+// el mismo token, como mucho uno de los dos inserts tiene éxito — el otro
+// cae en el catch de abajo (isUniqueViolation) y en vez de fallar o crear
+// una segunda fila, se devuelve la fila que YA se creó. Esto funciona
+// incluso si las dos requests llegan casi al mismo tiempo (no depende de
+// que el frontend llegue a deshabilitar el botón a tiempo).
+function isUniqueViolation(e) {
+  const msg = String((e && e.message) || '');
+  return !!(e && (e.code === '23505' || /UNIQUE constraint failed/i.test(msg) || /duplicate key value/i.test(msg)));
+}
+
+async function findByRequestToken(request_token) {
+  if (!request_token) return null;
+  return db.get('SELECT * FROM maintenance_reports WHERE request_token = ?', [request_token]);
+}
+
+async function loadReportDetail(id) {
+  const report = await db.get(
+    `SELECT m.*, s.name AS sucursal_name, cb.name AS created_by_name, ab.name AS assigned_to_name
+     FROM maintenance_reports m
+     LEFT JOIN sucursales s ON s.id = m.sucursal_id
+     LEFT JOIN users cb ON cb.id = m.created_by
+     LEFT JOIN users ab ON ab.id = m.assigned_to
+     WHERE m.id = ?`,
+    [id]
+  );
+  if (!report) return null;
+  const images = await db.all(
+    'SELECT id, data_url, kind, created_at FROM maintenance_report_images WHERE maintenance_report_id = ? ORDER BY id ASC',
+    [id]
+  );
+  report.images = images.filter((i) => i.kind === 'inicial');
+  report.completion_images = images.filter((i) => i.kind === 'finalizacion');
+  return report;
+}
 
 // Sección 30: lista de "Área" para la EVALUACIÓN de Mantenimiento — un
 // concepto distinto de MAINT_AREAS de arriba (que describe el lugar físico
@@ -105,17 +190,10 @@ function register(router) {
     // del listado (GET /api/maintenance), este detalle hacía un SELECT *
     // sin JOIN, así que el drawer siempre mostraba en blanco la sucursal y
     // el nombre del Staff asignado (¡ambos ya usados en el HTML del drawer
-    // desde antes de esta ronda!). Se corrige agregando el mismo JOIN que
-    // ya usa el listado.
-    const report = await db.get(
-      `SELECT m.*, s.name AS sucursal_name, cb.name AS created_by_name, ab.name AS assigned_to_name
-       FROM maintenance_reports m
-       LEFT JOIN sucursales s ON s.id = m.sucursal_id
-       LEFT JOIN users cb ON cb.id = m.created_by
-       LEFT JOIN users ab ON ab.id = m.assigned_to
-       WHERE m.id = ?`,
-      [req.params.id]
-    );
+    // desde antes de esta ronda!). Se corrigió agregando el mismo JOIN que
+    // ya usa el listado. Ronda 5: además trae la galería completa de fotos
+    // (inicial y de finalización) desde maintenance_report_images.
+    const report = await loadReportDetail(req.params.id);
     if (!report) { res.json({ error: 'No encontrada' }, 404); return; }
     if (!(await canAccessReport(user, report))) { res.json({ error: 'No tenés acceso a esta observación' }, 403); return; }
 
@@ -140,8 +218,9 @@ function register(router) {
     if (!user) return;
     const {
       sucursal_id, area, description, urgent, dangerous, visible_to_client, blocks_operation,
-      priority, photo_data_url,
+      priority, request_token,
     } = req.body || {};
+    const photos = photosFromBody(req.body || {});
 
     if (!sucursal_id) { res.json({ error: 'La sucursal es obligatoria' }, 400); return; }
     if (roles.MAINT_SCOPED_VIEW_ROLES.includes(user.role) && !(await userSucursalIds(user.id)).includes(Number(sucursal_id))) {
@@ -150,19 +229,60 @@ function register(router) {
     if (!area || !MAINT_AREAS.includes(area)) { res.json({ error: 'Área inválida' }, 400); return; }
     if (!description || !description.trim()) { res.json({ error: 'La descripción es obligatoria' }, 400); return; }
     if (!priority || !MAINT_PRIORITIES.includes(priority)) { res.json({ error: 'Prioridad inválida' }, 400); return; }
-    if (!photo_data_url || !photo_data_url.startsWith('data:image/')) { res.json({ error: 'La foto es obligatoria' }, 400); return; }
-    if (photo_data_url.length > 3_500_000) { res.json({ error: 'La imagen es muy pesada, probá con otra' }, 400); return; }
+    const photoError = validatePhotos(photos, { label: 'La foto' });
+    if (photoError) { res.json({ error: photoError }, 400); return; }
 
-    const result = await db.run(
-      `INSERT INTO maintenance_reports
-         (sucursal_id, area, description, urgent, dangerous, visible_to_client, blocks_operation, priority, photo_data_url, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        sucursal_id, area, description.trim(), urgent ? 1 : 0, dangerous ? 1 : 0,
-        visible_to_client ? 1 : 0, blocks_operation ? 1 : 0, priority, photo_data_url, user.id,
-      ]
-    );
+    // Sección 4: si este request_token ya generó una tarea (doble click,
+    // reintento de red, etc.), devolvemos la que ya existe en vez de crear
+    // una segunda. Esto cubre el caso en que el primer click ya terminó de
+    // guardar antes de que llegue el segundo.
+    if (request_token) {
+      const existing = await findByRequestToken(request_token);
+      if (existing) { res.json({ id: existing.id, idempotent: true }); return; }
+    }
+
+    let result;
+    try {
+      result = await db.run(
+        `INSERT INTO maintenance_reports
+           (sucursal_id, area, description, urgent, dangerous, visible_to_client, blocks_operation, priority, photo_data_url, created_by, request_token)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          sucursal_id, area, description.trim(), urgent ? 1 : 0, dangerous ? 1 : 0,
+          visible_to_client ? 1 : 0, blocks_operation ? 1 : 0, priority, photos[0], user.id, request_token || null,
+        ]
+      );
+    } catch (e) {
+      // Sección 4 (caso real de carrera): las dos requests del doble click
+      // llegaron casi juntas y las dos pasaron la verificación de arriba
+      // antes de que la primera terminara de insertar. El índice UNIQUE de
+      // request_token hace que la segunda inserción falle acá — en vez de
+      // propagar el error, se devuelve la fila que la primera sí creó.
+      if (request_token && isUniqueViolation(e)) {
+        const existing = await findByRequestToken(request_token);
+        if (existing) { res.json({ id: existing.id, idempotent: true }); return; }
+      }
+      throw e;
+    }
+    await insertImages(result.lastInsertRowid, photos, 'inicial', user.id);
     res.json({ id: result.lastInsertRowid });
+  });
+
+  // Sección 3: agregar más fotos a una tarea ya creada (no solo al
+  // momento de cargarla). Mismos roles que pueden cargar observaciones.
+  router.post('/api/maintenance/:id/photos', async (req, res) => {
+    const user = requireRole(req, res, roles.MAINT_CREATE_ROLES);
+    if (!user) return;
+    const report = await db.get('SELECT * FROM maintenance_reports WHERE id = ?', [req.params.id]);
+    if (!report) { res.json({ error: 'No encontrada' }, 404); return; }
+    if (roles.MAINT_SCOPED_VIEW_ROLES.includes(user.role) && !(await userSucursalIds(user.id)).includes(Number(report.sucursal_id))) {
+      res.json({ error: 'No tenés acceso a esta observación' }, 403); return;
+    }
+    const photos = photosFromBody(req.body || {});
+    const photoError = validatePhotos(photos, { label: 'La foto' });
+    if (photoError) { res.json({ error: photoError }, 400); return; }
+    await insertImages(report.id, photos, 'inicial', user.id);
+    res.json({ ok: true });
   });
 
   // Gestión (solo Admin General / Gerente de Mantenimiento): materiales,
@@ -201,7 +321,11 @@ function register(router) {
   });
 
   // Staff de Mantenimiento: marcar como finalizada (con observación final
-  // opcional). Solo el Staff asignado puede hacerlo.
+  // opcional). Solo el Staff asignado puede hacerlo. Ronda 5, sección 9:
+  // la foto de finalización pasa a ser OBLIGATORIA — validada acá, no solo
+  // mostrada como obligatoria en el frontend, así que no hay forma de
+  // completar una tarea sin fotografía ni siquiera llamando a la API
+  // directamente.
   router.post('/api/maintenance/:id/complete', async (req, res) => {
     const user = requireRole(req, res, ['staff_mantenimiento']);
     if (!user) return;
@@ -209,11 +333,80 @@ function register(router) {
     if (!report) { res.json({ error: 'No encontrada' }, 404); return; }
     if (report.assigned_to !== user.id) { res.json({ error: 'No tenés esta tarea asignada' }, 403); return; }
     const { staff_notes } = req.body || {};
+    const photos = photosFromBody(req.body || {});
+    const photoError = validatePhotos(photos, { label: 'La foto de finalización' });
+    if (photoError) { res.json({ error: photoError }, 400); return; }
     await db.run(
-      `UPDATE maintenance_reports SET status = 'finalizada', completed_at = ?, staff_notes = ? WHERE id = ?`,
-      [new Date().toISOString(), (staff_notes || '').trim() || null, report.id]
+      `UPDATE maintenance_reports SET status = 'finalizada', completed_at = ?, staff_notes = ?, completion_photo_data_url = ? WHERE id = ?`,
+      [new Date().toISOString(), (staff_notes || '').trim() || null, photos[0], report.id]
     );
+    await insertImages(report.id, photos, 'finalizacion', user.id);
     res.json({ ok: true });
+  });
+
+  // Sección 1: eliminar una tarea de mantenimiento, de verdad. Solo Admin
+  // General y Gerente de Mantenimiento (MAINT_MANAGE_ROLES, exactamente lo
+  // pedido) — ningún otro rol tiene esta ruta disponible ni aunque llame a
+  // la API directo. Las evaluaciones (maintenance_evaluations) y las
+  // fotos (maintenance_report_images) tienen FK "ON DELETE CASCADE" hacia
+  // esta tabla (ver schema.js), así que un solo DELETE se lleva también
+  // todo lo relacionado, sin dejar registros huérfanos.
+  router.delete('/api/maintenance/:id', async (req, res) => {
+    const user = requireRole(req, res, roles.MAINT_MANAGE_ROLES);
+    if (!user) return;
+    const report = await db.get('SELECT * FROM maintenance_reports WHERE id = ?', [req.params.id]);
+    if (!report) { res.json({ error: 'No encontrada' }, 404); return; }
+    await db.run('DELETE FROM maintenance_reports WHERE id = ?', [report.id]);
+    res.json({ ok: true });
+  });
+
+  // Sección 13: Staff de Mantenimiento registra un trabajo que YA hizo y
+  // que no estaba cargado en el sistema ("Agregar tarea realizada"). A
+  // propósito usa un endpoint PROPIO en vez de reusar POST /api/maintenance
+  // (que no está permitido para este rol) + PATCH de asignación (tampoco
+  // permitido): así es IMPOSIBLE que este endpoint termine creando una
+  // tarea para otra persona, sin importar qué mande el body —
+  // created_by/assigned_to quedan siempre en el propio usuario, y el
+  // estado queda directamente en "finalizada" (documenta algo que ya se
+  // hizo, no algo pendiente de asignar). La foto es obligatoria, igual que
+  // al finalizar una tarea asignada por otro.
+  router.post('/api/maintenance/self-report', async (req, res) => {
+    const user = requireRole(req, res, ['staff_mantenimiento']);
+    if (!user) return;
+    const { sucursal_id, area, description, request_token } = req.body || {};
+    const photos = photosFromBody(req.body || {});
+
+    if (!sucursal_id) { res.json({ error: 'La sucursal es obligatoria' }, 400); return; }
+    if (!area || !MAINT_AREAS.includes(area)) { res.json({ error: 'Área inválida' }, 400); return; }
+    if (!description || !description.trim()) { res.json({ error: 'La descripción es obligatoria' }, 400); return; }
+    const photoError = validatePhotos(photos, { label: 'La foto del trabajo realizado' });
+    if (photoError) { res.json({ error: photoError }, 400); return; }
+
+    if (request_token) {
+      const existing = await findByRequestToken(request_token);
+      if (existing) { res.json({ id: existing.id, idempotent: true }); return; }
+    }
+
+    const now = new Date().toISOString();
+    let result;
+    try {
+      result = await db.run(
+        `INSERT INTO maintenance_reports
+           (sucursal_id, area, description, priority, photo_data_url, created_by, request_token,
+            assigned_to, assigned_at, status, completed_at, completion_photo_data_url, self_reported)
+         VALUES (?, ?, ?, 'media', ?, ?, ?, ?, ?, 'finalizada', ?, ?, 1)`,
+        [sucursal_id, area, description.trim(), photos[0], user.id, request_token || null, user.id, now, now, photos[0]]
+      );
+    } catch (e) {
+      if (request_token && isUniqueViolation(e)) {
+        const existing = await findByRequestToken(request_token);
+        if (existing) { res.json({ id: existing.id, idempotent: true }); return; }
+      }
+      throw e;
+    }
+    await insertImages(result.lastInsertRowid, photos, 'inicial', user.id);
+    await insertImages(result.lastInsertRowid, photos, 'finalizacion', user.id);
+    res.json({ id: result.lastInsertRowid });
   });
 
   // ---------------------------------------------------------------------

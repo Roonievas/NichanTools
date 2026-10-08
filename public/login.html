@@ -55,8 +55,18 @@
 <script src="/js/roles.js"></script>
 <script>
 (async () => {
+  // Sección 16-17: avisar por qué volvió a Login, cuando vino de un cierre
+  // automático (inactividad) o de una sesión que el backend ya no aceptaba.
+  const motivo = new URLSearchParams(window.location.search).get('motivo');
+  if (motivo === 'inactividad') {
+    document.getElementById('errorMsg').textContent = 'Tu sesión se cerró automáticamente por 10 minutos de inactividad.';
+  } else if (motivo === 'sesion') {
+    document.getElementById('errorMsg').textContent = 'Tu sesión ya no es válida. Iniciá sesión de nuevo.';
+  }
   // Si ya hay sesión activa, saltar directo al tablero.
-  try { await Api.me(); window.location.href = '/board.html'; return; } catch {}
+  if (!motivo) {
+    try { await Api.me(); window.location.href = '/board.html'; return; } catch {}
+  }
   try {
     const { logo_data_url, watermark_data_url } = await Api.settings();
     try { localStorage.setItem('cg_logo_cache_v1', logo_data_url || 'none'); } catch { /* no disponible */ }

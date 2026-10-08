@@ -1,9 +1,9 @@
-const { verify } = require('../auth');
+const auth = require('../auth');
 const roles = require('../roles');
 
 function requireAuth(req, res) {
   const token = req.cookies.session;
-  const user = verify(token);
+  const user = auth.verify(token);
   if (!user) {
     res.json({ error: 'No autenticado' }, 401);
     return null;
@@ -18,6 +18,17 @@ function requireAuth(req, res) {
     res.json({ error: 'Tu sesión quedó desactualizada, iniciá sesión de nuevo' }, 401);
     return null;
   }
+  // Cierre de sesión por inactividad (ronda 5, secciones 16-17): se valida
+  // en CADA request autenticada, no solo al loguearse, para que ningún
+  // endpoint protegido siga siendo usable después de 10 minutos reales sin
+  // actividad, aunque la firma/expiración del token todavía sean válidas.
+  if (!auth.isSessionActive(user.sid)) {
+    auth.destroySession(user.sid);
+    res.clearCookie('session');
+    res.json({ error: 'Tu sesión se cerró por inactividad. Iniciá sesión de nuevo.' }, 401);
+    return null;
+  }
+  auth.touchSession(user.sid);
   req.user = user;
   return user;
 }
