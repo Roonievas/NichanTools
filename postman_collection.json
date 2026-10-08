@@ -1,0 +1,162 @@
+{
+  "info": {
+    "name": "Cine Gestión — API (Ronda 5, sección 23)",
+    "description": "Colección de ejemplo para probar la API de Cine Gestión con Postman: login, permisos por rol, y los endpoints nuevos/modificados de esta ronda (Mantenimiento). Pensada como punto de partida, no como cobertura exhaustiva de los ~90 endpoints de la app.\n\nCómo usarla:\n1. Seteá la variable de colección `baseUrl` (por defecto http://localhost:5000).\n2. Postman guarda la cookie de sesión automáticamente entre requests de la misma colección (cookie jar), así que corré primero algún request de la carpeta \"Auth\" con un usuario de prueba y las siguientes requests ya van a ir autenticadas como ese usuario.\n3. Para probar un permiso denegado (403), logueate con un usuario de otro rol y corré el mismo request de antes: debería devolver 403 en vez de 200/201.\n4. Los usuarios de ejemplo (ver src/seed.js) son: gerente/cambiar123 (admin_general), supervisor1/cambiar123, staff1/cambiar123 (staff_operaciones), gte-mantenimiento1/cambiar123 (gerente_mantenimiento), staff-mantenimiento1/cambiar123 (staff_mantenimiento). Cambiá estas contraseñas antes de usar la app con datos reales.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5000" }
+  ],
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Login OK (admin_general)",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('200 y devuelve el usuario', function () {",
+            "  pm.response.to.have.status(200);",
+            "  pm.expect(pm.response.json()).to.have.property('role');",
+            "});"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"username\": \"gerente\",\n  \"password\": \"cambiar123\"\n}" },
+            "url": "{{baseUrl}}/api/login"
+          }
+        },
+        {
+          "name": "Login con contraseña incorrecta (401)",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('401 - usuario o contraseña incorrectos', function () {",
+            "  pm.response.to.have.status(401);",
+            "});"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"username\": \"gerente\",\n  \"password\": \"contraseña-mala\"\n}" },
+            "url": "{{baseUrl}}/api/login"
+          }
+        },
+        {
+          "name": "Me (requiere sesión)",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('200 si hay sesión, 401 si no', function () {",
+            "  pm.expect([200, 401]).to.include(pm.response.code);",
+            "});"
+          ] } }],
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/me" }
+        },
+        {
+          "name": "Touch (renueva la sesión por actividad — sección 16)",
+          "request": { "method": "POST", "url": "{{baseUrl}}/api/auth/touch" }
+        },
+        {
+          "name": "Me SIN sesión (401 esperado)",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('401 sin cookie de sesión', function () { pm.response.to.have.status(401); });"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Cookie", "value": "session=" }],
+            "url": "{{baseUrl}}/api/me"
+          }
+        },
+        {
+          "name": "Logout",
+          "request": { "method": "POST", "url": "{{baseUrl}}/api/logout" }
+        }
+      ]
+    },
+    {
+      "name": "Mantenimiento",
+      "item": [
+        { "name": "Listar áreas físicas (incluye 'Lobby' — sección 6)", "request": { "method": "GET", "url": "{{baseUrl}}/api/maintenance/areas" } },
+        { "name": "Listar observaciones", "request": { "method": "GET", "url": "{{baseUrl}}/api/maintenance" } },
+        {
+          "name": "Crear observación (múltiples fotos + request_token — secciones 2-4)",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('200 y devuelve id', function () { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.have.property('id'); });"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"sucursal_id\": 1,\n  \"area\": \"Lobby\",\n  \"description\": \"Prueba Postman\",\n  \"priority\": \"media\",\n  \"photos\": [\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=\"],\n  \"request_token\": \"{{$guid}}\"\n}" },
+            "url": "{{baseUrl}}/api/maintenance"
+          }
+        },
+        {
+          "name": "Crear SIN foto (400 esperado)",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('400 - la foto es obligatoria', function () { pm.response.to.have.status(400); });"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"sucursal_id\": 1,\n  \"area\": \"Lobby\",\n  \"description\": \"Sin foto\",\n  \"priority\": \"media\"\n}" },
+            "url": "{{baseUrl}}/api/maintenance"
+          }
+        },
+        {
+          "name": "Finalizar SIN foto de finalización (400 esperado — sección 9)",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('400 - foto de finalización obligatoria', function () { pm.response.to.have.status(400); });"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"staff_notes\": \"listo\"\n}" },
+            "url": "{{baseUrl}}/api/maintenance/1/complete"
+          }
+        },
+        {
+          "name": "Eliminar como rol sin permiso (403 esperado — sección 1)",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('403 si no es admin_general/gerente_mantenimiento', function () { pm.response.to.have.status(403); });"
+          ] } }],
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/api/maintenance/1" }
+        },
+        { "name": "Eliminar (como Admin General / Gerente de Mantenimiento)", "request": { "method": "DELETE", "url": "{{baseUrl}}/api/maintenance/1" } },
+        {
+          "name": "Self-report de Staff (no puede asignar a otro — sección 13)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"sucursal_id\": 1,\n  \"area\": \"Baños\",\n  \"description\": \"Trabajo ya realizado\",\n  \"photos\": [\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=\"],\n  \"assigned_to\": 999\n}" },
+            "url": "{{baseUrl}}/api/maintenance/self-report"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Tareas (Operaciones)",
+      "item": [
+        { "name": "Listar tareas", "request": { "method": "GET", "url": "{{baseUrl}}/api/tasks" } },
+        {
+          "name": "Listar tareas filtradas (area_id + sucursal_id)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/tasks?area_id=1&sucursal_id=1" }
+        },
+        {
+          "name": "Crear tarea (403 esperado para Staff)",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('Staff no puede crear tareas (403)', function () { pm.response.to.have.status(403); });"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"area_id\": 1,\n  \"sucursal_id\": 1,\n  \"title\": \"Prueba Postman\"\n}" },
+            "url": "{{baseUrl}}/api/tasks"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Notificaciones",
+      "item": [
+        { "name": "Listar notificaciones", "request": { "method": "GET", "url": "{{baseUrl}}/api/notifications" } }
+      ]
+    }
+  ]
+}

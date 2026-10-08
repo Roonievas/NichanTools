@@ -12,7 +12,56 @@ instalado. Guarda los datos en SQLite (un archivo) por defecto, y también
 puede usar una base PostgreSQL gratuita (Supabase) si querés que los datos
 persistan sí o sí en un hosting gratuito.
 
-## Novedades de esta versión (v8 / Ronda 4)
+## Novedades de esta versión (v9 / Ronda 5)
+
+Ronda de cambios sobre el documento "PROMPT — NUEVAS MODIFICACIONES CINE
+GESTIÓN" (28 secciones). El detalle completo — causa de cada bug, archivo
+por archivo, qué se verificó y el análisis de arquitectura pedido — está en
+`INFORME_RONDA_5.md`. Resumen:
+
+- **Mantenimiento — eliminar tareas**: nuevo `DELETE /api/maintenance/:id`,
+  solo para Admin General / Gerente de Mantenimiento; borra en cascada sus
+  fotos y evaluaciones (sin registros huérfanos).
+- **Mantenimiento — fotos**: ahora se pueden elegir varias fotos a la vez
+  (galería) y/o sacarlas con la cámara del celular, de a una o varias veces
+  (se van sumando, nunca se pisan), tanto al cargar una tarea como después
+  (botón "+ Agregar fotos" en el detalle). Antes solo se podía cargar una
+  foto en total — era un bug real.
+- **Mantenimiento — tareas duplicadas**: un doble click en "Guardar" ya no
+  crea tareas repetidas. El frontend deshabilita el botón, pero la
+  protección real está en el backend (`request_token` + índice UNIQUE): aun
+  dos requests casi simultáneas solo crean una fila.
+- **Mantenimiento — permisos del Gerente**: se investigó a fondo el reporte
+  de que Gerente de Mantenimiento no podía modificar una tarea; no se pudo
+  reproducir (ver informe) — el síntoma coincide con un bug de otra ronda ya
+  corregido antes de este pedido.
+- **Mantenimiento — área "Lobby"**: agregada a la lista de áreas físicas.
+- **Mantenimiento — tabla de Gerencia**: filtros por Estado, Prioridad,
+  Sucursal, Área, Descripción, Creador, Asignado, Leída y rango de fechas,
+  con pill "Filtros" para mostrar/ocultar la barra; columna Descripción
+  redimensionable arrastrando su borde (y más ancha por defecto).
+- **Mantenimiento — Staff**: las tareas se ven ordenadas por fecha, con
+  filtro por Prioridad, selector Lista/Cuadro (igual que Operaciones), foto
+  obligatoria para finalizar (validado también en el backend) y una opción
+  nueva, "+ Agregar tarea realizada", para registrar un trabajo propio ya
+  hecho que no estaba cargado (sin poder asignárselo a otra persona).
+- **Mi Tablero**: la pestaña "Completadas" ahora existe siempre (nunca se
+  oculta) y lista todo el historial; lo que cambia según el día es la tarea
+  del listado "Pendientes" (se sigue viendo el mismo día que se completa, y
+  al otro día deja de listarse ahí — nunca se borra de la base).
+- **Sesión**: cierre automático real tras 10 minutos sin actividad —
+  invalidado en el servidor (no solo un redirect del frontend con el token
+  todavía válido); ningún endpoint protegido sigue aceptando esa sesión.
+- **Rendimiento**: se encontraron y corrigieron dos problemas reales de
+  N+1 (`/api/users` y `/api/tasks` hacían varias queries por fila en un
+  loop), se agregaron índices que no existían en ninguna tabla, y se subió
+  el límite de tamaño de request para que varias fotos juntas no fallen.
+  Detalle completo (causa, cambio, impacto medido) en el informe.
+- **Arquitectura**: análisis de Hostinger, Wix, Vercel, Neon vs. Supabase,
+  Postman y JWT, con una recomendación concreta — nada de esto se migró ni
+  se implementó, es solo el análisis pedido.
+
+## Novedades de la versión anterior (v8 / Ronda 4)
 
 Ronda de cambios sobre el documento "PROMPT — IMPLEMENTACIÓN DE CAMBIOS CINE
 GESTIÓN / Ronda 3 — 29/09/2026" (41 secciones). El detalle completo,
