@@ -11,6 +11,7 @@ const ROLES = [
   'supervisor',
   'staff_operaciones',
   'staff_mantenimiento',
+  'directora_operaciones',
 ];
 
 const ROLE_LABEL = {
@@ -20,39 +21,48 @@ const ROLE_LABEL = {
   supervisor: 'Supervisor',
   staff_operaciones: 'Staff de Operaciones',
   staff_mantenimiento: 'Staff de Mantenimiento',
+  directora_operaciones: 'Directora de Operaciones',
 };
 
-const ADMIN_ROLES = ['admin_general'];
+// Ronda 6, sección 5: "Directora de Operaciones" tiene EXACTAMENTE los
+// mismos permisos que Administrador General — se agrega a cada grupo de
+// roles de este archivo (espejo de src/roles.js), no solo acá.
+const ADMIN_ROLES = ['admin_general', 'directora_operaciones'];
 // Ven y gestionan los tableros de Operaciones sin restricción de área/sucursal.
-const OPS_UNRESTRICTED_ROLES = ['admin_general', 'gerente_operaciones'];
+const OPS_UNRESTRICTED_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
 // Pueden crear tareas de Operaciones (Gerente de Mantenimiento NO).
-const OPS_MANAGE_ROLES = ['admin_general', 'gerente_operaciones', 'supervisor'];
+const OPS_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor'];
 // Quiénes tienen "Mi Tablero" (tareas personales).
-const PERSONAL_TASK_ROLES = ['admin_general', 'gerente_mantenimiento', 'gerente_operaciones', 'supervisor'];
+const PERSONAL_TASK_ROLES = ['admin_general', 'directora_operaciones', 'gerente_mantenimiento', 'gerente_operaciones', 'supervisor'];
 // Quiénes pueden cargar anomalías de Mantenimiento.
-const MAINT_CREATE_ROLES = ['admin_general', 'gerente_mantenimiento', 'gerente_operaciones', 'supervisor'];
+const MAINT_CREATE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_mantenimiento', 'gerente_operaciones', 'supervisor'];
 // Quiénes gestionan (revisan/completan/asignan) anomalías de Mantenimiento.
-const MAINT_MANAGE_ROLES = ['admin_general', 'gerente_mantenimiento'];
-const MAINT_UNRESTRICTED_VIEW_ROLES = ['admin_general', 'gerente_mantenimiento'];
+const MAINT_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_mantenimiento'];
+const MAINT_UNRESTRICTED_VIEW_ROLES = ['admin_general', 'directora_operaciones', 'gerente_mantenimiento'];
 const MAINT_SCOPED_VIEW_ROLES = ['gerente_operaciones', 'supervisor'];
 // Quiénes ven el módulo de Mantenimiento en la navegación (todos salvo Staff de Operaciones).
-const MAINT_NAV_ROLES = ['admin_general', 'gerente_mantenimiento', 'gerente_operaciones', 'supervisor', 'staff_mantenimiento'];
-const NOTIF_CHAT_ROLES = ['admin_general', 'gerente_mantenimiento', 'gerente_operaciones', 'supervisor'];
+const MAINT_NAV_ROLES = ['admin_general', 'directora_operaciones', 'gerente_mantenimiento', 'gerente_operaciones', 'supervisor', 'staff_mantenimiento'];
+const NOTIF_CHAT_ROLES = ['admin_general', 'directora_operaciones', 'gerente_mantenimiento', 'gerente_operaciones', 'supervisor'];
 const NOTIF_REACT_ROLES = ['staff_operaciones', 'staff_mantenimiento'];
 // Ven Tableros de Operaciones / Calendario / Objetivos (funcionalidad de
 // Operaciones no tocada por este pedido: se conserva para
-// Admin/GteOps/Supervisor/StaffOps; Gerente de Mantenimiento y Staff de
-// Mantenimiento quedan fuera de estas pantallas, que no forman parte de su rol).
-const OPS_NAV_ROLES = ['admin_general', 'gerente_operaciones', 'supervisor', 'staff_operaciones'];
+// Admin/Directora de Operaciones/GteOps/Supervisor/StaffOps; Gerente de
+// Mantenimiento y Staff de Mantenimiento quedan fuera de estas pantallas de
+// GESTIÓN, aunque desde la ronda 6 sí entran al Calendario en solo lectura
+// — ver CALENDAR_READONLY_ROLES/CALENDAR_VIEW_ROLES).
+const OPS_NAV_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor', 'staff_operaciones'];
 // Un Supervisor no puede asignar tareas a estos roles, ni borrar tareas creadas por ellos.
-const OPS_SUPERVISOR_RESTRICTED_ROLES = ['admin_general', 'gerente_operaciones'];
+const OPS_SUPERVISOR_RESTRICTED_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
+// Ronda 6, sección 3: acceso de SOLO LECTURA al Calendario para Mantenimiento.
+const CALENDAR_READONLY_ROLES = ['gerente_mantenimiento', 'staff_mantenimiento'];
+const CALENDAR_VIEW_ROLES = [...OPS_NAV_ROLES, ...CALENDAR_READONLY_ROLES];
 
 // Objetivos individuales (jerarquía) — espejo de src/roles.js.
-const EVAL_SUPERVISOR_ROLES = ['admin_general', 'gerente_operaciones'];
-const EVAL_STAFF_ROLES = ['admin_general', 'supervisor'];
-const OBJ_ASSIGN_TO_SUPERVISOR_ROLES = ['admin_general', 'gerente_operaciones'];
-const OBJ_ASSIGN_TO_STAFF_ROLES = ['admin_general', 'supervisor', 'gerente_operaciones'];
-const REPORTS_NAV_ROLES = ['admin_general', 'gerente_mantenimiento', 'gerente_operaciones', 'supervisor'];
+const EVAL_SUPERVISOR_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
+const EVAL_STAFF_ROLES = ['admin_general', 'directora_operaciones', 'supervisor'];
+const OBJ_ASSIGN_TO_SUPERVISOR_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
+const OBJ_ASSIGN_TO_STAFF_ROLES = ['admin_general', 'directora_operaciones', 'supervisor', 'gerente_operaciones'];
+const REPORTS_NAV_ROLES = ['admin_general', 'directora_operaciones', 'gerente_mantenimiento', 'gerente_operaciones', 'supervisor'];
 
 function isAdmin(role) { return ADMIN_ROLES.includes(role); }
 function isOpsUnrestricted(role) { return OPS_UNRESTRICTED_ROLES.includes(role); }

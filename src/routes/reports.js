@@ -211,14 +211,23 @@ async function fetchObjetivosSheets(user, { from, to, statuses }) {
   }
 
   // Hoja 3: objetivos individuales (nueva lógica jerárquica).
+  // Sección 13 (ronda 6): un objetivo puede tener varios asignados — la
+  // visibilidad y el nombre que se exporta ya no pueden depender solo de la
+  // columna assigned_to (que ahora solo refleja al primero), se resuelven
+  // contra la tabla puente personal_objective_assignees.
   const objClauses = [];
   const objParams = [];
   if (!roles.isAdmin(user.role)) {
     if (user.role === 'gerente_operaciones') {
-      objClauses.push(`(po.assigned_to IN (SELECT id FROM users WHERE role = 'supervisor') OR po.assigned_by = ?)`);
+      objClauses.push(`(EXISTS (
+        SELECT 1 FROM personal_objective_assignees poa JOIN users u ON u.id = poa.user_id
+        WHERE poa.objective_id = po.id AND u.role IN ('supervisor', 'staff_operaciones')
+      ) OR po.assigned_by = ?)`);
       objParams.push(user.id);
     } else {
-      objClauses.push('(po.assigned_to = ? OR po.assigned_by = ?)');
+      objClauses.push(`(EXISTS (
+        SELECT 1 FROM personal_objective_assignees poa WHERE poa.objective_id = po.id AND poa.user_id = ?
+      ) OR po.assigned_by = ?)`);
       objParams.push(user.id, user.id);
     }
   }
@@ -226,16 +235,29 @@ async function fetchObjetivosSheets(user, { from, to, statuses }) {
   if (to) { objClauses.push('po.end_date <= ?'); objParams.push(to); }
   const objWhere = objClauses.length ? `WHERE ${objClauses.join(' AND ')}` : '';
   const objectives = await db.all(
-    `SELECT po.*, ua.name AS assigned_to_name, ub.name AS assigned_by_name
+    `SELECT po.*, ub.name AS assigned_by_name
      FROM personal_objectives po
-     LEFT JOIN users ua ON ua.id = po.assigned_to
      LEFT JOIN users ub ON ub.id = po.assigned_by
      ${objWhere} ORDER BY po.id DESC`,
     objParams
   );
+  const objIds = objectives.map((o) => o.id);
+  const objAssigneeNames = new Map();
+  if (objIds.length > 0) {
+    const assigneeRows = await db.all(
+      `SELECT poa.objective_id, u.name FROM personal_objective_assignees poa
+       JOIN users u ON u.id = poa.user_id WHERE poa.objective_id IN (${objIds.map(() => '?').join(',')}) ORDER BY u.name`,
+      objIds
+    );
+    for (const r of assigneeRows) {
+      if (!objAssigneeNames.has(r.objective_id)) objAssigneeNames.set(r.objective_id, []);
+      objAssigneeNames.get(r.objective_id).push(r.name);
+    }
+  }
   const objRows = [['ID', 'Título', 'Descripción', 'Asignado a', 'Asignado por', 'Fecha inicio', 'Fecha fin', 'Link externo', 'Subtareas hechas', 'Subtareas total', 'Observaciones diarias cargadas', 'Progreso (%)', 'Estado (estimado)']];
   const today = new Date().toISOString().slice(0, 10);
   for (const o of objectives) {
+    o.assigned_to_name = (objAssigneeNames.get(o.id) || []).join(', ');
     const subs = await db.all('SELECT completed FROM personal_objective_subtasks WHERE objective_id = ?', [o.id]);
     const checkinCount = await db.get('SELECT COUNT(*) AS c FROM personal_objective_checkins WHERE objective_id = ?', [o.id]);
     const totalDays = (() => {

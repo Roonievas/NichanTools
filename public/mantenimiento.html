@@ -86,6 +86,15 @@
     <!-- Vista Staff: tarjetas (Cuadro) o tabla (Lista) de lo asignado -->
     <div id="staffView" style="display:none;">
       <p style="color:var(--muted); font-size:13px;">Estas son las tareas de mantenimiento que Gerencia te asignó (y las que registraste vos), ordenadas por fecha.</p>
+      <!-- Ronda 6, sección 4: selector de sucursal para Staff de Mantenimiento
+           asignado a más de una — solo filtra la VISTA, nunca cambia a qué
+           sucursal está asignado el reporte ni amplía su acceso (el backend
+           sigue devolviendo únicamente lo que ya le fue asignado). Oculto si
+           el Staff solo tiene una sucursal (no aporta nada filtrar entre 1). -->
+      <div class="field" id="staffSucursalFilterWrap" style="display:none; max-width:240px; margin-bottom:10px;">
+        <label>Sucursal</label>
+        <select id="staffSucursalFilter"><option value="">Todas mis sucursales</option></select>
+      </div>
       <div class="board" id="staffBoard" style="display:none;"></div>
       <div class="card-panel" id="staffListWrap" style="display:none;">
         <div class="table-scroll">
@@ -96,6 +105,32 @@
         </div>
       </div>
       <div class="empty-state" id="staffEmpty" style="display:none">No tenés tareas de mantenimiento asignadas por ahora.</div>
+    </div>
+
+    <!-- Ronda 6, sección 8: archivo de tareas finalizadas de Mantenimiento,
+         espejo del archivo de Operaciones (board.html #archivePanel) pero
+         totalmente separado (nunca se mezclan). Visible tanto para
+         Gerencia/Supervisor (managerView) como para Staff (staffView): en
+         ambos casos busca dentro de los reportes que YA tiene cargados ese
+         rol (reports o staffReports, según corresponda), que el backend ya
+         scopea por sucursal/asignación — nunca borra nada, solo filtra. -->
+    <div class="card-panel" id="maintArchivePanel" style="margin-top:24px;">
+      <h2>Archivo de tareas finalizadas</h2>
+      <p style="color:var(--muted); font-size:13px; margin-top:-6px;">
+        Buscá observaciones de mantenimiento ya finalizadas por rango de fecha de finalización, con su detalle y fotos completas.
+      </p>
+      <div class="filter-bar archive-filters" style="margin-bottom:0;">
+        <div class="field"><label>Finalizada desde</label><input type="date" id="maintArcFrom" /></div>
+        <div class="field"><label>Finalizada hasta</label><input type="date" id="maintArcTo" /></div>
+        <div class="field"><label>&nbsp;</label><button class="btn small" id="maintArchiveSearchBtn">Buscar</button></div>
+      </div>
+      <div class="table-scroll" style="margin-top:14px;">
+        <table class="list-table">
+          <thead><tr><th>Descripción</th><th>Sucursal</th><th>Área</th><th>Finalizada</th><th>Asignado</th></tr></thead>
+          <tbody id="maintArchiveBody"></tbody>
+        </table>
+      </div>
+      <div class="empty-state" id="maintArchiveEmpty">Buscá un rango de fechas para ver observaciones finalizadas.</div>
     </div>
   </div>
 
@@ -416,6 +451,15 @@ async function withSaveGuard(btn, fn) {
     document.getElementById('staffViewToggle').style.display = 'flex';
     document.getElementById('staffPriorityFilterWrap').style.display = 'block';
     document.getElementById('selfReportBtn').style.display = 'inline-block';
+    // Sección 4: el selector de sucursal solo tiene sentido si el Staff está
+    // asignado a más de una — con una sola, filtrar no cambia nada y solo
+    // agrega un control de más.
+    if (currentUser.sucursales && currentUser.sucursales.length > 1) {
+      document.getElementById('staffSucursalFilterWrap').style.display = 'block';
+      document.getElementById('staffSucursalFilter').innerHTML += currentUser.sucursales
+        .map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
+      document.getElementById('staffSucursalFilter').addEventListener('change', renderStaffCurrentView);
+    }
     setStaffView(staffView);
     document.getElementById('viewStaffCuadroBtn').addEventListener('click', () => setStaffView('cuadro'));
     document.getElementById('viewStaffListaBtn').addEventListener('click', () => setStaffView('lista'));
@@ -453,6 +497,7 @@ async function withSaveGuard(btn, fn) {
   document.getElementById('srSaveBtn').addEventListener('click', () => withSaveGuard(document.getElementById('srSaveBtn'), saveSelfReport));
   document.getElementById('eaCancelBtn').addEventListener('click', closeEvalStaffModal);
   document.getElementById('eaSaveBtn').addEventListener('click', saveStaffEvaluation);
+  document.getElementById('maintArchiveSearchBtn').addEventListener('click', searchMaintArchive);
   document.getElementById('edCloseBtn').addEventListener('click', closeEvalDetailModal);
 })();
 
@@ -863,8 +908,14 @@ function sortStaffReports(list) {
 }
 function filteredStaffReports() {
   const priority = document.getElementById('staffPriorityFilter').value;
+  // Sección 4: filtro de sucursal (solo vista — ver comentario en el HTML
+  // de staffSucursalFilterWrap). El <select> no existe/está oculto cuando
+  // el Staff tiene una sola sucursal, así que se chequea con optional-chaining.
+  const sucursalFilter = document.getElementById('staffSucursalFilter')?.value || '';
   const sorted = sortStaffReports(staffReports);
-  return priority ? sorted.filter((r) => r.priority === priority) : sorted;
+  return sorted
+    .filter((r) => !priority || r.priority === priority)
+    .filter((r) => !sucursalFilter || String(r.sucursal_id) === sucursalFilter);
 }
 
 async function loadStaffReports() {
@@ -1131,6 +1182,52 @@ function renderAreaSummary() {
     return `<tr><td>${escapeHtml(a)}</td><td>${totals.length}</td><td>${avg.toFixed(1)} / 90</td></tr>`;
   }).join('');
   body.innerHTML = rows || '<tr><td colspan="3" style="color:var(--muted)">Sin evaluaciones todavía</td></tr>';
+}
+
+// -----------------------------------------------------------------------
+// Ronda 6, sección 8: archivo de tareas finalizadas de Mantenimiento.
+// Espejo del archivo de Operaciones (board.html #archivePanel /
+// searchFinishedArchive): busca por rango de fecha de finalización dentro
+// de los reportes ya cargados para ESTE rol (nunca pide ni mezcla nada de
+// Operaciones) — nunca borra nada, "archivar" acá es solo un filtro de
+// vista. Gerencia/Supervisor usa "reports" (ya scopeado por sucursal en el
+// backend); Staff usa "staffReports" (ya scopeado a lo suyo).
+function maintArchiveSource() {
+  return currentUser.role === 'staff_mantenimiento' ? staffReports : reports;
+}
+
+function searchMaintArchive() {
+  const from = document.getElementById('maintArcFrom').value;
+  const to = document.getElementById('maintArcTo').value;
+  const body = document.getElementById('maintArchiveBody');
+  const empty = document.getElementById('maintArchiveEmpty');
+  const finished = maintArchiveSource().filter((r) => {
+    if (r.status !== 'finalizada' || !r.completed_at) return false;
+    const d = String(toJsDate(r.completed_at).toISOString()).slice(0, 10);
+    if (from && d < from) return false;
+    if (to && d > to) return false;
+    return true;
+  }).sort((a, b) => String(b.completed_at).localeCompare(String(a.completed_at)));
+
+  if (finished.length === 0) {
+    empty.style.display = 'block';
+    empty.textContent = (from || to) ? 'No se encontraron observaciones finalizadas en ese rango.' : 'Buscá un rango de fechas para ver observaciones finalizadas.';
+    body.innerHTML = '';
+    return;
+  }
+  empty.style.display = 'none';
+  body.innerHTML = finished.map((r) => `
+    <tr data-id="${r.id}">
+      <td>${escapeHtml(r.description)}</td>
+      <td>${escapeHtml(r.sucursal_name || '—')}</td>
+      <td>${escapeHtml(r.area)}</td>
+      <td>${fmtDateTime(r.completed_at)}</td>
+      <td>${escapeHtml(r.assigned_to_name || '—')}</td>
+    </tr>
+  `).join('');
+  body.querySelectorAll('tr').forEach((row) => {
+    row.addEventListener('click', () => openDetail(Number(row.dataset.id)));
+  });
 }
 </script>
 </body>

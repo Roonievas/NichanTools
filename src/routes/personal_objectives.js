@@ -27,6 +27,30 @@ async function sharesAreaWithSupervisor(supervisorId, staffId) {
   return staffAreas.some((a) => supAreas.includes(a));
 }
 
+// Sección 13 (ronda 6): un objetivo puede tener varios usuarios asignados.
+// personal_objective_assignees es la fuente de verdad real; la columna
+// assigned_to de personal_objectives se sigue completando (con el PRIMER
+// asignado) solo por compatibilidad con el resto del sistema que todavía
+// la lee directamente (ver migrateObjectiveAssigneesTable en schema.js).
+async function objectiveAssigneeIds(objectiveId) {
+  const rows = await db.all('SELECT user_id FROM personal_objective_assignees WHERE objective_id = ?', [objectiveId]);
+  return rows.map((r) => r.user_id);
+}
+async function isObjectiveAssignee(objectiveId, userId) {
+  const row = await db.get('SELECT 1 FROM personal_objective_assignees WHERE objective_id = ? AND user_id = ?', [objectiveId, userId]);
+  return !!row;
+}
+async function setObjectiveAssignees(objectiveId, userIds) {
+  const ids = [...new Set((userIds || []).map(Number).filter((n) => !Number.isNaN(n)))];
+  await db.run('DELETE FROM personal_objective_assignees WHERE objective_id = ?', [objectiveId]);
+  for (const uid of ids) {
+    await db.run('INSERT INTO personal_objective_assignees (objective_id, user_id) VALUES (?, ?)', [objectiveId, uid]);
+  }
+  // assigned_to: el primero de la lista, solo por compatibilidad hacia atrás.
+  await db.run('UPDATE personal_objectives SET assigned_to = ? WHERE id = ?', [ids[0] ?? null, objectiveId]);
+  return ids;
+}
+
 // A quién puede asignarle un objetivo individual quien hace el pedido:
 // Admin -> cualquiera. Gerente de Operaciones -> cualquier Supervisor Y,
 // desde la ronda 4 (sección 15), también directamente a cualquier Staff de
@@ -86,31 +110,105 @@ async function attachExtras(obj) {
     [obj.id]
   );
   obj.progress = await computeObjectiveProgress(obj);
-  // El detalle (GET /:id) no traía nombres/rol de asignado ni asignador (solo
-  // el listado los agregaba aparte): se completan acá para que el drawer de
-  // detalle siempre los tenga, y de paso quedan disponibles para las
-  // secciones 17 (foto opcional si el asignado es Staff) y 19 (estado
-  // visible, que necesita status/end_date, ya presentes en obj).
-  const ua = obj.assigned_to ? await db.get('SELECT name, role FROM users WHERE id = ?', [obj.assigned_to]) : null;
+  // Sección 13: la lista real de asignados (puede ser más de uno) sale de
+  // la tabla puente, no de la columna assigned_to (que solo refleja al
+  // primero, por compatibilidad). El detalle (GET /:id) no traía nombres/rol
+  // de asignado ni asignador (solo el listado los agregaba aparte): se
+  // completan acá para que el drawer de detalle siempre los tenga, y de paso
+  // quedan disponibles para las secciones 17 (foto opcional si TODOS los
+  // asignados son Staff) y 19 (estado visible, que necesita status/end_date,
+  // ya presentes en obj).
+  obj.assignees = await db.all(
+    `SELECT u.id, u.name, u.role FROM personal_objective_assignees poa
+     JOIN users u ON u.id = poa.user_id WHERE poa.objective_id = ? ORDER BY u.name`,
+    [obj.id]
+  );
   const ub = obj.assigned_by ? await db.get('SELECT name FROM users WHERE id = ?', [obj.assigned_by]) : null;
-  obj.assigned_to_name = ua ? ua.name : null;
-  obj.assigned_to_role = ua ? ua.role : null;
+  // Campos "assigned_to_*" en singular se mantienen (primer asignado) solo
+  // para no romper ninguna pantalla vieja que todavía los lea directo.
+  obj.assigned_to_name = obj.assignees[0] ? obj.assignees[0].name : null;
+  obj.assigned_to_role = obj.assignees[0] ? obj.assignees[0].role : null;
   obj.assigned_by_name = ub ? ub.name : null;
   obj.display_status = computeDisplayStatus(obj, new Date().toISOString().slice(0, 10));
+  // Sección 14: tareas de Operaciones vinculadas a este objetivo (creadas
+  // desde su detalle) — se ven y se editan igual desde Operaciones/Mi
+  // Tablero (es el mismo registro, ver tasks.objective_id).
+  obj.tasks = await db.all(
+    `SELECT t.id, t.title, t.status, t.priority, t.due_date,
+            (SELECT COUNT(*) FROM subtasks st WHERE st.task_id = t.id) AS subtask_total,
+            (SELECT COUNT(*) FROM subtasks st WHERE st.task_id = t.id AND st.completed = 1) AS subtask_done
+     FROM tasks t WHERE t.objective_id = ? ORDER BY t.id DESC`,
+    [obj.id]
+  );
+  const taskIds = obj.tasks.map((t) => t.id);
+  if (taskIds.length > 0) {
+    const assigneeRows = await db.all(
+      `SELECT ta.task_id, u.name FROM task_assignees ta JOIN users u ON u.id = ta.user_id
+       WHERE ta.task_id IN (${taskIds.map(() => '?').join(',')}) ORDER BY u.name`,
+      taskIds
+    );
+    const byTask = new Map();
+    for (const r of assigneeRows) {
+      if (!byTask.has(r.task_id)) byTask.set(r.task_id, []);
+      byTask.get(r.task_id).push(r.name);
+    }
+    for (const t of obj.tasks) t.assignee_names = byTask.get(t.id) || [];
+  }
+  // Sección 16: evaluaciones DEL OBJETIVO (no de la persona) — ver
+  // migrateObjectiveReviewsTable en schema.js.
+  obj.reviews = await db.all(
+    `SELECT r.*, u.name AS reviewed_by_name FROM personal_objective_reviews r
+     LEFT JOIN users u ON u.id = r.reviewed_by WHERE r.objective_id = ? ORDER BY r.created_at DESC, r.id DESC`,
+    [obj.id]
+  );
   return obj;
 }
 
 async function canAccessObjective(user, obj) {
   if (roles.isAdmin(user.role)) return true;
-  if (obj.assigned_to === user.id || obj.assigned_by === user.id) return true;
+  if (obj.assigned_by === user.id) return true;
+  if (await isObjectiveAssignee(obj.id, user.id)) return true;
   // Un Gerente de Operaciones ve todos los objetivos de Supervisores Y de
   // Staff de Operaciones (sección 16: ve todo dentro de su alcance, que es
-  // toda Operaciones, sin restricción de área/sucursal).
+  // toda Operaciones, sin restricción de área/sucursal) — alcanza con que
+  // CUALQUIERA de los asignados sea de esos roles.
   if (user.role === 'gerente_operaciones') {
-    const target = await db.get('SELECT role FROM users WHERE id = ?', [obj.assigned_to]);
-    return !!target && (target.role === 'supervisor' || target.role === 'staff_operaciones');
+    const ids = await objectiveAssigneeIds(obj.id);
+    if (ids.length === 0) return false;
+    const rows = await db.all(
+      `SELECT 1 FROM users WHERE id IN (${ids.map(() => '?').join(',')}) AND role IN ('supervisor', 'staff_operaciones') LIMIT 1`,
+      ids
+    );
+    return rows.length > 0;
   }
   return false;
+}
+
+// Sección 16: quién puede evaluar (reseñar) un objetivo ya existente — el
+// mismo criterio de "quién gestiona este objetivo" que ya se usa para
+// editarlo completo (PATCH) o para la visibilidad de Gerente de
+// Operaciones, nunca la persona asignada (eso sería autoevaluarse).
+async function canReviewObjective(user, obj) {
+  if (roles.isAdmin(user.role)) return true;
+  if (obj.assigned_by === user.id) return true;
+  if (user.role === 'gerente_operaciones') {
+    const ids = await objectiveAssigneeIds(obj.id);
+    if (ids.length === 0) return false;
+    const rows = await db.all(
+      `SELECT 1 FROM users WHERE id IN (${ids.map(() => '?').join(',')}) AND role IN ('supervisor', 'staff_operaciones') LIMIT 1`,
+      ids
+    );
+    return rows.length > 0;
+  }
+  return false;
+}
+
+// Un objetivo se puede evaluar (sección 16) cuando ya terminó su recorrido:
+// o fue marcado "finalizado" a mano, o venció su fecha de fin sin haberlo
+// marcado (display_status "sin_cumplir") — nunca mientras sigue en curso.
+function isObjectiveEvaluable(obj, todayStr) {
+  if (obj.status === 'finalizado') return true;
+  return !!obj.end_date && obj.end_date < todayStr;
 }
 
 function register(router) {
@@ -123,35 +221,51 @@ function register(router) {
     } else if (user.role === 'gerente_operaciones') {
       // Sección 16: ve todos los objetivos dentro de su alcance (toda
       // Operaciones: Supervisores Y Staff de Operaciones, sin restricción de
-      // área), más los que él mismo asignó.
+      // área), más los que él mismo asignó. Sección 13: ahora "de quién es"
+      // se decide por CUALQUIERA de sus asignados (tabla puente), no solo
+      // por un único assigned_to.
       rows = await db.all(
-        `SELECT po.* FROM personal_objectives po
-         JOIN users u ON u.id = po.assigned_to
+        `SELECT DISTINCT po.* FROM personal_objectives po
+         LEFT JOIN personal_objective_assignees poa ON poa.objective_id = po.id
+         LEFT JOIN users u ON u.id = poa.user_id
          WHERE u.role IN ('supervisor', 'staff_operaciones') OR po.assigned_by = ?
          ORDER BY po.id DESC`,
         [user.id]
       );
     } else if (user.role === 'supervisor' || user.role === 'staff_operaciones') {
       rows = await db.all(
-        `SELECT * FROM personal_objectives WHERE assigned_to = ? OR assigned_by = ? ORDER BY id DESC`,
+        `SELECT DISTINCT po.* FROM personal_objectives po
+         LEFT JOIN personal_objective_assignees poa ON poa.objective_id = po.id
+         WHERE poa.user_id = ? OR po.assigned_by = ? ORDER BY po.id DESC`,
         [user.id, user.id]
       );
     } else {
       rows = [];
     }
-    const withNames = await db.all(
-      `SELECT po.id, ua.name AS assigned_to_name, ua.role AS assigned_to_role, ub.name AS assigned_by_name
-       FROM personal_objectives po
-       LEFT JOIN users ua ON ua.id = po.assigned_to
-       LEFT JOIN users ub ON ub.id = po.assigned_by`
-    );
-    const nameMap = new Map(withNames.map((r) => [r.id, r]));
+    // Sección 13: nombres de TODOS los asignados (no solo el primero) para
+    // el listado — se trae en una sola consulta en vez de una por objetivo.
+    const ids = rows.map((o) => o.id);
+    const assigneesByObj = new Map();
+    if (ids.length > 0) {
+      const assigneeRows = await db.all(
+        `SELECT poa.objective_id, u.id, u.name, u.role FROM personal_objective_assignees poa
+         JOIN users u ON u.id = poa.user_id WHERE poa.objective_id IN (${ids.map(() => '?').join(',')}) ORDER BY u.name`,
+        ids
+      );
+      for (const r of assigneeRows) {
+        if (!assigneesByObj.has(r.objective_id)) assigneesByObj.set(r.objective_id, []);
+        assigneesByObj.get(r.objective_id).push({ id: r.id, name: r.name, role: r.role });
+      }
+    }
+    const byByRows = await db.all('SELECT id, name FROM users');
+    const byNameMap = new Map(byByRows.map((u) => [u.id, u.name]));
     const todayStr = new Date().toISOString().slice(0, 10);
     for (const o of rows) {
-      const n = nameMap.get(o.id);
-      o.assigned_to_name = n ? n.assigned_to_name : null;
-      o.assigned_to_role = n ? n.assigned_to_role : null;
-      o.assigned_by_name = n ? n.assigned_by_name : null;
+      const assignees = assigneesByObj.get(o.id) || [];
+      o.assignees = assignees;
+      o.assigned_to_name = assignees[0] ? assignees[0].name : null;
+      o.assigned_to_role = assignees[0] ? assignees[0].role : null;
+      o.assigned_by_name = o.assigned_by ? (byNameMap.get(o.assigned_by) || null) : null;
       o.progress = await computeObjectiveProgress(o);
       o.display_status = computeDisplayStatus(o, todayStr);
     }
@@ -173,22 +287,32 @@ function register(router) {
     if (!user) return;
     const allowedRoles = [...roles.OBJ_ASSIGN_TO_SUPERVISOR_ROLES, ...roles.OBJ_ASSIGN_TO_STAFF_ROLES];
     if (!allowedRoles.includes(user.role)) { res.json({ error: 'No tenés permiso para asignar objetivos' }, 403); return; }
-    const { title, description, start_date, end_date, assigned_to, external_link, images } = req.body || {};
+    const { title, description, start_date, end_date, assigned_to, assignee_ids, external_link, images } = req.body || {};
     if (!title || !title.trim()) { res.json({ error: 'El título es obligatorio' }, 400); return; }
     if (!start_date || !end_date) { res.json({ error: 'La fecha de inicio y de fin son obligatorias' }, 400); return; }
     if (end_date < start_date) { res.json({ error: 'La fecha de fin no puede ser anterior a la de inicio' }, 400); return; }
-    if (!assigned_to) { res.json({ error: 'Elegí a quién se lo asignás' }, 400); return; }
-    const target = await db.get('SELECT * FROM users WHERE id = ? AND active = 1', [assigned_to]);
-    if (!target) { res.json({ error: 'Persona asignada inválida' }, 400); return; }
-    if (!(await canAssignObjectiveTo(user, target))) {
-      res.json({ error: 'No podés asignarle un objetivo a esa persona' }, 403); return;
+    // Sección 13: ahora se puede elegir a más de una persona. Se acepta
+    // "assignee_ids" (array, lo nuevo) o el viejo "assigned_to" singular
+    // (compatibilidad), pero siempre termina validándose y guardándose
+    // igual, por la tabla puente — un solo registro de objetivo, nunca uno
+    // por persona.
+    const rawIds = Array.isArray(assignee_ids) ? assignee_ids : (assigned_to ? [assigned_to] : []);
+    const ids = [...new Set(rawIds.map(Number).filter((n) => !Number.isNaN(n)))];
+    if (ids.length === 0) { res.json({ error: 'Elegí a quién se lo asignás' }, 400); return; }
+    for (const uid of ids) {
+      const target = await db.get('SELECT * FROM users WHERE id = ? AND active = 1', [uid]);
+      if (!target) { res.json({ error: 'Persona asignada inválida' }, 400); return; }
+      if (!(await canAssignObjectiveTo(user, target))) {
+        res.json({ error: 'No podés asignarle un objetivo a esa persona' }, 403); return;
+      }
     }
     const result = await db.run(
       `INSERT INTO personal_objectives (title, description, start_date, end_date, assigned_to, assigned_by, external_link)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [title.trim(), description || null, start_date, end_date, assigned_to, user.id, (external_link || '').trim() || null]
+      [title.trim(), description || null, start_date, end_date, ids[0], user.id, (external_link || '').trim() || null]
     );
     const objId = result.lastInsertRowid;
+    await setObjectiveAssignees(objId, ids);
     for (const dataUrl of (images || [])) {
       if (typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) {
         await db.run('INSERT INTO personal_objective_images (objective_id, data_url) VALUES (?, ?)', [objId, dataUrl]);
@@ -212,7 +336,7 @@ function register(router) {
     const obj = await db.get('SELECT * FROM personal_objectives WHERE id = ?', [req.params.id]);
     if (!obj) { res.json({ error: 'Objetivo no encontrado' }, 404); return; }
     const isCreatorOrAdmin = roles.isAdmin(user.role) || obj.assigned_by === user.id;
-    const isAssignee = obj.assigned_to === user.id;
+    const isAssignee = await isObjectiveAssignee(obj.id, user.id);
     if (!isCreatorOrAdmin && !isAssignee) {
       res.json({ error: 'No tenés acceso a este objetivo' }, 403); return;
     }
@@ -224,9 +348,25 @@ function register(router) {
       }
     }
 
-    const { title, description, start_date, end_date, external_link, status } = req.body || {};
+    const { title, description, start_date, end_date, external_link, status, assignee_ids } = req.body || {};
     if (status !== undefined && !OBJ_STATUSES.includes(status)) {
       res.json({ error: 'Estado inválido' }, 400); return;
+    }
+    // Sección 13: solo quien asignó el objetivo (o Admin) puede cambiar
+    // QUIÉNES están asignados — la persona asignada ya está limitada arriba
+    // a solo "status", así que llegar hasta acá con assignee_ids implica
+    // ser isCreatorOrAdmin.
+    if (assignee_ids !== undefined) {
+      const ids = [...new Set((assignee_ids || []).map(Number).filter((n) => !Number.isNaN(n)))];
+      if (ids.length === 0) { res.json({ error: 'El objetivo necesita al menos una persona asignada' }, 400); return; }
+      for (const uid of ids) {
+        const target = await db.get('SELECT * FROM users WHERE id = ? AND active = 1', [uid]);
+        if (!target) { res.json({ error: 'Persona asignada inválida' }, 400); return; }
+        if (!(await canAssignObjectiveTo(user, target))) {
+          res.json({ error: 'No podés asignarle este objetivo a esa persona' }, 403); return;
+        }
+      }
+      await setObjectiveAssignees(obj.id, ids);
     }
     const fields = [];
     const params = [];
@@ -280,7 +420,7 @@ function register(router) {
     const sub = await db.get('SELECT * FROM personal_objective_subtasks WHERE id = ?', [req.params.id]);
     if (!sub) { res.json({ error: 'Subtarea no encontrada' }, 404); return; }
     const obj = await db.get('SELECT * FROM personal_objectives WHERE id = ?', [sub.objective_id]);
-    const canToggle = roles.isAdmin(user.role) || obj.assigned_by === user.id || obj.assigned_to === user.id;
+    const canToggle = roles.isAdmin(user.role) || obj.assigned_by === user.id || (await isObjectiveAssignee(obj.id, user.id));
     if (!canToggle) { res.json({ error: 'No tenés acceso a este objetivo' }, 403); return; }
     const { completed, title } = req.body || {};
     const fields = [];
@@ -336,16 +476,19 @@ function register(router) {
     if (!user) return;
     const obj = await db.get('SELECT * FROM personal_objectives WHERE id = ?', [req.params.id]);
     if (!obj) { res.json({ error: 'Objetivo no encontrado' }, 404); return; }
-    if (obj.assigned_to !== user.id) { res.json({ error: 'Solo la persona asignada puede cargar su seguimiento diario' }, 403); return; }
+    // Sección 13: cualquiera de los asignados puede cargar SU seguimiento
+    // diario (antes era un único assigned_to).
+    if (!(await isObjectiveAssignee(obj.id, user.id))) { res.json({ error: 'Solo una persona asignada puede cargar su seguimiento diario' }, 403); return; }
     const { note, photo_data_url } = req.body || {};
     if (!note || note.trim().length < 30) { res.json({ error: 'La observación debe tener al menos 30 caracteres' }, 400); return; }
     // Sección 17: la foto de evidencia sigue siendo obligatoria para
     // objetivos asignados a un Supervisor (los de mayor responsabilidad,
     // asignados por Gerencia/Admin), pero es OPCIONAL cuando la persona
     // asignada es Staff de Operaciones — para no exigirle todos los días una
-    // foto en su seguimiento diario. Si igual manda una, se valida el formato.
-    const assignee = await db.get('SELECT role FROM users WHERE id = ?', [obj.assigned_to]);
-    const photoRequired = !assignee || assignee.role !== 'staff_operaciones';
+    // foto en su seguimiento diario. Se evalúa según el ROL DE QUIEN CARGA
+    // este seguimiento puntual (no un único "el asignado", ahora que puede
+    // haber varios con roles distintos).
+    const photoRequired = user.role !== 'staff_operaciones';
     if (photoRequired && (!photo_data_url || !photo_data_url.startsWith('data:image/'))) {
       res.json({ error: 'La foto de evidencia es obligatoria' }, 400); return;
     }
@@ -497,6 +640,37 @@ function register(router) {
       [user_id, user.id, today, scoreNum, notes || null]
     );
     res.json({ id: `staff-${result.lastInsertRowid}` });
+  });
+
+  // ---------------------------------------------------------------------
+  // Sección 16 (ronda 6): evaluar un objetivo YA EXISTENTE (finalizado, o
+  // vencido sin cumplir aunque siga abierto) — una evaluación DEL OBJETIVO
+  // (qué tan bien se cumplió, con su detalle/asignados/tareas a la vista),
+  // totalmente separada del sistema general de evaluación de desempeño de
+  // personas (evaluations/staff_evaluations, flujo "Nueva evaluación" de
+  // arriba, que sigue intacto). El listado de evaluaciones ya cargadas de
+  // un objetivo viaja en attachExtras (obj.reviews) dentro de GET /:id.
+  // ---------------------------------------------------------------------
+  router.post('/api/personal-objectives/:id/reviews', async (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const obj = await db.get('SELECT * FROM personal_objectives WHERE id = ?', [req.params.id]);
+    if (!obj) { res.json({ error: 'Objetivo no encontrado' }, 404); return; }
+    if (!(await canReviewObjective(user, obj))) { res.json({ error: 'No tenés permiso para evaluar este objetivo' }, 403); return; }
+    const todayStr = new Date().toISOString().slice(0, 10);
+    if (!isObjectiveEvaluable(obj, todayStr)) {
+      res.json({ error: 'Solo se puede evaluar un objetivo ya finalizado o vencido' }, 400); return;
+    }
+    const { score, notes } = req.body || {};
+    const scoreNum = Number(score);
+    if (!Number.isFinite(scoreNum) || scoreNum < 1 || scoreNum > 10) {
+      res.json({ error: 'El puntaje debe ser un número entre 1 y 10' }, 400); return;
+    }
+    const result = await db.run(
+      'INSERT INTO personal_objective_reviews (objective_id, reviewed_by, score, notes) VALUES (?, ?, ?, ?)',
+      [obj.id, user.id, scoreNum, (notes || '').trim() || null]
+    );
+    res.json({ id: result.lastInsertRowid });
   });
 }
 

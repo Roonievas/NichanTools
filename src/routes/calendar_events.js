@@ -87,7 +87,10 @@ async function notifyMaintenance(user, event, isEdit) {
 
 function register(router) {
   router.get('/api/calendar-events', async (req, res) => {
-    const user = requireRole(req, res, roles.OPS_NAV_ROLES);
+    // Sección 3 (ronda 6): Gerente de Mantenimiento y Staff de Mantenimiento
+    // pueden consultar el Calendario (solo lectura — ver POST/PATCH/DELETE
+    // más abajo, que siguen exclusivos de OPS_MANAGE_ROLES).
+    const user = requireRole(req, res, roles.CALENDAR_VIEW_ROLES);
     if (!user) return;
     const now = new Date();
     const year = Number(req.query.year) || now.getFullYear();
@@ -131,7 +134,7 @@ function register(router) {
   // de Mantenimiento: es quien recibe la notificación de "evento requiere
   // mantenimiento" y no tiene por qué tener acceso al módulo Calendario.
   router.get('/api/calendar-events/:id', async (req, res) => {
-    const user = requireRole(req, res, [...roles.OPS_NAV_ROLES, ...roles.MAINT_MANAGE_ROLES]);
+    const user = requireRole(req, res, roles.CALENDAR_VIEW_ROLES);
     if (!user) return;
     const event = await db.get(
       `SELECT e.*, s.name AS sucursal_name FROM calendar_events e

@@ -45,12 +45,39 @@
   </div>
 
   <!-- ===================== Pill OBJETIVOS ===================== -->
+  <!-- Sección 15 (ronda 6): el tablero de objetivos YA ASIGNADOS se muestra
+       primero; el formulario de creación ahora vive detrás del botón
+       "+ Asignar objetivo" (oculto por defecto) y se vuelve a ocultar al
+       guardar/cancelar, devolviendo la vista al tablero. -->
   <div id="objView">
+    <div class="card-panel">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+        <h2 style="margin:0">Objetivos asignados</h2>
+        <button class="btn small" id="newObjBtn" style="display:none;">+ Asignar objetivo</button>
+      </div>
+      <div class="table-scroll">
+        <table class="list-table" id="objTable">
+          <thead>
+            <tr>
+              <th>Título</th>
+              <th>Rol asignado</th>
+              <th>Usuario(s) asignado(s)</th>
+              <th>Fecha de inicio</th>
+              <th>Fecha de fin</th>
+              <th>Estado</th>
+            </tr>
+          </thead>
+          <tbody id="objTableBody"></tbody>
+        </table>
+      </div>
+      <div class="empty-state" id="objEmpty" style="display:none">Todavía no hay objetivos individuales asignados.</div>
+    </div>
+
     <div class="card-panel" id="newPersonalObjPanel" style="display:none">
       <h2>Asignar objetivo</h2>
       <div class="grid-2">
         <div class="field"><label>Título</label><input id="poTitle" /></div>
-        <div class="field"><label>Persona asignada</label><select id="poAssignee"></select></div>
+        <div class="field"><label>Personas asignadas</label><div id="poAssigneeWrap"></div></div>
         <div class="field"><label>Fecha de inicio</label><input id="poStart" type="date" /></div>
         <div class="field"><label>Fecha de fin</label><input id="poEnd" type="date" /></div>
       </div>
@@ -61,26 +88,10 @@
         <input type="file" accept="image/*" id="poImages" multiple />
       </div>
       <div class="error-msg" id="poError"></div>
-      <button class="btn" id="createPersonalObjBtn">Asignar objetivo</button>
-    </div>
-
-    <div class="card-panel">
-      <div class="table-scroll">
-        <table class="list-table" id="objTable">
-          <thead>
-            <tr>
-              <th>Título</th>
-              <th>Rol asignado</th>
-              <th>Usuario asignado</th>
-              <th>Fecha de inicio</th>
-              <th>Fecha de fin</th>
-              <th>Estado</th>
-            </tr>
-          </thead>
-          <tbody id="objTableBody"></tbody>
-        </table>
+      <div class="modal-actions">
+        <button class="btn secondary" id="cancelPersonalObjBtn">Cancelar</button>
+        <button class="btn" id="createPersonalObjBtn">Asignar objetivo</button>
       </div>
-      <div class="empty-state" id="objEmpty" style="display:none">Todavía no hay objetivos individuales asignados.</div>
     </div>
   </div>
 
@@ -121,6 +132,7 @@
 
 <script src="/js/api.js"></script>
 <script src="/js/roles.js"></script>
+<script src="/js/task-detail.js"></script>
 <script>
 let currentUser = null;
 let allUsers = [];
@@ -129,8 +141,39 @@ let allEvaluations = [];
 let currentView = 'objetivos';
 let canEvalSupervisor = false;
 let canEvalStaff = false;
+// Sección 14: para la mini-forma "+ Nueva tarea" dentro del detalle de un
+// objetivo, se cargan una sola vez (no todo el tiempo) — mismo patrón de
+// caché que ya usa task-detail.js.
+let areasCacheObj = null;
+let sucursalesCacheObj = null;
+async function loadTaskPickerData() {
+  if (!areasCacheObj) areasCacheObj = await Api.areas();
+  if (!sucursalesCacheObj) sucursalesCacheObj = await Api.sucursales();
+}
+
+// A quién puede asignarle (o reasignarle) un objetivo quien está mirando
+// esta pantalla — mismo criterio que valida el backend (canAssignObjectiveTo
+// en personal_objectives.js), para que el selector nunca muestre a alguien
+// que el servidor va a rechazar igual.
+function objectiveAssignableTargets() {
+  const canAssignToSupervisor = OBJ_ASSIGN_TO_SUPERVISOR_ROLES.includes(currentUser.role);
+  const canAssignToStaff = OBJ_ASSIGN_TO_STAFF_ROLES.includes(currentUser.role);
+  let targets = [];
+  if (canAssignToSupervisor) targets = targets.concat(allUsers.filter((u) => u.role === 'supervisor' && u.active));
+  if (canAssignToStaff) {
+    const staffTargets = currentUser.role === 'supervisor'
+      ? allUsers.filter((u) => u.role === 'staff_operaciones' && u.active && u.areas.some((a) => currentUser.areas && currentUser.areas.some((ca) => ca.id === a.id)))
+      : allUsers.filter((u) => u.role === 'staff_operaciones' && u.active);
+    targets = targets.concat(staffTargets);
+  }
+  return targets;
+}
 
 const STATUS_LABEL = { pendiente: 'Pendiente', en_proceso: 'En proceso', finalizado: 'Finalizado', sin_cumplir: 'Sin cumplir' };
+// Sección 14: estados de las TAREAS (de Operaciones) vinculadas a un
+// objetivo — un vocabulario distinto del de arriba (que es el de los
+// objetivos en sí).
+const TASK_STATUS_LABEL = { pendiente: 'Pendiente', en_progreso: 'En progreso', completada: 'Completada' };
 
 (async () => {
   currentUser = await requireSession();
@@ -157,20 +200,22 @@ const STATUS_LABEL = { pendiente: 'Pendiente', en_proceso: 'En proceso', finaliz
   });
 
   // ---------------- Objetivos: quién puede asignar ----------------
-  const canAssignToSupervisor = OBJ_ASSIGN_TO_SUPERVISOR_ROLES.includes(currentUser.role);
-  const canAssignToStaff = OBJ_ASSIGN_TO_STAFF_ROLES.includes(currentUser.role);
-  if (canAssignToSupervisor || canAssignToStaff) {
-    let assignableTargets = [];
-    if (canAssignToSupervisor) assignableTargets = assignableTargets.concat(allUsers.filter((u) => u.role === 'supervisor' && u.active));
-    if (canAssignToStaff) {
-      const staffTargets = currentUser.role === 'supervisor'
-        ? allUsers.filter((u) => u.role === 'staff_operaciones' && u.active && u.areas.some((a) => currentUser.areas && currentUser.areas.some((ca) => ca.id === a.id)))
-        : allUsers.filter((u) => u.role === 'staff_operaciones' && u.active);
-      assignableTargets = assignableTargets.concat(staffTargets);
-    }
+  let poAssigneeMs = null;
+  {
+    const assignableTargets = objectiveAssignableTargets();
     if (assignableTargets.length > 0) {
-      document.getElementById('newPersonalObjPanel').style.display = 'block';
-      document.getElementById('poAssignee').innerHTML = assignableTargets.map((u) => `<option value="${u.id}">${escapeHtml(u.name)} (${ROLE_LABEL[u.role] || u.role})</option>`).join('');
+      // Sección 15: el formulario queda detrás del botón "+ Asignar
+      // objetivo" — el tablero de objetivos ya asignados es lo primero que
+      // se ve. Sección 13: ahora se puede elegir más de una persona (mismo
+      // componente de multiselección que ya usa Operaciones).
+      const namedTargets = assignableTargets.map((u) => ({ id: u.id, name: `${u.name} (${ROLE_LABEL[u.role] || u.role})` }));
+      document.getElementById('newObjBtn').style.display = 'inline-block';
+      document.getElementById('newObjBtn').addEventListener('click', () => {
+        document.getElementById('newPersonalObjPanel').style.display = 'block';
+        document.getElementById('newPersonalObjPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+      document.getElementById('cancelPersonalObjBtn').addEventListener('click', closeNewObjPanel);
+      poAssigneeMs = renderMultiSelect(document.getElementById('poAssigneeWrap'), namedTargets, [], { placeholder: 'Elegí una o más personas' });
       document.getElementById('createPersonalObjBtn').addEventListener('click', createPersonalObjective);
     }
   }
@@ -254,39 +299,58 @@ async function loadObjectives() {
 }
 
 function renderObjTable() {
-  const rows = allObjectives.filter((o) => matchesCommonFilters(
-    o.assigned_to_role,
-    o.assigned_to,
-    (d) => o.start_date && o.end_date && o.start_date <= d && d <= o.end_date
-  ));
+  // Sección 13: un objetivo puede tener varios asignados — el filtro
+  // Rol/Usuario matchea si CUALQUIERA de ellos calza (antes era uno solo).
+  const rows = allObjectives.filter((o) => {
+    const assignees = o.assignees && o.assignees.length ? o.assignees : (o.assigned_to ? [{ id: o.assigned_to, role: o.assigned_to_role }] : []);
+    if (assignees.length === 0) return matchesCommonFilters(null, null, (d) => o.start_date && o.end_date && o.start_date <= d && d <= o.end_date);
+    return assignees.some((a) => matchesCommonFilters(
+      a.role,
+      a.id,
+      (d) => o.start_date && o.end_date && o.start_date <= d && d <= o.end_date
+    ));
+  });
   const body = document.getElementById('objTableBody');
   const empty = document.getElementById('objEmpty');
   empty.style.display = rows.length === 0 ? 'block' : 'none';
   document.getElementById('objTable').style.display = rows.length === 0 && allObjectives.length === 0 ? 'none' : '';
-  body.innerHTML = rows.map((o) => `
+  body.innerHTML = rows.map((o) => {
+    const assignees = o.assignees && o.assignees.length ? o.assignees : [];
+    const roleLabel = assignees.length ? [...new Set(assignees.map((a) => ROLE_LABEL[a.role] || a.role))].join(', ') : (ROLE_LABEL[o.assigned_to_role] || o.assigned_to_role || '—');
+    const nameLabel = assignees.length ? assignees.map((a) => escapeHtml(a.name)).join(', ') : escapeHtml(o.assigned_to_name || '—');
+    return `
     <tr data-id="${o.id}">
       <td>${escapeHtml(o.title)}</td>
-      <td>${ROLE_LABEL[o.assigned_to_role] || o.assigned_to_role || '—'}</td>
-      <td>${escapeHtml(o.assigned_to_name || '—')}</td>
+      <td>${roleLabel}</td>
+      <td>${nameLabel}</td>
       <td>${fmtDate(o.start_date)}</td>
       <td>${fmtDate(o.end_date)}</td>
       <td><span class="status-badge status-${o.display_status}">${STATUS_LABEL[o.display_status] || o.display_status}</span></td>
     </tr>
-  `).join('') || (allObjectives.length ? '' : `<tr><td colspan="6" style="color:var(--muted)">Sin resultados</td></tr>`);
+  `;
+  }).join('') || (allObjectives.length ? '' : `<tr><td colspan="6" style="color:var(--muted)">Sin resultados</td></tr>`);
   body.querySelectorAll('tr[data-id]').forEach((row) => {
     row.addEventListener('click', () => openObjectiveDetail(Number(row.dataset.id)));
   });
 }
 
+// Sección 15: vuelve a ocultar el formulario y a mostrar el tablero,
+// tanto al cancelar como después de guardar con éxito.
+function closeNewObjPanel() {
+  document.getElementById('newPersonalObjPanel').style.display = 'none';
+  document.getElementById('poError').textContent = '';
+}
+
 async function createPersonalObjective() {
   const errorMsg = document.getElementById('poError');
   const title = document.getElementById('poTitle').value.trim();
-  const assigned_to = document.getElementById('poAssignee').value;
+  const assignee_ids = poAssigneeMs ? poAssigneeMs.getSelected() : [];
   const start_date = document.getElementById('poStart').value;
   const end_date = document.getElementById('poEnd').value;
   const description = document.getElementById('poDesc').value.trim();
   const external_link = document.getElementById('poLink').value.trim();
   if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
+  if (assignee_ids.length === 0) { errorMsg.textContent = 'Elegí a quién se lo asignás'; return; }
   if (!start_date || !end_date) { errorMsg.textContent = 'Las fechas de inicio y fin son obligatorias'; return; }
   const files = [...document.getElementById('poImages').files];
   const images = [];
@@ -294,14 +358,15 @@ async function createPersonalObjective() {
     try { images.push(await compressImage(file)); } catch { /* se omite si falla una imagen */ }
   }
   try {
-    await Api.createPersonalObjective({ title, description, start_date, end_date, assigned_to, external_link, images });
+    await Api.createPersonalObjective({ title, description, start_date, end_date, assignee_ids, external_link, images });
     document.getElementById('poTitle').value = '';
     document.getElementById('poDesc').value = '';
     document.getElementById('poStart').value = '';
     document.getElementById('poEnd').value = '';
     document.getElementById('poLink').value = '';
     document.getElementById('poImages').value = '';
-    errorMsg.textContent = '';
+    if (poAssigneeMs) poAssigneeMs.setSelected([]);
+    closeNewObjPanel();
     await loadObjectives();
   } catch (err) { errorMsg.textContent = err.message; }
 }
@@ -310,13 +375,24 @@ async function openObjectiveDetail(id) {
   let obj;
   try { obj = await Api.personalObjective(id); } catch (err) { alert(err.message); return; }
   const isAssigner = obj.assigned_by === currentUser.id || isAdmin(currentUser.role);
-  const isAssignee = obj.assigned_to === currentUser.id;
+  // Sección 13: ahora puede haber varios asignados — "soy el/la asignado/a"
+  // es cierto si estoy en esa lista, sin importar el orden.
+  const isAssignee = (obj.assignees || []).some((a) => a.id === currentUser.id);
   const canChangeStatus = isAssigner || isAssignee;
+  const todayStr = new Date().toISOString().slice(0, 10);
+  // Sección 16: mismo criterio de "quién gestiona este objetivo" que ya usa
+  // el backend (canReviewObjective) — nunca la propia persona asignada.
+  const canReview = isAssigner || (currentUser.role === 'gerente_operaciones'
+    && (obj.assignees || []).some((a) => a.role === 'supervisor' || a.role === 'staff_operaciones'));
+  const isEvaluable = obj.status === 'finalizado' || (!!obj.end_date && obj.end_date < todayStr);
+  let assigneesMs = null;
+  let newTaskAssigneesMs = null;
 
   const backdrop = document.createElement('div');
   backdrop.className = 'drawer-backdrop';
   document.body.appendChild(backdrop);
   function close() { backdrop.remove(); }
+  async function refreshObj() { obj = await Api.personalObjective(obj.id); render(); }
 
   function render() {
     backdrop.innerHTML = `
@@ -331,7 +407,10 @@ async function openObjectiveDetail(id) {
         <div class="drawer-section">
           <h3>Detalles</h3>
           <div class="meta-grid">
-            <div class="field"><label>Asignado a</label><div>${escapeHtml(obj.assigned_to_name || '—')} ${obj.assigned_to_role ? `<span class="pill">${escapeHtml(ROLE_LABEL[obj.assigned_to_role] || obj.assigned_to_role)}</span>` : ''}</div></div>
+            <div class="field">
+              <label>Asignado a</label>
+              <div>${(obj.assignees || []).map((a) => `${escapeHtml(a.name)} <span class="pill">${escapeHtml(ROLE_LABEL[a.role] || a.role)}</span>`).join(', ') || '—'}</div>
+            </div>
             <div class="field"><label>Asignado por</label><div>${escapeHtml(obj.assigned_by_name || '—')}</div></div>
             <div class="field"><label>Fecha de inicio</label><div>${fmtDate(obj.start_date)}</div></div>
             <div class="field"><label>Fecha de fin</label><div>${fmtDate(obj.end_date)}</div></div>
@@ -348,6 +427,17 @@ async function openObjectiveDetail(id) {
               </select>
             </div>
           ` : `<div class="field" style="margin-top:12px;"><label>Estado</label><div><span class="status-badge status-${obj.status}">${STATUS_LABEL[obj.status] || obj.status}</span></div></div>`}
+          ${isAssigner ? `
+            <!-- Sección 13: solo quien asignó el objetivo (o Admin) puede
+                 cambiar QUIÉNES están asignados — un solo registro, nunca
+                 se duplica el objetivo. -->
+            <div class="field" style="margin-top:12px;">
+              <label>Editar personas asignadas</label>
+              <div id="objAssigneesWrap"></div>
+              <button class="btn secondary small" id="saveObjAssigneesBtn" style="margin-top:8px;">Guardar asignados</button>
+              <div class="error-msg" id="objAssigneesError"></div>
+            </div>
+          ` : ''}
         </div>
 
         <div class="drawer-section">
@@ -373,12 +463,41 @@ async function openObjectiveDetail(id) {
         </div>
 
         <div class="drawer-section">
+          <!-- Sección 14: tareas de Operaciones vinculadas a este objetivo
+               — mismo registro, visibles y editables igual desde acá o
+               desde el tablero de Operaciones/Mi Tablero. -->
+          <h3>Tareas vinculadas</h3>
+          <div id="objTaskList"></div>
+          ${isAssigner ? `
+            <button class="btn small" id="newObjTaskBtn" style="margin-top:8px;">+ Nueva tarea</button>
+            <div class="card-panel" id="newObjTaskPanel" style="display:none; margin-top:10px;">
+              <div class="grid-2">
+                <div class="field"><label>Título</label><input id="otTitle" /></div>
+                <div class="field"><label>Fecha límite</label><input type="date" id="otDue" /></div>
+                <div class="field"><label>Área</label><select id="otArea"></select></div>
+                <div class="field"><label>Sucursal</label><select id="otSucursal"></select></div>
+                <div class="field"><label>Prioridad</label><select id="otPriority">
+                  <option value="baja">Baja</option><option value="media" selected>Media</option>
+                  <option value="alta">Alta</option><option value="urgente">Urgente</option>
+                </select></div>
+                <div class="field"><label>Asignados (solo gente ya asignada al objetivo)</label><div id="otAssigneesWrap"></div></div>
+              </div>
+              <div class="error-msg" id="otError"></div>
+              <div class="modal-actions">
+                <button class="btn secondary small" id="cancelObjTaskBtn">Cancelar</button>
+                <button class="btn small" id="saveObjTaskBtn">Crear tarea</button>
+              </div>
+            </div>
+          ` : ''}
+        </div>
+
+        <div class="drawer-section">
           <h3>Seguimiento diario</h3>
           ${isAssignee ? `
             <div class="field"><label>Observación de hoy (mínimo 30 caracteres)</label><textarea id="checkinNote"></textarea></div>
             <div style="font-size:11px; color:var(--muted); margin:-6px 0 8px;" id="checkinCharCount">0 / 30</div>
             <div class="field">
-              <label for="checkinPhoto" class="btn secondary small file-label">📷 Foto de evidencia${obj.assigned_to_role === 'staff_operaciones' ? ' (opcional)' : ' (obligatoria)'}</label>
+              <label for="checkinPhoto" class="btn secondary small file-label">📷 Foto de evidencia${currentUser.role === 'staff_operaciones' ? ' (opcional)' : ' (obligatoria)'}</label>
               <input type="file" accept="image/*" id="checkinPhoto" class="visually-hidden" />
               <span id="checkinPhotoName" style="font-size:12px; color:var(--muted); margin-left:8px;"></span>
             </div>
@@ -388,12 +507,49 @@ async function openObjectiveDetail(id) {
           ` : ''}
           <div id="checkinList"></div>
         </div>
+
+        ${canReview ? `
+          <div class="drawer-section">
+            <!-- Sección 16: evaluar el OBJETIVO ya existente (no a la
+                 persona) — separado del flujo general "Nueva evaluación"
+                 de la pill Evaluación. Solo disponible cuando ya terminó su
+                 recorrido (finalizado, o vencido sin cumplir). -->
+            <h3>Evaluación del objetivo</h3>
+            ${isEvaluable ? `
+              <div class="grid-2">
+                <div class="field"><label>Puntaje (1-10)</label><input id="orScore" type="number" min="1" max="10" step="1" /></div>
+                <div class="field"><label>Notas</label><input id="orNotes" /></div>
+              </div>
+              <div class="error-msg" id="orError"></div>
+              <button class="btn small" id="saveObjReviewBtn">Guardar evaluación del objetivo</button>
+            ` : `<p style="color:var(--muted); font-size:13px;">Solo se puede evaluar un objetivo ya finalizado o vencido.</p>`}
+            <div id="objReviewList" style="margin-top:10px;"></div>
+          </div>
+        ` : ''}
       </div>
     `;
     attachHandlers();
     renderSubtasks();
     renderImages();
     renderCheckins();
+    renderObjTasks();
+    renderObjReviews();
+    if (isAssigner) {
+      // Mismo universo de gente que ya puede elegir al crear un objetivo
+      // nuevo (objectiveAssignableTargets) — más quien ya estaba asignado
+      // (por si el asignador cambió de área/alcance desde que se creó, no
+      // desaparece de la lista a mitad de edición).
+      const already = obj.assignees || [];
+      const targets = objectiveAssignableTargets();
+      const merged = [...targets];
+      for (const a of already) { if (!merged.some((t) => t.id === a.id)) merged.push(a); }
+      assigneesMs = renderMultiSelect(
+        backdrop.querySelector('#objAssigneesWrap'),
+        merged.map((u) => ({ id: u.id, name: `${u.name} (${ROLE_LABEL[u.role] || u.role})` })),
+        already.map((a) => a.id),
+        { placeholder: 'Elegí una o más personas' }
+      );
+    }
   }
 
   function attachHandlers() {
@@ -414,6 +570,55 @@ async function openObjectiveDetail(id) {
     }
 
     if (isAssigner) {
+      backdrop.querySelector('#saveObjAssigneesBtn').addEventListener('click', async () => {
+        const errorMsg = backdrop.querySelector('#objAssigneesError');
+        const ids = assigneesMs ? assigneesMs.getSelected() : [];
+        if (ids.length === 0) { errorMsg.textContent = 'El objetivo necesita al menos una persona asignada'; return; }
+        try {
+          await Api.updatePersonalObjective(obj.id, { assignee_ids: ids });
+          errorMsg.textContent = '';
+          await refreshObj();
+          loadObjectives();
+        } catch (err) { errorMsg.textContent = err.message; }
+      });
+      backdrop.querySelector('#newObjTaskBtn').addEventListener('click', async () => {
+        await loadTaskPickerData();
+        const panel = backdrop.querySelector('#newObjTaskPanel');
+        panel.style.display = 'block';
+        backdrop.querySelector('#otArea').innerHTML = areasCacheObj.map((a) => `<option value="${a.id}">${escapeHtml(a.name)}</option>`).join('');
+        backdrop.querySelector('#otSucursal').innerHTML = sucursalesCacheObj.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
+        // Sección 14: solo se puede elegir entre quienes YA están asignados
+        // al objetivo — así la tarea nunca se "escapa" de su alcance.
+        newTaskAssigneesMs = renderMultiSelect(
+          backdrop.querySelector('#otAssigneesWrap'),
+          (obj.assignees || []).map((a) => ({ id: a.id, name: a.name })),
+          [],
+          { placeholder: 'Elegí quién la va a hacer' }
+        );
+      });
+      backdrop.querySelector('#cancelObjTaskBtn').addEventListener('click', () => {
+        backdrop.querySelector('#newObjTaskPanel').style.display = 'none';
+      });
+      backdrop.querySelector('#saveObjTaskBtn').addEventListener('click', async () => {
+        const errorMsg = backdrop.querySelector('#otError');
+        const title = backdrop.querySelector('#otTitle').value.trim();
+        if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
+        const assignee_ids = newTaskAssigneesMs ? newTaskAssigneesMs.getSelected() : [];
+        try {
+          await Api.createTask({
+            title,
+            due_date: backdrop.querySelector('#otDue').value || null,
+            area_id: Number(backdrop.querySelector('#otArea').value),
+            sucursal_id: Number(backdrop.querySelector('#otSucursal').value),
+            priority: backdrop.querySelector('#otPriority').value,
+            assignee_ids,
+            objective_id: obj.id,
+          });
+          backdrop.querySelector('#newObjTaskPanel').style.display = 'none';
+          errorMsg.textContent = '';
+          await refreshObj();
+        } catch (err) { errorMsg.textContent = err.message; }
+      });
       backdrop.querySelector('#addObjSubtaskBtn').addEventListener('click', async () => {
         const input = backdrop.querySelector('#newObjSubtaskInput');
         const title = input.value.trim();
@@ -453,7 +658,11 @@ async function openObjectiveDetail(id) {
         const errorMsg = backdrop.querySelector('#checkinError');
         const note = noteEl.value.trim();
         if (note.length < 30) { errorMsg.textContent = 'La observación debe tener al menos 30 caracteres'; return; }
-        const photoRequired = obj.assigned_to_role !== 'staff_operaciones';
+        // Sección 17: la foto es obligatoria salvo que QUIEN CARGA este
+        // seguimiento puntual sea Staff de Operaciones (puede haber varios
+        // asignados con roles distintos, así que depende de quién sos, no
+        // de "el" asignado único).
+        const photoRequired = currentUser.role !== 'staff_operaciones';
         if (photoRequired && !checkinPhotoDataUrl) { errorMsg.textContent = 'La foto de evidencia es obligatoria'; return; }
         try {
           await Api.addObjectiveCheckin(obj.id, note, checkinPhotoDataUrl);
@@ -464,6 +673,52 @@ async function openObjectiveDetail(id) {
         } catch (err) { errorMsg.textContent = err.message; }
       });
     }
+
+    if (canReview && isEvaluable) {
+      backdrop.querySelector('#saveObjReviewBtn').addEventListener('click', async () => {
+        const errorMsg = backdrop.querySelector('#orError');
+        const score = backdrop.querySelector('#orScore').value;
+        const notes = backdrop.querySelector('#orNotes').value.trim();
+        if (score === '') { errorMsg.textContent = 'Completá el puntaje'; return; }
+        try {
+          await Api.addObjectiveReview(obj.id, { score: Number(score), notes });
+          backdrop.querySelector('#orScore').value = '';
+          backdrop.querySelector('#orNotes').value = '';
+          errorMsg.textContent = '';
+          await refreshObj();
+        } catch (err) { errorMsg.textContent = err.message; }
+      });
+    }
+  }
+
+  function renderObjTasks() {
+    const el = backdrop.querySelector('#objTaskList');
+    if (!el) return;
+    el.innerHTML = (obj.tasks || []).map((t) => `
+      <div class="subtask-row" data-id="${t.id}" style="cursor:pointer;">
+        <span class="subtask-title">${escapeHtml(t.title)}</span>
+        <span class="pill">${TASK_STATUS_LABEL[t.status] || t.status}</span>
+        ${t.due_date ? `<span style="font-size:12px; color:var(--muted);">${fmtDate(t.due_date)}</span>` : ''}
+        ${t.subtask_total ? `<span style="font-size:12px; color:var(--muted);">${t.subtask_done}/${t.subtask_total} subtareas</span>` : ''}
+        <span style="font-size:12px; color:var(--muted);">${(t.assignee_names || []).map(escapeHtml).join(', ') || 'Sin asignar'}</span>
+      </div>
+    `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin tareas vinculadas todavía</div>';
+    el.querySelectorAll('.subtask-row[data-id]').forEach((row) => {
+      row.addEventListener('click', () => {
+        TaskDetail.open(Number(row.dataset.id), currentUser, { onChange: refreshObj });
+      });
+    });
+  }
+
+  function renderObjReviews() {
+    const el = backdrop.querySelector('#objReviewList');
+    if (!el) return;
+    el.innerHTML = (obj.reviews || []).map((r) => `
+      <div class="comment">
+        <div class="comment-meta">${escapeHtml(r.reviewed_by_name || 'Usuario')} · ${fmtDateTime(r.created_at)} · ${r.score} / 10</div>
+        ${r.notes ? `<div>${escapeHtml(r.notes)}</div>` : ''}
+      </div>
+    `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin evaluaciones de este objetivo todavía</div>';
   }
 
   function renderSubtasks() {

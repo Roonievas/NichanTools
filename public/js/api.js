@@ -54,7 +54,10 @@ const Api = {
   updateTask: (id, t) => api(`/api/tasks/${id}`, { method: 'PATCH', body: JSON.stringify(t) }),
   deleteTask: (id) => api(`/api/tasks/${id}`, { method: 'DELETE' }),
 
-  addSubtask: (taskId, title) => api(`/api/tasks/${taskId}/subtasks`, { method: 'POST', body: JSON.stringify({ title }) }),
+  // Sección 10 (ronda 6): assigned_to opcional — delegación a un Staff de
+  // Operaciones propio al crear la subtarea (el backend valida a quién se
+  // puede delegar, ver validateSubtaskDelegate en src/routes/tasks.js).
+  addSubtask: (taskId, title, assigned_to) => api(`/api/tasks/${taskId}/subtasks`, { method: 'POST', body: JSON.stringify({ title, assigned_to }) }),
   updateSubtask: (id, s) => api(`/api/subtasks/${id}`, { method: 'PATCH', body: JSON.stringify(s) }),
   deleteSubtask: (id) => api(`/api/subtasks/${id}`, { method: 'DELETE' }),
 
@@ -85,6 +88,8 @@ const Api = {
   addObjectiveImage: (objId, dataUrl) => api(`/api/personal-objectives/${objId}/images`, { method: 'POST', body: JSON.stringify({ data_url: dataUrl }) }),
   deleteObjectiveImage: (id) => api(`/api/personal-objective-images/${id}`, { method: 'DELETE' }),
   addObjectiveCheckin: (objId, note, photoDataUrl) => api(`/api/personal-objectives/${objId}/checkins`, { method: 'POST', body: JSON.stringify({ note, photo_data_url: photoDataUrl }) }),
+  // Sección 16 (ronda 6): evaluar un objetivo ya existente (no una persona).
+  addObjectiveReview: (objId, review) => api(`/api/personal-objectives/${objId}/reviews`, { method: 'POST', body: JSON.stringify(review) }),
 
   staffEvaluations: () => api('/api/staff-evaluations'),
   createStaffEvaluation: (e) => api('/api/staff-evaluations', { method: 'POST', body: JSON.stringify(e) }),
@@ -409,7 +414,7 @@ function renderTopbar(user, activePage) {
   const links = [
     { href: '/board.html', label: 'Operaciones', roles: OPS_NAV_ROLES },
     { href: '/mi-tablero.html', label: 'Mi Tablero', roles: PERSONAL_TASK_ROLES },
-    { href: '/calendario.html', label: 'Calendario', roles: OPS_NAV_ROLES },
+    { href: '/calendario.html', label: 'Calendario', roles: CALENDAR_VIEW_ROLES },
     { href: '/objetivos.html', label: 'Objetivos', roles: OPS_NAV_ROLES },
     { href: '/mantenimiento.html', label: 'Mantenimiento', roles: MAINT_NAV_ROLES },
     { href: '/reportes.html', label: 'Reportes', roles: REPORTS_NAV_ROLES },

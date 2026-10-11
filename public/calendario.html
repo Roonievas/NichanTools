@@ -26,11 +26,9 @@
 
 <script src="/js/api.js"></script>
 <script src="/js/roles.js"></script>
-<script src="/js/task-detail.js"></script>
 <script>
 let currentUser = null;
 let viewYear, viewMonth; // viewMonth: 1-12
-let monthTasks = [];
 let monthEvents = [];
 let sucursalesCache = [];
 const CAN_MANAGE_EVENTS_ROLES = OPS_MANAGE_ROLES;
@@ -51,7 +49,10 @@ const EVENT_TYPE_LABEL = {
 (async () => {
   currentUser = await requireSession();
   if (!currentUser) return;
-  if (!OPS_NAV_ROLES.includes(currentUser.role)) { window.location.href = roleHome(currentUser.role); return; }
+  // Sección 3 (ronda 6): Gerente de Mantenimiento y Staff de Mantenimiento
+  // entran en modo solo lectura (no están en CAN_MANAGE_EVENTS_ROLES, así
+  // que nunca ven los botones de crear/editar/eliminar más abajo).
+  if (!CALENDAR_VIEW_ROLES.includes(currentUser.role)) { window.location.href = roleHome(currentUser.role); return; }
   renderTopbar(currentUser, '/calendario.html');
 
   const now = new Date();
@@ -102,21 +103,19 @@ async function loadMonth() {
   if (newEventBtn.dataset.canManage === '1') {
     newEventBtn.style.display = pastMonth ? 'none' : 'inline-flex';
   }
-  const mm = String(viewMonth).padStart(2, '0');
-  const from = `${viewYear}-${mm}-01`;
-  const lastDay = new Date(Date.UTC(viewYear, viewMonth, 0)).getUTCDate();
-  const to = `${viewYear}-${mm}-${String(lastDay).padStart(2, '0')}`;
-
-  const allTasks = await Api.tasks();
-  monthTasks = allTasks.filter((t) => t.due_date && t.due_date >= from && t.due_date <= to);
+  // Sección 19 (ronda 6): el Calendario ya NO mezcla automáticamente las
+  // tareas de Operaciones como si fueran eventos (antes se armaba
+  // "monthTasks" acá con Api.tasks() filtradas por due_date). Las tareas de
+  // Operaciones se siguen consultando, como siempre, desde Operaciones/Mi
+  // Tablero — esto no las borra ni les toca nada, solo deja de mostrarlas
+  // acá. Los eventos cargados a mano y las notificaciones de mantenimiento
+  // (que dependen de calendar_events, no de tasks) siguen igual.
   monthEvents = await Api.calendarEvents(viewYear, viewMonth);
   renderGrid();
 }
 
 function itemsForDay(dateStr) {
-  const tasks = monthTasks.filter((t) => t.due_date === dateStr).map((t) => ({ kind: 'task', data: t }));
-  const events = monthEvents.filter((e) => e.event_date === dateStr).map((e) => ({ kind: 'event', data: e }));
-  return [...events, ...tasks];
+  return monthEvents.filter((e) => e.event_date === dateStr).map((e) => ({ kind: 'event', data: e }));
 }
 
 function renderGrid() {
@@ -139,12 +138,10 @@ function renderGrid() {
     // detalle completo (títulos, sucursal, mantenimiento) sigue disponible
     // al abrir el día con un click, no se pierde nada.
     const hasEvents = items.some((it) => it.kind === 'event');
-    const hasTasks = items.some((it) => it.kind === 'task');
     const hasBirthday = items.some((it) => it.kind === 'event' && it.data.is_birthday);
     const cellClasses = ['cal-cell'];
     if (isToday) cellClasses.push('today');
     if (hasEvents) cellClasses.push('has-events');
-    if (hasTasks) cellClasses.push('has-tasks');
     // Escritorio: se ve una lista de títulos (con tope + "y N más", igual
     // que el diseño original) directamente en la celda. Pantallas chicas:
     // eso no entra, así que se resume con puntos de color + cantidad total
@@ -162,7 +159,6 @@ function renderGrid() {
           </div>
           <div class="cal-dots">
             ${hasBirthday ? '<span class="cal-dot cal-dot-birthday"></span>' : (hasEvents ? '<span class="cal-dot cal-dot-event"></span>' : '')}
-            ${hasTasks ? '<span class="cal-dot cal-dot-task"></span>' : ''}
             <span class="cal-count">${items.length}</span>
           </div>
         ` : ''}
@@ -176,7 +172,6 @@ function renderGrid() {
 }
 
 function itemTitle(it) {
-  if (it.kind === 'task') return `📋 ${it.data.title}`;
   const label = it.data.is_birthday ? '🎂' : '📅';
   return `${label} ${it.data.title}`;
 }
@@ -216,10 +211,7 @@ function openDayDrawer(dateStr) {
   list.querySelectorAll('.day-item-row').forEach((row) => {
     row.addEventListener('click', () => {
       const it = items[Number(row.dataset.i)];
-      if (it.kind === 'task') {
-        close();
-        TaskDetail.open(it.data.id, currentUser, { onChange: loadMonth });
-      } else if (it.kind === 'event' && !it.data.is_birthday && canManage) {
+      if (it.kind === 'event' && !it.data.is_birthday && canManage) {
         close();
         openEventForm(it.data);
       }

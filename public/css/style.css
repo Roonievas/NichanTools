@@ -371,6 +371,14 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: upp
 
 .tag-select { display: flex; flex-wrap: wrap; gap: 6px; }
 .tag-select label { display: flex; align-items: center; gap: 4px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 999px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
+/* Ronda 6, sección 17: dentro de "Administración" estos checkboxes viven
+   anidados en un .field (Nuevo/Editar usuario), y la regla genérica
+   ".field input { width: 100% }" (más abajo en este archivo) empataba en
+   especificidad con "input[type=checkbox] { width:16px }" y ganaba por
+   venir después en el archivo — el checkbox se estiraba a lo ancho de la
+   pill entera y quedaba superpuesto con su etiqueta. Mismo arreglo que ya
+   existía para .multiselect-panel, aplicado acá también. */
+.tag-select input[type="checkbox"] { width: 16px; flex: 0 0 16px; }
 
 /* ---------- Selector múltiple tipo lista desplegable ---------- */
 .multiselect { position: relative; }
@@ -581,6 +589,14 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: upp
   .filter-toggle-btn { display: inline-flex; }
   .filter-bar { display: none; }
   .filter-bar.open { display: flex; }
+  /* Ronda 6, sección 18: el filtro de fechas del Archivo de tareas
+     finalizadas de Operaciones (.archive-filters) NO tiene ningún botón
+     "Filtros" que le agregue la clase .open — con la regla genérica de
+     arriba, en pantallas chicas quedaba con display:none para siempre, sin
+     ninguna forma de llegar a "Finalizada desde/hasta"/Buscar. No es un
+     bloque que deba plegarse (siempre estuvo visible en escritorio), así
+     que en mobile se mantiene igual de visible que en escritorio. */
+  .filter-bar.archive-filters { display: flex; }
 }
 @media (max-width: 520px) {
   .filter-bar .field { flex: 1 1 100%; }

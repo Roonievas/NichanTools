@@ -21,14 +21,46 @@ async function isAssignee(taskId, userId) {
   return !!row;
 }
 
+// Ronda 6, sección 10: a quién puede delegarle una subtarea quien la crea.
+// Admin/Directora de Operaciones/Gerente de Operaciones no tienen
+// restricción de área (responsables generales de Operaciones, igual que en
+// el resto del sistema); un Supervisor solo puede delegar a Staff de
+// Operaciones que comparta su área Y su sucursal (mismo criterio que ya se
+// usa para decidir "de quién es" un Supervisor en los tableros).
+async function userHasAreaAccess(userId, areaId) {
+  if (!areaId) return true;
+  const row = await db.get('SELECT 1 FROM user_areas WHERE user_id = ? AND area_id = ?', [userId, areaId]);
+  return !!row;
+}
+async function userHasSucursalAccess(userId, sucursalId) {
+  if (!sucursalId) return true;
+  const row = await db.get('SELECT 1 FROM user_sucursales WHERE user_id = ? AND sucursal_id = ?', [userId, sucursalId]);
+  return !!row;
+}
+async function validateSubtaskDelegate(delegator, assignedTo, task) {
+  if (!assignedTo) return null; // des-delegar (null) siempre es válido
+  const target = await db.get('SELECT * FROM users WHERE id = ? AND active = 1', [assignedTo]);
+  if (!target || target.role !== 'staff_operaciones') return 'Elegí un Staff de Operaciones válido';
+  if (!roles.isAdmin(delegator.role) && !roles.isOpsUnrestricted(delegator.role)) {
+    const okArea = await userHasAreaAccess(assignedTo, task.area_id);
+    const okSucursal = await userHasSucursalAccess(assignedTo, task.sucursal_id);
+    if (!okArea || !okSucursal) return 'Ese Staff no pertenece a tu área o sucursal';
+  }
+  return null;
+}
+
 // Un Supervisor no puede asignar tareas a Gerente de Operaciones / Admin
 // General, ni borrar una tarea que alguno de ellos creó. Devuelve el id del
 // primer asignado "prohibido" encontrado, o null si la lista es válida.
 async function findRestrictedAssignee(assigneeIds) {
   const ids = [...new Set((assigneeIds || []).map(Number).filter((n) => !Number.isNaN(n)))];
   if (ids.length === 0) return null;
+  // Ronda 6: OPS_SUPERVISOR_RESTRICTED_ROLES pasó a tener 3 roles (se sumó
+  // directora_operaciones) — los placeholders de "role IN (...)" tienen que
+  // generarse según su longitud real, nunca hardcodeados, o rompe con
+  // "column index out of range" apenas la lista cambie de tamaño otra vez.
   const rows = await db.all(
-    `SELECT id FROM users WHERE id IN (${ids.map(() => '?').join(',')}) AND role IN (?, ?)`,
+    `SELECT id FROM users WHERE id IN (${ids.map(() => '?').join(',')}) AND role IN (${roles.OPS_SUPERVISOR_RESTRICTED_ROLES.map(() => '?').join(',')})`,
     [...ids, ...roles.OPS_SUPERVISOR_RESTRICTED_ROLES]
   );
   return rows.length > 0 ? rows[0].id : null;
@@ -241,7 +273,7 @@ function register(router) {
   router.get('/api/tasks', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
-    const { area_id, sucursal_id, status, priority, shift, assignee_id, assigned_to_me, personal } = req.query;
+    const { area_id, sucursal_id, status, priority, shift, assignee_id, assigned_to_me, personal, objective_id } = req.query;
 
     const clauses = [];
     const params = [];
@@ -268,6 +300,7 @@ function register(router) {
       }
       if (area_id) { clauses.push('t.area_id = ?'); params.push(area_id); }
       if (sucursal_id) { clauses.push('t.sucursal_id = ?'); params.push(sucursal_id); }
+      if (objective_id) { clauses.push('t.objective_id = ?'); params.push(objective_id); }
       // Staff de Operaciones: solo sus propias tareas asignadas, nunca las
       // de otras personas (ni siquiera dentro de su misma área/sucursal).
       if (roles.isStaffRole(user.role)) {
@@ -284,11 +317,12 @@ function register(router) {
     }
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
     const tasks = await db.all(
-      `SELECT t.*, a.name AS area_name, s.name AS sucursal_name, cu.name AS creator_name
+      `SELECT t.*, a.name AS area_name, s.name AS sucursal_name, cu.name AS creator_name, po.title AS objective_title
        FROM tasks t
        LEFT JOIN areas a ON a.id = t.area_id
        LEFT JOIN sucursales s ON s.id = t.sucursal_id
        LEFT JOIN users cu ON cu.id = t.created_by
+       LEFT JOIN personal_objectives po ON po.id = t.objective_id
        ${where}
        ORDER BY (t.due_date IS NULL), t.due_date ASC, t.id DESC`,
       params
@@ -301,9 +335,11 @@ function register(router) {
     const user = requireAuth(req, res);
     if (!user) return;
     const task = await db.get(
-      `SELECT t.*, a.name AS area_name, s.name AS sucursal_name, cu.name AS creator_name, cu.role AS creator_role
+      `SELECT t.*, a.name AS area_name, s.name AS sucursal_name, cu.name AS creator_name, cu.role AS creator_role,
+              po.title AS objective_title
        FROM tasks t LEFT JOIN areas a ON a.id = t.area_id LEFT JOIN sucursales s ON s.id = t.sucursal_id
        LEFT JOIN users cu ON cu.id = t.created_by
+       LEFT JOIN personal_objectives po ON po.id = t.objective_id
        WHERE t.id = ?`,
       [req.params.id]
     );
@@ -317,7 +353,12 @@ function register(router) {
       `SELECT u.id, u.name FROM users u JOIN task_assignees ta ON ta.user_id = u.id WHERE ta.task_id = ? ORDER BY u.name`,
       [task.id]
     );
-    task.subtasks = await db.all('SELECT * FROM subtasks WHERE task_id = ? ORDER BY position, id', [task.id]);
+    task.subtasks = await db.all(
+      `SELECT st.*, u.name AS assigned_to_name FROM subtasks st
+       LEFT JOIN users u ON u.id = st.assigned_to
+       WHERE st.task_id = ? ORDER BY st.position, st.id`,
+      [task.id]
+    );
     task.progress = computeProgress(task.status, task.subtasks);
     task.images = await db.all('SELECT * FROM task_images WHERE task_id = ? ORDER BY id', [task.id]);
     task.comments = await db.all(
@@ -333,7 +374,7 @@ function register(router) {
     if (!user) return;
     const {
       area_id, sucursal_id, title, description, source, due_date, priority, shift, assignee_ids,
-      recurrence_freq, recurrence_weekdays, recurrence_until, is_personal,
+      recurrence_freq, recurrence_weekdays, recurrence_until, is_personal, objective_id,
     } = req.body || {};
     // Mi Tablero (is_personal) y las tareas de Operaciones tienen distintos
     // roles habilitados para crearlas (Gerente de Mantenimiento puede tener
@@ -369,15 +410,35 @@ function register(router) {
       }
     }
 
+    // Sección 14: una tarea puede nacer vinculada a un objetivo individual
+    // (creada desde su detalle). Quien crea la tarea debe poder gestionar
+    // ese objetivo (Admin/Directora de Operaciones, o quien lo asignó), y
+    // solo puede asignarla a gente que YA esté asignada al objetivo — así
+    // nunca se "escapa" del alcance autorizado del objetivo.
+    let finalObjectiveId = null;
+    if (!is_personal && objective_id) {
+      const objective = await db.get('SELECT * FROM personal_objectives WHERE id = ?', [objective_id]);
+      if (!objective) { res.json({ error: 'Objetivo no encontrado' }, 400); return; }
+      const canManageObjective = roles.isAdmin(user.role) || objective.assigned_by === user.id;
+      if (!canManageObjective) { res.json({ error: 'No tenés permiso para crear tareas en este objetivo' }, 403); return; }
+      if (assignee_ids && assignee_ids.length > 0) {
+        const objAssignees = await db.all('SELECT user_id FROM personal_objective_assignees WHERE objective_id = ?', [objective_id]);
+        const allowedIds = new Set(objAssignees.map((r) => r.user_id));
+        const hasInvalid = assignee_ids.map(Number).some((id) => !allowedIds.has(id));
+        if (hasInvalid) { res.json({ error: 'Solo podés asignar la tarea a alguien ya asignado al objetivo' }, 400); return; }
+      }
+      finalObjectiveId = objective.id;
+    }
+
     const result = await db.run(
       `INSERT INTO tasks (area_id, sucursal_id, title, description, source, due_date, priority, shift, created_by,
-         recurrence_freq, recurrence_weekdays, recurrence_until, is_personal, owner_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         recurrence_freq, recurrence_weekdays, recurrence_until, is_personal, owner_id, objective_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         finalAreaId, finalSucursalId, title.trim(), description || null, source || null, due_date || null, priority || 'media',
         shift || null, user.id,
         recurrence_freq || null, (recurrence_weekdays || []).join(',') || null, recurrence_until || null,
-        is_personal ? 1 : 0, ownerId,
+        is_personal ? 1 : 0, ownerId, finalObjectiveId,
       ]
     );
     const taskId = result.lastInsertRowid;
@@ -412,13 +473,36 @@ function register(router) {
     // Resto de roles con acceso a Mantenimiento/Operaciones (no-staff).
     if (!(await canAccessTask(user, task))) { res.json({ error: 'No podés modificar tareas fuera de tu área o sucursal' }, 403); return; }
 
-    // Sección 6 (ronda 4): una tarea creada por el Gerente de Operaciones o
-    // el Administrador General SOLO puede modificarla quien la creó (además
-    // de Admin General, que conserva su acceso sin restricción como en el
-    // resto del sistema — ej. igual que personal_objectives.js con sus
-    // objetivos). No alcanza con ocultar el botón "Editar" en el frontend:
-    // se valida acá también, contra cualquier PATCH armado a mano.
-    if (!task.is_personal && task.created_by && !roles.isAdmin(user.role) && task.created_by !== user.id) {
+    // Sección 11 (ronda 6): el CONTROL de progreso (el botón que cicla el
+    // estado) es exclusivo de quien está asignado a la tarea — para
+    // cualquier rol, gerencial o no, y sin pasar por la restricción de
+    // "solo quien creó la tarea puede modificarla" de más abajo (esa es
+    // para EDICIONES completas — sección 6/20 — no para este control
+    // puntual). Se detecta porque este control manda ÚNICAMENTE {status} en
+    // el PATCH; el formulario "Editar" completo (que también puede tocar el
+    // estado, junto con el resto de los campos) es un permiso de gestión ya
+    // definido aparte y sigue las reglas de siempre.
+    const bodyKeys = Object.keys(req.body || {});
+    const isPureProgressControl = bodyKeys.length === 1 && bodyKeys[0] === 'status';
+    if (isPureProgressControl) {
+      if (!(await isAssignee(id, user.id))) {
+        res.json({ error: 'Solo la persona asignada a esta tarea puede cambiar su progreso' }, 403); return;
+      }
+    } else if (!task.is_personal && task.created_by && !roles.isAdmin(user.role) && task.created_by !== user.id) {
+      // Sección 6 (ronda 4) + sección 20 (ronda 6): una tarea creada por
+      // otra persona solo la puede modificar quien la creó (Admin
+      // General/Directora de Operaciones conservan su acceso sin
+      // restricción, igual que en el resto del sistema). Antes esto solo
+      // protegía las tareas creadas por Gerencia/Admin de un Supervisor;
+      // ahora un Supervisor NUNCA puede modificar la tarea PRINCIPAL de
+      // nadie más (recibir una tarea asignada no es lo mismo que haberla
+      // creado) — sigue pudiendo agregar subtareas/comentarios/fotos y
+      // delegar, que son acciones aparte y no pasan por acá. No alcanza con
+      // ocultar el botón "Editar" en el frontend: se valida acá también,
+      // contra cualquier PATCH armado a mano.
+      if (user.role === 'supervisor') {
+        res.json({ error: 'Solo quien creó esta tarea puede modificarla' }, 403); return;
+      }
       const creator = await db.get('SELECT role FROM users WHERE id = ?', [task.created_by]);
       if (creator && roles.OPS_SUPERVISOR_RESTRICTED_ROLES.includes(creator.role)) {
         res.json({ error: 'Solo quien creó esta tarea puede modificarla' }, 403); return;
@@ -489,11 +573,12 @@ function register(router) {
     const task = await db.get('SELECT * FROM tasks WHERE id = ?', [id]);
     if (!task) { res.json({ error: 'Tarea no encontrada' }, 404); return; }
     if (!(await canAccessTask(user, task))) { res.json({ error: 'No podés borrar tareas fuera de tu área o sucursal' }, 403); return; }
-    if (user.role === 'supervisor' && task.created_by) {
-      const creator = await db.get('SELECT role FROM users WHERE id = ?', [task.created_by]);
-      if (creator && roles.OPS_SUPERVISOR_RESTRICTED_ROLES.includes(creator.role)) {
-        res.json({ error: 'No podés borrar una tarea creada por Gerencia o el Administrador' }, 403); return;
-      }
+    // Sección 20.1 (ronda 6): un Supervisor nunca puede eliminar una tarea
+    // PRINCIPAL que no creó él mismo (antes solo se protegían las creadas
+    // por Gerencia/Admin; ahora aplica a cualquier tarea principal ajena,
+    // haya sido creada por quien sea — recibirla asignada no alcanza).
+    if (user.role === 'supervisor' && task.created_by && task.created_by !== user.id) {
+      res.json({ error: 'No podés eliminar una tarea principal que no creaste vos' }, 403); return;
     }
     await db.run('DELETE FROM tasks WHERE id = ?', [id]);
     res.json({ ok: true });
@@ -510,12 +595,17 @@ function register(router) {
     const task = await db.get('SELECT * FROM tasks WHERE id = ?', [req.params.id]);
     if (!task) { res.json({ error: 'Tarea no encontrada' }, 404); return; }
     if (!(await canAccessTask(user, task))) { res.json({ error: 'No tenés acceso a esta tarea' }, 403); return; }
-    const { title } = req.body || {};
+    const { title, assigned_to } = req.body || {};
     if (!title || !title.trim()) { res.json({ error: 'Falta el texto de la subtarea' }, 400); return; }
+    // Sección 10: delegación opcional a un Staff de Operaciones propio al
+    // crear la subtarea (si no se delega, queda sin responsable propio y el
+    // control de progreso es de quien esté asignado a la tarea principal).
+    const delegateError = await validateSubtaskDelegate(user, assigned_to, task);
+    if (delegateError) { res.json({ error: delegateError }, 400); return; }
     const countRow = await db.get('SELECT COUNT(*) AS c FROM subtasks WHERE task_id = ?', [task.id]);
     const result = await db.run(
-      'INSERT INTO subtasks (task_id, title, position) VALUES (?, ?, ?)',
-      [task.id, title.trim(), Number(countRow.c)]
+      'INSERT INTO subtasks (task_id, title, position, created_by, assigned_to) VALUES (?, ?, ?, ?, ?)',
+      [task.id, title.trim(), Number(countRow.c), user.id, assigned_to || null]
     );
     res.json({ id: result.lastInsertRowid });
   });
@@ -526,19 +616,34 @@ function register(router) {
     const sub = await db.get('SELECT * FROM subtasks WHERE id = ?', [req.params.id]);
     if (!sub) { res.json({ error: 'Subtarea no encontrada' }, 404); return; }
     const task = await db.get('SELECT * FROM tasks WHERE id = ?', [sub.task_id]);
+    const { completed, title, assigned_to } = req.body || {};
 
-    if (roles.isStaffRole(user.role)) {
-      if (!(await isAssignee(task.id, user.id))) { res.json({ error: 'No podés modificar esta subtarea' }, 403); return; }
-    } else if (!(await canAccessTask(user, task))) {
-      res.json({ error: 'No tenés acceso a esta tarea' }, 403); return;
+    // Sección 11: el control de progreso de la subtarea (el checkbox) es de
+    // su propio responsable delegado si tiene uno (subtask.assigned_to); si
+    // no, del/los asignado/s de la tarea principal — nunca de un gerente
+    // "de paso" que solo tiene acceso administrativo a la tarea, sea o no Staff.
+    if (completed !== undefined) {
+      const allowed = sub.assigned_to ? sub.assigned_to === user.id : await isAssignee(task.id, user.id);
+      if (!allowed) { res.json({ error: 'Solo el responsable de esta subtarea puede cambiar su progreso' }, 403); return; }
     }
 
-    const { completed, title } = req.body || {};
+    // Renombrar o redelegar: acciones de gestión, no del control de
+    // progreso — siguen siendo de los roles con acceso administrativo a la
+    // tarea (no Staff), igual que crear/borrar subtareas.
+    if (title !== undefined || assigned_to !== undefined) {
+      if (roles.isStaffRole(user.role)) { res.json({ error: 'No tenés permiso para modificar esta subtarea' }, 403); return; }
+      if (!(await canAccessTask(user, task))) { res.json({ error: 'No tenés acceso a esta tarea' }, 403); return; }
+      if (assigned_to !== undefined) {
+        const delegateError = await validateSubtaskDelegate(user, assigned_to, task);
+        if (delegateError) { res.json({ error: delegateError }, 400); return; }
+      }
+    }
+
     const fields = [];
     const params = [];
     if (completed !== undefined) { fields.push('completed = ?'); params.push(completed ? 1 : 0); }
-    // Solo los roles con acceso administrativo a la tarea pueden renombrarla (no Staff).
-    if (title !== undefined && !roles.isStaffRole(user.role)) { fields.push('title = ?'); params.push(title); }
+    if (title !== undefined) { fields.push('title = ?'); params.push(title); }
+    if (assigned_to !== undefined) { fields.push('assigned_to = ?'); params.push(assigned_to || null); }
     if (fields.length === 0) { res.json({ ok: true }); return; }
     params.push(sub.id);
     await db.run(`UPDATE subtasks SET ${fields.join(', ')} WHERE id = ?`, params);
@@ -553,6 +658,14 @@ function register(router) {
     if (!sub) { res.json({ error: 'Subtarea no encontrada' }, 404); return; }
     const task = await db.get('SELECT * FROM tasks WHERE id = ?', [sub.task_id]);
     if (!(await canAccessTask(user, task))) { res.json({ error: 'No tenés acceso a esta tarea' }, 403); return; }
+    // Sección 20.3: un Supervisor solo puede borrar las subtareas que él
+    // mismo creó — no alcanza con tener acceso a la tarea principal (y
+    // mucho menos con tenerla asignada). El resto de los roles con acceso
+    // administrativo a la tarea conserva el permiso que ya tenía (no es
+    // algo que esta ronda haya pedido restringir para ellos).
+    if (user.role === 'supervisor' && sub.created_by && sub.created_by !== user.id) {
+      res.json({ error: 'Solo podés borrar las subtareas que vos mismo creaste' }, 403); return;
+    }
     await db.run('DELETE FROM subtasks WHERE id = ?', [sub.id]);
     res.json({ ok: true });
   });

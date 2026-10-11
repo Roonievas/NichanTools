@@ -87,7 +87,7 @@
       Las tareas completadas se ocultan del tablero. Buscalas acá por rango de fechas de finalización
       (de esta área y sucursal).
     </p>
-    <div class="filter-bar" style="margin-bottom:0;">
+    <div class="filter-bar archive-filters" style="margin-bottom:0;">
       <div class="field"><label>Finalizada desde</label><input type="date" id="arcFrom" /></div>
       <div class="field"><label>Finalizada hasta</label><input type="date" id="arcTo" /></div>
       <div class="field"><label>&nbsp;</label><button class="btn small" id="archiveSearchBtn">Buscar</button></div>
@@ -150,7 +150,18 @@ let currentView = 'board';
     document.getElementById('board').innerHTML = '<div class="empty-state">Todavía no hay sucursales creadas. Pedile al gerente que cree una en Administración.</div>';
     return;
   }
-  currentSucursalId = sucursales[0].id;
+  // Sección 7: recordar la última sucursal elegida en este tablero, por
+  // usuario (clave incluye el id de usuario para no mezclar selecciones si
+  // varias personas comparten navegador). Solo se usa si esa sucursal sigue
+  // estando entre las que Api.sucursales() devolvió para ESTE usuario — ese
+  // endpoint ya filtra por lo que tiene autorizado (ver sucursales.js), así
+  // que un valor guardado de otra cuenta/sesión vieja nunca amplía acceso:
+  // si no está en la lista, se ignora y se cae al primero como antes.
+  const sucursalStorageKey = `cg_board_sucursal_${currentUser.id}`;
+  let savedSucursalId = null;
+  try { savedSucursalId = Number(localStorage.getItem(sucursalStorageKey)) || null; } catch { savedSucursalId = null; }
+  const savedStillValid = savedSucursalId && sucursales.some((s) => s.id === savedSucursalId);
+  currentSucursalId = savedStillValid ? savedSucursalId : sucursales[0].id;
   renderSucursalTabs();
 
   areas = await Api.areas();
@@ -236,6 +247,7 @@ function renderSucursalTabs() {
   tabs.querySelectorAll('button').forEach((btn) => {
     btn.addEventListener('click', async () => {
       currentSucursalId = Number(btn.dataset.id);
+      try { localStorage.setItem(`cg_board_sucursal_${currentUser.id}`, String(currentSucursalId)); } catch {}
       renderSucursalTabs();
       await loadAreaData();
     });

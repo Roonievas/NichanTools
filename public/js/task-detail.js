@@ -32,15 +32,57 @@ const TaskDetail = (() => {
     const isStaff = isStaffRole(currentUser.role);
     const isAssignee = task.assignees.some((a) => a.id === currentUser.id);
     const canManage = !isStaff; // roles no-Staff (el backend valida el área/sucursal/rol igual)
-    const canTouchProgress = canManage || isAssignee;
-    // Sección 6: una tarea creada por Gerente de Operaciones o Admin General
-    // SOLO la puede editar quien la creó (Admin General conserva su acceso
-    // total, igual que en el resto del sistema). El backend ya rechaza el
-    // PATCH igual si alguien lo intenta sin este botón — esto es solo para
-    // no mostrar un botón que el servidor va a rechazar.
-    const isRestrictedCreator = !!task.creator_role && OPS_SUPERVISOR_RESTRICTED_ROLES.includes(task.creator_role);
+    // Sección 11 (ronda 6): el control RÁPIDO de progreso (este botón, y el
+    // checkbox de cada subtarea más abajo) es exclusivo de quien está
+    // asignado — para cualquier rol, gerencial o no. Un gerente que necesite
+    // cambiar el estado sin ser el asignado lo hace desde "Editar" (ver
+    // renderEditForm, que ahora incluye un campo Estado): ese es un permiso
+    // de gestión aparte que esta sección no reduce ni ancha.
+    const canTouchProgress = isAssignee;
     const isCreator = task.created_by === currentUser.id;
-    const canEditTask = canManage && (!isRestrictedCreator || isCreator || isAdmin(currentUser.role));
+    // Sección 6 (ronda 4) + sección 20.1 (ronda 6): una tarea creada por otra
+    // persona solo la puede editar quien la creó (Admin General/Directora de
+    // Operaciones conservan acceso total). Antes esto solo protegía las
+    // tareas creadas por Gerencia/Admin de un Supervisor; ahora un
+    // Supervisor NUNCA puede editar la tarea PRINCIPAL de nadie más —
+    // recibirla asignada no alcanza — mientras que para el resto de los
+    // roles de gestión se conserva exactamente el criterio que ya existía
+    // (bloqueado solo si quien la creó es Gerencia/Admin). Mirror exacto de
+    // la regla del backend en PATCH /api/tasks/:id — ocultar el botón es
+    // solo para no mostrar algo que el servidor va a rechazar igual.
+    const creatorIsRestrictedRole = !!task.creator_role && OPS_SUPERVISOR_RESTRICTED_ROLES.includes(task.creator_role);
+    const blockedByCreatorRule = !task.is_personal && !!task.created_by && !isAdmin(currentUser.role) && !isCreator
+      && (currentUser.role === 'supervisor' || creatorIsRestrictedRole);
+    const canEditTask = canManage && !blockedByCreatorRule;
+    // Sección 20.1: la restricción de BORRADO de la tarea principal es más
+    // angosta — solo se amplió para Supervisor (ver DELETE /api/tasks/:id),
+    // el resto de los roles de gestión conserva el permiso que ya tenía.
+    const canDeleteTask = canManage && !(currentUser.role === 'supervisor' && !!task.created_by && !isCreator);
+    // Sección 10: candidatos para delegar una subtarea a un Staff de
+    // Operaciones propio — mismo criterio que valida el backend
+    // (validateSubtaskDelegate): rol staff_operaciones, y si quien delega no
+    // es Admin/Gerente de Operaciones sin restricción, además de su propia
+    // área y sucursal. No aplica a tareas personales (no tienen área).
+    function delegateCandidates() {
+      if (task.is_personal || !peopleCache) return [];
+      const unrestricted = isAdmin(currentUser.role) || isOpsUnrestricted(currentUser.role);
+      return peopleCache.filter((p) => p.active && p.role === 'staff_operaciones'
+        && (unrestricted || (p.areas.some((a) => a.id === task.area_id) && p.sucursales.some((s) => s.id === task.sucursal_id))));
+    }
+    // Sección 11: por-subtarea — si tiene su propio responsable delegado
+    // (subtask.assigned_to), el control es exclusivamente suyo; si no, es de
+    // quien esté asignado a la tarea principal. Mirror exacto del backend
+    // (PATCH /api/subtasks/:id).
+    function canTouchSubtaskProgress(s) {
+      return s.assigned_to ? s.assigned_to === currentUser.id : isAssignee;
+    }
+    // Sección 20.3: un Supervisor solo puede borrar las subtareas que él
+    // mismo creó; el resto de los roles de gestión conserva el permiso que
+    // ya tenía sobre cualquier subtarea de una tarea a la que tiene acceso.
+    function canDeleteSubtask(s) {
+      return canManage && !(currentUser.role === 'supervisor' && !!s.created_by && s.created_by !== currentUser.id);
+    }
+    if (canManage) await loadPickerData();
 
     const backdrop = document.createElement('div');
     backdrop.className = 'drawer-backdrop';
@@ -96,8 +138,14 @@ const TaskDetail = (() => {
             <h3>Subtareas</h3>
             <div id="subtaskList"></div>
             ${canManage ? `
-              <div style="display:flex; gap:8px; margin-top:8px;">
-                <input type="text" id="newSubtaskInput" placeholder="Nueva subtarea" style="flex:1" />
+              <div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;">
+                <input type="text" id="newSubtaskInput" placeholder="Nueva subtarea" style="flex:1; min-width:160px;" />
+                ${!task.is_personal ? `
+                  <select id="newSubtaskAssignee" style="min-width:170px;" title="Delegar a un Staff de Operaciones propio (opcional)">
+                    <option value="">Sin delegar</option>
+                    ${delegateCandidates().map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('')}
+                  </select>
+                ` : ''}
                 <button class="btn small" id="addSubtaskBtn">Agregar</button>
               </div>
             ` : ''}
@@ -125,7 +173,7 @@ const TaskDetail = (() => {
             ` : ''}
           </div>
 
-          ${canManage ? `<button class="btn danger small" id="deleteTaskBtn" style="margin-top:20px;">Eliminar tarea</button>` : ''}
+          ${canDeleteTask ? `<button class="btn danger small" id="deleteTaskBtn" style="margin-top:20px;">Eliminar tarea</button>` : ''}
         </div>
       `;
       attachViewHandlers();
@@ -159,13 +207,19 @@ const TaskDetail = (() => {
           const input = backdrop.querySelector('#newSubtaskInput');
           const title = input.value.trim();
           if (!title) return;
-          const { id } = await Api.addSubtask(taskId, title);
-          task.subtasks.push({ id, title, completed: 0 });
-          task.progress = calcProgress(task.status, task.subtasks);
-          input.value = '';
-          renderSubtasks();
-          updateProgressUI();
-          notifyChange();
+          // Sección 10: delegación opcional a un Staff de Operaciones propio.
+          const assigneeSel = backdrop.querySelector('#newSubtaskAssignee');
+          const assigned_to = (assigneeSel && assigneeSel.value) ? Number(assigneeSel.value) : undefined;
+          try {
+            const { id } = await Api.addSubtask(taskId, title, assigned_to);
+            const assignedName = assigned_to ? (delegateCandidates().find((p) => p.id === assigned_to) || {}).name : null;
+            task.subtasks.push({ id, title, completed: 0, assigned_to: assigned_to || null, assigned_to_name: assignedName, created_by: currentUser.id });
+            task.progress = calcProgress(task.status, task.subtasks);
+            input.value = '';
+            renderSubtasks();
+            updateProgressUI();
+            notifyChange();
+          } catch (err) { alert(err.message); }
         });
         backdrop.querySelector('#imageInput').addEventListener('change', async (e) => {
           // Selección múltiple: se suben todas de una, sin tener que volver
@@ -184,12 +238,17 @@ const TaskDetail = (() => {
           }
           e.target.value = '';
         });
-        backdrop.querySelector('#deleteTaskBtn').addEventListener('click', async () => {
-          if (!confirm('¿Seguro que querés eliminar esta tarea?')) return;
-          await Api.deleteTask(taskId);
-          close();
-          notifyChange();
-        });
+        // Sección 20.1: el botón solo existe en el DOM si canDeleteTask (un
+        // Supervisor sin ser el creador de la tarea no lo ve).
+        const deleteBtn = backdrop.querySelector('#deleteTaskBtn');
+        if (deleteBtn) {
+          deleteBtn.addEventListener('click', async () => {
+            if (!confirm('¿Seguro que querés eliminar esta tarea?')) return;
+            await Api.deleteTask(taskId);
+            close();
+            notifyChange();
+          });
+        }
       }
       if (canManage || isAssignee) {
         backdrop.querySelector('#addCommentBtn').addEventListener('click', async () => {
@@ -216,9 +275,10 @@ const TaskDetail = (() => {
       const el = backdrop.querySelector('#subtaskList');
       el.innerHTML = task.subtasks.map((s) => `
         <div class="subtask-row ${s.completed ? 'completed' : ''}" data-id="${s.id}">
-          <input type="checkbox" ${s.completed ? 'checked' : ''} ${canTouchProgress ? '' : 'disabled'} />
+          <input type="checkbox" ${s.completed ? 'checked' : ''} ${canTouchSubtaskProgress(s) ? '' : 'disabled'} />
           <span class="subtask-title">${escapeHtml(s.title)}</span>
-          ${canManage ? '<button class="delSubBtn" title="Borrar">🗑</button>' : ''}
+          ${s.assigned_to ? `<span class="pill" title="Responsable de esta subtarea">${escapeHtml(s.assigned_to_name || '')}</span>` : ''}
+          ${canDeleteSubtask(s) ? '<button class="delSubBtn" title="Borrar">🗑</button>' : ''}
         </div>
       `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin subtareas todavía</div>';
 
@@ -241,7 +301,9 @@ const TaskDetail = (() => {
         btn.addEventListener('click', async () => {
           const row = btn.closest('.subtask-row');
           const id = Number(row.dataset.id);
-          await Api.deleteSubtask(id);
+          try {
+            await Api.deleteSubtask(id);
+          } catch (err) { alert(err.message); return; }
           task.subtasks = task.subtasks.filter((s) => s.id !== id);
           task.progress = calcProgress(task.status, task.subtasks);
           renderSubtasks();
@@ -324,6 +386,12 @@ const TaskDetail = (() => {
             <div class="field"><label>Turno</label><select id="editShift"><option value="">Sin turno</option>${SHIFTS.map((s) => `<option value="${s}" ${s === task.shift ? 'selected' : ''}>${SHIFT_LABEL[s]}</option>`).join('')}</select></div>
           </div>
           <div class="field"><label>Fecha límite</label><input type="date" id="editDue" value="${task.due_date || ''}" /></div>
+          <!-- Sección 11 (ronda 6): quien gestiona la tarea (Admin/Gerentes)
+               sigue pudiendo fijar el Estado acá, como parte de una edición
+               completa — el control RÁPIDO (botón/checkbox) quedó reservado
+               exclusivamente al asignado, pero esto no le quita a Gerencia
+               el permiso de gestión que ya tenía sobre el estado. -->
+          <div class="field"><label>Estado</label><select id="editStatus">${Object.keys(STATUS_LABEL).map((s) => `<option value="${s}" ${s === task.status ? 'selected' : ''}>${STATUS_LABEL[s]}</option>`).join('')}</select></div>
 
           ${task.is_personal ? '' : `
             <div class="field">
@@ -390,6 +458,7 @@ const TaskDetail = (() => {
           priority: backdrop.querySelector('#editPriority').value,
           shift: backdrop.querySelector('#editShift').value || null,
           due_date: backdrop.querySelector('#editDue').value || null,
+          status: backdrop.querySelector('#editStatus').value,
           recurrence_freq: recurEnabled ? backdrop.querySelector('#editRecurFreq').value : null,
           recurrence_weekdays: recurEnabled ? [...backdrop.querySelectorAll('.recurWeekday:checked')].map((cb) => Number(cb.value)) : [],
           recurrence_until: recurEnabled ? (backdrop.querySelector('#editRecurUntil').value || null) : null,

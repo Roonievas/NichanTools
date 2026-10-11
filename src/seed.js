@@ -96,6 +96,17 @@ async function main() {
   await linkArea(gerenteId, administracion);
   await linkSucursal(gerenteId, rutaVeinte);
 
+  const directoraId = await upsertUser({
+    name: 'Directora de Operaciones de ejemplo',
+    username: 'directora1',
+    password: 'cambiar123',
+    role: 'directora_operaciones',
+  });
+  await linkArea(directoraId, mantenimiento);
+  await linkArea(directoraId, operaciones);
+  await linkArea(directoraId, administracion);
+  await linkSucursal(directoraId, rutaVeinte);
+
   const supervisorId = await upsertUser({
     name: 'Supervisor de ejemplo',
     username: 'supervisor1',
@@ -132,6 +143,7 @@ async function main() {
 
   console.log('Listo. Usuarios de arranque:');
   console.log('  gerente / cambiar123   (rol: Administrador General, ve las 3 áreas y todas las sucursales)');
+  console.log('  directora1 / cambiar123 (rol: Directora de Operaciones, mismos permisos que Administrador General)');
   console.log('  supervisor1 / cambiar123 (rol: Supervisor, área Operaciones, sucursal Ruta 20)');
   console.log('  staff1 / cambiar123    (rol: Staff de Operaciones, área Operaciones, sucursal Ruta 20)');
   console.log('  gte-mantenimiento1 / cambiar123 (rol: Gerente de Mantenimiento)');

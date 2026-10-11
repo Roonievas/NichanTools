@@ -9,15 +9,19 @@ function register(router) {
   router.get('/api/sucursales', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
+    // Sección 9 (ronda 6): orden fijo de sucursales (no alfabético) en todo
+    // el sistema, vía la columna display_order (mecanismo centralizado, ver
+    // migrateSucursalDisplayOrder en schema.js) — "name" queda solo como
+    // desempate para sucursales nuevas que compartan el mismo orden 999.
     if (roles.isAdmin(user.role) || roles.isOpsUnrestricted(user.role) || roles.MAINT_MANAGE_ROLES.includes(user.role)) {
-      const sucursales = await db.all('SELECT * FROM sucursales WHERE is_system = 0 ORDER BY name');
+      const sucursales = await db.all('SELECT * FROM sucursales WHERE is_system = 0 ORDER BY display_order, name');
       res.json(sucursales);
       return;
     }
     const sucursales = await db.all(
       `SELECT s.* FROM sucursales s
        JOIN user_sucursales us ON us.sucursal_id = s.id
-       WHERE us.user_id = ? ORDER BY s.name`,
+       WHERE us.user_id = ? ORDER BY s.display_order, s.name`,
       [user.id]
     );
     res.json(sucursales);

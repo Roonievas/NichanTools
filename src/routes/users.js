@@ -84,8 +84,43 @@ function register(router) {
       res.json({ error: 'Rol inválido' }, 400);
       return;
     }
+    // Validación preventiva: si algún área/sucursal elegida ya no existe
+    // (ej. alguien la borró justo antes, o el checkbox quedó con un valor
+    // viejo), se avisa ANTES de crear nada, en vez de crear el usuario y
+    // recién ahí descubrir el problema.
+    if (area_ids.length > 0) {
+      const rows = await db.all(`SELECT id FROM areas WHERE id IN (${area_ids.map(() => '?').join(',')})`, area_ids);
+      if (rows.length !== new Set(area_ids.map(Number)).size) {
+        res.json({ error: 'Alguna de las áreas elegidas ya no existe. Actualizá la página e intentá de nuevo.' }, 400); return;
+      }
+    }
+    if (sucursal_ids.length > 0) {
+      const rows = await db.all(`SELECT id FROM sucursales WHERE id IN (${sucursal_ids.map(() => '?').join(',')})`, sucursal_ids);
+      if (rows.length !== new Set(sucursal_ids.map(Number)).size) {
+        res.json({ error: 'Alguna de las sucursales elegidas ya no existe. Actualizá la página e intentá de nuevo.' }, 400); return;
+      }
+    }
+    // Sección 6 (ronda 6): causa real del falso error "ya existe un usuario"
+    // en una creación que en realidad SÍ se guardaba — el INSERT de users
+    // (que de verdad puede chocar con el username) y los INSERT de
+    // áreas/sucursales (que nunca tienen que ver con el username) estaban
+    // en el MISMO try/catch, con un solo mensaje de error genérico. Si el
+    // usuario se creaba bien pero un area_id/sucursal_id venía inválido o
+    // obsoleto (ej. el checkbox tardó en cargar, o alguien borró esa área
+    // justo antes), el segundo INSERT fallaba, el catch devolvía "ya existe
+    // un usuario" (mensaje incorrecto: el username era nuevo) con status
+    // 400 — y como no hay una transacción que deshaga todo, el usuario
+    // QUEDABA creado en la base (sin áreas/sucursales), huérfano, mientras
+    // la pantalla mostraba un error. Si Administración reintentaba con el
+    // mismo usuario, ESE intento sí chocaba de verdad contra el username ya
+    // existente, pareciendo "confirmar" el mensaje. Se separan ambos pasos:
+    // el username duplicado se detecta en su propio try/catch (con su
+    // propio mensaje, real), y si el paso de áreas/sucursales falla después
+    // de haber creado el usuario, se borra ese usuario huérfano antes de
+    // responder, para que la base nunca quede con una fila a medio crear.
+    const hash = hashPassword(password);
+    let userId;
     try {
-      const hash = hashPassword(password);
       // La fecha de nacimiento (si se cargó) hace que el cumpleaños de la
       // persona aparezca solo en el Calendario, todos los años, sin tener
       // que crear un evento a mano (ver GET /api/calendar-events).
@@ -93,17 +128,27 @@ function register(router) {
         'INSERT INTO users (name, username, password_hash, role, birth_date) VALUES (?, ?, ?, ?, ?)',
         [name.trim(), username.trim(), hash, role, birth_date || null]
       );
-      const userId = result.lastInsertRowid;
+      userId = result.lastInsertRowid;
+    } catch (e) {
+      res.json({ error: 'Ya existe un usuario con ese nombre de usuario' }, 400);
+      return;
+    }
+    try {
       for (const areaId of area_ids) {
         await db.run('INSERT INTO user_areas (user_id, area_id) VALUES (?, ?)', [userId, areaId]);
       }
       for (const sucursalId of sucursal_ids) {
         await db.run('INSERT INTO user_sucursales (user_id, sucursal_id) VALUES (?, ?)', [userId, sucursalId]);
       }
-      res.json({ id: userId, name, username, role });
     } catch (e) {
-      res.json({ error: 'Ya existe un usuario con ese nombre de usuario' }, 400);
+      // El usuario SÍ se llegó a crear — se borra para no dejar una fila
+      // huérfana sin áreas/sucursales, y se informa el error real (nunca
+      // "ya existe un usuario", que acá sería falso).
+      await db.run('DELETE FROM users WHERE id = ?', [userId]);
+      res.json({ error: 'No se pudo asignar alguna de las áreas o sucursales elegidas. Volvé a intentar.' }, 400);
+      return;
     }
+    res.json({ id: userId, name, username, role });
   });
 
   router.patch('/api/users/:id', async (req, res) => {

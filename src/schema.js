@@ -25,7 +25,7 @@ async function init() {
       name TEXT NOT NULL,
       username TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
-      role TEXT NOT NULL CHECK (role IN ('admin_general','gerente_mantenimiento','gerente_operaciones','supervisor','staff_operaciones','staff_mantenimiento')),
+      role TEXT NOT NULL CHECK (role IN ('admin_general','gerente_mantenimiento','gerente_operaciones','supervisor','staff_operaciones','staff_mantenimiento','directora_operaciones')),
       active INTEGER NOT NULL DEFAULT 1,
       created_at ${ts} DEFAULT ${now}
     );
@@ -213,6 +213,12 @@ async function init() {
   await migrateMaintenanceEvaluationsTable(isPg);
   await migrateMaintenanceReportsColumns(isPg);
   await migrateMaintenanceReportImagesTable(isPg);
+  await migrateUserRolesAddDirectora(isPg);
+  await migrateSubtaskOwnership(isPg);
+  await migrateObjectiveAssigneesTable(isPg);
+  await migrateTaskObjectiveLink(isPg);
+  await migrateSucursalDisplayOrder(isPg);
+  await migrateObjectiveReviewsTable(isPg);
   await migratePerformanceIndexes();
   await backfillTaskAssignees();
   await backfillDefaultSucursal();
@@ -543,6 +549,168 @@ async function migrateMaintenanceReportImagesTable(isPg) {
   `);
 }
 
+// ---------------------------------------------------------------------
+// Ronda 6
+// ---------------------------------------------------------------------
+
+// Sección 5: agrega el rol "Directora de Operaciones" (mismos permisos que
+// Administrador General, ver src/roles.js) a la lista permitida por el
+// CHECK de users.role. Mismo patrón que migrateUserRoles de más arriba:
+// SQLite no permite modificar un CHECK existente con ALTER TABLE, así que
+// hay que reconstruir la tabla conservando todas las columnas actuales
+// (incluida birth_date, que no existía todavía cuando se escribió
+// migrateUserRoles). Postgres sí permite sacar y poner el CHECK directo.
+const ROLES_WITH_DIRECTORA = [
+  'admin_general', 'gerente_mantenimiento', 'gerente_operaciones',
+  'supervisor', 'staff_operaciones', 'staff_mantenimiento', 'directora_operaciones',
+];
+async function roleCheckAllowsDirectora(isPg) {
+  if (isPg) {
+    const row = await db.get(
+      `SELECT cc.check_clause AS def FROM information_schema.check_constraints cc
+       JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = cc.constraint_name
+       WHERE ccu.table_name = 'users' AND ccu.column_name = 'role'`
+    );
+    return !!(row && row.def && row.def.includes('directora_operaciones'));
+  }
+  const row = await db.get(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'`);
+  return !!(row && row.sql && row.sql.includes('directora_operaciones'));
+}
+async function migrateUserRolesAddDirectora(isPg) {
+  if (await roleCheckAllowsDirectora(isPg)) return;
+  if (isPg) {
+    await db.exec('ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check');
+    await db.exec(`ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN (${ROLES_WITH_DIRECTORA.map((r) => `'${r}'`).join(',')}))`);
+  } else {
+    await db.exec(`
+      PRAGMA foreign_keys = OFF;
+      CREATE TABLE users_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        username TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN (${ROLES_WITH_DIRECTORA.map((r) => `'${r}'`).join(',')})),
+        active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT DEFAULT (datetime('now')),
+        failed_attempts INTEGER NOT NULL DEFAULT 0,
+        locked_until TEXT,
+        birth_date TEXT
+      );
+      INSERT INTO users_new (id, name, username, password_hash, role, active, created_at, failed_attempts, locked_until, birth_date)
+        SELECT id, name, username, password_hash, role, active, created_at, failed_attempts, locked_until, birth_date FROM users;
+      DROP TABLE users;
+      ALTER TABLE users_new RENAME TO users;
+      PRAGMA foreign_keys = ON;
+    `);
+  }
+}
+
+// Secciones 10/11/20: las subtareas de Operaciones ahora necesitan saber
+// quién las creó (para que un Supervisor solo pueda borrar las que creó él
+// mismo, sección 20.3) y a quién fueron delegadas (para que el control de
+// progreso de esa subtarea le corresponda a su propio responsable, sección
+// 11). Para las subtareas que ya existían (sin forma de saber quién las
+// creó de verdad, nunca se registró), se les asigna como creador el mismo
+// creador de la tarea principal — es la mejor aproximación disponible sin
+// inventar un dato que no existía, y se documenta acá y en el informe final.
+async function migrateSubtaskOwnership(isPg) {
+  if (!(await columnExists('subtasks', 'created_by', isPg))) {
+    await db.exec('ALTER TABLE subtasks ADD COLUMN created_by INTEGER REFERENCES users(id)');
+  }
+  if (!(await columnExists('subtasks', 'assigned_to', isPg))) {
+    await db.exec('ALTER TABLE subtasks ADD COLUMN assigned_to INTEGER REFERENCES users(id)');
+  }
+  await db.run(`
+    UPDATE subtasks SET created_by = (
+      SELECT t.created_by FROM tasks t WHERE t.id = subtasks.task_id
+    ) WHERE created_by IS NULL
+  `);
+}
+
+// Sección 13: un objetivo individual ahora puede tener varios usuarios
+// asignados (antes, una sola columna assigned_to). En vez de migrar/romper
+// esa columna (la sigue usando el resto del sistema — notificaciones,
+// permisos existentes, reportes — como "el asignador" o el asignado
+// original), se agrega una tabla puente ADITIVA con TODOS los asignados
+// (incluido el que ya estaba en assigned_to, para no perder objetivos
+// existentes), y el backend pasa a usarla como fuente de verdad para "a
+// quién está asignado este objetivo". assigned_to se sigue completando con
+// el PRIMER asignado elegido, solo por compatibilidad hacia atrás.
+async function migrateObjectiveAssigneesTable(isPg) {
+  const idType = isPg ? 'SERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS personal_objective_assignees (
+      id ${idType},
+      objective_id INTEGER NOT NULL REFERENCES personal_objectives(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE
+    );
+  `);
+  await db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS personal_objective_assignees_uidx
+    ON personal_objective_assignees(objective_id, user_id)
+  `);
+  // Backfill: todo objetivo existente que todavía no tenga ninguna fila en
+  // la tabla puente recibe la de su assigned_to original (idempotente: si
+  // ya se corrió antes, no inserta de nuevo).
+  const pending = await db.all(
+    `SELECT id, assigned_to FROM personal_objectives
+     WHERE assigned_to IS NOT NULL
+       AND id NOT IN (SELECT objective_id FROM personal_objective_assignees)`
+  );
+  for (const o of pending) {
+    await db.run('INSERT INTO personal_objective_assignees (objective_id, user_id) VALUES (?, ?)', [o.id, o.assigned_to]);
+  }
+}
+
+// Sección 14: una tarea de Operaciones puede nacer DENTRO de un objetivo
+// (vinculada a él) para que se vea y se trabaje desde ambos lugares sin
+// crear dos registros para lo mismo.
+async function migrateTaskObjectiveLink(isPg) {
+  if (!(await columnExists('tasks', 'objective_id', isPg))) {
+    await db.exec('ALTER TABLE tasks ADD COLUMN objective_id INTEGER REFERENCES personal_objectives(id) ON DELETE SET NULL');
+  }
+}
+
+// Sección 9: orden fijo de sucursales en el tablero de Operaciones (no
+// alfabético). display_order es el mecanismo centralizado: las 5
+// sucursales nombradas en el pedido reciben el orden pedido; cualquier
+// sucursal nueva o con otro nombre (no prevista en la lista) se agrega al
+// final, ordenada alfabéticamente entre sí, para no perder ninguna.
+const SUCURSAL_ORDER = ['Alto Verde', 'Ruta 20', 'Alta Gracia', 'Salsipuedes', '60 Cuadras'];
+async function migrateSucursalDisplayOrder(isPg) {
+  if (!(await columnExists('sucursales', 'display_order', isPg))) {
+    await db.exec('ALTER TABLE sucursales ADD COLUMN display_order INTEGER NOT NULL DEFAULT 999');
+  }
+  const rows = await db.all('SELECT id, name FROM sucursales');
+  for (const r of rows) {
+    const idx = SUCURSAL_ORDER.findIndex((n) => n.toLowerCase() === String(r.name).trim().toLowerCase());
+    const order = idx === -1 ? 999 : idx;
+    await db.run('UPDATE sucursales SET display_order = ? WHERE id = ?', [order, r.id]);
+  }
+}
+
+// Sección 16: evaluar un objetivo YA EXISTENTE (finalizado, o vencido sin
+// cumplir aunque siga abierto) — distinto de evaluar a una PERSONA (tabla
+// "evaluations"/"staff_evaluations", flujo "Nueva evaluación" que queda
+// intacto y sin mezclarse con esto). Es una tabla nueva y propia: una
+// evaluación del objetivo en sí (qué tan bien se cumplió), no del
+// desempeño general de quien lo tenía asignado.
+async function migrateObjectiveReviewsTable(isPg) {
+  const idType = isPg ? 'SERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
+  const ts = isPg ? 'TIMESTAMPTZ' : 'TEXT';
+  const now = isPg ? 'now()' : "(datetime('now'))";
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS personal_objective_reviews (
+      id ${idType},
+      objective_id INTEGER NOT NULL REFERENCES personal_objectives(id) ON DELETE CASCADE,
+      reviewed_by INTEGER REFERENCES users(id),
+      score INTEGER NOT NULL,
+      notes TEXT,
+      created_at ${ts} DEFAULT ${now}
+    );
+  `);
+}
+
 // Ronda 5, sección 15 (rendimiento): hasta ahora NINGUNA tabla tenía un
 // índice propio además de su clave primaria/UNIQUE — toda consulta que
 // filtra por sucursal, asignado, estado, área, etc. (las que más se usan:
@@ -566,6 +734,12 @@ async function migratePerformanceIndexes() {
     CREATE INDEX IF NOT EXISTS personal_objectives_assigned_to_idx ON personal_objectives(assigned_to);
     CREATE INDEX IF NOT EXISTS staff_evaluations_staff_id_idx ON staff_evaluations(staff_id);
     CREATE INDEX IF NOT EXISTS maintenance_evaluations_report_id_idx ON maintenance_evaluations(maintenance_report_id);
+    CREATE INDEX IF NOT EXISTS tasks_objective_id_idx ON tasks(objective_id);
+    CREATE INDEX IF NOT EXISTS subtasks_created_by_idx ON subtasks(created_by);
+    CREATE INDEX IF NOT EXISTS subtasks_assigned_to_idx ON subtasks(assigned_to);
+    CREATE INDEX IF NOT EXISTS personal_objective_assignees_user_id_idx ON personal_objective_assignees(user_id);
+    CREATE INDEX IF NOT EXISTS sucursales_display_order_idx ON sucursales(display_order);
+    CREATE INDEX IF NOT EXISTS personal_objective_reviews_objective_id_idx ON personal_objective_reviews(objective_id);
   `);
 }
 
