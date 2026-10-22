@@ -21,6 +21,34 @@ async function isAssignee(taskId, userId) {
   return !!row;
 }
 
+// Ronda 7, punto 8: delegar una SUBtarea a otro Staff (campo
+// "assigned_to" de subtasks) nunca agregaba a esa persona a
+// task_assignees de la tarea PRINCIPAL — así que la tarea (y la subtarea
+// delegada) directamente no le aparecía en su tablero/"Asignadas a mí"
+// (GET /api/tasks, para Staff, filtra por task_assignees — ver más
+// arriba). Se la agrega como asignada a la tarea principal al delegarle
+// una subtarea, si todavía no lo estaba; nunca se la quita después (si se
+// la re-delega a otra persona o se le quita la delegación), porque sacarle
+// el acceso a una tarea en la que ya participó traería más problemas
+// (perder historial/acceso) que dejarla con una asignación de más.
+async function ensureAssignee(taskId, userId) {
+  if (!userId) return;
+  const row = await db.get('SELECT 1 FROM task_assignees WHERE task_id = ? AND user_id = ?', [taskId, userId]);
+  if (!row) await db.run('INSERT INTO task_assignees (task_id, user_id) VALUES (?, ?)', [taskId, userId]);
+}
+
+// Ronda 7, punto 8: delegar una subtarea tampoco mandaba ningún aviso —
+// se usa el mismo mecanismo genérico de notificaciones manuales que ya
+// tiene el resto de la app (ver POST /api/notifications), pero disparado
+// automáticamente, la primera vez que algo en esta app notifica solo.
+async function notifySubtaskDelegate(senderId, delegateUserId, taskTitle, subtaskTitle) {
+  const result = await db.run(
+    'INSERT INTO notifications (sender_id, title, body) VALUES (?, ?, ?)',
+    [senderId, 'Te delegaron una subtarea', `"${subtaskTitle}", de la tarea "${taskTitle}".`]
+  );
+  await db.run('INSERT INTO notification_recipients (notification_id, user_id) VALUES (?, ?)', [result.lastInsertRowid, delegateUserId]);
+}
+
 // Ronda 6, sección 10: a quién puede delegarle una subtarea quien la crea.
 // Admin/Directora de Operaciones/Gerente de Operaciones no tienen
 // restricción de área (responsables generales de Operaciones, igual que en
@@ -49,19 +77,48 @@ async function validateSubtaskDelegate(delegator, assignedTo, task) {
   return null;
 }
 
+// Ronda 7, punto 7: un Supervisor que RECIBIÓ una tarea (está asignado,
+// pero no la creó) puede delegarla COMPLETA a un Staff propio — mismo
+// criterio de "a quién" que ya usa validateSubtaskDelegate (Staff de
+// Operaciones de su misma área y sucursal), pero para la lista completa de
+// asignados de la tarea principal en vez de un responsable de subtarea.
+async function validateFullTaskDelegate(delegator, assigneeIds, task) {
+  const ids = [...new Set((assigneeIds || []).map(Number).filter((n) => !Number.isNaN(n)))];
+  if (ids.length === 0) return 'Elegí a quién le delegás la tarea';
+  for (const uid of ids) {
+    const target = await db.get('SELECT * FROM users WHERE id = ? AND active = 1', [uid]);
+    if (!target || target.role !== 'staff_operaciones') return 'Solo podés delegar la tarea completa a un Staff de Operaciones';
+    const okArea = await userHasAreaAccess(uid, task.area_id);
+    const okSucursal = await userHasSucursalAccess(uid, task.sucursal_id);
+    if (!okArea || !okSucursal) return 'Ese Staff no pertenece a tu área o sucursal';
+  }
+  return null;
+}
+
 // Un Supervisor no puede asignar tareas a Gerente de Operaciones / Admin
 // General, ni borrar una tarea que alguno de ellos creó. Devuelve el id del
 // primer asignado "prohibido" encontrado, o null si la lista es válida.
+// Las dos llamadas a esta función (más abajo) ya están condicionadas a
+// "user.role === 'supervisor'" — así que esta función SOLO corre cuando
+// quien asigna es un Supervisor. Ronda 7, punto 3: la jerarquía ahora dice
+// que un Supervisor únicamente puede asignar a Staff (ni siquiera a otro
+// Supervisor) — se agrega 'supervisor' a la lista de roles prohibidos
+// ACÁ, en esta función puntual, en vez de tocar
+// roles.OPS_SUPERVISOR_RESTRICTED_ROLES (esa constante se usa en otros
+// lugares con un significado distinto — ej. quién creó una tarea — y
+// agregarle 'supervisor' ahí ensancharía esas otras reglas sin que se haya
+// pedido).
 async function findRestrictedAssignee(assigneeIds) {
   const ids = [...new Set((assigneeIds || []).map(Number).filter((n) => !Number.isNaN(n)))];
   if (ids.length === 0) return null;
+  const restrictedRoles = [...roles.OPS_SUPERVISOR_RESTRICTED_ROLES, 'supervisor'];
   // Ronda 6: OPS_SUPERVISOR_RESTRICTED_ROLES pasó a tener 3 roles (se sumó
   // directora_operaciones) — los placeholders de "role IN (...)" tienen que
   // generarse según su longitud real, nunca hardcodeados, o rompe con
   // "column index out of range" apenas la lista cambie de tamaño otra vez.
   const rows = await db.all(
-    `SELECT id FROM users WHERE id IN (${ids.map(() => '?').join(',')}) AND role IN (${roles.OPS_SUPERVISOR_RESTRICTED_ROLES.map(() => '?').join(',')})`,
-    [...ids, ...roles.OPS_SUPERVISOR_RESTRICTED_ROLES]
+    `SELECT id FROM users WHERE id IN (${ids.map(() => '?').join(',')}) AND role IN (${restrictedRoles.map(() => '?').join(',')})`,
+    [...ids, ...restrictedRoles]
   );
   return rows.length > 0 ? rows[0].id : null;
 }
@@ -324,7 +381,7 @@ function register(router) {
        LEFT JOIN users cu ON cu.id = t.created_by
        LEFT JOIN personal_objectives po ON po.id = t.objective_id
        ${where}
-       ORDER BY (t.due_date IS NULL), t.due_date ASC, t.id DESC`,
+       ORDER BY (t.priority = 'urgente') DESC, (t.due_date IS NULL), t.due_date ASC, t.id DESC`,
       params
     );
     await attachExtras(tasks);
@@ -406,7 +463,7 @@ function register(router) {
       if (!(await canAccessArea(user, area_id))) { res.json({ error: 'No podés crear tareas fuera de tu área' }, 403); return; }
       if (finalSucursalId && !(await canAccessSucursal(user, finalSucursalId))) { res.json({ error: 'No podés crear tareas fuera de tu sucursal' }, 403); return; }
       if (user.role === 'supervisor' && (await findRestrictedAssignee(assignee_ids))) {
-        res.json({ error: 'Un Supervisor no puede asignar tareas a Gerencia ni al Administrador' }, 403); return;
+        res.json({ error: 'Un Supervisor solo puede asignar tareas a Staff de Operaciones' }, 403); return;
       }
     }
 
@@ -484,10 +541,32 @@ function register(router) {
     // definido aparte y sigue las reglas de siempre.
     const bodyKeys = Object.keys(req.body || {});
     const isPureProgressControl = bodyKeys.length === 1 && bodyKeys[0] === 'status';
+    // Ronda 7, punto 7: delegación de la tarea COMPLETA (no solo
+    // subtareas) — igual que isPureProgressControl, se detecta porque el
+    // PATCH manda ÚNICAMENTE {assignee_ids}, y es exclusiva de un
+    // Supervisor que ya tiene la tarea asignada (la "recibió") pero no la
+    // creó; si la creó, ya puede editar todo por la vía normal, sin pasar
+    // por esta excepción puntual.
+    const isPureFullDelegation = bodyKeys.length === 1 && bodyKeys[0] === 'assignee_ids'
+      && user.role === 'supervisor' && !task.is_personal && task.created_by !== user.id;
     if (isPureProgressControl) {
-      if (!(await isAssignee(id, user.id))) {
+      // Ronda 7, punto 10: una tarea PERSONAL no tiene fila en
+      // task_assignees (usa owner_id, no assignee_ids — ver POST de más
+      // abajo, que solo llama a setAssignees si !is_personal), así que
+      // isAssignee() siempre daba falso para ellas y esto bloqueaba el
+      // cambio de estado incluso para la propia dueña de la tarea ("Mover
+      // a:" en Mi Tablero y el botón de estado del detalle no hacían nada).
+      // Para una tarea personal, "la persona asignada" es su owner_id.
+      const isOwnerOfPersonalTask = task.is_personal && task.owner_id === user.id;
+      if (!isOwnerOfPersonalTask && !(await isAssignee(id, user.id))) {
         res.json({ error: 'Solo la persona asignada a esta tarea puede cambiar su progreso' }, 403); return;
       }
+    } else if (isPureFullDelegation) {
+      if (!(await isAssignee(id, user.id))) {
+        res.json({ error: 'Solo podés delegar una tarea que tengas asignada' }, 403); return;
+      }
+      const delegateError = await validateFullTaskDelegate(user, req.body.assignee_ids, task);
+      if (delegateError) { res.json({ error: delegateError }, 400); return; }
     } else if (!task.is_personal && task.created_by && !roles.isAdmin(user.role) && task.created_by !== user.id) {
       // Sección 6 (ronda 4) + sección 20 (ronda 6): una tarea creada por
       // otra persona solo la puede modificar quien la creó (Admin
@@ -525,7 +604,7 @@ function register(router) {
     if (priority !== undefined && priority !== null && !PRIORITIES.includes(priority)) { res.json({ error: 'Prioridad inválida' }, 400); return; }
     if (shift !== undefined && shift !== null && !SHIFTS.includes(shift)) { res.json({ error: 'Turno inválido' }, 400); return; }
     if (!task.is_personal && user.role === 'supervisor' && assignee_ids !== undefined && (await findRestrictedAssignee(assignee_ids))) {
-      res.json({ error: 'Un Supervisor no puede asignar tareas a Gerencia ni al Administrador' }, 403); return;
+      res.json({ error: 'Un Supervisor solo puede asignar tareas a Staff de Operaciones' }, 403); return;
     }
     if (recurrence_freq !== undefined) {
       const recError = validateRecurrence({
@@ -607,6 +686,10 @@ function register(router) {
       'INSERT INTO subtasks (task_id, title, position, created_by, assigned_to) VALUES (?, ?, ?, ?, ?)',
       [task.id, title.trim(), Number(countRow.c), user.id, assigned_to || null]
     );
+    if (assigned_to) {
+      await ensureAssignee(task.id, assigned_to);
+      await notifySubtaskDelegate(user.id, assigned_to, task.title, title.trim());
+    }
     res.json({ id: result.lastInsertRowid });
   });
 
@@ -647,6 +730,14 @@ function register(router) {
     if (fields.length === 0) { res.json({ ok: true }); return; }
     params.push(sub.id);
     await db.run(`UPDATE subtasks SET ${fields.join(', ')} WHERE id = ?`, params);
+    // Ronda 7, punto 8: misma corrección que al crearla — si se (re)delega
+    // a alguien nuevo, se la agrega a la tarea principal y se le avisa.
+    // Si assigned_to no cambió (es la misma persona que ya tenía la
+    // subtarea) no se manda un aviso de nuevo.
+    if (assigned_to && assigned_to !== sub.assigned_to) {
+      await ensureAssignee(task.id, assigned_to);
+      await notifySubtaskDelegate(user.id, assigned_to, task.title, title !== undefined ? title : sub.title);
+    }
     res.json({ ok: true });
   });
 
@@ -720,11 +811,19 @@ function register(router) {
       res.json({ error: 'No tenés acceso a esta tarea' }, 403); return;
     }
 
-    const { body } = req.body || {};
+    const { body, image_data_url } = req.body || {};
     if (!body || !body.trim()) { res.json({ error: 'El comentario no puede estar vacío' }, 400); return; }
+    // Ronda 7, punto 9: foto opcional adjunta al comentario (además del
+    // texto, que sigue siendo obligatorio como siempre — esto no cambia
+    // los comentarios de solo texto que ya existen). Misma validación que
+    // ya usa POST /api/tasks/:id/images para cualquier otra foto de la app.
+    if (image_data_url !== undefined && image_data_url !== null) {
+      if (!image_data_url.startsWith('data:image/')) { res.json({ error: 'Imagen inválida' }, 400); return; }
+      if (image_data_url.length > 3_500_000) { res.json({ error: 'La imagen es muy pesada, probá con otra' }, 400); return; }
+    }
     const result = await db.run(
-      'INSERT INTO task_comments (task_id, user_id, body) VALUES (?, ?, ?)',
-      [task.id, user.id, body.trim()]
+      'INSERT INTO task_comments (task_id, user_id, body, image_data_url) VALUES (?, ?, ?, ?)',
+      [task.id, user.id, body.trim(), image_data_url || null]
     );
     res.json({ id: result.lastInsertRowid });
   });

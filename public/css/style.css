@@ -413,6 +413,12 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: upp
 .multiselect-panel input[type="checkbox"] { flex: 0 0 16px; }
 .ms-dot { width: 8px; height: 8px; min-width: 8px; flex: 0 0 8px; border-radius: 50%; display: inline-block; }
 .ms-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Ronda 7, punto 3: selector de rol + buscador dentro del panel de
+   asignación (ver renderMultiSelect en api.js, opts.groupByRole). Mismos
+   colores/bordes que ya usa cualquier select/input de la app — nada nuevo,
+   solo separación para que no queden pegados a la primera fila de la lista. */
+.multiselect-panel .ms-role-filter,
+.multiselect-panel .ms-search { width: 100%; box-sizing: border-box; margin-bottom: 6px; }
 
 /* ---------- Barra de progreso con colores ---------- */
 .task-progress { background: var(--panel-2); border-radius: 999px; height: 7px; overflow: hidden; border: 1px solid var(--border); margin-top: 6px; }

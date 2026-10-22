@@ -64,7 +64,10 @@ const Api = {
   addImage: (taskId, dataUrl) => api(`/api/tasks/${taskId}/images`, { method: 'POST', body: JSON.stringify({ data_url: dataUrl }) }),
   deleteImage: (id) => api(`/api/images/${id}`, { method: 'DELETE' }),
 
-  addComment: (taskId, body) => api(`/api/tasks/${taskId}/comments`, { method: 'POST', body: JSON.stringify({ body }) }),
+  // Ronda 7, punto 9: image_data_url es opcional (foto adjunta al
+  // comentario) — se sigue pudiendo llamar como antes, sin ese parámetro,
+  // y los comentarios de solo texto no cambian en nada.
+  addComment: (taskId, body, imageDataUrl) => api(`/api/tasks/${taskId}/comments`, { method: 'POST', body: JSON.stringify({ body, image_data_url: imageDataUrl || undefined }) }),
 
   // "Nuevo período" (creación) se eliminó en la ronda 4, sección 9: ya no
   // hay createObjective. GET/PATCH de períodos existentes se conservan
@@ -271,13 +274,13 @@ async function requireSession() {
 //
 // "Actividad" = clicks, teclado, movimiento de mouse/touch relevante,
 // scroll y navegación (cualquier llamada a la API). El backend es quien
-// de verdad hace cumplir el límite de 10 minutos (ver src/auth.js e
-// isSessionActive en el middleware): esto de acá es la parte visible
-// (avisar y mandar a Login apenas se cumple el plazo, en vez de esperar a
-// que falle la próxima request) + mantener la sesión viva en el backend
-// mientras haya actividad real, llamando a /api/auth/touch.
+// de verdad hace cumplir el límite (ver src/auth.js e isSessionActive en el
+// middleware; ronda 7, punto 12: 120 minutos = 2 horas): esto de acá es la
+// parte visible (avisar y mandar a Login apenas se cumple el plazo, en vez
+// de esperar a que falle la próxima request) + mantener la sesión viva en
+// el backend mientras haya actividad real, llamando a /api/auth/touch.
 // ---------------------------------------------------------------------
-const SESSION_IDLE_LIMIT_MS = 10 * 60 * 1000; // 10 minutos
+const SESSION_IDLE_LIMIT_MS = 120 * 60 * 1000; // 120 minutos (2 horas)
 const SESSION_TOUCH_MIN_INTERVAL_MS = 60 * 1000; // no más de 1 ping/minuto
 let _sessionWatchStarted = false;
 let _sessionLastActivity = Date.now();
@@ -332,23 +335,78 @@ function multiselectColor(id) {
   return MULTISELECT_PALETTE[n % MULTISELECT_PALETTE.length];
 }
 
+// Ronda 7, punto 3: cuando los ítems traen ".role" (los selectores de
+// asignación de TAREAS, no el de objetivos, que sigue mandando nombres con
+// el rol ya escrito adentro y no pasa "groupByRole") y se pide
+// opts.groupByRole, el panel se arma en dos pasos: primero se elige el TIPO
+// de usuario (rol) y recién ahí aparece la lista de personas de ese rol,
+// con un buscador por nombre (sin distinguir mayúsculas/minúsculas) para no
+// tener que desplazarse por una lista larga. La jerarquía en sí (quién
+// puede ver a quién) NO se decide acá — eso sigue viniendo de afuera, en la
+// lista "items" que ya llega filtrada (ver board.html/task-detail.js) — este
+// componente solo agrupa y busca sobre lo que ya le pasaron.
 function renderMultiSelect(container, items, selectedIds, opts = {}) {
   const placeholder = opts.placeholder || 'Elegí una o más personas';
+  const groupByRole = !!opts.groupByRole;
   let selected = new Set((selectedIds || []).map(Number));
+  let activeRole = '';
+  let searchText = '';
+
+  const rolesPresent = groupByRole
+    ? [...new Set(items.map((it) => it.role).filter(Boolean))]
+      .sort((a, b) => (typeof ROLES !== 'undefined' ? ROLES.indexOf(a) - ROLES.indexOf(b) : 0))
+    : [];
+
+  function roleLabel(role) {
+    return (typeof ROLE_LABEL !== 'undefined' && ROLE_LABEL[role]) || role;
+  }
+
+  function renderOptionRow(it) {
+    return `
+      <label>
+        <input type="checkbox" value="${it.id}" ${selected.has(Number(it.id)) ? 'checked' : ''}/>
+        <span class="ms-dot" style="background:${multiselectColor(it.id)}"></span>
+        <span class="ms-name">${escapeHtml(it.name)}</span>
+      </label>
+    `;
+  }
+
+  function visibleItems() {
+    let list = items;
+    if (groupByRole) list = activeRole ? list.filter((it) => it.role === activeRole) : [];
+    if (searchText) {
+      const q = searchText.trim().toLocaleLowerCase();
+      if (q) list = list.filter((it) => it.name.toLocaleLowerCase().includes(q));
+    }
+    return list;
+  }
+
+  function panelBodyHtml() {
+    if (!groupByRole) {
+      return items.map(renderOptionRow).join('') || '<div class="empty-state" style="padding:8px 4px;">Sin opciones</div>';
+    }
+    const roleStep = `
+      <div class="field" style="margin:0 0 8px;">
+        <select class="ms-role-filter">
+          <option value="">Elegí un tipo de usuario...</option>
+          ${rolesPresent.map((r) => `<option value="${escapeHtml(r)}" ${activeRole === r ? 'selected' : ''}>${escapeHtml(roleLabel(r))}</option>`).join('')}
+        </select>
+      </div>
+    `;
+    if (!activeRole) {
+      return roleStep + '<div class="empty-state" style="padding:8px 4px;">Elegí primero un tipo de usuario para ver a las personas.</div>';
+    }
+    const searchStep = `<input type="text" class="ms-search" placeholder="Buscar por nombre..." value="${escapeHtml(searchText)}" />`;
+    const rows = visibleItems();
+    const rowsHtml = rows.map(renderOptionRow).join('') || '<div class="empty-state" style="padding:8px 4px;">Nadie con ese nombre.</div>';
+    return roleStep + searchStep + rowsHtml;
+  }
 
   container.innerHTML = `
     <div class="multiselect">
       <div class="multiselect-tags"></div>
       <button type="button" class="multiselect-toggle">+ ${escapeHtml(placeholder)}</button>
-      <div class="multiselect-panel">
-        ${items.map((it) => `
-          <label>
-            <input type="checkbox" value="${it.id}" ${selected.has(Number(it.id)) ? 'checked' : ''}/>
-            <span class="ms-dot" style="background:${multiselectColor(it.id)}"></span>
-            <span class="ms-name">${escapeHtml(it.name)}</span>
-          </label>
-        `).join('') || '<div class="empty-state" style="padding:8px 4px;">Sin opciones</div>'}
-      </div>
+      <div class="multiselect-panel">${panelBodyHtml()}</div>
     </div>
   `;
   const root = container.querySelector('.multiselect');
@@ -356,7 +414,46 @@ function renderMultiSelect(container, items, selectedIds, opts = {}) {
   const toggle = root.querySelector('.multiselect-toggle');
   const panel = root.querySelector('.multiselect-panel');
 
-  function render() {
+  function wirePanelInputs() {
+    panel.querySelectorAll('input[type=checkbox]').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        const id = Number(cb.value);
+        if (cb.checked) selected.add(id); else selected.delete(id);
+        renderTags();
+      });
+    });
+    const roleSel = panel.querySelector('.ms-role-filter');
+    if (roleSel) {
+      roleSel.addEventListener('change', () => {
+        activeRole = roleSel.value;
+        searchText = '';
+        renderPanelBody();
+      });
+    }
+    const searchInput = panel.querySelector('.ms-search');
+    if (searchInput) {
+      searchInput.addEventListener('click', (e) => e.stopPropagation());
+      searchInput.addEventListener('input', () => {
+        searchText = searchInput.value;
+        renderPanelBody();
+        panel.querySelector('.ms-search').focus();
+      });
+    }
+  }
+
+  function renderPanelBody() {
+    panel.innerHTML = panelBodyHtml();
+    wirePanelInputs();
+    // Si quedó un buscador con texto, el foco se pierde al rearmar el HTML —
+    // se lo devuelve, con el cursor al final, para poder seguir escribiendo.
+    const searchInput = panel.querySelector('.ms-search');
+    if (searchInput && document.activeElement !== searchInput && searchText) {
+      searchInput.focus();
+      searchInput.setSelectionRange(searchInput.value.length, searchInput.value.length);
+    }
+  }
+
+  function renderTags() {
     const chosen = items.filter((it) => selected.has(Number(it.id)));
     tagsWrap.innerHTML = chosen.map((it) => `
       <span class="ms-tag" style="background:${multiselectColor(it.id)}22; color:${multiselectColor(it.id)}; border-color:${multiselectColor(it.id)}55;" data-id="${it.id}">
@@ -373,11 +470,12 @@ function renderMultiSelect(container, items, selectedIds, opts = {}) {
         selected.delete(id);
         const cb = panel.querySelector(`input[value="${id}"]`);
         if (cb) cb.checked = false;
-        render();
+        renderTags();
       });
     });
   }
-  render();
+  renderTags();
+  wirePanelInputs();
 
   toggle.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -385,13 +483,6 @@ function renderMultiSelect(container, items, selectedIds, opts = {}) {
     panel.classList.toggle('open');
   });
   panel.addEventListener('click', (e) => e.stopPropagation());
-  panel.querySelectorAll('input[type=checkbox]').forEach((cb) => {
-    cb.addEventListener('change', () => {
-      const id = Number(cb.value);
-      if (cb.checked) selected.add(id); else selected.delete(id);
-      render();
-    });
-  });
   document.addEventListener('click', () => panel.classList.remove('open'));
 
   return {
@@ -399,7 +490,7 @@ function renderMultiSelect(container, items, selectedIds, opts = {}) {
     setSelected: (ids) => {
       selected = new Set((ids || []).map(Number));
       panel.querySelectorAll('input[type=checkbox]').forEach((cb) => { cb.checked = selected.has(Number(cb.value)); });
-      render();
+      renderTags();
     },
   };
 }

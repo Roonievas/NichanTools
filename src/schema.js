@@ -219,6 +219,7 @@ async function init() {
   await migrateTaskObjectiveLink(isPg);
   await migrateSucursalDisplayOrder(isPg);
   await migrateObjectiveReviewsTable(isPg);
+  await migrateTaskCommentImage(isPg);
   await migratePerformanceIndexes();
   await backfillTaskAssignees();
   await backfillDefaultSucursal();
@@ -625,6 +626,18 @@ async function migrateSubtaskOwnership(isPg) {
       SELECT t.created_by FROM tasks t WHERE t.id = subtasks.task_id
     ) WHERE created_by IS NULL
   `);
+}
+
+// Ronda 7, punto 9: un comentario de tarea ahora puede llevar una foto
+// adjunta además del texto (Supervisor y Staff, los mismos roles que ya
+// podían comentar). Columna nueva y nullable, igual que el resto de las
+// fotos de la app (base64 en texto) — los comentarios de solo texto que ya
+// existen quedan con esta columna en NULL y se siguen viendo exactamente
+// igual (ver POST /api/tasks/:id/comments y renderComments en task-detail.js).
+async function migrateTaskCommentImage(isPg) {
+  if (!(await columnExists('task_comments', 'image_data_url', isPg))) {
+    await db.exec('ALTER TABLE task_comments ADD COLUMN image_data_url TEXT');
+  }
 }
 
 // Sección 13: un objetivo individual ahora puede tener varios usuarios

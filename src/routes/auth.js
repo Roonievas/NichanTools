@@ -12,7 +12,12 @@ function register(router) {
       res.json({ error: 'Usuario y contraseña requeridos' }, 400);
       return;
     }
-    const user = await db.get('SELECT * FROM users WHERE username = ? AND active = 1', [username]);
+    // Ronda 7, punto 11: el nombre de usuario para iniciar sesión ahora se
+    // compara sin importar mayúsculas/minúsculas (LOWER() de un lado y del
+    // otro). Esto es SOLO para este campo en el login — la contraseña sigue
+    // comparándose como antes (verifyPassword, sin tocar) y no se modifica
+    // ninguna otra validación de usuarios.
+    const user = await db.get('SELECT * FROM users WHERE LOWER(username) = LOWER(?) AND active = 1', [username]);
 
     // Bloqueo temporal por intentos fallidos (protege contra adivinar
     // contraseñas a fuerza bruta). No decimos si el usuario existe o no.

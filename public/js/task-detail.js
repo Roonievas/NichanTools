@@ -38,7 +38,12 @@ const TaskDetail = (() => {
     // cambiar el estado sin ser el asignado lo hace desde "Editar" (ver
     // renderEditForm, que ahora incluye un campo Estado): ese es un permiso
     // de gestión aparte que esta sección no reduce ni ancha.
-    const canTouchProgress = isAssignee;
+    // Ronda 7, punto 10: una tarea personal no tiene fila en task.assignees
+    // (usa owner_id), así que "isAssignee" siempre era falso para ellas y el
+    // botón de estado quedaba deshabilitado incluso para la propia dueña de
+    // la tarea. Mismo criterio que ahora usa el backend (PATCH /api/tasks/:id).
+    const isOwnerOfPersonalTask = task.is_personal && task.owner_id === currentUser.id;
+    const canTouchProgress = isAssignee || isOwnerOfPersonalTask;
     const isCreator = task.created_by === currentUser.id;
     // Sección 6 (ronda 4) + sección 20.1 (ronda 6): una tarea creada por otra
     // persona solo la puede editar quien la creó (Admin General/Directora de
@@ -58,6 +63,13 @@ const TaskDetail = (() => {
     // angosta — solo se amplió para Supervisor (ver DELETE /api/tasks/:id),
     // el resto de los roles de gestión conserva el permiso que ya tenía.
     const canDeleteTask = canManage && !(currentUser.role === 'supervisor' && !!task.created_by && !isCreator);
+    // Ronda 7, punto 7: un Supervisor que RECIBIÓ una tarea (la tiene
+    // asignada) pero no la creó no puede editarla (ver blockedByCreatorRule
+    // arriba) — pero sí puede delegarla COMPLETA a un Staff propio, sin
+    // tocar nada más de la tarea (descripción, prioridad, subtareas siguen
+    // igual). Mismo criterio que valida el backend (isPureFullDelegation
+    // en PATCH /api/tasks/:id).
+    const canDelegateFullTask = !task.is_personal && currentUser.role === 'supervisor' && !!task.created_by && !isCreator && isAssignee;
     // Sección 10: candidatos para delegar una subtarea a un Staff de
     // Operaciones propio — mismo criterio que valida el backend
     // (validateSubtaskDelegate): rol staff_operaciones, y si quien delega no
@@ -131,6 +143,16 @@ const TaskDetail = (() => {
             <div class="drawer-section">
               <h3>Asignados</h3>
               <div class="assignee-list">${task.assignees.map((a) => `<span class="pill">${escapeHtml(a.name)}</span>`).join('') || '<span style="color:var(--muted)">Sin asignar</span>'}</div>
+              ${canDelegateFullTask ? `
+                <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; align-items:center;">
+                  <select id="delegateFullTaskSelect" style="min-width:200px;">
+                    <option value="">Delegar tarea completa a...</option>
+                    ${delegateCandidates().map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('')}
+                  </select>
+                  <button class="btn secondary small" id="delegateFullTaskBtn">Delegar</button>
+                </div>
+                <div class="error-msg" id="delegateFullTaskError"></div>
+              ` : ''}
             </div>
           `}
 
@@ -166,8 +188,15 @@ const TaskDetail = (() => {
             <h3>Comentarios</h3>
             <div id="commentList"></div>
             ${(canManage || isAssignee) ? `
-              <div style="display:flex; gap:8px; margin-top:10px;">
-                <input type="text" id="newCommentInput" placeholder="Escribir un comentario..." style="flex:1" />
+              <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; align-items:center;">
+                <input type="text" id="newCommentInput" placeholder="Escribir un comentario..." style="flex:1; min-width:160px;" />
+                <!-- Ronda 7, punto 9: foto opcional adjunta al comentario,
+                     para Supervisor y Staff (los mismos que ya pueden
+                     comentar) — no cambia nada de los comentarios de solo
+                     texto que ya existen. -->
+                <label for="newCommentPhoto" class="btn secondary small file-label" title="Adjuntar una foto (opcional)">📷</label>
+                <input type="file" accept="image/*" id="newCommentPhoto" class="visually-hidden" />
+                <span id="newCommentPhotoName" style="font-size:12px; color:var(--muted);"></span>
                 <button class="btn small" id="addCommentBtn">Enviar</button>
               </div>
             ` : ''}
@@ -186,6 +215,20 @@ const TaskDetail = (() => {
       backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
       backdrop.querySelector('.drawer-close').addEventListener('click', close);
       if (canEditTask) backdrop.querySelector('#editTaskBtn').addEventListener('click', renderEditForm);
+      if (canDelegateFullTask) {
+        backdrop.querySelector('#delegateFullTaskBtn').addEventListener('click', async () => {
+          const errorMsg = backdrop.querySelector('#delegateFullTaskError');
+          const sel = backdrop.querySelector('#delegateFullTaskSelect');
+          const targetId = sel.value ? Number(sel.value) : null;
+          if (!targetId) { errorMsg.textContent = 'Elegí a quién le delegás la tarea'; return; }
+          try {
+            await Api.updateTask(taskId, { assignee_ids: [targetId] });
+            errorMsg.textContent = '';
+            notifyChange();
+            close();
+          } catch (err) { errorMsg.textContent = err.message; }
+        });
+      }
 
       backdrop.querySelector('#statusBtn').addEventListener('click', async () => {
         if (!canTouchProgress) return;
@@ -251,14 +294,31 @@ const TaskDetail = (() => {
         }
       }
       if (canManage || isAssignee) {
+        let newCommentPhotoDataUrl = null;
+        backdrop.querySelector('#newCommentPhoto').addEventListener('change', async (e) => {
+          const file = e.target.files[0];
+          if (!file) { newCommentPhotoDataUrl = null; backdrop.querySelector('#newCommentPhotoName').textContent = ''; return; }
+          try {
+            newCommentPhotoDataUrl = await compressImage(file);
+            backdrop.querySelector('#newCommentPhotoName').textContent = file.name;
+          } catch { newCommentPhotoDataUrl = null; }
+        });
         backdrop.querySelector('#addCommentBtn').addEventListener('click', async () => {
           const input = backdrop.querySelector('#newCommentInput');
           const body = input.value.trim();
           if (!body) return;
-          await Api.addComment(taskId, body);
-          task.comments.push({ body, user_name: currentUser.name, created_at: new Date().toISOString() });
-          input.value = '';
-          renderComments();
+          try {
+            await Api.addComment(taskId, body, newCommentPhotoDataUrl);
+            task.comments.push({
+              body, user_name: currentUser.name, created_at: new Date().toISOString(),
+              image_data_url: newCommentPhotoDataUrl,
+            });
+            input.value = '';
+            newCommentPhotoDataUrl = null;
+            backdrop.querySelector('#newCommentPhoto').value = '';
+            backdrop.querySelector('#newCommentPhotoName').textContent = '';
+            renderComments();
+          } catch (err) { alert(err.message); }
         });
       }
     }
@@ -344,12 +404,26 @@ const TaskDetail = (() => {
 
     function renderComments() {
       const list = backdrop.querySelector('#commentList');
+      // Ronda 7, punto 9: image_data_url es opcional — un comentario viejo
+      // (o uno nuevo sin foto) no trae esa propiedad y se ve exactamente
+      // igual que antes, sin el <img>.
       list.innerHTML = task.comments.map((c) => `
         <div class="comment">
           <div class="comment-meta">${escapeHtml(c.user_name || 'Usuario')} · ${fmtDateTime(c.created_at)}</div>
           <div>${escapeHtml(c.body)}</div>
+          ${c.image_data_url ? `<img class="comment-photo" src="${c.image_data_url}" style="max-width:160px; border-radius:8px; margin-top:6px; display:block; cursor:pointer;" />` : ''}
         </div>
       `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin comentarios todavía</div>';
+
+      list.querySelectorAll('.comment-photo').forEach((imgEl) => {
+        imgEl.addEventListener('click', () => {
+          const lb = document.createElement('div');
+          lb.className = 'lightbox-backdrop';
+          lb.innerHTML = `<img src="${imgEl.src}" />`;
+          lb.addEventListener('click', () => lb.remove());
+          document.body.appendChild(lb);
+        });
+      });
     }
 
     // -----------------------------------------------------------------
@@ -425,15 +499,18 @@ const TaskDetail = (() => {
         </div>
       `;
 
-      // Un Supervisor no puede asignarle tareas a Gerencia ni al Administrador.
+      // Ronda 7, punto 3: un Supervisor solo puede asignar tareas a Staff
+      // (ni siquiera a otro Supervisor) — antes solo se excluía a
+      // Gerencia/Admin. Mismo criterio que ahora valida el backend
+      // (findRestrictedAssignee en tasks.js).
       const assignablePeople = currentUser.role === 'supervisor'
-        ? peopleCache.filter((p) => !OPS_SUPERVISOR_RESTRICTED_ROLES.includes(p.role))
+        ? peopleCache.filter((p) => p.role === 'staff_operaciones')
         : peopleCache;
       const assigneesMs = task.is_personal ? null : renderMultiSelect(
         backdrop.querySelector('#editAssigneesWrap'),
         assignablePeople,
         task.assignees.map((a) => a.id),
-        { placeholder: 'Elegí una o más personas' }
+        { placeholder: 'Elegí una o más personas', groupByRole: true }
       );
 
       backdrop.querySelector('.drawer-close').addEventListener('click', close);

@@ -92,7 +92,7 @@ const TaskForm = (() => {
 
     let assigneesMs = null;
     if (mode === 'board') {
-      assigneesMs = renderMultiSelect(backdrop.querySelector('#tfAssigneesWrap'), people, [], { placeholder: 'Elegí una o más personas' });
+      assigneesMs = renderMultiSelect(backdrop.querySelector('#tfAssigneesWrap'), people, [], { placeholder: 'Elegí una o más personas', groupByRole: true });
     }
 
     function close() { backdrop.remove(); }

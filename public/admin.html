@@ -68,6 +68,13 @@
 
   <div class="card-panel">
     <h2>Usuarios</h2>
+    <!-- Ronda 7, punto 1: buscador por nombre (sin importar
+         mayúsculas/minúsculas). No reemplaza nada: filtra la misma tabla de
+         siempre, sobre los mismos datos ya cargados. -->
+    <div class="field" style="max-width:320px;">
+      <label>Buscar por nombre</label>
+      <input id="userSearchInput" placeholder="Escribí un nombre..." />
+    </div>
     <div class="table-scroll">
     <table id="usersTable">
       <thead><tr><th>Nombre</th><th>Usuario</th><th>Rol</th><th>Áreas</th><th>Sucursales</th><th>Activo</th><th></th></tr></thead>
@@ -186,6 +193,7 @@ let sucursales = [];
   document.getElementById('pwSaveBtn').addEventListener('click', savePassword);
   document.getElementById('editUserCancelBtn').addEventListener('click', closeEditUserModal);
   document.getElementById('editUserSaveBtn').addEventListener('click', saveEditUser);
+  document.getElementById('userSearchInput').addEventListener('input', renderUsersTable);
 })();
 
 async function loadAreas() {
@@ -252,8 +260,21 @@ async function addSucursal() {
   } catch (err) { alert(err.message); }
 }
 
+// Ronda 7, punto 1: se guarda la última lista completa de usuarios para que
+// el buscador pueda filtrar sin tener que pedirle de nuevo la lista al
+// servidor en cada tecla — y para que las acciones de cada fila (Editar,
+// Activar/Desactivar, etc.) sigan encontrando al usuario correcto aunque la
+// tabla esté filtrada.
+let lastLoadedUsers = [];
+
 async function loadUsers() {
-  const users = await Api.users();
+  lastLoadedUsers = await Api.users();
+  renderUsersTable();
+}
+
+function renderUsersTable() {
+  const q = (document.getElementById('userSearchInput').value || '').trim().toLocaleLowerCase();
+  const users = q ? lastLoadedUsers.filter((u) => u.name.toLocaleLowerCase().includes(q)) : lastLoadedUsers;
   document.querySelector('#usersTable tbody').innerHTML = users.map((u) => `
     <tr>
       <td>${escapeHtml(u.name)}</td>
@@ -271,7 +292,7 @@ async function loadUsers() {
     </tr>
   `).join('');
   document.querySelectorAll('.editUserBtn').forEach((btn) => btn.addEventListener('click', () => {
-    openEditUserModal(users.find((u) => u.id === Number(btn.dataset.id)));
+    openEditUserModal(lastLoadedUsers.find((u) => u.id === Number(btn.dataset.id)));
   }));
   document.querySelectorAll('.toggleActiveBtn').forEach((btn) => btn.addEventListener('click', async () => {
     await Api.updateUser(btn.dataset.id, { active: btn.dataset.active === 'true' ? false : true });

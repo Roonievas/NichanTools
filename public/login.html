@@ -59,7 +59,7 @@
   // automático (inactividad) o de una sesión que el backend ya no aceptaba.
   const motivo = new URLSearchParams(window.location.search).get('motivo');
   if (motivo === 'inactividad') {
-    document.getElementById('errorMsg').textContent = 'Tu sesión se cerró automáticamente por 10 minutos de inactividad.';
+    document.getElementById('errorMsg').textContent = 'Tu sesión se cerró automáticamente por 120 minutos de inactividad.';
   } else if (motivo === 'sesion') {
     document.getElementById('errorMsg').textContent = 'Tu sesión ya no es válida. Iniciá sesión de nuevo.';
   }

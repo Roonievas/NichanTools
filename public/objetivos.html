@@ -146,6 +146,15 @@ let canEvalStaff = false;
 // caché que ya usa task-detail.js.
 let areasCacheObj = null;
 let sucursalesCacheObj = null;
+// Ronda 7, sección 5: esta variable tiene que ser accesible tanto desde el
+// bloque que arma el formulario como desde createPersonalObjective() (una
+// función aparte, fuera de ese bloque) — si se declara con "let" ADENTRO del
+// IIFE de más abajo queda fuera de alcance para createPersonalObjective y
+// tirá "poAssigneeMs is not defined" al tocar "Asignar objetivo" (el click
+// no hacía nada visible porque el error ocurre antes del try/catch). Se
+// declara acá arriba, al nivel del resto del estado del módulo, y más abajo
+// solo se le asigna un valor (sin volver a declararla).
+let poAssigneeMs = null;
 async function loadTaskPickerData() {
   if (!areasCacheObj) areasCacheObj = await Api.areas();
   if (!sucursalesCacheObj) sucursalesCacheObj = await Api.sucursales();
@@ -200,7 +209,6 @@ const TASK_STATUS_LABEL = { pendiente: 'Pendiente', en_progreso: 'En progreso', 
   });
 
   // ---------------- Objetivos: quién puede asignar ----------------
-  let poAssigneeMs = null;
   {
     const assignableTargets = objectiveAssignableTargets();
     if (assignableTargets.length > 0) {
@@ -387,6 +395,13 @@ async function openObjectiveDetail(id) {
   const isEvaluable = obj.status === 'finalizado' || (!!obj.end_date && obj.end_date < todayStr);
   let assigneesMs = null;
   let newTaskAssigneesMs = null;
+  // Ronda 7, punto 4: editar (título/descripción/fechas/link) y eliminar el
+  // objetivo en sí — el backend YA restringía esto a quien lo creó (o
+  // Admin) desde antes (ver PATCH/DELETE /api/personal-objectives/:id); lo
+  // único que faltaba era el botón. Reutiliza "isAssigner", el mismo
+  // criterio que ya usan "Editar personas asignadas" y el resto de las
+  // acciones de gestión de este objetivo, así que no es un permiso nuevo.
+  let editObjMode = false;
 
   const backdrop = document.createElement('div');
   backdrop.className = 'drawer-backdrop';
@@ -401,11 +416,31 @@ async function openObjectiveDetail(id) {
           <h2>${escapeHtml(obj.title)} ${obj.display_status === 'sin_cumplir' ? '<span class="status-badge status-sin_cumplir">Sin cumplir</span>' : ''}</h2>
           <button class="drawer-close">&times;</button>
         </div>
+        ${isAssigner && !editObjMode ? `
+          <div style="display:flex; gap:8px; margin:-6px 0 10px;">
+            <button class="btn secondary small" id="editObjBtn">Editar objetivo</button>
+            <button class="btn danger small" id="deleteObjBtn">Eliminar objetivo</button>
+          </div>
+        ` : ''}
         <div class="task-progress"><div class="fill ${progressColor(obj.progress)}" style="width:${obj.progress}%"></div></div>
         <div class="progress-label"><span>Progreso (días con observación / días del período)</span><span>${obj.progress}%</span></div>
 
         <div class="drawer-section">
           <h3>Detalles</h3>
+          ${isAssigner && editObjMode ? `
+            <div class="grid-2">
+              <div class="field"><label>Título</label><input id="editObjTitle" value="${escapeHtml(obj.title)}" /></div>
+              <div class="field"><label>Fecha de inicio</label><input type="date" id="editObjStart" value="${escapeHtml(obj.start_date || '')}" /></div>
+              <div class="field"><label>Fecha de fin</label><input type="date" id="editObjEnd" value="${escapeHtml(obj.end_date || '')}" /></div>
+            </div>
+            <div class="field"><label>Descripción</label><textarea id="editObjDesc">${escapeHtml(obj.description || '')}</textarea></div>
+            <div class="field"><label>Visualizar en (link externo, opcional)</label><input id="editObjLink" value="${escapeHtml(obj.external_link || '')}" placeholder="https://..." /></div>
+            <div class="error-msg" id="editObjError"></div>
+            <div class="modal-actions">
+              <button class="btn secondary small" id="cancelEditObjBtn">Cancelar</button>
+              <button class="btn small" id="saveEditObjBtn">Guardar cambios</button>
+            </div>
+          ` : `
           <div class="meta-grid">
             <div class="field">
               <label>Asignado a</label>
@@ -417,6 +452,7 @@ async function openObjectiveDetail(id) {
           </div>
           ${obj.description ? `<div class="desc-readonly" style="margin-top:8px;">${linkifyHtml(obj.description)}</div>` : ''}
           ${obj.external_link ? `<p style="margin-top:8px;"><a href="${escapeHtml(obj.external_link)}" target="_blank" rel="noopener">🔗 Visualizar en enlace externo</a></p>` : ''}
+          `}
           ${canChangeStatus ? `
             <div class="field" style="margin-top:12px; max-width:220px;">
               <label>Estado</label>
@@ -566,6 +602,44 @@ async function openObjectiveDetail(id) {
           render();
           loadObjectives();
         } catch (err) { alert(err.message); }
+      });
+    }
+
+    if (isAssigner && !editObjMode) {
+      backdrop.querySelector('#editObjBtn').addEventListener('click', () => {
+        editObjMode = true;
+        render();
+      });
+      backdrop.querySelector('#deleteObjBtn').addEventListener('click', async () => {
+        if (!confirm(`¿Eliminar el objetivo "${obj.title}"? Esta acción no se puede deshacer.`)) return;
+        try {
+          await Api.deletePersonalObjective(obj.id);
+          close();
+          await loadObjectives();
+        } catch (err) { alert(err.message); }
+      });
+    }
+    if (isAssigner && editObjMode) {
+      backdrop.querySelector('#cancelEditObjBtn').addEventListener('click', () => {
+        editObjMode = false;
+        render();
+      });
+      backdrop.querySelector('#saveEditObjBtn').addEventListener('click', async () => {
+        const errorMsg = backdrop.querySelector('#editObjError');
+        const title = backdrop.querySelector('#editObjTitle').value.trim();
+        const start_date = backdrop.querySelector('#editObjStart').value;
+        const end_date = backdrop.querySelector('#editObjEnd').value;
+        const description = backdrop.querySelector('#editObjDesc').value.trim();
+        const external_link = backdrop.querySelector('#editObjLink').value.trim();
+        if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
+        if (!start_date || !end_date) { errorMsg.textContent = 'Las fechas de inicio y fin son obligatorias'; return; }
+        if (end_date < start_date) { errorMsg.textContent = 'La fecha de fin no puede ser anterior a la de inicio'; return; }
+        try {
+          await Api.updatePersonalObjective(obj.id, { title, description, start_date, end_date, external_link });
+          editObjMode = false;
+          await refreshObj();
+          loadObjectives();
+        } catch (err) { errorMsg.textContent = err.message; }
       });
     }
 

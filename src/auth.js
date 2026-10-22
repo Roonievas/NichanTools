@@ -25,9 +25,10 @@ const TOKEN_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 dias (límite absoluto de l
 // login), lo cual es aceptable: no es distinto de lo que pasaría con
 // cualquier sesión en memoria de un proceso Node único.
 // Configurable por entorno (INACTIVITY_TTL_MS) para poder probarlo sin
-// esperar 10 minutos reales en cada verificación; sin la variable, el
-// valor pedido por la sección 16 (10 minutos) es el que se usa siempre.
-const INACTIVITY_TTL_MS = Number(process.env.INACTIVITY_TTL_MS) > 0 ? Number(process.env.INACTIVITY_TTL_MS) : 1000 * 60 * 10;
+// esperar los minutos reales en cada verificación; sin la variable, el
+// valor pedido (ronda 7, punto 12: 120 minutos = 2 horas) es el que se usa
+// siempre.
+const INACTIVITY_TTL_MS = Number(process.env.INACTIVITY_TTL_MS) > 0 ? Number(process.env.INACTIVITY_TTL_MS) : 1000 * 60 * 120;
 const activeSessions = new Map(); // sid -> timestamp de última actividad
 
 function createSession() {

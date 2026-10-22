@@ -464,9 +464,12 @@ function attachDragAndDrop() {
 }
 
 function openNewTaskModal() {
-  // Un Supervisor no puede asignarle tareas a Gerencia ni al Administrador.
+  // Ronda 7, punto 3: un Supervisor solo puede asignar tareas a Staff (ni
+  // siquiera a otro Supervisor) — antes solo se excluía a Gerencia/Admin.
+  // Mismo criterio que ahora valida el backend (findRestrictedAssignee en
+  // tasks.js).
   const assignablePeople = currentUser.role === 'supervisor'
-    ? people.filter((p) => !OPS_SUPERVISOR_RESTRICTED_ROLES.includes(p.role))
+    ? people.filter((p) => p.role === 'staff_operaciones')
     : people;
   TaskForm.open({
     mode: 'board',

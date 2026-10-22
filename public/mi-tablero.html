@@ -139,8 +139,16 @@ function renderPersonalBoard() {
       const id = Number(btn.closest('.p-card').dataset.id);
       const task = personalTasks.find((t) => t.id === id);
       const next = P_STATUS_CYCLE[task.status];
-      await Api.updateTask(id, { status: next });
-      await loadPersonal();
+      // Ronda 7, punto 10: antes, si el PATCH fallaba (ver el fix en
+      // isPureProgressControl/tasks.js), el error quedaba sin capturar y el
+      // click no hacía absolutamente nada visible, sin aviso — ahora
+      // cualquier error real se muestra, en vez de desaparecer en silencio.
+      try {
+        await Api.updateTask(id, { status: next });
+        await loadPersonal();
+      } catch (err) {
+        alert(err.message);
+      }
     });
   });
 }
