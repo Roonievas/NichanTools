@@ -322,17 +322,18 @@ function renderColumn(person, filtered) {
   `;
 }
 
-// Sección 7: el Tablero solo muestra columnas de personas que TIENEN al
-// menos una tarea asignada actualmente (según el estado real de
-// asignación, no según los filtros de arriba — así tildar/destildar un
-// filtro no hace aparecer/desaparecer columnas por su cuenta). Es dinámico:
-// aparece sola apenas se le asigna una primera tarea (desde el formulario,
-// que sigue listando a todo el mundo) y desaparece si se queda sin
-// ninguna. Nunca se elimina a nadie del sistema, solo se oculta del
-// tablero. Se calcula sobre "tasks" (todas las de esta área/sucursal, sin
-// filtrar), nunca sobre "filtered".
-function peopleWithAssignedTasks(list) {
-  return list.filter((p) => tasks.some((t) => t.assignees.some((a) => a.id === p.id)));
+// Sección 7 (ajustado en Ronda 8): el Tablero solo muestra columnas de
+// personas que tienen al menos una tarea VISIBLE con los filtros actuales
+// (incluye "Ocultar completadas" y el resto de los filtros de arriba). Es
+// dinámico: aparece sola apenas se le asigna una primera tarea visible
+// (desde el formulario, que sigue listando a todo el mundo) y desaparece
+// si se queda sin ninguna tarea visible — por ejemplo, si todas sus tareas
+// están completadas y el filtro "Ocultar completadas" está activo. Nunca
+// se elimina a nadie del sistema, solo se oculta del tablero mientras no
+// tenga nada visible. Se calcula sobre "filtered" (la lista ya filtrada),
+// no sobre "tasks" sin filtrar.
+function peopleWithAssignedTasks(list, filtered) {
+  return list.filter((p) => filtered.some((t) => t.assignees.some((a) => a.id === p.id)));
 }
 
 // El tablero de Gerencia/Supervisor separa las columnas de Staff en una
@@ -348,7 +349,7 @@ function renderBoard(filtered) {
     return;
   }
 
-  const visiblePeople = peopleWithAssignedTasks(people);
+  const visiblePeople = peopleWithAssignedTasks(people, filtered);
   const isManagerRole = OPS_MANAGE_ROLES.includes(currentUser.role);
   const nonStaffPeople = isManagerRole ? visiblePeople.filter((p) => !isStaffRole(p.role)) : visiblePeople;
   const staffPeople = isManagerRole ? visiblePeople.filter((p) => isStaffRole(p.role)) : [];
