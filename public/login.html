@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/css/style.css" />
 </head>
 <body>
+<script>document.body.classList.add('ready');</script>
 <div class="login-wrap">
   <div class="login-watermark" id="loginWatermark"></div>
   <div class="login-card">
@@ -63,9 +64,15 @@
   } else if (motivo === 'sesion') {
     document.getElementById('errorMsg').textContent = 'Tu sesión ya no es válida. Iniciá sesión de nuevo.';
   }
-  // Si ya hay sesión activa, saltar directo al tablero.
+  // Si ya hay sesión activa, saltar directo al tablero (salvo que esa
+  // cuenta todavía tenga pendiente el cambio de contraseña obligatorio —
+  // Ronda 9, punto 7 — en cuyo caso va directo a cambiarla).
   if (!motivo) {
-    try { await Api.me(); window.location.href = '/board.html'; return; } catch {}
+    try {
+      const me = await Api.me();
+      window.location.href = me.must_change_password ? '/cambiar-password.html?forzado=1' : '/board.html';
+      return;
+    } catch {}
   }
   try {
     const { logo_data_url, watermark_data_url } = await Api.settings();
@@ -110,13 +117,15 @@ document.getElementById('loginForm').addEventListener('submit', async (e) => {
   const errorMsg = document.getElementById('errorMsg');
   errorMsg.textContent = '';
   try {
-    await Api.login(username, password);
+    const result = await Api.login(username, password);
     if (document.getElementById('rememberMe').checked) {
       localStorage.setItem(REMEMBER_KEY, username);
     } else {
       localStorage.removeItem(REMEMBER_KEY);
     }
-    window.location.href = '/board.html';
+    // Ronda 9, punto 7: contraseña semilla ('cambiar123') -> cambio
+    // obligatorio antes de entrar a cualquier otra pantalla.
+    window.location.href = result.must_change_password ? '/cambiar-password.html?forzado=1' : '/board.html';
   } catch (err) {
     errorMsg.textContent = err.message;
   }

@@ -50,6 +50,7 @@ let currentModule = 'operaciones';
   currentUser = await requireSession();
   if (!currentUser) return;
   if (!REPORTS_NAV_ROLES.includes(currentUser.role)) { window.location.href = roleHome(currentUser.role); return; }
+  document.body.classList.add('ready');
   renderTopbar(currentUser, '/reportes.html');
 
   document.querySelectorAll('#moduleTabs button').forEach((btn) => {

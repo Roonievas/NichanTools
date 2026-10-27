@@ -41,8 +41,15 @@ async function seedDefaultAreasIfEmpty(names) {
 async function upsertUser({ name, username, password, role }) {
   const existing = await db.get('SELECT * FROM users WHERE username = ?', [username]);
   if (existing) return existing.id;
+  // Ronda 9, punto 7 (seguridad): toda cuenta nueva creada por este script
+  // nace con la contraseña semilla conocida ('cambiar123'), así que se
+  // marca must_change_password = 1 — tiene que cambiarla en su primer
+  // login (ver PATCH /api/me/password). Las cuentas YA existentes antes de
+  // esta migración se marcan aparte, por su contraseña ACTUAL, en
+  // backfillMustChangeSeedPassword (schema.js) — no acá, porque esta
+  // función ni se llama para una fila que ya existe.
   const r = await db.run(
-    'INSERT INTO users (name, username, password_hash, role) VALUES (?, ?, ?, ?)',
+    'INSERT INTO users (name, username, password_hash, role, must_change_password) VALUES (?, ?, ?, ?, 1)',
     [name, username, hashPassword(password), role]
   );
   return r.lastInsertRowid;

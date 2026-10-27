@@ -53,6 +53,7 @@ const EVENT_TYPE_LABEL = {
   // entran en modo solo lectura (no están en CAN_MANAGE_EVENTS_ROLES, así
   // que nunca ven los botones de crear/editar/eliminar más abajo).
   if (!CALENDAR_VIEW_ROLES.includes(currentUser.role)) { window.location.href = roleHome(currentUser.role); return; }
+  document.body.classList.add('ready');
   renderTopbar(currentUser, '/calendario.html');
 
   const now = new Date();

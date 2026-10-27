@@ -31,6 +31,7 @@ const Api = {
   login: (username, password) => api('/api/login', { method: 'POST', body: JSON.stringify({ username, password }) }),
   logout: () => api('/api/logout', { method: 'POST' }),
   touch: () => api('/api/auth/touch', { method: 'POST' }),
+  changeMyPassword: (current_password, new_password) => api('/api/me/password', { method: 'PATCH', body: JSON.stringify({ current_password, new_password }) }),
 
   areas: () => api('/api/areas'),
   createArea: (name) => api('/api/areas', { method: 'POST', body: JSON.stringify({ name }) }),
@@ -172,7 +173,24 @@ const Api = {
 function toJsDate(value) {
   if (value instanceof Date) return value;
   if (typeof value === 'string') {
-    return new Date(value.length <= 10 ? `${value}T00:00:00` : value.replace(' ', 'T'));
+    // Fecha sola ("2026-10-27", sin hora): medianoche LOCAL a propósito, no
+    // UTC — así un due_date no se corre de día por el huso horario de quien
+    // mira.
+    if (value.length <= 10) return new Date(`${value}T00:00:00`);
+    // Fecha+hora: nuestro formato interno (ver nowSqlTimestamp() en
+    // routes/tasks.js, y datetime('now') de SQLite) es "YYYY-MM-DD
+    // HH:MM:SS" EN UTC, sin indicar zona. Ronda 9, punto 1: si a este texto
+    // sin zona solo se le cambiaba el espacio por "T" (como se hacía
+    // antes), el motor de JS lo toma como si ya fuera hora LOCAL (así es
+    // el estándar para un string de fecha+hora sin zona) en vez de UTC —
+    // el resultado se veía 3 horas adelantado para alguien en Argentina
+    // (UTC-3). Si el valor YA trae zona (termina en "Z" o un offset
+    // +hh:mm/-hh:mm — p. ej. lo que llega de una columna TIMESTAMP de
+    // Postgres), se deja tal cual; si no, se le agrega la "Z" para que se
+    // interprete como UTC y se muestre convertido a la hora de quien mira.
+    const iso = value.replace(' ', 'T');
+    const hasZone = /[Zz]$|[+-]\d{2}:?\d{2}$/.test(iso);
+    return new Date(hasZone ? iso : `${iso}Z`);
   }
   return new Date(value);
 }
@@ -184,12 +202,17 @@ function fmtDate(value) {
   return d.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 
-// Igual que fmtDate pero agrega la hora (para comentarios, notificaciones, etc).
+// Igual que fmtDate pero agrega la hora (para comentarios, notificaciones,
+// leído, historial de Rutinas, etc). Ronda 9, punto 1: se fija la zona de
+// Argentina explícitamente (en vez de confiar en el reloj/huso del
+// dispositivo de quien mira), para que la hora mostrada sea siempre la de
+// Argentina (UTC-3) sin depender de que cada celular/PC esté bien
+// configurado.
 function fmtDateTime(value) {
   if (!value) return '';
   const d = toJsDate(value);
   if (isNaN(d)) return String(value);
-  return d.toLocaleString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'America/Argentina/Buenos_Aires' });
 }
 
 function isOverdue(iso) {
@@ -307,9 +330,24 @@ function compressImage(file, maxWidth = 1000, quality = 0.6, opts = {}) {
 }
 
 // Redirige a /login.html si no hay sesión. Devuelve el usuario logueado.
+// Ronda 9, punto 7 (corrección encontrada en la auditoría final): también
+// redirige a cambiar-password.html si la cuenta todavía tiene pendiente el
+// cambio de contraseña obligatorio. Antes, esto SOLO se chequeaba en
+// login.html (al loguearse, o al entrar ahí con una sesión ya activa) —
+// cualquier otra pantalla protegida (Tablero, Rutinas, etc.) no lo hacía,
+// así que una sesión que quedó a mitad de camino (se logueó, el backend le
+// devolvió must_change_password:true, pero la persona cerró la pestaña sin
+// cambiarla ni desloguearse) podía volver más tarde a cualquier pantalla
+// con un bookmark y entrar directo, sin que se le exigiera el cambio.
+// requireSession() corre en TODAS las pantallas protegidas (ver arriba),
+// así que ponerlo acá cierra ese hueco en un solo lugar.
 async function requireSession() {
   try {
     const user = await Api.me();
+    if (user.must_change_password && window.location.pathname !== '/cambiar-password.html') {
+      window.location.href = '/cambiar-password.html?forzado=1';
+      return null;
+    }
     startSessionWatch();
     return user;
   } catch {
@@ -589,6 +627,7 @@ function renderTopbar(user, activePage) {
     <div class="who">
       <button class="topbar-hamburger" id="topbarHamburgerBtn" title="Menú" aria-label="Abrir menú">☰</button>
       <span>${escapeHtml(user.name)} · <span class="pill">${escapeHtml(ROLE_LABEL[user.role] || user.role)}</span></span>
+      <a href="/cambiar-password.html" style="font-size:12px;" title="Cambiar mi contraseña">Cambiar contraseña</a>
       <button class="btn secondary small" id="logoutBtn">Salir</button>
     </div>
   `;

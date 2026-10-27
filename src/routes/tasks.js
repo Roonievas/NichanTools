@@ -526,17 +526,39 @@ async function notifyNewComment(commenter, task, commentBody) {
 // vez (read_at, nunca se pisa después, es "cuándo la leyó por primera
 // vez") y "última apertura" (last_opened_at, se actualiza siempre: de ahí
 // sale qué comentarios son "nuevos" para cada quien).
+// Ronda 9, punto 1: devuelve si esta llamada fue la PRIMERA lectura (hubo
+// que insertar, no solo actualizar) — lo usa el caller para decidir si
+// corresponde avisarle a quien creó la tarea (ver notifyTaskFirstRead).
 async function markTaskRead(taskId, userId) {
   const now = nowSqlTimestamp();
   const existing = await db.get('SELECT 1 FROM task_reads WHERE task_id = ? AND user_id = ?', [taskId, userId]);
   if (existing) {
     await db.run('UPDATE task_reads SET last_opened_at = ? WHERE task_id = ? AND user_id = ?', [now, taskId, userId]);
-  } else {
-    await db.run(
-      'INSERT INTO task_reads (task_id, user_id, read_at, last_opened_at) VALUES (?, ?, ?, ?)',
-      [taskId, userId, now, now]
-    );
+    return false;
   }
+  await db.run(
+    'INSERT INTO task_reads (task_id, user_id, read_at, last_opened_at) VALUES (?, ?, ?, ?)',
+    [taskId, userId, now, now]
+  );
+  return true;
+}
+
+// Ronda 9, punto 1: "la idea del leído es que el STAFF, la primera vez que
+// abre la tarea, nos avise que ya está al tanto" — así que esto se dispara
+// solo cuando: (a) de verdad es la primera lectura (ver markTaskRead) y
+// (b) quien la abre es un ASIGNADO de la tarea (no el creador mirando su
+// propia tarea — ya se marca leída al crearla, nunca dispara esto — ni
+// Gerencia/Supervisor de paso por el área, que no son el "destinatario" de
+// este aviso).
+async function notifyTaskFirstRead(reader, task) {
+  if (!task.created_by || task.created_by === reader.id) return;
+  const isAssignee = await db.get('SELECT 1 FROM task_assignees WHERE task_id = ? AND user_id = ?', [task.id, reader.id]);
+  if (!isAssignee) return;
+  const result = await db.run(
+    'INSERT INTO notifications (sender_id, title, body) VALUES (?, ?, ?)',
+    [reader.id, `${reader.name} leyó la tarea`, `"${task.title}"`]
+  );
+  await db.run('INSERT INTO notification_recipients (notification_id, user_id) VALUES (?, ?)', [result.lastInsertRowid, task.created_by]);
 }
 
 // Ronda 8, punto A4: valida también el modo mensual nuevo ("primer/último X
@@ -556,6 +578,103 @@ function validateRecurrence({ recurrence_freq, due_date, recurrence_until, recur
     if (![1, 2, 3, 4, -1].includes(ordinal)) return 'Elegí "primera/segunda/tercera/cuarta" o "última" semana del mes';
   }
   return null;
+}
+
+// ---------------------------------------------------------------------
+// Ronda 9, punto 2: cuando una tarea tiene rutina_instance_id (la creó una
+// asignación de rutina de Staff — ver routes/rutinas.js), completarla
+// tiene que respetar las mismas dos reglas que ya tenía el botón
+// "Terminar" de Rutinas antes de que Staff dejara de usar esa pantalla:
+// checklist completo (ahora son las subtareas de esta misma tarea) y foto
+// si la rutina la exige. OJO: POST /api/tasks/:id/images está vedado para
+// cualquier Staff (ver ese endpoint) — la única forma que Staff tiene de
+// adjuntar una foto a SU tarea es un comentario con imagen (sección 9,
+// ronda 7: task_comments.image_data_url), así que la foto obligatoria se
+// busca en los DOS lugares. Solo se exige al completar, nunca para
+// pendiente/en_progreso.
+// ---------------------------------------------------------------------
+async function findLatestTaskPhoto(taskId) {
+  const fromComment = await db.get(
+    'SELECT image_data_url AS data_url FROM task_comments WHERE task_id = ? AND image_data_url IS NOT NULL ORDER BY id DESC LIMIT 1',
+    [taskId]
+  );
+  if (fromComment) return fromComment.data_url;
+  const fromImage = await db.get('SELECT data_url FROM task_images WHERE task_id = ? ORDER BY id DESC LIMIT 1', [taskId]);
+  return fromImage ? fromImage.data_url : null;
+}
+async function validateRutinaLinkedCompletion(task, newStatus) {
+  if (newStatus !== 'completada') return null;
+  const subtasks = await db.all('SELECT completed FROM subtasks WHERE task_id = ?', [task.id]);
+  if (subtasks.length > 0 && subtasks.some((s) => !s.completed)) {
+    return 'Todavía hay ítems del checklist sin marcar';
+  }
+  const inst = await db.get('SELECT photo_required FROM rutina_instances WHERE id = ?', [task.rutina_instance_id]);
+  if (inst && inst.photo_required) {
+    const photo = await findLatestTaskPhoto(task.id);
+    if (!photo) return 'Esta rutina necesita una foto para completarse — subila en un comentario (📷) antes de marcarla como terminada';
+  }
+  return null;
+}
+
+// Sincroniza rutina_instances cuando cambia el estado de la tarea
+// vinculada: en_progreso -> "en_curso" (para que Gerencia/Supervisor vean
+// el progreso real en el calendario de Rutinas, no solo "asignada" hasta
+// que termine), completada -> "terminada" (con checklist/foto ya
+// validados por validateRutinaLinkedCompletion). Nunca al revés desde
+// acá: asignar/reasignar/reprogramar/"rehacer" son decisiones de
+// Gerencia/Supervisor y viven exclusivamente en routes/rutinas.js. Usa SQL
+// directo en vez de requerir routes/rutinas.js a propósito — mismo
+// criterio de "módulos separados" que ese archivo documenta en su
+// cabecera.
+async function syncRutinaInstanceFromTask(task, newStatus, actingUser) {
+  const TASK_TO_INSTANCE_STATUS = { en_progreso: 'en_curso', completada: 'terminada' };
+  const newInstStatus = TASK_TO_INSTANCE_STATUS[newStatus];
+  if (!newInstStatus) return;
+  const inst = await db.get('SELECT * FROM rutina_instances WHERE id = ?', [task.rutina_instance_id]);
+  // Nunca "revive" una instancia que Gerencia/Supervisor ya movió a un
+  // estado que esta tarea no controla (validada, rehacer, parcial,
+  // reprogramada, no_hecha) — la sincronización solo acompaña el avance
+  // normal (pendiente/asignada -> en_curso -> terminada).
+  if (!inst || newInstStatus === inst.status || !['pendiente', 'asignada', 'en_curso'].includes(inst.status)) return;
+  const now = new Date().toISOString();
+  if (newInstStatus === 'en_curso') {
+    await db.run('UPDATE rutina_instances SET status = ?, started_at = COALESCE(started_at, ?) WHERE id = ?', ['en_curso', now, inst.id]);
+  } else {
+    await db.run('UPDATE rutina_instance_items SET completed = 1 WHERE instance_id = ?', [inst.id]);
+    const lastPhoto = await findLatestTaskPhoto(task.id);
+    await db.run(
+      'UPDATE rutina_instances SET status = ?, completed_at = ?, completed_by = ?, photo_data_url = COALESCE(?, photo_data_url) WHERE id = ?',
+      ['terminada', now, actingUser.id, lastPhoto || null, inst.id]
+    );
+    await notifyRutinaTerminadaFromTask(inst, actingUser);
+  }
+  await db.run(
+    'INSERT INTO rutina_instance_history (instance_id, changed_by, old_status, new_status, note) VALUES (?, ?, ?, ?, ?)',
+    [inst.id, actingUser.id, inst.status, newInstStatus, newInstStatus === 'terminada' ? 'Completada desde la tarea de Operaciones vinculada' : null]
+  );
+}
+
+// Duplicado deliberado de notifyTerminada (routes/rutinas.js) — mismo
+// criterio de no requerir ese módulo desde acá.
+async function notifyRutinaTerminadaFromTask(inst, actingUser) {
+  const supervisorRows = await db.all(
+    `SELECT DISTINCT u.id FROM users u JOIN user_sucursales us ON us.user_id = u.id
+     WHERE u.role = 'supervisor' AND us.sucursal_id = ? AND u.active = 1 AND u.id != ?`,
+    [inst.sucursal_id, actingUser.id]
+  );
+  const gerenciaRows = await db.all(
+    `SELECT id FROM users WHERE role IN ('admin_general','directora_operaciones','gerente_operaciones') AND active = 1 AND id != ?`,
+    [actingUser.id]
+  );
+  const recipientIds = [...new Set([...supervisorRows.map((r) => r.id), ...gerenciaRows.map((r) => r.id)])];
+  if (recipientIds.length === 0) return;
+  const result = await db.run(
+    'INSERT INTO notifications (sender_id, title, body) VALUES (?, ?, ?)',
+    [actingUser.id, `Rutina terminada, pendiente de validar: "${inst.title}"`, `Vencía el ${inst.scheduled_date}.`]
+  );
+  for (const uid of recipientIds) {
+    await db.run('INSERT INTO notification_recipients (notification_id, user_id) VALUES (?, ?)', [result.lastInsertRowid, uid]);
+  }
 }
 
 function register(router) {
@@ -663,12 +782,21 @@ function register(router) {
       [task.id]
     );
 
-    // Ronda 8, punto A2: abrir el detalle marca la tarea como leída para
-    // quien la abre, y le adjunta a todo el mundo (el frontend decide quién
-    // lo muestra: quien la creó/asignó) la lista de quién la leyó y cuándo.
-    await markTaskRead(task.id, user.id);
+    // Ronda 8, punto A2 / Ronda 9, punto 1: abrir el detalle marca la tarea
+    // como leída para quien la abre; si es la PRIMERA vez que la abre y es
+    // un asignado (no quien la creó), se le avisa a quien la creó. El
+    // listado de "Leída por" que se adjunta (el frontend decide quién lo
+    // muestra) es por ASIGNADO — cada asignado actual, con su fecha de
+    // primera lectura si ya la abrió o null si todavía no ("Sin leer") —
+    // no "cualquiera que haya tocado task_reads alguna vez", que incluiría
+    // también a Gerencia/Supervisor solo de paso.
+    const isFirstRead = await markTaskRead(task.id, user.id);
+    if (isFirstRead) await notifyTaskFirstRead(user, task);
     task.read_by = await db.all(
-      `SELECT u.id, u.name, tr.read_at FROM task_reads tr JOIN users u ON u.id = tr.user_id WHERE tr.task_id = ? ORDER BY tr.read_at`,
+      `SELECT u.id, u.name, tr.read_at FROM task_assignees ta
+       JOIN users u ON u.id = ta.user_id
+       LEFT JOIN task_reads tr ON tr.task_id = ta.task_id AND tr.user_id = ta.user_id
+       WHERE ta.task_id = ? ORDER BY u.name`,
       [task.id]
     );
     res.json(task);
@@ -776,11 +904,19 @@ function register(router) {
       if (keys.some((k) => k !== 'status')) { res.json({ error: 'Solo podés cambiar el estado de la tarea' }, 403); return; }
       const { status } = req.body;
       if (!status) { res.json({ error: 'Falta el estado' }, 400); return; }
+      // Ronda 9, punto 2: tarea vinculada a una rutina — mismas reglas que
+      // tenía el "Terminar" de Rutinas (checklist completo + foto si hace
+      // falta) antes de que Staff dejara de usar esa pantalla directamente.
+      if (task.rutina_instance_id) {
+        const rutinaErr = await validateRutinaLinkedCompletion(task, status);
+        if (rutinaErr) { res.json({ error: rutinaErr }, 400); return; }
+      }
       const completedAt = status === 'completada' ? new Date().toISOString() : null;
       await db.run('UPDATE tasks SET status = ?, completed_at = ? WHERE id = ?', [status, completedAt, id]);
       // Ronda 8, punto A4: las ocurrencias ya no se generan al completar
       // (eso las "tapaba" cuando no se llegaba a completar a tiempo) — se
       // generan por fecha, en GET /api/tasks (ensureAllRecurrencesUpToDate).
+      if (task.rutina_instance_id) await syncRutinaInstanceFromTask(task, status, user);
       res.json({ ok: true });
       return;
     }
@@ -913,6 +1049,13 @@ function register(router) {
     // Ronda 8, punto A4: las ocurrencias ya no se generan al completar (ver
     // nota en la rama de Staff más arriba) — se generan por fecha, en GET
     // /api/tasks.
+    // Ronda 9, punto 2: si Gerencia/Supervisor edita directamente el
+    // estado de una tarea vinculada a una rutina (en vez de que Staff lo
+    // haga desde la suya), igual se sincroniza la instancia — sin la
+    // validación de checklist/foto, que es exclusiva de quien hace el
+    // trabajo de campo (mismo criterio que ya tenía Rutinas: Gerencia
+    // puede moverla aunque falte un ítem).
+    if (status !== undefined && task.rutina_instance_id) await syncRutinaInstanceFromTask(task, status, user);
     res.json({ ok: true });
   });
 

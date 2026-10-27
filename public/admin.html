@@ -173,6 +173,7 @@ let sucursales = [];
   const user = await requireSession();
   if (!user) return;
   if (!isAdmin(user.role)) { window.location.href = roleHome(user.role); return; }
+  document.body.classList.add('ready');
   renderTopbar(user, '/admin.html');
 
   await loadAreas();

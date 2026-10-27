@@ -20,6 +20,18 @@
 
 * { box-sizing: border-box; }
 
+/* Ronda 9, punto 2: en toda pantalla protegida por rol (board, mi-tablero,
+   rutinas, etc.) el HTML ya está pintado antes de que termine de resolver
+   requireSession() + el chequeo de rol (ambos async) — así que, sin esto,
+   cualquiera alcanza a ver un instante el contenido de la pantalla antes
+   de que la redirija a la suya. body arranca oculto y cada página le
+   agrega la clase "ready" recién cuando ya sabe que se queda en esa
+   pantalla (ver requireSession()/checks de rol en cada .html); si
+   redirige, el body de esa página nunca llega a mostrarse.
+   display:none (no visibility:hidden) para que tampoco se escuche nada
+   que dependa de layout/tamaño mientras está oculto. */
+body:not(.ready) { display: none; }
+
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;

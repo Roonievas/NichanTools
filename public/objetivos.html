@@ -188,6 +188,7 @@ const TASK_STATUS_LABEL = { pendiente: 'Pendiente', en_progreso: 'En progreso', 
   currentUser = await requireSession();
   if (!currentUser) return;
   if (!OPS_NAV_ROLES.includes(currentUser.role)) { window.location.href = roleHome(currentUser.role); return; }
+  document.body.classList.add('ready');
   renderTopbar(currentUser, '/objetivos.html');
 
   allUsers = await Api.users();

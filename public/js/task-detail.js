@@ -147,14 +147,17 @@ const TaskDetail = (() => {
           </div>
 
           ${(canManage || isCreator) && !task.is_personal ? `
-            <!-- Ronda 8, punto A2: quien creó/gestiona la tarea ve quién la
-                 leyó y cuándo (primera apertura de cada quien). -->
+            <!-- Ronda 8, punto A2 / Ronda 9, punto 1: quien creó/gestiona la
+                 tarea ve, por cada ASIGNADO (no acá: ni el creador ni
+                 Gerencia/Supervisor que solo la miran), si ya la abrió (con
+                 fecha/hora de su PRIMERA apertura, en hora de Argentina) o
+                 "Sin leer" si todavía no. -->
             <div class="drawer-section">
               <h3>Leída por</h3>
               <div class="read-by-list" style="font-size:13px; color:var(--muted);">
                 ${(task.read_by || []).length > 0
-                  ? task.read_by.map((r) => `<div>${escapeHtml(r.name)} · ${fmtDateTime(r.read_at)}</div>`).join('')
-                  : '<div>Todavía nadie la abrió</div>'}
+                  ? task.read_by.map((r) => `<div>${escapeHtml(r.name)} · ${r.read_at ? fmtDateTime(r.read_at) : 'Sin leer'}</div>`).join('')
+                  : '<div>Esta tarea no tiene asignados</div>'}
               </div>
             </div>
           ` : ''}

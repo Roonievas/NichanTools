@@ -109,6 +109,35 @@ function serveStatic(staticDir) {
   };
 }
 
+// Ronda 9, punto 7 (seguridad): "headers de seguridad" (pedido explícito).
+// Se aplican a TODA respuesta (API y páginas estáticas) desde un único
+// lugar central, para no tener que agregarlos ruta por ruta.
+// La CSP incluye 'unsafe-inline' en script-src/style-src a propósito:
+// TODA la app usa <script> y style="..." inline en sus páginas HTML (es
+// cero-dependencias, sin bundler), así que una CSP estricta sin
+// 'unsafe-inline' rompería la aplicación entera (ver INFORME_RONDA_9.md,
+// sección de seguridad, para el detalle de esta decisión y lo que
+// significa en términos de protección real vs. una CSP estricta de
+// verdad). Igual aporta valor real: bloquea que un script/estilo/imagen/
+// frame se cargue desde un origen que NO sea este mismo servidor (por
+// ejemplo, un ataque que intente inyectar `<script src="https://...">`
+// con un script EXTERNO, en vez de inline, sigue bloqueado).
+function setSecurityHeaders(res) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; " +
+    "img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; " +
+    "base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+  );
+  if (process.env.NODE_ENV === 'production') {
+    res.setHeader('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
+  }
+}
+
 function createApp({ staticDir }) {
   const router = new Router();
   const serve = serveStatic(staticDir);
@@ -117,6 +146,7 @@ function createApp({ staticDir }) {
     const parsedUrl = new URL(req.url, `http://${req.headers.host}`);
     req.query = Object.fromEntries(parsedUrl.searchParams.entries());
     req.cookies = parseCookies(req.headers.cookie);
+    setSecurityHeaders(res);
 
     res.json = (obj, status = 200) => {
       // "no-store" en todas las respuestas de /api/*: sin esto, algunos

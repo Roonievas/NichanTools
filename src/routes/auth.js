@@ -1,5 +1,5 @@
 const db = require('../db');
-const { verifyPassword, makeToken, createSession, destroySession, verify } = require('../auth');
+const { verifyPassword, hashPassword, makeToken, createSession, destroySession, verify } = require('../auth');
 const { requireAuth } = require('../middleware/auth');
 
 const MAX_ATTEMPTS = 5;
@@ -52,7 +52,11 @@ function register(router) {
     const sid = createSession();
     const token = makeToken(user, sid);
     res.setCookie('session', token, { maxAge: 60 * 60 * 24 * 30 });
-    res.json({ id: user.id, name: user.name, role: user.role });
+    // Ronda 9, punto 7: el frontend usa este flag para mandar a la persona
+    // a cambiar-password.html antes que a cualquier otra pantalla (ver
+    // login.html) — ver migrateMustChangePassword/backfillMustChangeSeedPassword
+    // en schema.js para cómo se marcan las cuentas.
+    res.json({ id: user.id, name: user.name, role: user.role, must_change_password: !!user.must_change_password });
   });
 
   router.post('/api/logout', async (req, res) => {
@@ -75,19 +79,67 @@ function register(router) {
   router.get('/api/me', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
-    const areas = await db.all(
-      `SELECT a.id, a.name FROM areas a
-       JOIN user_areas ua ON ua.area_id = a.id
-       WHERE ua.user_id = ?`,
-      [user.id]
+    // Ronda 9, punto 7 (corrección encontrada en la auditoría final): el
+    // objeto `user` que devuelve requireAuth viene del TOKEN firmado en el
+    // login (id/name/role/sid/exp — ver makeToken en auth.js), que nunca
+    // incluyó must_change_password. Antes de este fix, `user.must_change_password`
+    // siempre era undefined acá (o sea, este endpoint SIEMPRE devolvía
+    // false), aunque la cuenta todavía tuviera pendiente el cambio
+    // obligatorio — el valor real solo viajaba bien en la respuesta de
+    // POST /api/login (que sí lee la fila actual de la base), nunca en
+    // llamadas posteriores a /api/me. Como login.html usa justo /api/me
+    // para decidir si mandar a cambiar-password.html cuando ya hay una
+    // sesión activa, alguien que cerraba la pestaña sin cambiar la
+    // contraseña (sin desloguearse) podía volver más tarde directo al
+    // tablero sin que se le exigiera el cambio. Se corrige leyendo el
+    // valor actual de la base en cada llamada, no el del token.
+    const [areas, sucursales, freshUser] = await Promise.all([
+      db.all(
+        `SELECT a.id, a.name FROM areas a
+         JOIN user_areas ua ON ua.area_id = a.id
+         WHERE ua.user_id = ?`,
+        [user.id]
+      ),
+      db.all(
+        `SELECT s.id, s.name FROM sucursales s
+         JOIN user_sucursales us ON us.sucursal_id = s.id
+         WHERE us.user_id = ?`,
+        [user.id]
+      ),
+      db.get('SELECT must_change_password FROM users WHERE id = ?', [user.id]),
+    ]);
+    res.json({ id: user.id, name: user.name, role: user.role, areas, sucursales, must_change_password: !!(freshUser && freshUser.must_change_password) });
+  });
+
+  // Ronda 9, punto 7: cambio de contraseña por la propia persona (distinto
+  // del cambio que ya podía hacer Administración desde "Usuarios" — PATCH
+  // /api/users/:id — que no pide la contraseña actual porque lo hace
+  // alguien CON PERMISO DE ADMINISTRAR usuarios, no la propia persona).
+  // Usado tanto por el cambio VOLUNTARIO (cualquiera, desde la barra
+  // superior) como por el cambio OBLIGATORIO de una cuenta con
+  // must_change_password=1 (cambiar-password.html).
+  router.patch('/api/me/password', async (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const { current_password, new_password } = req.body || {};
+    if (!current_password || !new_password) {
+      res.json({ error: 'Completá tu contraseña actual y la nueva' }, 400); return;
+    }
+    if (new_password.length < 8) {
+      res.json({ error: 'La nueva contraseña tiene que tener al menos 8 caracteres' }, 400); return;
+    }
+    if (new_password === 'cambiar123') {
+      res.json({ error: 'Elegí una contraseña distinta de la de ejemplo' }, 400); return;
+    }
+    const row = await db.get('SELECT * FROM users WHERE id = ?', [user.id]);
+    if (!row || !verifyPassword(current_password, row.password_hash)) {
+      res.json({ error: 'La contraseña actual no es correcta' }, 400); return;
+    }
+    await db.run(
+      'UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?',
+      [hashPassword(new_password), user.id]
     );
-    const sucursales = await db.all(
-      `SELECT s.id, s.name FROM sucursales s
-       JOIN user_sucursales us ON us.sucursal_id = s.id
-       WHERE us.user_id = ?`,
-      [user.id]
-    );
-    res.json({ id: user.id, name: user.name, role: user.role, areas, sucursales });
+    res.json({ ok: true });
   });
 }
 

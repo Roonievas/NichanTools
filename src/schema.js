@@ -1,4 +1,5 @@
 const db = require('./db');
+const { verifyPassword } = require('./auth');
 
 // DDL levemente distinto entre SQLite y Postgres (autoincremental, tipos).
 async function init() {
@@ -183,6 +184,15 @@ async function init() {
       updated_at ${ts} DEFAULT ${now}
     );
 
+    -- Ronda 9, punto 1: registro de migraciones de DATOS (no de esquema) que
+    -- tienen que correr UNA sola vez en la vida de una base — p.ej. un
+    -- backfill. Antes de esto, backfillTaskReads() corría en cada arranque
+    -- del servidor (ver migrationApplied/markMigrationApplied más abajo).
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      name TEXT PRIMARY KEY,
+      applied_at ${ts} DEFAULT ${now}
+    );
+
     CREATE TABLE IF NOT EXISTS calendar_events (
       id ${idType},
       title TEXT NOT NULL,
@@ -236,6 +246,23 @@ async function init() {
   await migrateRutinasTables(isPg);
   await migrateRonda8Indexes();
   await backfillTaskReads();
+  await cleanupFalseAssigneeTaskReads();
+
+  // ---------------------------------------------------------------------
+  // Ronda 9
+  // ---------------------------------------------------------------------
+  // migrateTaskRutinaLink va DESPUÉS de migrateRutinasTables a propósito:
+  // la columna nueva de tasks referencia rutina_instances(id), y en
+  // Postgres un ALTER TABLE ... REFERENCES falla si la tabla referenciada
+  // todavía no existe.
+  await migrateTaskRutinaLink(isPg);
+  await migrateNotificationTaskLink(isPg);
+  await migrateRutinaTemplateSoftDelete(isPg);
+  await migrateRonda9Indexes();
+  await backfillRutinaTemplateOwnership();
+  await migrateRutinaGenerationState();
+  await migrateMustChangePassword(isPg);
+  await backfillMustChangeSeedPassword();
 }
 
 // Agrega columnas nuevas a "tasks" si vienen de una versión anterior de la
@@ -269,6 +296,32 @@ async function migrateNewTaskColumns(isPg) {
     if (!(await columnExists('tasks', col.name, isPg))) {
       await db.exec(`ALTER TABLE tasks ADD COLUMN ${col.name} ${col.ddl}`);
     }
+  }
+}
+
+// Ronda 9, punto 2: vínculo tarea <-> instancia de rutina de tipo "staff".
+// Cuando se asigna una instancia de rutina de responsable "Staff" se crea
+// (una sola vez) una tarea de Operaciones vinculada acá — a partir de ese
+// momento, Staff ya no interactúa con la pantalla de Rutinas ni con su API
+// (eso queda exclusivo de Gerencia/Supervisor): hace su trabajo de campo
+// con la tarea, como cualquier otra, y la sincronización bidireccional
+// (ver routes/rutinas.js y routes/tasks.js) mantiene a las dos en el mismo
+// estado. NULL para cualquier tarea común, y también para una instancia de
+// responsable "Supervisor" (esas nunca generan tarea).
+async function migrateTaskRutinaLink(isPg) {
+  if (!(await columnExists('tasks', 'rutina_instance_id', isPg))) {
+    await db.exec('ALTER TABLE tasks ADD COLUMN rutina_instance_id INTEGER REFERENCES rutina_instances(id)');
+  }
+}
+
+// Ronda 9, punto 2: para que "la notificación de asignación abre esa
+// tarea" (pedido explícito), la notificación necesita poder referenciar
+// una tarea — no existía ningún vínculo de ese tipo en notifications
+// (siempre fueron solo título/cuerpo). NULL para cualquier notificación
+// que no apunte a una tarea (la gran mayoría).
+async function migrateNotificationTaskLink(isPg) {
+  if (!(await columnExists('notifications', 'task_id', isPg))) {
+    await db.exec('ALTER TABLE notifications ADD COLUMN task_id INTEGER REFERENCES tasks(id)');
   }
 }
 
@@ -1048,30 +1101,151 @@ async function migrateRonda8Indexes() {
   `);
 }
 
-// Punto A2: evita que, apenas se despliega esta ronda, TODAS las tareas ya
-// existentes aparezcan como "Nueva" para todo el mundo. Se marcan como ya
-// leídas (a esta fecha) para quien la creó, cada asignado actual, y — en
-// tareas personales — su dueño. Quien nunca tuvo relación directa con la
-// tarea (ej. un gerente mirando el área de otro) sí puede llegar a ver
-// "Nueva" la primera vez que la abra, lo cual es razonable: para esa
-// persona, de verdad es la primera vez que la "lee" en el sistema.
+// Ronda 9, punto 4: "eliminar" una plantilla no puede borrar su historial
+// de cumplimiento (las instancias ya generadas) — así que es un soft-delete
+// aparte de "active" (que ya existía, y solo controla si se siguen
+// generando instancias NUEVAS). "deleted" en cambio la saca por completo
+// de los listados activos de Rutinas, pero las instancias que ya tiene
+// (pasadas, en curso o futuras-ya-generadas) se conservan intactas.
+async function migrateRutinaTemplateSoftDelete(isPg) {
+  if (!(await columnExists('rutina_templates', 'deleted', isPg))) {
+    await db.exec('ALTER TABLE rutina_templates ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0');
+  }
+}
+
+// Ronda 9, punto 5 (rendimiento): antes, CADA GET a /api/rutinas/instances
+// o /api/rutinas/today recorría TODAS las plantillas activas (recalculando
+// sus fechas de ocurrencia desde start_date, a veces años atrás) y además
+// barría la tabla entera de instancias buscando vencidas — en cada carga de
+// pantalla, la hiciera quien la hiciera. Esta tabla de una sola fila guarda
+// "hasta cuándo ya está generado" (horizon_to) y "qué día se corrió por
+// última vez" (last_run_date), para que ese barrido pesado se dispare como
+// mucho una vez por día (o cuando alguien pide un rango que todavía no está
+// generado) en vez de en cada visita — ver ensureRutinasUpToDate en
+// routes/rutinas.js.
+// Ronda 9, punto 7 (seguridad): "forzar cambio de la contraseña semilla
+// 'cambiar123'". must_change_password marca una cuenta que tiene que
+// cambiar su contraseña en el próximo login antes de poder usar el resto
+// del sistema (ver PATCH /api/me/password y login.html/cambiar-password.html).
+async function migrateMustChangePassword(isPg) {
+  if (!(await columnExists('users', 'must_change_password', isPg))) {
+    await db.exec('ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0');
+  }
+}
+
+// Migración de DATOS (una sola vez): cualquier cuenta que a esta altura
+// TODAVÍA tenga la contraseña semilla literal 'cambiar123' (la hayan creado
+// por `npm run seed` o no — lo que importa es la contraseña actual, no el
+// origen de la fila) se marca para forzar el cambio. No se puede comparar
+// password_hash directamente entre cuentas (cada una tiene su propia sal
+// aleatoria), así que se verifica con la misma función que usa el login.
+async function backfillMustChangeSeedPassword() {
+  const MIGRATION = 'backfill_must_change_seed_password_v1';
+  if (await migrationApplied(MIGRATION)) return;
+  const users = await db.all('SELECT id, password_hash FROM users');
+  for (const u of users) {
+    if (verifyPassword('cambiar123', u.password_hash)) {
+      await db.run('UPDATE users SET must_change_password = 1 WHERE id = ?', [u.id]);
+    }
+  }
+  await markMigrationApplied(MIGRATION);
+}
+
+async function migrateRutinaGenerationState() {
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS rutina_generation_state (
+      id INTEGER PRIMARY KEY,
+      last_run_date TEXT,
+      horizon_to TEXT
+    )
+  `);
+  const row = await db.get('SELECT id FROM rutina_generation_state WHERE id = 1');
+  if (!row) {
+    await db.run('INSERT INTO rutina_generation_state (id, last_run_date, horizon_to) VALUES (1, NULL, NULL)');
+  }
+}
+
+async function migrateRonda9Indexes() {
+  await db.exec(`
+    CREATE INDEX IF NOT EXISTS tasks_rutina_instance_id_idx ON tasks(rutina_instance_id);
+    CREATE INDEX IF NOT EXISTS notifications_task_id_idx ON notifications(task_id);
+    CREATE INDEX IF NOT EXISTS tasks_recurrence_root_id_idx ON tasks(recurrence_root_id);
+    CREATE INDEX IF NOT EXISTS tasks_due_date_idx ON tasks(due_date);
+    CREATE INDEX IF NOT EXISTS task_comments_task_id_idx ON task_comments(task_id);
+    CREATE INDEX IF NOT EXISTS rutina_instances_sucursal_scheduled_idx ON rutina_instances(sucursal_id, scheduled_date);
+    CREATE INDEX IF NOT EXISTS rutina_instances_template_occurrence_idx ON rutina_instances(template_id, scheduled_date);
+  `);
+}
+
+// Ronda 9, punto 6: "solo quien creó una rutina puede editarla/eliminarla".
+// created_by viene desde el origen del módulo (ronda 8), pero cualquier
+// plantilla que se haya cargado por un camino que no lo haya completado
+// (o datos viejos) queda sin dueño — el pedido es explícito: asignarlas a
+// la cuenta admin_general principal en vez de dejarlas sin dueño (lo que
+// las dejaría sin que NADIE pueda editarlas/eliminarlas, ya que la regla
+// server-side exige created_by === quien pide la acción). Es una
+// migración de DATOS (no de esquema) — una sola vez, igual patrón que
+// backfillTaskReads.
+async function backfillRutinaTemplateOwnership() {
+  const MIGRATION = 'backfill_rutina_template_ownership_v1';
+  if (await migrationApplied(MIGRATION)) return;
+  const admin = await db.get(
+    `SELECT id FROM users WHERE role = 'admin_general' ORDER BY id LIMIT 1`
+  );
+  if (admin) {
+    await db.run('UPDATE rutina_templates SET created_by = ? WHERE created_by IS NULL', [admin.id]);
+  }
+  await markMigrationApplied(MIGRATION);
+}
+
+// Ronda 9, punto 1: una migración de datos (a diferencia de una de esquema,
+// como las ALTER TABLE de más arriba) se ejecuta UNA sola vez en la vida de
+// la base, nunca más — se registra acá para no repetirla en el próximo
+// arranque.
+async function migrationApplied(name) {
+  const row = await db.get('SELECT 1 FROM schema_migrations WHERE name = ?', [name]);
+  return !!row;
+}
+async function markMigrationApplied(name) {
+  await db.run('INSERT INTO schema_migrations (name) VALUES (?)', [name]).catch(() => {});
+}
+
+// Punto A2 (Ronda 8): evita que, apenas se desplegó esa ronda, TODAS las
+// tareas ya existentes aparecieran como "Nueva" para todo el mundo. Se
+// marcan como ya leídas (a esa fecha) para quien la creó y — en tareas
+// personales — su dueño.
+//
+// Ronda 9, punto 1 — CORRECCIÓN DE RAÍZ DE DOS BUGS:
+//
+// 1) Esta función corría en CADA arranque del servidor (se llamaba desde
+//    init(), sin ningún control de "ya corrió"). Render reinicia seguido,
+//    así que cualquier persona recién asignada a una tarea quedaba
+//    marcada como que ya la había "leído" el día que el servidor
+//    reiniciara, sin haberla abierto nunca — ver captura de Rocío.  Ahora
+//    corre UNA sola vez en la vida de la base (migrationApplied/
+//    markMigrationApplied, tabla schema_migrations).
+//
+// 2) El bucle que marcaba como "leída" a cada ASIGNADO pendiente
+//    (`assigneePending` en la versión anterior) era conceptualmente
+//    incorrecto incluso corriendo una sola vez: para una tarea ya
+//    asignada antes de que existiera esta función de "leído", no hay
+//    forma de saber si esa persona realmente la abrió o no — insertar un
+//    read_at igual sería inventar un dato. Se ELIMINA ese bucle por
+//    completo: de acá en más, la única forma de que un ASIGNADO figure
+//    como "leída" es que de verdad la abra (markTaskRead(), en
+//    routes/tasks.js). El backfill de creador/dueño de tarea personal sí
+//    se mantiene, porque ahí no hay ambigüedad: quien crea una tarea (o
+//    es dueño de una personal) la conoce por definición, aunque nunca
+//    haya "abierto el detalle" en el sentido de esta función.
 async function backfillTaskReads() {
+  const MIGRATION = 'backfill_task_reads_creator_owner_v2';
+  if (await migrationApplied(MIGRATION)) return;
   // Mismo formato que `datetime('now')` de SQLite ("YYYY-MM-DD HH:MM:SS",
   // sin milisegundos ni "T"/"Z") — ver el comentario en nowSqlTimestamp()
   // de src/routes/tasks.js: si esto quedara en formato ISO, la comparación
   // de texto contra task_comments.created_at (columna TEXT) nunca
   // detectaría comentarios nuevos como "no leídos".
   const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
-  const assigneePending = await db.all(`
-    SELECT ta.task_id, ta.user_id FROM task_assignees ta
-    WHERE NOT EXISTS (SELECT 1 FROM task_reads tr WHERE tr.task_id = ta.task_id AND tr.user_id = ta.user_id)
-  `);
-  for (const r of assigneePending) {
-    await db.run(
-      'INSERT INTO task_reads (task_id, user_id, read_at, last_opened_at) VALUES (?, ?, ?, ?)',
-      [r.task_id, r.user_id, now, now]
-    );
-  }
   const creatorPending = await db.all(`
     SELECT id AS task_id, created_by AS user_id FROM tasks
     WHERE created_by IS NOT NULL
@@ -1094,6 +1268,34 @@ async function backfillTaskReads() {
       [r.task_id, r.user_id, now, now]
     );
   }
+  await markMigrationApplied(MIGRATION);
+}
+
+// Ronda 9, punto 1 — limpieza de los registros falsos que ya generaron las
+// corridas repetidas (en cada arranque) de la versión anterior de
+// backfillTaskReads(): borra, una sola vez, toda fila de task_reads que
+// pertenezca a un ASIGNADO (vía task_assignees) de esa tarea. No se puede
+// distinguir, con los datos que quedaron, cuáles de esas filas son un
+// backfill fantasma y cuáles son una lectura real de alguien que sí abrió
+// la tarea (ambas tienen la misma forma: mismo task_id/user_id, un
+// read_at/last_opened_at iguales entre sí) — así que, para no dejar
+// ninguna "leída" falsa en pie, se borran TODAS las de asignados sin
+// excepción, incluidas las que podrían haber sido reales. Quien de verdad
+// ya la había abierto simplemente vuelve a figurar como "Sin leer" hasta
+// que la abra una vez más — el costo de ese falso negativo puntual es
+// preferible a mantener cualquier "leída" que no se pueda garantizar
+// cierta. Las filas del CREADOR (o dueño de una tarea personal) no se
+// tocan: esas nunca fueron el problema (ver backfillTaskReads() arriba).
+async function cleanupFalseAssigneeTaskReads() {
+  const MIGRATION = 'cleanup_false_assignee_task_reads_v1';
+  if (await migrationApplied(MIGRATION)) return;
+  await db.exec(`
+    DELETE FROM task_reads WHERE EXISTS (
+      SELECT 1 FROM task_assignees ta
+      WHERE ta.task_id = task_reads.task_id AND ta.user_id = task_reads.user_id
+    )
+  `);
+  await markMigrationApplied(MIGRATION);
 }
 
 module.exports = {

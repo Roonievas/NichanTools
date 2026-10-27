@@ -43,6 +43,8 @@
 
 <script src="/js/api.js"></script>
 <script src="/js/roles.js"></script>
+<script src="/js/task-detail.js"></script>
+<script src="/js/task-form.js"></script>
 <script>
 let currentUser = null;
 let recipientsMs = null;
@@ -50,6 +52,7 @@ let recipientsMs = null;
 (async () => {
   currentUser = await requireSession();
   if (!currentUser) return;
+  document.body.classList.add('ready');
   renderTopbar(currentUser, '/notificaciones.html');
 
   const canSend = NOTIF_CHAT_ROLES.includes(currentUser.role);
@@ -90,6 +93,7 @@ async function loadReceived() {
       <div style="margin-top:8px; color:var(--muted); font-size:12px;">De: ${escapeHtml(n.sender_name || 'Sistema')} ${n.read_at ? `· Leída ${fmtDateTime(n.read_at)}` : ''}</div>
 
       ${n.related_event_id ? `<button class="btn secondary small viewEventBtn" data-event-id="${n.related_event_id}" style="margin-top:8px;">📅 Ver evento completo</button>` : ''}
+      ${n.task_id ? `<button class="btn secondary small viewTaskBtn" data-task-id="${n.task_id}" style="margin-top:8px;">✓ Ver tarea</button>` : ''}
 
       ${n.can_react ? `
         <div style="margin-top:10px; display:flex; gap:8px;">
@@ -133,6 +137,12 @@ async function loadReceived() {
       try { await showEventDetail(btn.dataset.eventId); } catch (err) { alert(err.message); }
     });
   });
+  wrap.querySelectorAll('.viewTaskBtn').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      TaskDetail.open(Number(btn.dataset.taskId), currentUser, {});
+    });
+  });
   wrap.querySelectorAll('.reactBtn').forEach((btn) => {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
@@ -157,7 +167,7 @@ async function loadReceived() {
       } catch (err) { alert(err.message); }
     });
   });
-  wrap.querySelectorAll('.notif-thread, .replyInput, .sendReplyBtn, .reactBtn, .viewEventBtn').forEach((el) => {
+  wrap.querySelectorAll('.notif-thread, .replyInput, .sendReplyBtn, .reactBtn, .viewEventBtn, .viewTaskBtn').forEach((el) => {
     el.addEventListener('click', (e) => e.stopPropagation());
   });
 }

@@ -69,11 +69,11 @@ const RUTINAS_TEMPLATE_MANAGE_ROLES = ['admin_general', 'directora_operaciones',
 const RUTINAS_NAV_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor'];
 const RUTINAS_MANAGE_INSTANCE_ROLES = RUTINAS_NAV_ROLES;
 const RUTINAS_UNRESTRICTED_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
-// Punto B3c: Staff de Operaciones entra a Mi Tablero SOLO para la sección
-// "Mis rutinas de hoy" (ver mi-tablero.html) — no tiene tareas personales
-// ni la tabla "Asignadas a mí", así que sigue sin estar en
-// PERSONAL_TASK_ROLES; esto es un permiso aparte, no una ampliación de ese.
-const MI_TABLERO_ACCESS_ROLES = [...PERSONAL_TASK_ROLES, 'staff_operaciones'];
+// Ronda 9, punto 2: se revierte el acceso de Staff de Operaciones a Mi
+// Tablero (B3c de la ronda 8) — Staff ya no tiene pantalla de rutinas ni
+// entra a Mi Tablero; sus rutinas asignadas le llegan como tareas comunes
+// de Operaciones. Mi Tablero vuelve a ser exactamente PERSONAL_TASK_ROLES.
+const MI_TABLERO_ACCESS_ROLES = PERSONAL_TASK_ROLES;
 
 function isAdmin(role) { return ADMIN_ROLES.includes(role); }
 function isOpsUnrestricted(role) { return OPS_UNRESTRICTED_ROLES.includes(role); }

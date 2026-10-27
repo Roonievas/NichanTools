@@ -20,6 +20,25 @@
 // IMPORTANTE (pedido explícito del usuario): ninguna rutina se carga desde
 // el código. No hay seed de rutina_templates en ningún lado — todas las
 // carga Gerencia a mano desde "Rutinas > Editar rutinas".
+//
+// Ronda 9, punto 2: Staff de Operaciones deja de tener pantalla de Rutinas
+// (y de usar esta API directamente) — cuando se le ASIGNA una instancia de
+// responsible_type='staff', en vez de que la haga desde /rutinas.html,
+// esa asignación crea (una sola vez) una TAREA común en Operaciones
+// vinculada a esa instancia (tasks.rutina_instance_id), y de ahí en más
+// Staff hace su trabajo de campo con la tarea de siempre. La instancia
+// sigue existiendo y es lo que ve Gerencia/Supervisor en el calendario de
+// Rutinas (para medir cumplimiento), pero su estado de campo (empezar/
+// terminar/foto/checklist) ahora lo decide lo que pasa con la tarea
+// vinculada — ver createOrUpdateLinkedTask/syncInstanceAfterAssign acá, y
+// el otro lado de la sincronización (completar la tarea -> instancia
+// "terminada") en routes/tasks.js (buscar "rutina_instance_id" ahí).
+// Mismo criterio de "módulos separados, sin requerir uno al otro" que ya
+// declara el comentario de arriba: la sincronización se hace con SQL
+// directo de cada lado, nunca llamando a funciones no exportadas del otro
+// archivo.
+// Una instancia de responsible_type='supervisor' NUNCA genera tarea — ésas
+// siguen gestionándose 100% desde la pantalla de Rutinas, como siempre.
 
 const db = require('../db');
 const { requireAuth } = require('../middleware/auth');
@@ -28,6 +47,20 @@ const { buildXlsxBuffer } = require('../xlsx-writer');
 const {
   RUTINA_SECTORS, RUTINA_RESPONSIBLE_TYPES, RUTINA_FREQUENCIES, RUTINA_MOMENTS, RUTINA_INSTANCE_STATUSES,
 } = require('../schema');
+
+// Ronda 9, punto 5 (rendimiento): "sacar imágenes de los listados" (pedido
+// explícito). photo_data_url puede pesar hasta ~3.5MB (una foto en base64,
+// ver PATCH .../terminar) y SOLO lo usa la vista de detalle de UNA
+// instancia (GET /api/rutinas/instances/:id, que sigue trayéndola
+// completa) — nunca las tarjetas/filas de la grilla semanal, mensual, "hoy"
+// o el export a Excel. Esta lista de columnas (todas menos photo_data_url)
+// es la que usan esos tres listados.
+const INSTANCE_LIST_COLUMNS = `
+  id, template_id, occurrence_key, title, description, sucursal_id, sector, responsible_type, moment, shift,
+  photo_required, version, week_start_date, scheduled_date, original_scheduled_date, backup_weekday, status,
+  assigned_to, assigned_by, assigned_at, started_at, completed_at, completed_by, partial_note, validated_by,
+  validated_at, created_at
+`;
 
 // ---------------------------------------------------------------------
 // Fechas, todo en UTC (igual criterio que tasks.js, para no depender de
@@ -162,18 +195,41 @@ async function logHistory(instanceId, changedBy, oldStatus, newStatus, note) {
   );
 }
 
-// Genera, para UNA plantilla activa, las instancias que falten entre su
-// start_date y `toStr` (inclusive) — idempotente: solo crea las fechas que
-// todavía no existen (occurrence_key = la fecha). Copia el checklist de la
-// versión A/B correspondiente (o el checklist único si ab_enabled=0).
-async function ensureInstancesForTemplate(tpl, toStr) {
-  const dates = computeOccurrenceDates(tpl, tpl.start_date, toStr);
+// Ronda 9, punto 5 (rendimiento): partir un array en bloques, para mandar
+// INSERT/UPDATE de varias filas por consulta en vez de una consulta por
+// fila — y para no pasarnos del límite de parámetros por consulta de
+// SQLite/Postgres cuando el lote es grande.
+function chunk(arr, size) {
+  const out = [];
+  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+  return out;
+}
+const CHUNK_SIZE = 200;
+
+// Genera, para UNA plantilla activa, las instancias que falten entre
+// `fromStrOverride` (o su start_date si no se pasa) y `toStr` (inclusive) —
+// idempotente: solo crea las fechas que todavía no existen (occurrence_key
+// = la fecha). Copia el checklist de la versión A/B correspondiente (o el
+// checklist único si ab_enabled=0).
+// Ronda 9, punto 5: antes esto hacía 1 INSERT de instancia + 1 INSERT por
+// ítem de checklist POR FECHA, en un loop secuencial — con una plantilla
+// vieja (start_date de hace meses/años) eso eran miles de consultas una
+// por una en cada corrida. Ahora inserta en LOTES (varias filas por
+// consulta). `fromStrOverride` además permite acotar desde dónde se
+// recalcula (ensureRutinasUpToDate ya no siempre arranca en start_date,
+// ver más abajo) — "acotar el rango de fechas calculado" del pedido.
+async function ensureInstancesForTemplate(tpl, toStr, fromStrOverride) {
+  const fromStr = fromStrOverride && fromStrOverride > tpl.start_date ? fromStrOverride : tpl.start_date;
+  const dates = computeOccurrenceDates(tpl, fromStr, toStr);
   if (dates.length === 0) return;
-  const existing = await db.all(
-    `SELECT occurrence_key FROM rutina_instances WHERE template_id = ? AND occurrence_key IN (${dates.map(() => '?').join(',')})`,
-    [tpl.id, ...dates]
-  );
-  const existingSet = new Set(existing.map((r) => r.occurrence_key));
+  const existingSet = new Set();
+  for (const datesChunk of chunk(dates, CHUNK_SIZE)) {
+    const existing = await db.all(
+      `SELECT occurrence_key FROM rutina_instances WHERE template_id = ? AND occurrence_key IN (${datesChunk.map(() => '?').join(',')})`,
+      [tpl.id, ...datesChunk]
+    );
+    for (const r of existing) existingSet.add(r.occurrence_key);
+  }
   const pending = dates.filter((d) => !existingSet.has(d));
   if (pending.length === 0) return;
 
@@ -189,24 +245,105 @@ async function ensureInstancesForTemplate(tpl, toStr) {
     return rows;
   }
 
-  for (const dateStr of pending) {
-    const weekStart = toDateStr(startOfRutinaWeekUTC(parseDateUTC(dateStr)));
-    const version = abVersionForDate(tpl, dateStr);
-    const title = tpl.title;
-    const description = (version === 'B') ? tpl.description_b : tpl.description;
-    const result = await db.run(
+  // 1) Insertar todas las instancias pendientes en lotes (INSERT multi-fila).
+  for (const pendingChunk of chunk(pending, CHUNK_SIZE)) {
+    const rowValuesSql = pendingChunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \'pendiente\')').join(',');
+    const params = [];
+    for (const dateStr of pendingChunk) {
+      const weekStart = toDateStr(startOfRutinaWeekUTC(parseDateUTC(dateStr)));
+      const version = abVersionForDate(tpl, dateStr);
+      const description = (version === 'B') ? tpl.description_b : tpl.description;
+      params.push(
+        tpl.id, dateStr, tpl.title, description, tpl.sucursal_id, tpl.sector, tpl.responsible_type, tpl.moment, tpl.shift,
+        tpl.photo_required ? 1 : 0, version, weekStart, dateStr, dateStr, tpl.backup_weekday
+      );
+    }
+    await db.run(
       `INSERT INTO rutina_instances
         (template_id, occurrence_key, title, description, sucursal_id, sector, responsible_type, moment, shift,
          photo_required, version, week_start_date, scheduled_date, original_scheduled_date, backup_weekday, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendiente')`,
-      [tpl.id, dateStr, title, description, tpl.sucursal_id, tpl.sector, tpl.responsible_type, tpl.moment, tpl.shift,
-        tpl.photo_required ? 1 : 0, version, weekStart, dateStr, dateStr, tpl.backup_weekday]
+       VALUES ${rowValuesSql}`,
+      params
     );
-    const instanceId = result.lastInsertRowid;
+  }
+
+  // 2) Traer los ids recién insertados (el motor no nos los devuelve de un
+  // INSERT multi-fila) para poder insertar sus ítems de checklist.
+  const newRows = [];
+  for (const pendingChunk of chunk(pending, CHUNK_SIZE)) {
+    const rows = await db.all(
+      `SELECT id, occurrence_key, version FROM rutina_instances WHERE template_id = ? AND occurrence_key IN (${pendingChunk.map(() => '?').join(',')})`,
+      [tpl.id, ...pendingChunk]
+    );
+    newRows.push(...rows);
+  }
+
+  // 3) Insertar TODOS los ítems de checklist de TODAS las instancias nuevas
+  // en lotes, en vez de uno por ítem.
+  const itemRows = [];
+  for (const nr of newRows) {
+    const items = await itemsFor(nr.version);
+    for (const it of items) itemRows.push([nr.id, it.title, it.position]);
+  }
+  for (const itemsChunk of chunk(itemRows, CHUNK_SIZE)) {
+    const valuesSql = itemsChunk.map(() => '(?, ?, ?)').join(',');
+    await db.run(
+      `INSERT INTO rutina_instance_items (instance_id, title, position) VALUES ${valuesSql}`,
+      itemsChunk.flat()
+    );
+  }
+}
+
+// Ronda 9, punto 4: al editar una plantilla, propaga los datos nuevos a
+// sus instancias "pendiente" (nunca asignadas/tocadas) con scheduled_date
+// de hoy en adelante — esas todavía no son "de nadie", así que no hay
+// ambigüedad en pisar su copia vieja con la nueva. Una instancia que ya
+// avanzó (asignada, en curso, terminada, etc.) o que ya quedó en el
+// pasado NUNCA se toca por este camino.
+async function propagateTemplateEditToPendingInstances(templateId, tpl) {
+  const todayStr = toDateStr(new Date());
+  const pendingInstances = await db.all(
+    `SELECT * FROM rutina_instances WHERE template_id = ? AND status = 'pendiente' AND scheduled_date >= ?`,
+    [templateId, todayStr]
+  );
+  if (pendingInstances.length === 0) return;
+  const itemsByVersion = new Map();
+  async function itemsFor(version) {
+    const key = version || '__none__';
+    if (itemsByVersion.has(key)) return itemsByVersion.get(key);
+    const rows = version
+      ? await db.all('SELECT title, position FROM rutina_template_items WHERE template_id = ? AND version = ? ORDER BY position, id', [templateId, version])
+      : await db.all('SELECT title, position FROM rutina_template_items WHERE template_id = ? AND version IS NULL ORDER BY position, id', [templateId]);
+    itemsByVersion.set(key, rows);
+    return rows;
+  }
+  for (const inst of pendingInstances) {
+    // La versión A/B de CADA instancia no cambia (depende de en qué semana
+    // cae, no de la plantilla) — lo que puede haber cambiado es el
+    // CONTENIDO de esa versión.
+    const version = tpl.ab_enabled ? inst.version : null;
+    const title = tpl.title.trim();
+    const description = version === 'B' ? (tpl.description_b || null) : (tpl.description || null);
+    await db.run(
+      `UPDATE rutina_instances SET
+        title = ?, description = ?, sucursal_id = ?, sector = ?, responsible_type = ?, moment = ?, shift = ?, photo_required = ?
+       WHERE id = ?`,
+      [title, description, Number(tpl.sucursal_id), tpl.sector, tpl.responsible_type, tpl.moment || 'durante_dia', tpl.shift || null, tpl.photo_required ? 1 : 0, inst.id]
+    );
+    await db.run('DELETE FROM rutina_instance_items WHERE instance_id = ?', [inst.id]);
     const items = await itemsFor(version);
     for (const it of items) {
-      await db.run('INSERT INTO rutina_instance_items (instance_id, title, position) VALUES (?, ?, ?)', [instanceId, it.title, it.position]);
+      await db.run('INSERT INTO rutina_instance_items (instance_id, title, position) VALUES (?, ?, ?)', [inst.id, it.title, it.position]);
     }
+  }
+}
+
+async function batchInsertHistory(rows) {
+  if (rows.length === 0) return;
+  for (const rowsChunk of chunk(rows, CHUNK_SIZE)) {
+    const valuesSql = rowsChunk.map(() => '(?, ?, ?, ?, ?)').join(',');
+    const params = rowsChunk.flatMap((r) => [r.instanceId, r.changedBy ?? null, r.oldStatus ?? null, r.newStatus, r.note ?? null]);
+    await db.run(`INSERT INTO rutina_instance_history (instance_id, changed_by, old_status, new_status, note) VALUES ${valuesSql}`, params);
   }
 }
 
@@ -217,6 +354,15 @@ async function ensureInstancesForTemplate(tpl, toStr) {
 // para que ambos pasos (reprogramar y, si corresponde, no_hecha del
 // respaldo) se resuelvan en la misma carga de página, sin esperar a la
 // próxima vez que alguien entre.
+// Ronda 9, punto 5: antes esto hacía (hasta) 2 consultas POR INSTANCIA
+// vencida (un UPDATE + un INSERT de historial), una por una — con miles de
+// instancias viejas sin tocar, un barrido entero de la tabla se traducía en
+// miles de consultas secuenciales. Ahora junta todas las que van a
+// "no_hecha" en un solo UPDATE (WHERE id IN (...)) + un solo INSERT de
+// historial multi-fila, y todas las que se reprograman (cada una a una
+// fecha distinta) en un solo UPDATE con CASE WHEN por id + su propio INSERT
+// de historial multi-fila — "settleStaleInstances en una sola pasada con
+// UPDATEs en lote" del pedido.
 async function settleStaleInstances(todayStr) {
   // 'reprogramada' tiene que entrar en este filtro también (no solo los
   // estados "nunca tocados") — si no, una instancia ya reprogramada al día
@@ -229,33 +375,134 @@ async function settleStaleInstances(todayStr) {
     `SELECT * FROM rutina_instances WHERE status IN (${unfinished.map(() => '?').join(',')}) AND scheduled_date < ?`,
     [...unfinished, todayStr]
   );
+  if (rows.length === 0) return;
+
+  const toNoHecha = [];
+  const toReprogram = [];
   for (const inst of rows) {
     if (inst.backup_weekday != null && inst.scheduled_date === inst.original_scheduled_date) {
       const weekStart = parseDateUTC(inst.week_start_date);
       const backupDateStr = toDateStr(dateForWeekdayInWeek(weekStart, Number(inst.backup_weekday)));
       if (backupDateStr > inst.scheduled_date) {
-        await db.run('UPDATE rutina_instances SET status = ?, scheduled_date = ? WHERE id = ?', ['reprogramada', backupDateStr, inst.id]);
-        await logHistory(inst.id, null, inst.status, 'reprogramada', `Reprogramada automáticamente al día de respaldo (${backupDateStr})`);
+        toReprogram.push({ id: inst.id, newDate: backupDateStr, oldStatus: inst.status });
         continue;
       }
     }
-    await db.run('UPDATE rutina_instances SET status = ? WHERE id = ?', ['no_hecha', inst.id]);
-    await logHistory(inst.id, null, inst.status, 'no_hecha', inst.backup_weekday != null ? 'Vencida sin completar (el día de respaldo también venció)' : 'Vencida sin completar');
+    toNoHecha.push({ id: inst.id, oldStatus: inst.status, hadBackup: inst.backup_weekday != null });
+  }
+
+  if (toNoHecha.length > 0) {
+    for (const idsChunk of chunk(toNoHecha.map((r) => r.id), CHUNK_SIZE)) {
+      await db.run(`UPDATE rutina_instances SET status = 'no_hecha' WHERE id IN (${idsChunk.map(() => '?').join(',')})`, idsChunk);
+    }
+    await batchInsertHistory(toNoHecha.map((r) => ({
+      instanceId: r.id, changedBy: null, oldStatus: r.oldStatus, newStatus: 'no_hecha',
+      note: r.hadBackup ? 'Vencida sin completar (el día de respaldo también venció)' : 'Vencida sin completar',
+    })));
+  }
+
+  if (toReprogram.length > 0) {
+    for (const batch of chunk(toReprogram, CHUNK_SIZE)) {
+      const caseSql = batch.map(() => 'WHEN ? THEN ?').join(' ');
+      const caseParams = batch.flatMap((r) => [r.id, r.newDate]);
+      const ids = batch.map((r) => r.id);
+      await db.run(
+        `UPDATE rutina_instances SET status = 'reprogramada', scheduled_date = CASE id ${caseSql} END WHERE id IN (${ids.map(() => '?').join(',')})`,
+        [...caseParams, ...ids]
+      );
+    }
+    await batchInsertHistory(toReprogram.map((r) => ({
+      instanceId: r.id, changedBy: null, oldStatus: r.oldStatus, newStatus: 'reprogramada',
+      note: `Reprogramada automáticamente al día de respaldo (${r.newDate})`,
+    })));
+    // Ronda 9, punto 2: la reprogramación automática al día de respaldo
+    // también actualiza la fecha de vencimiento de la tarea vinculada (si
+    // la hay) — una sola consulta para traer todas las vinculadas del
+    // lote, y un solo UPDATE con CASE WHEN para todas las que tengan tarea.
+    for (const batch of chunk(toReprogram, CHUNK_SIZE)) {
+      const ids = batch.map((r) => r.id);
+      const linkedTasks = await db.all(`SELECT id, rutina_instance_id FROM tasks WHERE rutina_instance_id IN (${ids.map(() => '?').join(',')})`, ids);
+      if (linkedTasks.length === 0) continue;
+      const dateByInstance = new Map(batch.map((r) => [r.id, r.newDate]));
+      const taskCaseSql = linkedTasks.map(() => 'WHEN ? THEN ?').join(' ');
+      const taskCaseParams = linkedTasks.flatMap((t) => [t.id, dateByInstance.get(t.rutina_instance_id)]);
+      const taskIds = linkedTasks.map((t) => t.id);
+      await db.run(
+        `UPDATE tasks SET due_date = CASE id ${taskCaseSql} END WHERE id IN (${taskIds.map(() => '?').join(',')})`,
+        [...taskCaseParams, ...taskIds]
+      );
+    }
   }
 }
 
-// Punto de entrada idempotente: se llama al principio de cada endpoint de
-// lectura/escritura de Rutinas (igual criterio que ensureAllRecurrencesUpToDate
-// de tasks.js — no hace falta un cron, alcanza con que alguien entre).
+// Ronda 9, punto 5: "disparador en alta/edición" (pedido explícito) —
+// genera instancias para ESTA plantilla sola, ahora mismo, en vez de
+// esperar al barrido diario de ensureRutinasUpToDate (que además no
+// recorrería las demás plantillas solo porque una cambió). El horizonte
+// usado es el mismo que ya esté generado globalmente (si es mayor) o, si
+// todavía no se generó nada, un horizonte inicial razonable (2 meses) —
+// así una plantilla recién creada/editada ya aparece en "Rutinas de hoy" y
+// en el calendario sin esperar a mañana.
+async function triggerInstanceGenerationForTemplate(tpl) {
+  if (!tpl.active) return;
+  const todayStr = toDateStr(new Date());
+  const state = await db.get('SELECT * FROM rutina_generation_state WHERE id = 1');
+  const defaultHorizon = toDateStr(addDaysUTC(parseDateUTC(todayStr), 60));
+  const horizon = state && state.horizon_to && state.horizon_to > defaultHorizon ? state.horizon_to : defaultHorizon;
+  await ensureInstancesForTemplate(tpl, horizon);
+}
+
+// Ronda 9, punto 5 (rendimiento) — CORRECCIÓN sobre el criterio de rondas
+// anteriores: esto se llamaba al principio de CADA endpoint de
+// lectura/escritura de Rutinas, sin importar si había algo nuevo para
+// generar — con varias plantillas viejas, eso significaba recorrer TODAS
+// las plantillas activas (recalculando sus fechas desde start_date) y
+// barrer la tabla entera de instancias buscando vencidas, en cada carga de
+// pantalla, la hiciera quien la hiciera (medido: ~47s la primera vez con
+// datos de prueba representativos, ver INFORME_RONDA_9.md). El pedido es
+// explícito: que esto corra, como mucho, una vez por día — más un
+// disparador inmediato cuando se crea/edita una plantilla (ver
+// POST/PATCH /api/rutinas/templates más abajo, que llaman a
+// ensureInstancesForTemplate directo para ESA plantilla sola, sin pasar
+// por acá) y cuando alguien pide ver un rango que todavía no está
+// generado (si no, navegar varios meses adelante en el calendario
+// mostraría vacío hasta el día siguiente).
+// rutina_generation_state (fila única, id=1) guarda hasta cuándo ya se
+// generó (horizon_to) y qué día se corrió la última vez (last_run_date).
+// MAX_HORIZON_DAYS acota el rango calculado (pedido explícito: "acotar el
+// rango de fechas calculado") para que un pedido con un `to` absurdo no
+// dispare una generación de años hacia adelante.
+const MAX_HORIZON_DAYS = 400;
 async function ensureRutinasUpToDate(toStrAtLeast) {
   const todayStr = toDateStr(new Date());
-  const effectiveTo = toStrAtLeast && toStrAtLeast > todayStr ? toStrAtLeast : todayStr;
+  const maxAllowed = toDateStr(addDaysUTC(parseDateUTC(todayStr), MAX_HORIZON_DAYS));
+  const requestedTo = toStrAtLeast && toStrAtLeast > todayStr ? toStrAtLeast : todayStr;
+  const boundedTo = requestedTo > maxAllowed ? maxAllowed : requestedTo;
+
+  const state = await db.get('SELECT * FROM rutina_generation_state WHERE id = 1');
+  const needsSweep = !state || state.last_run_date !== todayStr || !state.horizon_to || boundedTo > state.horizon_to;
+  if (!needsSweep) return; // ya se corrió hoy y ya cubre el rango pedido: nada que hacer.
+
+  // Solo recalculamos desde un poco antes del horizonte ya generado (no
+  // desde start_date de cada plantilla de nuevo) — eso es lo que evita que
+  // el rango a calcular crezca sin límite con el tiempo de vida de la
+  // plantilla. Si nunca se corrió (primera vez en la vida de la base), se
+  // usa start_date de cada plantilla (backfill completo, una sola vez).
+  const sweepFrom = state && state.horizon_to ? toDateStr(addDaysUTC(parseDateUTC(state.horizon_to), -3)) : null;
+
   const templates = await db.all('SELECT * FROM rutina_templates WHERE active = 1');
   for (const tpl of templates) {
-    await ensureInstancesForTemplate(tpl, effectiveTo);
+    await ensureInstancesForTemplate(tpl, boundedTo, sweepFrom);
   }
   await settleStaleInstances(todayStr);
   await settleStaleInstances(todayStr);
+
+  const newHorizon = state && state.horizon_to && state.horizon_to > boundedTo ? state.horizon_to : boundedTo;
+  if (state) {
+    await db.run('UPDATE rutina_generation_state SET last_run_date = ?, horizon_to = ? WHERE id = 1', [todayStr, newHorizon]);
+  } else {
+    await db.run('INSERT INTO rutina_generation_state (id, last_run_date, horizon_to) VALUES (1, ?, ?)', [todayStr, newHorizon]);
+  }
 }
 
 // ---------------------------------------------------------------------
@@ -273,14 +520,21 @@ async function canManagerAccessSucursal(user, sucursalId) {
   return false;
 }
 
-// Quién puede hacer el trabajo DE LA RUTINA en sí (empezar/terminar): para
-// responsible_type='staff', solo la persona asignada; para
-// responsible_type='supervisor', cualquier Supervisor/Gerencia con acceso
-// a esa sucursal (es "el supervisor de turno", no una persona fija).
+// Quién puede hacer el trabajo DE LA RUTINA en sí (empezar/terminar) A
+// TRAVÉS DE ESTA API: para responsible_type='supervisor', cualquier
+// Supervisor/Gerencia con acceso a esa sucursal (es "el supervisor de
+// turno", no una persona fija) — esto no cambió.
+//
+// Ronda 9, punto 2: para responsible_type='staff' esto ahora es SIEMPRE
+// false — Staff de Operaciones ya no tiene pantalla de Rutinas ni usa esta
+// API directamente; su trabajo de campo (empezar/terminar/foto/checklist)
+// pasa exclusivamente por la tarea de Operaciones vinculada (ver
+// tasks.rutina_instance_id y la nota grande al principio del archivo). Se
+// valida server-side acá, no solo ocultando los botones en la UI (pedido
+// explícito de la ronda, punto 7): aunque alguien armara el PATCH a mano,
+// la instancia de tipo "staff" no se puede tocar por este camino.
 async function canDoFieldWork(user, instance) {
-  if (instance.responsible_type === 'staff') {
-    return user.role === 'staff_operaciones' && instance.assigned_to === user.id;
-  }
+  if (instance.responsible_type === 'staff') return false;
   // responsible_type === 'supervisor'
   return isManager(user.role) && (await canManagerAccessSucursal(user, instance.sucursal_id));
 }
@@ -321,18 +575,98 @@ async function attachExtrasToInstances(instances) {
   const sucRows = await db.all(`SELECT id, name FROM sucursales WHERE id IN (${sucursalIds.map(() => '?').join(',')})`, sucursalIds);
   const sucNameById = new Map(sucRows.map((s) => [s.id, s.name]));
   for (const inst of instances) inst.sucursal_name = sucNameById.get(inst.sucursal_id) || null;
+  // Ronda 9, punto 2: id de la tarea de Operaciones vinculada (solo existe
+  // para responsible_type='staff' ya asignada) — lo usa el frontend para
+  // mostrar "Ver tarea" en vez de los botones de campo que Staff ya no usa.
+  const taskRows = await db.all(`SELECT id, rutina_instance_id FROM tasks WHERE rutina_instance_id IN (${placeholders})`, ids);
+  const taskIdByInstance = new Map(taskRows.map((t) => [t.rutina_instance_id, t.id]));
+  for (const inst of instances) inst.linked_task_id = taskIdByInstance.get(inst.id) || null;
   return instances;
 }
 
 // Notificaciones automáticas (mismo mecanismo genérico que ya usan
 // notifications.js/tasks.js: una fila en notifications + una por destinatario).
-async function notifyAssigned(instance, assignedByUser) {
+// Ronda 9, punto 2: si la asignación generó (o ya tenía) una tarea
+// vinculada, la notificación la referencia (notifications.task_id) para
+// que "abra esa tarea" en vez de solo avisar por texto (ver
+// notificaciones.html, botón "Ver tarea").
+async function notifyAssigned(instance, assignedByUser, taskId) {
   if (!instance.assigned_to) return;
   const result = await db.run(
-    'INSERT INTO notifications (sender_id, title, body) VALUES (?, ?, ?)',
-    [assignedByUser.id, `Rutina asignada: "${instance.title}"`, `Para el ${instance.scheduled_date}.`]
+    'INSERT INTO notifications (sender_id, title, body, task_id) VALUES (?, ?, ?, ?)',
+    [assignedByUser.id, `Rutina asignada: "${instance.title}"`, `Para el ${instance.scheduled_date}.`, taskId || null]
   );
   await db.run('INSERT INTO notification_recipients (notification_id, user_id) VALUES (?, ?)', [result.lastInsertRowid, instance.assigned_to]);
+}
+
+// ---------------------------------------------------------------------
+// Ronda 9, punto 2: tarea de Operaciones vinculada a una instancia de
+// responsible_type='staff'. Ver nota grande al principio del archivo.
+// ---------------------------------------------------------------------
+
+// Área a usar para la tarea vinculada. Se usa la PRIMERA área a la que ya
+// pertenece la persona asignada (user_areas) — así la tarea cae, sin nada
+// especial, dentro de lo que esa persona (y su Supervisor, que comparte esa
+// área) ya ve normalmente en su tablero de Operaciones; no hace falta un
+// área "Rutinas" aparte, que habría quedado fuera del alcance de
+// cualquiera que no se le asignara a mano. Si la persona no tiene NINGUNA
+// área (no debería pasar: sin área no puede hacer ningún otro trabajo de
+// Operaciones), se usa/crea un área "Rutinas" y se le da acceso a ella —
+// caso de borde, documentado en el informe.
+async function pickAreaForRutinaTask(assignedToUserId) {
+  const row = await db.get('SELECT area_id FROM user_areas WHERE user_id = ? ORDER BY area_id LIMIT 1', [assignedToUserId]);
+  if (row) return row.area_id;
+  let area = await db.get(`SELECT id FROM areas WHERE name = 'Rutinas'`);
+  if (!area) {
+    const result = await db.run('INSERT INTO areas (name) VALUES (?)', ['Rutinas']);
+    area = { id: result.lastInsertRowid };
+  }
+  const already = await db.get('SELECT 1 FROM user_areas WHERE user_id = ? AND area_id = ?', [assignedToUserId, area.id]);
+  if (!already) await db.run('INSERT INTO user_areas (user_id, area_id) VALUES (?, ?)', [assignedToUserId, area.id]);
+  return area.id;
+}
+
+async function getLinkedTask(instanceId) {
+  return db.get('SELECT * FROM tasks WHERE rutina_instance_id = ?', [instanceId]);
+}
+
+// Crea (primera asignación) o actualiza (reasignación/reprogramación) la
+// tarea vinculada a una instancia "staff". Nunca duplica: si ya existe una
+// tarea con ese rutina_instance_id, la reusa.
+async function createOrUpdateLinkedTask(instance, assignedToUserId, actingUser) {
+  const existing = await getLinkedTask(instance.id);
+  if (existing) {
+    // Reasignación: cambia el asignado de la MISMA tarea (no crea otra) y
+    // re-sincroniza fecha/sucursal/turno por si cambiaron desde que se creó.
+    await db.run('DELETE FROM task_assignees WHERE task_id = ?', [existing.id]);
+    await db.run('INSERT INTO task_assignees (task_id, user_id, via_subtask) VALUES (?, ?, 0)', [existing.id, assignedToUserId]);
+    await db.run(
+      'UPDATE tasks SET assignee_id = ?, due_date = ?, sucursal_id = ?, shift = ? WHERE id = ?',
+      [assignedToUserId, instance.scheduled_date, instance.sucursal_id, instance.shift, existing.id]
+    );
+    return existing.id;
+  }
+  const areaId = await pickAreaForRutinaTask(assignedToUserId);
+  const result = await db.run(
+    `INSERT INTO tasks (area_id, sucursal_id, title, description, source, due_date, priority, shift, created_by, rutina_instance_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [areaId, instance.sucursal_id, instance.title, instance.description || null, 'rutina', instance.scheduled_date, 'media', instance.shift, actingUser.id, instance.id]
+  );
+  const taskId = result.lastInsertRowid;
+  await db.run('INSERT INTO task_assignees (task_id, user_id, via_subtask) VALUES (?, ?, 0)', [taskId, assignedToUserId]);
+  await db.run('UPDATE tasks SET assignee_id = ? WHERE id = ?', [assignedToUserId, taskId]);
+  // Checklist -> subtareas, una sola vez (copia de lo que ya tenía la
+  // instancia, que a su vez lo copió de la plantilla al generarse).
+  const items = await db.all('SELECT title, position FROM rutina_instance_items WHERE instance_id = ? ORDER BY position, id', [instance.id]);
+  for (const it of items) {
+    await db.run('INSERT INTO subtasks (task_id, title, position, completed) VALUES (?, ?, ?, 0)', [taskId, it.title, it.position]);
+  }
+  // Quien asigna ya "la conoce" (igual criterio que markTaskRead al crear
+  // una tarea normal en tasks.js) — evita que le aparezca "Nueva" a quien
+  // acaba de asignarla.
+  const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+  await db.run('INSERT INTO task_reads (task_id, user_id, read_at, last_opened_at) VALUES (?, ?, ?, ?)', [taskId, actingUser.id, now, now]);
+  return taskId;
 }
 async function notifyTerminada(instance, actingUser) {
   // Avisa a los Supervisores de esa sucursal + toda la Gerencia sin
@@ -418,10 +752,13 @@ function register(router) {
     if (!user) return;
     if (!roles.canManageRutinaTemplates(user.role)) { res.json({ error: 'No tenés acceso a las plantillas de Rutinas' }, 403); return; }
     const { sucursal_id } = req.query;
-    const clauses = [];
+    // Ronda 9 (punto 4): las plantillas eliminadas (soft-delete) nunca
+    // aparecen en el listado, aunque su historial de instancias pasadas siga
+    // existiendo en la base para no perder el registro.
+    const clauses = ['(deleted IS NULL OR deleted = 0)'];
     const params = [];
     if (sucursal_id) { clauses.push('sucursal_id = ?'); params.push(Number(sucursal_id)); }
-    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const where = `WHERE ${clauses.join(' AND ')}`;
     const templates = await db.all(`SELECT * FROM rutina_templates ${where} ORDER BY active DESC, title`, params);
     if (templates.length > 0) {
       const ids = templates.map((t) => t.id);
@@ -436,6 +773,22 @@ function register(router) {
         t.items = all.filter((i) => !t.ab_enabled || i.version === 'A' || i.version == null).map((i) => ({ id: i.id, title: i.title }));
         t.items_b = t.ab_enabled ? all.filter((i) => i.version === 'B').map((i) => ({ id: i.id, title: i.title })) : [];
       }
+      // Ronda 9, punto 6: "solo quien creó una rutina puede editarla" — el
+      // frontend necesita saber quién la creó (para mostrar "Creada por
+      // [nombre]") y si ESTE usuario puede tocarla (`can_edit`), para
+      // deshabilitar Editar/Desactivar/Eliminar en las que no son suyas sin
+      // tener que adivinarlo comparando ids a mano del lado del cliente.
+      const creatorIds = [...new Set(templates.map((t) => t.created_by).filter(Boolean))];
+      if (creatorIds.length > 0) {
+        const creatorRows = await db.all(`SELECT id, name FROM users WHERE id IN (${creatorIds.map(() => '?').join(',')})`, creatorIds);
+        const nameById = new Map(creatorRows.map((u) => [u.id, u.name]));
+        for (const t of templates) {
+          t.created_by_name = t.created_by ? (nameById.get(t.created_by) || null) : null;
+          t.can_edit = t.created_by === user.id;
+        }
+      } else {
+        for (const t of templates) { t.created_by_name = null; t.can_edit = true; }
+      }
     }
     res.json(templates);
   });
@@ -449,6 +802,13 @@ function register(router) {
     const allItems = await db.all('SELECT * FROM rutina_template_items WHERE template_id = ? ORDER BY position, id', [tpl.id]);
     tpl.items = allItems.filter((i) => i.version === 'A' || i.version == null).map((i) => ({ id: i.id, title: i.title }));
     tpl.items_b = allItems.filter((i) => i.version === 'B').map((i) => ({ id: i.id, title: i.title }));
+    if (tpl.created_by) {
+      const creator = await db.get('SELECT name FROM users WHERE id = ?', [tpl.created_by]);
+      tpl.created_by_name = creator ? creator.name : null;
+    } else {
+      tpl.created_by_name = null;
+    }
+    tpl.can_edit = tpl.created_by === user.id;
     res.json(tpl);
   });
 
@@ -497,6 +857,11 @@ function register(router) {
     const templateId = result.lastInsertRowid;
     await saveTemplateItems(templateId, body.items, body.ab_enabled ? 'A' : null);
     if (body.ab_enabled) await saveTemplateItems(templateId, body.items_b, 'B');
+    // Ronda 9, punto 5: generar sus instancias AHORA (disparador en alta),
+    // en vez de esperar al barrido diario — si no, una plantilla recién
+    // creada no aparecería en el calendario hasta el día siguiente.
+    const newTpl = await db.get('SELECT * FROM rutina_templates WHERE id = ?', [templateId]);
+    await triggerInstanceGenerationForTemplate(newTpl);
     const warnings = await computeOverloadWarnings(Number(body.sucursal_id), templateId);
     res.json({ id: templateId, warnings });
   });
@@ -507,6 +872,13 @@ function register(router) {
     if (!roles.canManageRutinaTemplates(user.role)) { res.json({ error: 'No tenés acceso a las plantillas de Rutinas' }, 403); return; }
     const tpl = await db.get('SELECT * FROM rutina_templates WHERE id = ?', [req.params.id]);
     if (!tpl) { res.json({ error: 'Plantilla no encontrada' }, 404); return; }
+    // Ronda 9, punto 6: solo quien la creó puede editarla — sin excepción
+    // de rol (ni el Administrador General se salta esto si no es el
+    // creador). Las plantillas sin dueño quedaron asignadas al
+    // admin_general principal (ver backfillRutinaTemplateOwnership en
+    // schema.js), así que esto nunca deja una plantilla sin NADIE que
+    // pueda tocarla.
+    if (tpl.created_by !== user.id) { res.json({ error: 'Solo quien creó esta rutina puede modificarla' }, 403); return; }
     const body = req.body || {};
     const merged = { ...tpl, ...body };
     merged.weekdays = body.weekdays !== undefined ? body.weekdays : (tpl.weekdays || '').split(',').filter(Boolean).map(Number);
@@ -514,16 +886,20 @@ function register(router) {
     if (err) { res.json({ error: err }, 400); return; }
     const sucursal = await db.get('SELECT id FROM sucursales WHERE id = ?', [merged.sucursal_id]);
     if (!sucursal) { res.json({ error: 'La sucursal elegida no existe' }, 400); return; }
-    // Ronda 8, punto B2: editar la plantilla (cualquier campo, incluida la
-    // frecuencia) solo afecta a las instancias FUTURAS que se generen de
-    // acá en más — las ya generadas guardan su propia copia (título,
-    // descripción, sector, checklist, etc.) tomada al momento de crearse,
-    // así que no se tocan. Desactivarla (active=0) solo detiene la
-    // generación de instancias NUEVAS; las ya generadas (incluidas futuras
-    // que ya se hayan generado por haberse mirado esa semana) se dejan
-    // como están, en vez de borrarlas o cancelarlas — una decisión
-    // documentada en el informe, igual criterio conservador que el resto
-    // de la app ante datos que alguien ya puede tener asignados/en curso.
+    // Ronda 9, punto 4 — CORRECCIÓN sobre el criterio de la ronda 8: antes,
+    // editar la plantilla solo afectaba a las instancias que se generaran
+    // de ahí en más; una instancia FUTURA que ya se había generado (porque
+    // alguien ya había mirado esa semana en el calendario) se quedaba
+    // para siempre con la copia vieja, aunque todavía no la hubiera tocado
+    // nadie — el pedido es explícito: el cambio tiene que propagarse a esas.
+    // Se elige, como alcance, SOLO instancias en 'pendiente' (nunca
+    // asignadas/tocadas) con scheduled_date >= hoy — una vez que alguien la
+    // asignó/empezó/terminó, ya "es suya" con esos datos, y tocarla desde
+    // atrás podría contradecir lo que esa persona ya está haciendo (ver
+    // el mismo criterio para la propagación en DELETE, más abajo). Pasado
+    // esto, desactivarla (active=0) sigue sin tocar ninguna instancia ya
+    // generada, sea pendiente o no — solo detiene la generación de
+    // instancias NUEVAS, como ya documentaba la ronda 8.
     await db.run(
       `UPDATE rutina_templates SET
         title = ?, description = ?, sucursal_id = ?, sector = ?, responsible_type = ?, frequency_type = ?, weekdays = ?,
@@ -541,27 +917,66 @@ function register(router) {
       ]
     );
     if (body.items !== undefined) await saveTemplateItems(tpl.id, body.items, merged.ab_enabled ? 'A' : null);
-    if (merged.ab_enabled && body.items_b !== undefined) await saveTemplateItems(tpl.id, body.items_b, 'B');
+    if (merged.ab_enabled && body.items_b !== undefined) {
+      await saveTemplateItems(tpl.id, body.items_b, 'B');
+    } else if (!merged.ab_enabled) {
+      // Si se desactiva A/B, los ítems de la versión "B" quedan huérfanos
+      // (invisibles, porque ab_enabled=0 ya no los muestra) — se borran
+      // directamente para no dejar basura en la tabla.
+      await db.run('DELETE FROM rutina_template_items WHERE template_id = ? AND version = ?', [tpl.id, 'B']);
+    }
+    await propagateTemplateEditToPendingInstances(tpl.id, merged);
+    // Ronda 9, punto 5: disparador en edición — si la edición extendió la
+    // frecuencia/días o reactivó la plantilla, generar lo que corresponda
+    // ahora mismo (ver triggerInstanceGenerationForTemplate), sin esperar
+    // al barrido diario.
+    const savedTpl = await db.get('SELECT * FROM rutina_templates WHERE id = ?', [tpl.id]);
+    await triggerInstanceGenerationForTemplate(savedTpl);
     const warnings = await computeOverloadWarnings(Number(merged.sucursal_id), tpl.id);
     res.json({ ok: true, warnings });
   });
 
+  // Ronda 9, punto 4 — CORRECCIÓN: antes, borrar una plantilla era
+  // imposible en cuanto tenía UNA sola instancia generada (bastaba con que
+  // alguien hubiera mirado esa semana en el calendario), así que en la
+  // práctica "Eliminar" casi nunca funcionaba — el pedido es explícito:
+  // eliminar tiene que funcionar SIEMPRE (con confirmación, que hace el
+  // frontend). Ahora es un soft-delete (deleted=1, también active=0): la
+  // plantilla desaparece del listado y deja de generar instancias nuevas,
+  // y se borran sus instancias "pendiente" (nunca tocadas) con fecha de
+  // hoy en adelante — nada se asignó ni se hizo sobre ellas, así que no
+  // hay historial que perder. Las instancias que ya están en curso o que
+  // ya pasaron (cualquier otro estado, o cualquier fecha ya vencida) se
+  // CONSERVAN intactas, con su propia plantilla "fantasma" (deleted=1) de
+  // referencia — es justamente el historial de cumplimiento que este
+  // módulo existe para medir, y no se pierde solo porque alguien borró la
+  // plantilla después.
   router.delete('/api/rutinas/templates/:id', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
     if (!roles.canManageRutinaTemplates(user.role)) { res.json({ error: 'No tenés acceso a las plantillas de Rutinas' }, 403); return; }
     const tpl = await db.get('SELECT * FROM rutina_templates WHERE id = ?', [req.params.id]);
     if (!tpl) { res.json({ error: 'Plantilla no encontrada' }, 404); return; }
-    // No se borra si ya generó instancias (se perdería el historial de
-    // cumplimiento, que es el objetivo del módulo) — para eso está
-    // desactivarla (PATCH active:false), no borrarla.
-    const count = await db.get('SELECT COUNT(*) AS c FROM rutina_instances WHERE template_id = ?', [tpl.id]);
-    if (Number(count.c) > 0) {
-      res.json({ error: 'Esta plantilla ya generó instancias (historial de cumplimiento) — desactivala en vez de borrarla.' }, 400);
-      return;
+    // Ronda 9, punto 6: mismo criterio que PATCH, más arriba — solo el
+    // creador puede eliminarla.
+    if (tpl.created_by !== user.id) { res.json({ error: 'Solo quien creó esta rutina puede modificarla' }, 403); return; }
+    const todayStr = toDateStr(new Date());
+    const toRemove = await db.all(
+      `SELECT id FROM rutina_instances WHERE template_id = ? AND status = 'pendiente' AND scheduled_date >= ?`,
+      [tpl.id, todayStr]
+    );
+    if (toRemove.length > 0) {
+      const ids = toRemove.map((r) => r.id);
+      const placeholders = ids.map(() => '?').join(',');
+      // Una instancia 'pendiente' nunca llegó a tener tarea vinculada (esa
+      // solo se crea al asignarla — ver createOrUpdateLinkedTask), así que
+      // no hace falta limpiar nada de tasks/subtasks acá.
+      await db.run(`DELETE FROM rutina_instance_items WHERE instance_id IN (${placeholders})`, ids);
+      await db.run(`DELETE FROM rutina_instance_history WHERE instance_id IN (${placeholders})`, ids);
+      await db.run(`DELETE FROM rutina_instances WHERE id IN (${placeholders})`, ids);
     }
-    await db.run('DELETE FROM rutina_templates WHERE id = ?', [tpl.id]);
-    res.json({ ok: true });
+    await db.run('UPDATE rutina_templates SET deleted = 1, active = 0 WHERE id = ?', [tpl.id]);
+    res.json({ ok: true, removed_pending_instances: toRemove.length });
   });
 
   // =====================================================================
@@ -592,24 +1007,25 @@ function register(router) {
     if (req.query.sector && RUTINA_SECTORS.includes(req.query.sector)) {
       clauses.push('sector = ?'); params.push(req.query.sector);
     }
-    const instances = await db.all(`SELECT * FROM rutina_instances WHERE ${clauses.join(' AND ')} ORDER BY scheduled_date, sucursal_id`, params);
+    const instances = await db.all(`SELECT ${INSTANCE_LIST_COLUMNS} FROM rutina_instances WHERE ${clauses.join(' AND ')} ORDER BY scheduled_date, sucursal_id`, params);
     await attachExtrasToInstances(instances);
     res.json(instances);
   });
 
-  // Punto B3b/B3c: "hoy" — Supervisor/Gerencia ven el cronograma del día a
-  // hacer cumplir en sus sucursales; Staff ve solo lo suyo.
+  // Punto B3b: "hoy" — Supervisor/Gerencia ven el cronograma del día a
+  // hacer cumplir en sus sucursales. Ronda 9, punto 2: Staff ya NO tiene
+  // acceso a este endpoint (antes veía solo lo suyo) — sus rutinas
+  // asignadas le llegan como tarea de Operaciones (ver nota grande al
+  // principio del archivo), así que no necesita este listado.
   router.get('/api/rutinas/today', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
-    if (!isManager(user.role) && user.role !== 'staff_operaciones') { res.json({ error: 'No tenés acceso a Rutinas' }, 403); return; }
+    if (!isManager(user.role)) { res.json({ error: 'No tenés acceso a Rutinas' }, 403); return; }
     const todayStr = toDateStr(new Date());
     await ensureRutinasUpToDate(todayStr);
     const clauses = ['scheduled_date = ?'];
     const params = [todayStr];
-    if (user.role === 'staff_operaciones') {
-      clauses.push('assigned_to = ?'); params.push(user.id);
-    } else if (!isUnrestricted(user.role)) {
+    if (!isUnrestricted(user.role)) {
       const allowed = await userSucursalIds(user.id);
       if (allowed.length === 0) { res.json([]); return; }
       clauses.push(`sucursal_id IN (${allowed.map(() => '?').join(',')})`);
@@ -617,7 +1033,7 @@ function register(router) {
     } else if (req.query.sucursal_id) {
       clauses.push('sucursal_id = ?'); params.push(Number(req.query.sucursal_id));
     }
-    const instances = await db.all(`SELECT * FROM rutina_instances WHERE ${clauses.join(' AND ')} ORDER BY sucursal_id, moment`, params);
+    const instances = await db.all(`SELECT ${INSTANCE_LIST_COLUMNS} FROM rutina_instances WHERE ${clauses.join(' AND ')} ORDER BY sucursal_id, moment`, params);
     await attachExtrasToInstances(instances);
     res.json(instances);
   });
@@ -655,7 +1071,16 @@ function register(router) {
     await db.run('UPDATE rutina_instances SET assigned_to = ?, assigned_by = ?, assigned_at = ?, status = ? WHERE id = ?', [Number(assigned_to), user.id, new Date().toISOString(), 'asignada', inst.id]);
     await logHistory(inst.id, user.id, inst.status, 'asignada', null);
     const updated = await db.get('SELECT * FROM rutina_instances WHERE id = ?', [inst.id]);
-    await notifyAssigned(updated, user);
+    // Ronda 9, punto 2: para una instancia "staff", la asignación (primera
+    // vez o reasignación) crea/actualiza la tarea de Operaciones vinculada
+    // — de ahí en más, Staff hace el trabajo de campo con esa tarea, nunca
+    // con esta API. Una instancia "supervisor" nunca genera tarea (sigue
+    // gestionándose 100% desde Rutinas, como siempre).
+    let taskId = null;
+    if (updated.responsible_type === 'staff') {
+      taskId = await createOrUpdateLinkedTask(updated, Number(assigned_to), user);
+    }
+    await notifyAssigned(updated, user, taskId);
     res.json({ ok: true });
   });
 
@@ -729,6 +1154,32 @@ function register(router) {
     await db.run('UPDATE rutina_instances SET status = ?, completed_at = NULL, completed_by = NULL, photo_data_url = NULL WHERE id = ?', ['rehacer', inst.id]);
     await db.run('UPDATE rutina_instance_items SET completed = 0 WHERE instance_id = ?', [inst.id]);
     await logHistory(inst.id, user.id, inst.status, 'rehacer', note || null);
+    // Ronda 9, punto 2: si esta instancia tiene una tarea de Operaciones
+    // vinculada (responsible_type='staff'), "rehacer" la reabre también:
+    // vuelve a pendiente, se limpia el checklist (subtareas) y la foto ya
+    // subida (si no, el chequeo de "foto obligatoria" de la próxima
+    // finalización la daría por cumplida con la foto vieja, y "rehacer"
+    // dejaría de significar "hacerla de nuevo") y se deja un comentario
+    // automático explicando por qué, para que quien la tiene asignada lo
+    // vea apenas abra la tarea (mismo indicador de "comentario sin leer"
+    // que ya tiene cualquier tarea).
+    const linkedTask = await getLinkedTask(inst.id);
+    if (linkedTask) {
+      await db.run('UPDATE tasks SET status = ?, completed_at = NULL WHERE id = ?', ['pendiente', linkedTask.id]);
+      await db.run('UPDATE subtasks SET completed = 0 WHERE task_id = ?', [linkedTask.id]);
+      await db.run('DELETE FROM task_images WHERE task_id = ?', [linkedTask.id]);
+      // Staff no puede usar POST /api/tasks/:id/images (vedado para
+      // cualquier Staff) — su única forma de adjuntar la foto obligatoria
+      // es un comentario con imagen, así que también hay que limpiar esas
+      // imágenes (el texto del comentario se conserva, solo se le saca la
+      // foto) para que la próxima finalización no la dé por cumplida con
+      // la foto vieja.
+      await db.run('UPDATE task_comments SET image_data_url = NULL WHERE task_id = ?', [linkedTask.id]);
+      const body = note && note.trim()
+        ? `${user.name} pidió rehacer esta rutina: ${note.trim()}`
+        : `${user.name} pidió rehacer esta rutina.`;
+      await db.run('INSERT INTO task_comments (task_id, user_id, body) VALUES (?, ?, ?)', [linkedTask.id, user.id, body]);
+    }
     res.json({ ok: true });
   });
 
@@ -760,6 +1211,12 @@ function register(router) {
     if (!new_date) { res.json({ error: 'Elegí la nueva fecha' }, 400); return; }
     await db.run('UPDATE rutina_instances SET status = ?, scheduled_date = ? WHERE id = ?', ['reprogramada', new_date, inst.id]);
     await logHistory(inst.id, user.id, inst.status, 'reprogramada', note || null);
+    // Ronda 9, punto 2: reprogramar actualiza la fecha de vencimiento de la
+    // tarea vinculada (si tiene una) — nunca crea ni borra la tarea.
+    const linkedTask = await getLinkedTask(inst.id);
+    if (linkedTask) {
+      await db.run('UPDATE tasks SET due_date = ? WHERE id = ?', [new_date, linkedTask.id]);
+    }
     res.json({ ok: true });
   });
 
@@ -797,7 +1254,7 @@ function register(router) {
     } else if (req.query.sucursal_id) {
       clauses.push('sucursal_id = ?'); params.push(Number(req.query.sucursal_id));
     }
-    const instances = await db.all(`SELECT * FROM rutina_instances WHERE ${clauses.join(' AND ')} ORDER BY scheduled_date, sucursal_id`, params);
+    const instances = await db.all(`SELECT ${INSTANCE_LIST_COLUMNS} FROM rutina_instances WHERE ${clauses.join(' AND ')} ORDER BY scheduled_date, sucursal_id`, params);
     await attachExtrasToInstances(instances);
     const header = ['Fecha', 'Sucursal', 'Sector', 'Título', 'Responsable', 'Asignado a', 'Estado', 'Checklist', 'Validado por', 'Nota'];
     const rows = [header, ...instances.map((i) => [

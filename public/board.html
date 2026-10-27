@@ -120,6 +120,7 @@ let currentView = 'board';
   currentUser = await requireSession();
   if (!currentUser) return;
   if (!OPS_NAV_ROLES.includes(currentUser.role)) { window.location.href = roleHome(currentUser.role); return; }
+  document.body.classList.add('ready');
   renderTopbar(currentUser, '/board.html');
 
   document.getElementById('fPriority').innerHTML += PRIORITIES.map((p) => `<option value="${p}">${PRIORITY_LABEL[p]}</option>`).join('');

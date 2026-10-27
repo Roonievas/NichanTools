@@ -44,6 +44,30 @@ function loadDotEnvIfPresent() {
 }
 
 async function main() {
+  // Ronda 9, punto 7 (seguridad) — CORRECCIÓN: antes esto era solo una
+  // ADVERTENCIA en el log (console.warn) y el servidor arrancaba igual —
+  // en la práctica, si alguna vez se reinicia en Render sin tener
+  // SESSION_SECRET configurada, firma TODAS las sesiones con una clave
+  // fija que cualquiera puede leer en este mismo archivo fuente (el
+  // repositorio es del cine, pero el código corre en una plataforma
+  // pública y cualquiera con acceso al código — o a una copia filtrada —
+  // podría fabricar una cookie de sesión válida para CUALQUIER usuario,
+  // incluida la cuenta de Administrador General). El pedido es explícito:
+  // "SESSION_SECRET obligatoria en producción" — ahora el servidor se
+  // NIEGA a arrancar en producción sin ella, en vez de arrancar igual con
+  // la clave insegura. Se chequea ANTES que nada más (ni siquiera se toca
+  // la base de datos) para fallar lo más rápido y claro posible.
+  if (process.env.NODE_ENV === 'production' && !process.env.SESSION_SECRET) {
+    console.error(
+      '\n🛑 No se puede iniciar en producción: falta la variable de entorno SESSION_SECRET.\n' +
+      '   Sin ella, las sesiones se firmarían con una clave fija conocida (visible en el\n' +
+      '   código fuente), lo que permitiría falsificar la sesión de cualquier usuario.\n' +
+      '   Configurá SESSION_SECRET (un texto largo y al azar, por ejemplo generado con\n' +
+      '   `openssl rand -hex 32`) en Render > Environment y volvé a desplegar.\n'
+    );
+    process.exit(1);
+  }
+
   await schema.init();
 
   const staticDir = path.join(__dirname, '..', 'public');
@@ -63,14 +87,6 @@ async function main() {
   calendarEventRoutes.register(router);
   reportRoutes.register(router);
   rutinasRoutes.register(router);
-
-  if (process.env.NODE_ENV === 'production' && !process.env.SESSION_SECRET) {
-    console.warn(
-      '\n⚠️  ADVERTENCIA DE SEGURIDAD: no configuraste la variable de entorno SESSION_SECRET.\n' +
-      '   Se está usando una clave por defecto conocida para firmar las sesiones.\n' +
-      '   Configurá SESSION_SECRET (cualquier texto largo al azar) en Render > Environment.\n'
-    );
-  }
 
   const port = process.env.PORT || 3000;
   server.listen(port, () => {

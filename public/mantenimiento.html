@@ -417,6 +417,7 @@ async function withSaveGuard(btn, fn) {
   if (!currentUser) return;
   // Staff de Operaciones no tiene acceso al módulo de Mantenimiento.
   if (!MAINT_NAV_ROLES.includes(currentUser.role)) { window.location.href = roleHome(currentUser.role); return; }
+  document.body.classList.add('ready');
   renderTopbar(currentUser, '/mantenimiento.html');
 
   maintAreas = await Api.maintenanceAreas();
