@@ -44,6 +44,7 @@
           <option value="">Todos los sectores</option>
         </select>
         <button class="btn secondary small" id="rutExportBtn">⬇ Exportar resumen semanal</button>
+        <button class="btn small" id="rutAddFromCalendarBtn" style="display:none;">+ Agregar rutina</button>
       </div>
     </div>
     <div class="rutina-summary-tiles" id="rutSummaryTiles"></div>
@@ -107,6 +108,9 @@ const WEEKDAY_LABEL_FULL = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves'
   canManageTemplates = canManageRutinaTemplates(currentUser.role);
   unrestricted = RUTINAS_UNRESTRICTED_ROLES.includes(currentUser.role);
   document.getElementById('plantillasTabBtn').style.display = canManageTemplates ? '' : 'none';
+  // Acceso directo para no tener que ir primero a "Editar rutinas": mismo
+  // formulario (openTemplateForm), solo para Gerencia, igual que la pestaña.
+  document.getElementById('rutAddFromCalendarBtn').style.display = canManageTemplates ? '' : 'none';
 
   document.getElementById('rutFilterSector').innerHTML += RUTINA_SECTORS.map((s) => `<option value="${s}">${RUTINA_SECTOR_LABEL[s]}</option>`).join('');
 
@@ -134,6 +138,7 @@ const WEEKDAY_LABEL_FULL = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves'
   document.getElementById('rutPrevMonthBtn').addEventListener('click', () => { monthViewDate.setMonth(monthViewDate.getMonth() - 1); loadMonthView(); });
   document.getElementById('rutNextMonthBtn').addEventListener('click', () => { monthViewDate.setMonth(monthViewDate.getMonth() + 1); loadMonthView(); });
   if (canManageTemplates) document.getElementById('newTemplateBtn').addEventListener('click', () => openTemplateForm());
+  if (canManageTemplates) document.getElementById('rutAddFromCalendarBtn').addEventListener('click', () => openTemplateForm());
 
   await loadCalendar();
   await loadMonthView();
@@ -666,9 +671,20 @@ async function openTemplateForm(templateId = null) {
     try {
       const result = isEdit ? await Api.updateRutinaTemplate(templateId, payload) : await Api.createRutinaTemplate(payload);
       errorMsg.textContent = '';
-      warnMsg.textContent = (result.warnings || []).join(' ');
+      const warnings = (result.warnings || []).join(' ');
       close();
+      // El aviso de sobrecarga (B1) se calculaba pero quedaba escrito en el
+      // formulario justo antes de cerrarlo, así que nunca llegaba a verse
+      // (warnMsg vivía en el backdrop que close() saca del DOM al toque) —
+      // con alert() sí se ve, se cierre lo que se cierre.
+      if (warnings) alert(warnings);
+      // Si se agrega/edita la plantilla desde "Editar rutinas", esa lista ya
+      // se refresca (loadTemplates). Si se agrega desde el botón "+ Agregar
+      // rutina" del Calendario (o de "Rutinas de hoy"), hay que refrescar
+      // también esa vista para que la rutina nueva aparezca sin tener que
+      // cambiar de pestaña y volver.
       await loadTemplates();
+      await refreshCurrentView();
     } catch (err) { errorMsg.textContent = err.message; }
   });
 }
