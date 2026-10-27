@@ -1,0 +1,677 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Rutinas · Cine Gestión</title>
+<link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+<div class="topbar" id="topbar"></div>
+<div class="container">
+  <div class="board-toolbar">
+    <h1 style="margin:0">Rutinas</h1>
+    <div style="display:flex; gap:10px; align-items:center;">
+      <div class="view-toggle" id="rutinasTabs">
+        <button class="active" data-tab="calendario">Calendario</button>
+        <button data-tab="hoy">Rutinas de hoy</button>
+        <button data-tab="plantillas" id="plantillasTabBtn" style="display:none;">Editar rutinas</button>
+      </div>
+    </div>
+  </div>
+  <p style="color:var(--muted); font-size:13px; margin-top:-10px;">
+    Obligaciones fijas de limpieza/control (no son tareas ni eventos del Calendario). La semana va de jueves a miércoles.
+  </p>
+
+  <div class="sucursal-tabs" id="rutSucursalTabs"></div>
+
+  <!-- ===================== CALENDARIO ===================== -->
+  <div id="tabCalendario">
+    <div class="board-toolbar">
+      <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+        <button class="btn secondary small" id="rutPrevWeekBtn">&larr; Semana anterior</button>
+        <button class="btn secondary small" id="rutTodayBtn">Esta semana</button>
+        <button class="btn secondary small" id="rutNextWeekBtn">Semana siguiente &rarr;</button>
+        <strong id="rutWeekLabel" style="font-size:13px;"></strong>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <select id="rutFilterResp" style="font-size:12px;">
+          <option value="">Todas</option>
+          <option value="staff">Limpieza (Staff)</option>
+          <option value="supervisor">Supervisor</option>
+        </select>
+        <select id="rutFilterSector" style="font-size:12px;">
+          <option value="">Todos los sectores</option>
+        </select>
+        <button class="btn secondary small" id="rutExportBtn">⬇ Exportar resumen semanal</button>
+      </div>
+    </div>
+    <div class="rutina-summary-tiles" id="rutSummaryTiles"></div>
+    <div class="rutina-week-grid" id="rutWeekGrid"></div>
+
+    <div class="card-panel" style="margin-top:24px;">
+      <div class="board-toolbar" style="margin-bottom:10px;">
+        <h3 style="margin:0;">Vista mensual (todas las rutinas del mes, incluidas mensuales/quincenales)</h3>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <button class="btn secondary small" id="rutPrevMonthBtn">&larr;</button>
+          <strong id="rutMonthLabel" style="font-size:13px;"></strong>
+          <button class="btn secondary small" id="rutNextMonthBtn">&rarr;</button>
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table class="list-table">
+          <thead><tr><th>Fecha</th><th>Sucursal</th><th>Sector</th><th>Título</th><th>Responsable</th><th>Asignado a</th><th>Estado</th></tr></thead>
+          <tbody id="rutMonthBody"></tbody>
+        </table>
+      </div>
+      <div class="empty-state" id="rutMonthEmpty" style="display:none">Sin rutinas este mes.</div>
+    </div>
+  </div>
+
+  <!-- ===================== RUTINAS DE HOY ===================== -->
+  <div id="tabHoy" style="display:none;">
+    <div id="rutHoyList" class="board"></div>
+    <div class="empty-state" id="rutHoyEmpty" style="display:none">No hay rutinas programadas hoy.</div>
+  </div>
+
+  <!-- ===================== PLANTILLAS ===================== -->
+  <div id="tabPlantillas" style="display:none;">
+    <div class="board-toolbar">
+      <h3 style="margin:0;">Plantillas de rutinas</h3>
+      <button class="btn" id="newTemplateBtn">+ Nueva plantilla</button>
+    </div>
+    <div id="templateList" class="board"></div>
+  </div>
+</div>
+
+<script src="/js/api.js"></script>
+<script src="/js/roles.js"></script>
+<script>
+let currentUser = null;
+let sucursalesCache = [];
+let currentSucursalId = null;
+let canManageTemplates = false;
+let unrestricted = false;
+let currentTab = 'calendario';
+let weekStart = null; // Date (jueves)
+let weekInstances = [];
+let monthViewDate = null;
+const WEEKDAY_LABEL_FULL = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+
+(async () => {
+  currentUser = await requireSession();
+  if (!currentUser) return;
+  if (!RUTINAS_NAV_ROLES.includes(currentUser.role)) { window.location.href = roleHome(currentUser.role); return; }
+  renderTopbar(currentUser, '/rutinas.html');
+
+  canManageTemplates = canManageRutinaTemplates(currentUser.role);
+  unrestricted = RUTINAS_UNRESTRICTED_ROLES.includes(currentUser.role);
+  document.getElementById('plantillasTabBtn').style.display = canManageTemplates ? '' : 'none';
+
+  document.getElementById('rutFilterSector').innerHTML += RUTINA_SECTORS.map((s) => `<option value="${s}">${RUTINA_SECTOR_LABEL[s]}</option>`).join('');
+
+  sucursalesCache = await Api.sucursales();
+  let visibleSucursales = sucursalesCache;
+  if (!unrestricted) {
+    const mine = (currentUser.sucursales || []).map((s) => s.id);
+    visibleSucursales = sucursalesCache.filter((s) => mine.includes(s.id));
+  }
+  renderSucursalTabs(visibleSucursales);
+  currentSucursalId = visibleSucursales[0] ? visibleSucursales[0].id : null;
+
+  weekStart = startOfRutinaWeekUTC(new Date());
+  monthViewDate = new Date();
+
+  document.querySelectorAll('#rutinasTabs button').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+  document.getElementById('rutPrevWeekBtn').addEventListener('click', () => { weekStart = addDaysUTC(weekStart, -7); loadCalendar(); });
+  document.getElementById('rutNextWeekBtn').addEventListener('click', () => { weekStart = addDaysUTC(weekStart, 7); loadCalendar(); });
+  document.getElementById('rutTodayBtn').addEventListener('click', () => { weekStart = startOfRutinaWeekUTC(new Date()); loadCalendar(); });
+  document.getElementById('rutFilterResp').addEventListener('change', loadCalendar);
+  document.getElementById('rutFilterSector').addEventListener('change', loadCalendar);
+  document.getElementById('rutExportBtn').addEventListener('click', exportWeek);
+  document.getElementById('rutPrevMonthBtn').addEventListener('click', () => { monthViewDate.setMonth(monthViewDate.getMonth() - 1); loadMonthView(); });
+  document.getElementById('rutNextMonthBtn').addEventListener('click', () => { monthViewDate.setMonth(monthViewDate.getMonth() + 1); loadMonthView(); });
+  if (canManageTemplates) document.getElementById('newTemplateBtn').addEventListener('click', () => openTemplateForm());
+
+  await loadCalendar();
+  await loadMonthView();
+})();
+
+function switchTab(tab) {
+  currentTab = tab;
+  document.querySelectorAll('#rutinasTabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  document.getElementById('tabCalendario').style.display = tab === 'calendario' ? 'block' : 'none';
+  document.getElementById('tabHoy').style.display = tab === 'hoy' ? 'block' : 'none';
+  document.getElementById('tabPlantillas').style.display = tab === 'plantillas' ? 'block' : 'none';
+  // Volver a Calendario (p.ej. después de crear/editar una plantilla) debe
+  // refrescar también — si no, se sigue viendo el estado de antes de ese
+  // cambio hasta que se toque "Semana anterior/siguiente/Esta semana".
+  if (tab === 'calendario') { loadCalendar(); loadMonthView(); }
+  if (tab === 'hoy') loadHoy();
+  if (tab === 'plantillas') loadTemplates();
+}
+
+function renderSucursalTabs(list) {
+  const wrap = document.getElementById('rutSucursalTabs');
+  if (list.length <= 1) { wrap.innerHTML = ''; return; }
+  wrap.innerHTML = list.map((s) => `<button data-id="${s.id}" class="${s.id === currentSucursalId ? 'active' : ''}">🏢 ${escapeHtml(s.name)}</button>`).join('');
+  wrap.querySelectorAll('button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      currentSucursalId = Number(btn.dataset.id);
+      wrap.querySelectorAll('button').forEach((b) => b.classList.toggle('active', Number(b.dataset.id) === currentSucursalId));
+      loadCalendar(); loadMonthView();
+      if (currentTab === 'hoy') loadHoy();
+    });
+  });
+}
+
+// ---------------------------------------------------------------------
+// Fechas — mismo criterio de semana jueves-a-miércoles que el backend
+// (src/routes/rutinas.js). Duplicado a propósito acá (frontend no puede
+// "require" el backend); si cambia un lado, cambia el otro.
+// ---------------------------------------------------------------------
+function addDaysUTC(d, n) { const c = new Date(d); c.setUTCDate(c.getUTCDate() + n); return c; }
+function startOfRutinaWeekUTC(d) {
+  const day = d.getUTCDay();
+  const diff = (day - 4 + 7) % 7;
+  return addDaysUTC(d, -diff);
+}
+function dstr(d) { return d.toISOString().slice(0, 10); }
+
+async function loadCalendar() {
+  const from = dstr(weekStart);
+  const to = dstr(addDaysUTC(weekStart, 6));
+  document.getElementById('rutWeekLabel').textContent = `${fmtDate(from)} — ${fmtDate(to)} (jue. a mié.)`;
+  const params = { from, to };
+  if (currentSucursalId) params.sucursal_id = currentSucursalId;
+  const respFilter = document.getElementById('rutFilterResp').value;
+  const sectorFilter = document.getElementById('rutFilterSector').value;
+  if (respFilter) params.responsible_type = respFilter;
+  if (sectorFilter) params.sector = sectorFilter;
+  weekInstances = await Api.rutinaInstances(params);
+  renderSummaryTiles();
+  renderWeekGrid(from);
+}
+
+function renderSummaryTiles() {
+  const total = weekInstances.length;
+  const validadas = weekInstances.filter((i) => i.status === 'validada').length;
+  const noHechas = weekInstances.filter((i) => i.status === 'no_hecha').length;
+  const pendientesAsignar = weekInstances.filter((i) => i.status === 'pendiente').length;
+  const porValidar = weekInstances.filter((i) => i.status === 'terminada').length;
+  const pct = total > 0 ? Math.round((validadas / total) * 100) : 0;
+  document.getElementById('rutSummaryTiles').innerHTML = `
+    <div class="rutina-summary-tile"><div class="num">${total}</div><div class="lbl">Total semana</div></div>
+    <div class="rutina-summary-tile"><div class="num">${pct}%</div><div class="lbl">Cumplimiento (validadas)</div></div>
+    <div class="rutina-summary-tile"><div class="num">${porValidar}</div><div class="lbl">Por validar</div></div>
+    <div class="rutina-summary-tile"><div class="num">${pendientesAsignar}</div><div class="lbl">Sin asignar</div></div>
+    <div class="rutina-summary-tile"><div class="num">${noHechas}</div><div class="lbl">No hechas</div></div>
+  `;
+}
+
+function renderWeekGrid(fromStr) {
+  const grid = document.getElementById('rutWeekGrid');
+  const todayStr = dstr(new Date());
+  let html = '';
+  for (let i = 0; i < 7; i++) {
+    const d = addDaysUTC(weekStart, i);
+    const ds = dstr(d);
+    const items = weekInstances.filter((it) => it.scheduled_date === ds);
+    const isToday = ds === todayStr;
+    html += `
+      <div class="rutina-day-col">
+        <div class="day-head ${isToday ? 'today' : ''}">${WEEKDAY_LABEL_FULL[d.getUTCDay()]}<br>${fmtDate(ds)}</div>
+        ${items.map(renderInstanceCard).join('') || '<div class="empty-state" style="padding:8px; font-size:11px;">Sin rutinas</div>'}
+      </div>
+    `;
+  }
+  grid.innerHTML = html;
+  grid.querySelectorAll('.rutina-card').forEach((card) => {
+    card.addEventListener('click', () => openInstanceDetail(Number(card.dataset.id)));
+  });
+}
+
+function renderInstanceCard(i) {
+  const color = RUTINA_STATUS_COLOR[i.status] || 'muted';
+  return `
+    <div class="card rutina-card status-${color}" data-id="${i.id}" style="margin-bottom:8px;">
+      <div class="title card-title-clamp" style="font-size:12px;">${escapeHtml(i.title)} ${i.version ? `<span class="pill" title="Versión de contenido">${i.version}</span>` : ''}</div>
+      <div class="meta" style="margin-top:4px;">
+        <span>${escapeHtml(RUTINA_SECTOR_LABEL[i.sector] || i.sector)}</span>
+        <span class="rutina-status ${color}">${RUTINA_STATUS_LABEL[i.status]}</span>
+      </div>
+      <div class="meta" style="margin-top:4px;">
+        <span>${i.assigned_to_name ? escapeHtml(i.assigned_to_name) : (i.responsible_type === 'supervisor' ? 'Supervisor de turno' : 'Sin asignar')}</span>
+        <span>${i.items_total > 0 ? `${i.items_done}/${i.items_total}` : ''}</span>
+      </div>
+    </div>
+  `;
+}
+
+async function loadMonthView() {
+  const y = monthViewDate.getFullYear();
+  const m = monthViewDate.getMonth();
+  document.getElementById('rutMonthLabel').textContent = monthViewDate.toLocaleDateString('es-AR', { month: 'long', year: 'numeric' });
+  const from = dstr(new Date(Date.UTC(y, m, 1)));
+  const to = dstr(new Date(Date.UTC(y, m + 1, 0)));
+  const params = { from, to };
+  if (currentSucursalId) params.sucursal_id = currentSucursalId;
+  const instances = await Api.rutinaInstances(params);
+  const tbody = document.getElementById('rutMonthBody');
+  document.getElementById('rutMonthEmpty').style.display = instances.length === 0 ? 'block' : 'none';
+  tbody.innerHTML = instances.map((i) => `
+    <tr data-id="${i.id}">
+      <td>${fmtDate(i.scheduled_date)}</td>
+      <td>${escapeHtml(i.sucursal_name || '')}</td>
+      <td>${escapeHtml(RUTINA_SECTOR_LABEL[i.sector] || i.sector)}</td>
+      <td>${escapeHtml(i.title)}</td>
+      <td>${RUTINA_RESPONSIBLE_LABEL[i.responsible_type]}</td>
+      <td>${i.assigned_to_name ? escapeHtml(i.assigned_to_name) : '—'}</td>
+      <td><span class="rutina-status ${RUTINA_STATUS_COLOR[i.status]}">${RUTINA_STATUS_LABEL[i.status]}</span></td>
+    </tr>
+  `).join('');
+  tbody.querySelectorAll('tr').forEach((row) => row.addEventListener('click', () => openInstanceDetail(Number(row.dataset.id))));
+}
+
+function exportWeek() {
+  const params = { from: dstr(weekStart), to: dstr(addDaysUTC(weekStart, 6)) };
+  if (currentSucursalId) params.sucursal_id = currentSucursalId;
+  window.location.href = Api.rutinaExportUrl(params);
+}
+
+// ---------------------------------------------------------------------
+// "Rutinas de hoy" — cronograma a hacer cumplir (Gerencia/Supervisor).
+// ---------------------------------------------------------------------
+async function loadHoy() {
+  const params = {};
+  if (currentSucursalId) params.sucursal_id = currentSucursalId;
+  const instances = await Api.rutinaToday(params);
+  const list = document.getElementById('rutHoyList');
+  document.getElementById('rutHoyEmpty').style.display = instances.length === 0 ? 'block' : 'none';
+  list.innerHTML = instances.map((i) => `
+    <div class="column" style="min-width:260px;">
+      <div class="column-header"><span>${escapeHtml(i.sucursal_name || '')} · ${escapeHtml(RUTINA_SECTOR_LABEL[i.sector] || i.sector)}</span></div>
+      <div class="column-body">${renderInstanceCard(i)}</div>
+    </div>
+  `).join('');
+  list.querySelectorAll('.rutina-card').forEach((card) => card.addEventListener('click', () => openInstanceDetail(Number(card.dataset.id))));
+}
+
+// ---------------------------------------------------------------------
+// Detalle de una instancia — asignar/iniciar/terminar/validar/rehacer/
+// parcial/reprogramar, según rol y estado (el backend valida igual, esto
+// solo evita mostrar botones que el servidor rechazaría).
+// ---------------------------------------------------------------------
+async function openInstanceDetail(id) {
+  let inst;
+  try { inst = await Api.rutinaInstance(id); } catch (err) { alert(err.message); return; }
+  const backdrop = document.createElement('div');
+  backdrop.className = 'drawer-backdrop';
+  document.body.appendChild(backdrop);
+  function close() { backdrop.remove(); }
+
+  const isManagerRole = RUTINAS_MANAGE_INSTANCE_ROLES.includes(currentUser.role);
+  const canManageHere = isManagerRole && (unrestricted || (currentUser.sucursales || []).some((s) => s.id === inst.sucursal_id));
+  const isAssignedStaff = currentUser.role === 'staff_operaciones' && inst.assigned_to === currentUser.id;
+  const canFieldWork = inst.responsible_type === 'staff' ? isAssignedStaff : canManageHere;
+
+  async function renderDetail() {
+    inst = await Api.rutinaInstance(id);
+    let staffOptions = '';
+    if (canManageHere && inst.responsible_type === 'staff' && ['pendiente', 'reprogramada', 'rehacer'].includes(inst.status)) {
+      const users = await Api.users();
+      const candidates = users.filter((u) => u.active && u.role === 'staff_operaciones' && u.sucursales.some((s) => s.id === inst.sucursal_id));
+      staffOptions = `
+        <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
+          <select id="assignSelect" style="min-width:180px;">
+            <option value="">Asignar a...</option>
+            ${candidates.map((u) => `<option value="${u.id}">${escapeHtml(u.name)}</option>`).join('')}
+          </select>
+          <button class="btn small" id="assignBtn">Asignar</button>
+        </div>
+      `;
+    }
+
+    backdrop.innerHTML = `
+      <div class="drawer">
+        <div class="drawer-header">
+          <h2>${escapeHtml(inst.title)}</h2>
+          <button class="drawer-close">&times;</button>
+        </div>
+        <span class="rutina-status ${RUTINA_STATUS_COLOR[inst.status]}">${RUTINA_STATUS_LABEL[inst.status]}</span>
+        <div class="meta-grid" style="margin-top:12px;">
+          <div class="field"><label>Sucursal</label><div>${escapeHtml(inst.sucursal_name || '—')}</div></div>
+          <div class="field"><label>Sector</label><div>${escapeHtml(RUTINA_SECTOR_LABEL[inst.sector] || inst.sector)}</div></div>
+          <div class="field"><label>Fecha</label><div>${fmtDate(inst.scheduled_date)}${inst.scheduled_date !== inst.original_scheduled_date ? ` (original: ${fmtDate(inst.original_scheduled_date)})` : ''}</div></div>
+          <div class="field"><label>Responsable</label><div>${RUTINA_RESPONSIBLE_LABEL[inst.responsible_type]}</div></div>
+          <div class="field"><label>Asignado a</label><div>${inst.assigned_to_name ? escapeHtml(inst.assigned_to_name) : '—'}</div></div>
+          ${inst.version ? `<div class="field"><label>Versión</label><div>${inst.version}</div></div>` : ''}
+        </div>
+        ${inst.description ? `<div class="drawer-section"><h3>Descripción</h3><div class="desc-readonly">${escapeHtml(inst.description)}</div></div>` : ''}
+        ${staffOptions}
+
+        <div class="drawer-section">
+          <h3>Checklist</h3>
+          <div id="rutItemsList"></div>
+        </div>
+
+        ${inst.photo_data_url ? `<div class="drawer-section"><h3>Foto</h3><img src="${inst.photo_data_url}" style="max-width:220px; border-radius:8px;" /></div>` : ''}
+        ${inst.photo_required && !inst.photo_data_url && canFieldWork ? `
+          <div class="drawer-section">
+            <h3>Foto (obligatoria para terminar)</h3>
+            <label for="rutPhotoInput" class="btn secondary small file-label">📷 Subir foto</label>
+            <input type="file" accept="image/*" id="rutPhotoInput" class="visually-hidden" />
+            <span id="rutPhotoName" style="font-size:12px; color:var(--muted);"></span>
+          </div>
+        ` : ''}
+        ${inst.partial_note ? `<div class="drawer-section"><h3>Nota (parcial)</h3><div class="desc-readonly">${escapeHtml(inst.partial_note)}</div></div>` : ''}
+
+        <div class="modal-actions" style="flex-wrap:wrap;">
+          ${canFieldWork && ['asignada', 'pendiente', 'rehacer'].includes(inst.status) ? '<button class="btn secondary" id="btnIniciar">Empezar</button>' : ''}
+          ${canFieldWork && ['asignada', 'en_curso', 'rehacer', 'pendiente'].includes(inst.status) ? '<button class="btn" id="btnTerminar">Marcar terminada</button>' : ''}
+          ${(canFieldWork || canManageHere) && !['validada'].includes(inst.status) ? '<button class="btn secondary" id="btnParcial">Parcial (con nota)</button>' : ''}
+          ${canManageHere && inst.status === 'terminada' ? '<button class="btn" id="btnValidar">Validar</button>' : ''}
+          ${canManageHere && inst.status === 'terminada' ? '<button class="btn danger" id="btnRehacer">Pedir que la rehagan</button>' : ''}
+          ${canManageHere && !['validada'].includes(inst.status) ? '<button class="btn secondary" id="btnReprogramar">Reprogramar</button>' : ''}
+        </div>
+        <div class="error-msg" id="rutDetailError"></div>
+
+        <div class="drawer-section">
+          <h3>Historial</h3>
+          <div style="font-size:12px; color:var(--muted);">
+            ${(inst.history || []).map((h) => `<div>${fmtDateTime(h.created_at)} · ${escapeHtml(h.changed_by_name || 'Sistema')} · ${RUTINA_STATUS_LABEL[h.new_status] || h.new_status}${h.note ? ` — ${escapeHtml(h.note)}` : ''}</div>`).join('') || '<div>Sin cambios todavía</div>'}
+          </div>
+        </div>
+      </div>
+    `;
+    attachHandlers();
+    renderItems();
+  }
+
+  function renderItems() {
+    const el = backdrop.querySelector('#rutItemsList');
+    el.innerHTML = (inst.items || []).map((it) => `
+      <div class="subtask-row ${it.completed ? 'completed' : ''}" data-id="${it.id}">
+        <input type="checkbox" ${it.completed ? 'checked' : ''} ${canFieldWork && ['asignada', 'en_curso', 'rehacer', 'pendiente'].includes(inst.status) ? '' : 'disabled'} />
+        <span class="subtask-title">${escapeHtml(it.title)}</span>
+      </div>
+    `).join('') || '<div style="color:var(--muted); font-size:13px;">Esta rutina no tiene checklist</div>';
+    el.querySelectorAll('input[type=checkbox]').forEach((cb) => {
+      cb.addEventListener('change', async () => {
+        const itemId = Number(cb.closest('.subtask-row').dataset.id);
+        try { await Api.toggleRutinaItem(itemId, cb.checked); } catch (err) { alert(err.message); cb.checked = !cb.checked; }
+      });
+    });
+  }
+
+  function attachHandlers() {
+    backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
+    backdrop.querySelector('.drawer-close').addEventListener('click', close);
+    const errorMsg = backdrop.querySelector('#rutDetailError');
+
+    const assignBtn = backdrop.querySelector('#assignBtn');
+    if (assignBtn) assignBtn.addEventListener('click', async () => {
+      const sel = backdrop.querySelector('#assignSelect');
+      if (!sel.value) { errorMsg.textContent = 'Elegí a quién asignarla'; return; }
+      try { await Api.rutinaAsignar(id, Number(sel.value)); await renderDetail(); await refreshCurrentView(); } catch (err) { errorMsg.textContent = err.message; }
+    });
+
+    let photoDataUrl = null;
+    const photoInput = backdrop.querySelector('#rutPhotoInput');
+    if (photoInput) photoInput.addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      try { photoDataUrl = await compressImage(file); backdrop.querySelector('#rutPhotoName').textContent = file.name; } catch { photoDataUrl = null; }
+    });
+
+    const btnIniciar = backdrop.querySelector('#btnIniciar');
+    if (btnIniciar) btnIniciar.addEventListener('click', async () => {
+      try { await Api.rutinaIniciar(id); await renderDetail(); await refreshCurrentView(); } catch (err) { errorMsg.textContent = err.message; }
+    });
+    const btnTerminar = backdrop.querySelector('#btnTerminar');
+    if (btnTerminar) btnTerminar.addEventListener('click', async () => {
+      try { await Api.rutinaTerminar(id, photoDataUrl); await renderDetail(); await refreshCurrentView(); } catch (err) { errorMsg.textContent = err.message; }
+    });
+    const btnValidar = backdrop.querySelector('#btnValidar');
+    if (btnValidar) btnValidar.addEventListener('click', async () => {
+      try { await Api.rutinaValidar(id); await renderDetail(); await refreshCurrentView(); } catch (err) { errorMsg.textContent = err.message; }
+    });
+    const btnRehacer = backdrop.querySelector('#btnRehacer');
+    if (btnRehacer) btnRehacer.addEventListener('click', async () => {
+      const note = prompt('¿Qué hay que corregir? (opcional)') || '';
+      try { await Api.rutinaRehacer(id, note); await renderDetail(); await refreshCurrentView(); } catch (err) { errorMsg.textContent = err.message; }
+    });
+    const btnParcial = backdrop.querySelector('#btnParcial');
+    if (btnParcial) btnParcial.addEventListener('click', async () => {
+      const note = prompt('¿Qué parte quedó pendiente?');
+      if (!note || !note.trim()) return;
+      try { await Api.rutinaParcial(id, note.trim()); await renderDetail(); await refreshCurrentView(); } catch (err) { errorMsg.textContent = err.message; }
+    });
+    const btnReprogramar = backdrop.querySelector('#btnReprogramar');
+    if (btnReprogramar) btnReprogramar.addEventListener('click', async () => {
+      const newDate = prompt('Nueva fecha (YYYY-MM-DD):', inst.scheduled_date);
+      if (!newDate) return;
+      const note = prompt('Motivo (opcional):') || '';
+      try { await Api.rutinaReprogramar(id, newDate, note); await renderDetail(); await refreshCurrentView(); } catch (err) { errorMsg.textContent = err.message; }
+    });
+  }
+
+  await renderDetail();
+}
+
+async function refreshCurrentView() {
+  if (currentTab === 'calendario') { await loadCalendar(); await loadMonthView(); }
+  else if (currentTab === 'hoy') await loadHoy();
+}
+
+// ---------------------------------------------------------------------
+// Plantillas (punto B1) — exclusivo de Gerencia.
+// ---------------------------------------------------------------------
+async function loadTemplates() {
+  const templates = await Api.rutinaTemplates(currentSucursalId);
+  const list = document.getElementById('templateList');
+  list.innerHTML = templates.map((t) => `
+    <div class="column" style="min-width:260px;">
+      <div class="column-header"><span>${escapeHtml(t.title)}</span><span class="pill ${t.active ? '' : 'pill-pending'}">${t.active ? 'Activa' : 'Inactiva'}</span></div>
+      <div class="column-body">
+        <div class="card" data-id="${t.id}" style="cursor:pointer;">
+          <div class="meta">${RUTINA_SECTOR_LABEL[t.sector]} · ${RUTINA_RESPONSIBLE_LABEL[t.responsible_type]}</div>
+          <div class="meta" style="margin-top:4px;">${RUTINA_FREQUENCY_LABEL[t.frequency_type]}${t.ab_enabled ? ' · A/B' : ''}</div>
+          <div class="meta" style="margin-top:4px;">${t.items.length} ítem(s) de checklist${t.ab_enabled ? ` (A) / ${t.items_b.length} (B)` : ''}</div>
+        </div>
+      </div>
+    </div>
+  `).join('') || '<div class="empty-state">Todavía no hay plantillas para esta sucursal. Cargala con "+ Nueva plantilla".</div>';
+  list.querySelectorAll('.card[data-id]').forEach((card) => card.addEventListener('click', () => openTemplateForm(Number(card.dataset.id))));
+}
+
+async function openTemplateForm(templateId = null) {
+  const isEdit = !!templateId;
+  const tpl = isEdit ? await Api.rutinaTemplate(templateId) : null;
+  const backdrop = document.createElement('div');
+  backdrop.className = 'drawer-backdrop';
+  document.body.appendChild(backdrop);
+  function close() { backdrop.remove(); }
+
+  const weekdays = tpl ? (tpl.weekdays || '').split(',').filter(Boolean).map(Number) : [];
+
+  backdrop.innerHTML = `
+    <div class="drawer">
+      <div class="drawer-header"><h2>${isEdit ? 'Editar plantilla' : 'Nueva plantilla'}</h2><button class="drawer-close">&times;</button></div>
+
+      <div class="field"><label>Título</label><input type="text" id="tplTitle" value="${isEdit ? escapeHtml(tpl.title) : ''}" /></div>
+      <div class="field"><label>Descripción${isEdit && tpl.ab_enabled ? ' (versión A)' : ''}</label><textarea id="tplDesc">${isEdit ? escapeHtml(tpl.description || '') : ''}</textarea></div>
+
+      <div class="grid-2">
+        <div class="field"><label>Sucursal</label>
+          <select id="tplSucursal">${sucursalesCache.map((s) => `<option value="${s.id}" ${isEdit && tpl.sucursal_id === s.id ? 'selected' : (!isEdit && s.id === currentSucursalId ? 'selected' : '')}>${escapeHtml(s.name)}</option>`).join('')}</select>
+        </div>
+        <div class="field"><label>Sector</label>
+          <select id="tplSector">${RUTINA_SECTORS.map((s) => `<option value="${s}" ${isEdit && tpl.sector === s ? 'selected' : ''}>${RUTINA_SECTOR_LABEL[s]}</option>`).join('')}</select>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="field"><label>Responsable</label>
+          <select id="tplResponsible">${RUTINA_RESPONSIBLE_TYPES.map((r) => `<option value="${r}" ${isEdit && tpl.responsible_type === r ? 'selected' : ''}>${RUTINA_RESPONSIBLE_LABEL[r]}</option>`).join('')}</select>
+        </div>
+        <div class="field"><label>Momento del día</label>
+          <select id="tplMoment">${RUTINA_MOMENTS.map((m) => `<option value="${m}" ${isEdit ? (tpl.moment === m ? 'selected' : '') : (m === 'durante_dia' ? 'selected' : '')}>${RUTINA_MOMENT_LABEL[m]}</option>`).join('')}</select>
+        </div>
+      </div>
+      <div class="field"><label>Turno (opcional)</label><input type="text" id="tplShift" value="${isEdit ? escapeHtml(tpl.shift || '') : ''}" placeholder="ej. mañana, tarde, noche" /></div>
+      <div class="field"><label>Fecha de inicio</label><input type="date" id="tplStartDate" value="${isEdit ? tpl.start_date : ''}" /></div>
+
+      <div class="drawer-section">
+        <h3>Frecuencia</h3>
+        <div class="field"><label>Tipo</label>
+          <select id="tplFreq">${RUTINA_FREQUENCIES.map((f) => `<option value="${f}" ${isEdit && tpl.frequency_type === f ? 'selected' : ''}>${RUTINA_FREQUENCY_LABEL[f]}</option>`).join('')}</select>
+        </div>
+        <div class="field" id="tplWeekdaysField">
+          <label>Días de la semana</label>
+          <div class="tag-select">${WEEKDAY_LABEL.map((label, i) => `<label><input type="checkbox" class="tplWeekdayCb" value="${i}" ${weekdays.includes(i) ? 'checked' : ''}/> ${label}</label>`).join('')}</div>
+        </div>
+        <div class="field" id="tplQuincenalField">
+          <label>¿Semana A o B?</label>
+          <select id="tplQuincenalWeek">
+            <option value="A" ${isEdit && tpl.quincenal_week === 'A' ? 'selected' : ''}>A</option>
+            <option value="B" ${isEdit && tpl.quincenal_week === 'B' ? 'selected' : ''}>B</option>
+          </select>
+        </div>
+        <div class="grid-2" id="tplMonthlyField">
+          <div class="field"><label>Orden</label><select id="tplMonthlyOrdinal">${WEEK_ORDINALS.map((o) => `<option value="${o}" ${isEdit && Number(tpl.monthly_week_ordinal) === o ? 'selected' : ''}>${WEEK_ORDINAL_LABEL[o]}</option>`).join('')}</select></div>
+          <div class="field"><label>Día</label><select id="tplMonthlyWeekday">${WEEKDAY_LABEL.map((label, i) => `<option value="${i}" ${isEdit && Number(tpl.monthly_weekday) === i ? 'selected' : ''}>${label}</option>`).join('')}</select></div>
+        </div>
+        <div class="field"><label>Día de respaldo (opcional)</label>
+          <select id="tplBackupWeekday">
+            <option value="">Sin respaldo</option>
+            ${WEEKDAY_LABEL.map((label, i) => `<option value="${i}" ${isEdit && Number(tpl.backup_weekday) === i ? 'selected' : ''}>${label}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+
+      <label style="display:flex; align-items:center; gap:6px; font-size:13px; margin:10px 0;">
+        <input type="checkbox" id="tplPhotoRequired" ${isEdit && tpl.photo_required ? 'checked' : ''} /> Foto obligatoria para marcar "Terminada"
+      </label>
+      <label style="display:flex; align-items:center; gap:6px; font-size:13px; margin-bottom:10px;">
+        <input type="checkbox" id="tplAbEnabled" ${isEdit && tpl.ab_enabled ? 'checked' : ''} /> Alternar contenido A/B por semana
+      </label>
+      <div class="field" id="tplAbAnchorField" style="display:${isEdit && tpl.ab_enabled ? 'block' : 'none'};">
+        <label>Fecha que marca la primera "semana A"</label>
+        <input type="date" id="tplAbAnchor" value="${isEdit ? (tpl.ab_anchor_date || '') : ''}" />
+      </div>
+      <div class="field" id="tplDescBField" style="display:${isEdit && tpl.ab_enabled ? 'block' : 'none'};">
+        <label>Descripción (versión B)</label>
+        <textarea id="tplDescB">${isEdit ? escapeHtml(tpl.description_b || '') : ''}</textarea>
+      </div>
+
+      <div class="drawer-section">
+        <h3>Checklist${isEdit && tpl.ab_enabled ? ' (versión A)' : ''}</h3>
+        <div id="tplItemsWrap"></div>
+        <button class="btn secondary small" id="tplAddItemBtn" type="button" style="margin-top:6px;">+ Agregar ítem</button>
+      </div>
+      <div class="drawer-section" id="tplItemsBSection" style="display:${isEdit && tpl.ab_enabled ? 'block' : 'none'};">
+        <h3>Checklist (versión B)</h3>
+        <div id="tplItemsBWrap"></div>
+        <button class="btn secondary small" id="tplAddItemBBtn" type="button" style="margin-top:6px;">+ Agregar ítem</button>
+      </div>
+
+      <label style="display:flex; align-items:center; gap:6px; font-size:13px; margin:10px 0;">
+        <input type="checkbox" id="tplActive" ${!isEdit || tpl.active ? 'checked' : ''} /> Activa
+      </label>
+
+      <div class="error-msg" id="tplError"></div>
+      <div class="error-msg" id="tplWarnings" style="color:var(--warn, #b45309);"></div>
+      <div class="modal-actions">
+        ${isEdit ? '<button class="btn danger" id="tplDeleteBtn" style="margin-right:auto;">Eliminar</button>' : ''}
+        <button class="btn secondary" id="tplCancelBtn">Cancelar</button>
+        <button class="btn" id="tplSaveBtn">${isEdit ? 'Guardar' : 'Crear'}</button>
+      </div>
+    </div>
+  `;
+
+  function addItemRow(wrapId, title) {
+    const wrap = backdrop.querySelector(wrapId);
+    const row = document.createElement('div');
+    row.style.display = 'flex'; row.style.gap = '6px'; row.style.marginBottom = '6px';
+    row.innerHTML = `<input type="text" class="tplItemInput" value="${escapeHtml(title || '')}" style="flex:1;" /><button type="button" class="btn secondary small tplRemoveItemBtn">&times;</button>`;
+    wrap.appendChild(row);
+    row.querySelector('.tplRemoveItemBtn').addEventListener('click', () => row.remove());
+  }
+  (isEdit ? tpl.items.map((i) => i.title) : []).forEach((t) => addItemRow('#tplItemsWrap', t));
+  (isEdit ? tpl.items_b.map((i) => i.title) : []).forEach((t) => addItemRow('#tplItemsBWrap', t));
+  backdrop.querySelector('#tplAddItemBtn').addEventListener('click', () => addItemRow('#tplItemsWrap', ''));
+  backdrop.querySelector('#tplAddItemBBtn').addEventListener('click', () => addItemRow('#tplItemsBWrap', ''));
+
+  function updateFreqUI() {
+    const freq = backdrop.querySelector('#tplFreq').value;
+    backdrop.querySelector('#tplWeekdaysField').style.display = (freq === 'semanal' || freq === 'quincenal') ? 'block' : 'none';
+    backdrop.querySelector('#tplQuincenalField').style.display = freq === 'quincenal' ? 'block' : 'none';
+    backdrop.querySelector('#tplMonthlyField').style.display = freq === 'mensual' ? 'flex' : 'none';
+  }
+  updateFreqUI();
+  backdrop.querySelector('#tplFreq').addEventListener('change', updateFreqUI);
+  backdrop.querySelector('#tplAbEnabled').addEventListener('change', (e) => {
+    backdrop.querySelector('#tplAbAnchorField').style.display = e.target.checked ? 'block' : 'none';
+    backdrop.querySelector('#tplDescBField').style.display = e.target.checked ? 'block' : 'none';
+    backdrop.querySelector('#tplItemsBSection').style.display = e.target.checked ? 'block' : 'none';
+  });
+
+  backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
+  backdrop.querySelector('.drawer-close').addEventListener('click', close);
+  backdrop.querySelector('#tplCancelBtn').addEventListener('click', close);
+
+  if (isEdit) {
+    backdrop.querySelector('#tplDeleteBtn').addEventListener('click', async () => {
+      if (!confirm('¿Eliminar esta plantilla?')) return;
+      try {
+        await Api.deleteRutinaTemplate(templateId);
+        close();
+        await loadTemplates();
+      } catch (err) { backdrop.querySelector('#tplError').textContent = err.message; }
+    });
+  }
+
+  backdrop.querySelector('#tplSaveBtn').addEventListener('click', async () => {
+    const errorMsg = backdrop.querySelector('#tplError');
+    const warnMsg = backdrop.querySelector('#tplWarnings');
+    const title = backdrop.querySelector('#tplTitle').value.trim();
+    if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
+    const abEnabled = backdrop.querySelector('#tplAbEnabled').checked;
+    const payload = {
+      title,
+      description: backdrop.querySelector('#tplDesc').value.trim() || null,
+      sucursal_id: Number(backdrop.querySelector('#tplSucursal').value),
+      sector: backdrop.querySelector('#tplSector').value,
+      responsible_type: backdrop.querySelector('#tplResponsible').value,
+      moment: backdrop.querySelector('#tplMoment').value,
+      shift: backdrop.querySelector('#tplShift').value.trim() || null,
+      start_date: backdrop.querySelector('#tplStartDate').value,
+      frequency_type: backdrop.querySelector('#tplFreq').value,
+      weekdays: [...backdrop.querySelectorAll('.tplWeekdayCb:checked')].map((cb) => Number(cb.value)),
+      quincenal_week: backdrop.querySelector('#tplQuincenalWeek').value,
+      monthly_week_ordinal: Number(backdrop.querySelector('#tplMonthlyOrdinal').value),
+      monthly_weekday: Number(backdrop.querySelector('#tplMonthlyWeekday').value),
+      backup_weekday: backdrop.querySelector('#tplBackupWeekday').value || null,
+      photo_required: backdrop.querySelector('#tplPhotoRequired').checked,
+      ab_enabled: abEnabled,
+      ab_anchor_date: abEnabled ? backdrop.querySelector('#tplAbAnchor').value : null,
+      description_b: abEnabled ? backdrop.querySelector('#tplDescB').value.trim() : null,
+      active: backdrop.querySelector('#tplActive').checked,
+      items: [...backdrop.querySelectorAll('#tplItemsWrap .tplItemInput')].map((i) => i.value.trim()).filter(Boolean),
+      items_b: abEnabled ? [...backdrop.querySelectorAll('#tplItemsBWrap .tplItemInput')].map((i) => i.value.trim()).filter(Boolean) : [],
+    };
+    if (!payload.start_date) { errorMsg.textContent = 'La fecha de inicio es obligatoria'; return; }
+    try {
+      const result = isEdit ? await Api.updateRutinaTemplate(templateId, payload) : await Api.createRutinaTemplate(payload);
+      errorMsg.textContent = '';
+      warnMsg.textContent = (result.warnings || []).join(' ');
+      close();
+      await loadTemplates();
+    } catch (err) { errorMsg.textContent = err.message; }
+  });
+}
+</script>
+</body>
+</html>

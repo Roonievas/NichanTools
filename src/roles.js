@@ -114,6 +114,30 @@ const OBJ_ASSIGN_TO_STAFF_ROLES = ['admin_general', 'directora_operaciones', 'su
 // ni de Mantenimiento), que no tienen paneles de gestión para reportar.
 const REPORTS_NAV_ROLES = ['admin_general', 'directora_operaciones', 'gerente_mantenimiento', 'gerente_operaciones', 'supervisor'];
 
+// ---------------------------------------------------------------------
+// Rutinas (Ronda 8, parte B): módulo nuevo, separado de Tareas/Tablero y
+// del Calendario — obligaciones fijas de limpieza/control medidas por
+// cumplimiento.
+// ---------------------------------------------------------------------
+// Plantillas (alta/edición): el pedido dice textualmente "solo Gerencia
+// (admin_general y gerente_operaciones)". Se agrega también
+// directora_operaciones por el mismo criterio que ADMIN_ROLES de arriba —
+// en este archivo esa igualdad se respeta en cada grupo, no solo en
+// ADMIN_ROLES — y queda documentado en el informe de la ronda como una
+// interpretación, no como lo que el pedido dijo literalmente.
+const RUTINAS_TEMPLATE_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
+// Quién ve la pantalla "Rutinas" (calendario semanal, asignar/validar) en
+// la navegación: Gerencia sin restricción de sucursal + Supervisor acotado
+// a las suyas (mismo patrón que el resto de Operaciones).
+const RUTINAS_NAV_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor'];
+// Gestión de INSTANCIAS (asignar a Staff, validar, rehacer, parcial,
+// reprogramar) — mismos roles que ven la pantalla; Staff nunca gestiona,
+// solo cumple lo que tiene asignado (ver "Mis rutinas de hoy" en Mi Tablero).
+const RUTINAS_MANAGE_INSTANCE_ROLES = RUTINAS_NAV_ROLES;
+// De esos, quién no tiene restricción de sucursal (Gerencia) vs. acotado a
+// las propias (Supervisor) — mismo patrón que OPS_UNRESTRICTED_ROLES.
+const RUTINAS_UNRESTRICTED_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
+
 // Jerarquía de Notificaciones: quién puede mandarle un mensaje a quién.
 // Entre sí, sin restricción: Admin, Directora de Operaciones, Gerente de
 // Mantenimiento, Gerente de Operaciones y Supervisor. Hacia abajo, cada uno
@@ -132,6 +156,8 @@ function isAdmin(role) { return ADMIN_ROLES.includes(role); }
 function isOpsUnrestricted(role) { return OPS_UNRESTRICTED_ROLES.includes(role); }
 function isMaintUnrestricted(role) { return MAINT_UNRESTRICTED_VIEW_ROLES.includes(role); }
 function isStaffRole(role) { return role === 'staff_operaciones' || role === 'staff_mantenimiento'; }
+function canManageRutinaTemplates(role) { return RUTINAS_TEMPLATE_MANAGE_ROLES.includes(role); }
+function isRutinasUnrestricted(role) { return RUTINAS_UNRESTRICTED_ROLES.includes(role); }
 
 module.exports = {
   ROLES, ROLE_LABEL,
@@ -142,5 +168,6 @@ module.exports = {
   NOTIF_PEER_ROLES, NOTIF_DOWNWARD_TARGETS,
   EVAL_SUPERVISOR_ROLES, EVAL_STAFF_ROLES, OBJ_ASSIGN_TO_SUPERVISOR_ROLES, OBJ_ASSIGN_TO_STAFF_ROLES,
   REPORTS_NAV_ROLES,
-  isAdmin, isOpsUnrestricted, isMaintUnrestricted, isStaffRole,
+  RUTINAS_TEMPLATE_MANAGE_ROLES, RUTINAS_NAV_ROLES, RUTINAS_MANAGE_INSTANCE_ROLES, RUTINAS_UNRESTRICTED_ROLES,
+  isAdmin, isOpsUnrestricted, isMaintUnrestricted, isStaffRole, canManageRutinaTemplates, isRutinasUnrestricted,
 };

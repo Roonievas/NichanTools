@@ -4,7 +4,8 @@ const roles = require('../roles');
 
 const PRIORITIES = ['baja', 'media', 'alta', 'urgente'];
 const SHIFTS = ['mañana', 'tarde', 'noche'];
-const RECURRENCE_FREQS = ['diaria', 'semanal', 'mensual', 'anual'];
+// Ronda 8, punto A4: se agrega 'quincenal' (cada 2 semanas).
+const RECURRENCE_FREQS = ['diaria', 'semanal', 'quincenal', 'mensual', 'anual'];
 
 async function userAreaIds(userId) {
   const rows = await db.all('SELECT area_id FROM user_areas WHERE user_id = ?', [userId]);
@@ -31,10 +32,34 @@ async function isAssignee(taskId, userId) {
 // la re-delega a otra persona o se le quita la delegación), porque sacarle
 // el acceso a una tarea en la que ya participó traería más problemas
 // (perder historial/acceso) que dejarla con una asignación de más.
+// Ronda 8, punto A1: la fila nueva queda marcada via_subtask=1 (agregada
+// SOLO por esta delegación, no por una asignación directa) — si la persona
+// YA estaba en task_assignees por otro motivo (asignación directa o ya
+// tenía otra subtarea delegada), no se toca esa fila ni su via_subtask.
 async function ensureAssignee(taskId, userId) {
   if (!userId) return;
   const row = await db.get('SELECT 1 FROM task_assignees WHERE task_id = ? AND user_id = ?', [taskId, userId]);
-  if (!row) await db.run('INSERT INTO task_assignees (task_id, user_id) VALUES (?, ?)', [taskId, userId]);
+  if (!row) await db.run('INSERT INTO task_assignees (task_id, user_id, via_subtask) VALUES (?, ?, 1)', [taskId, userId]);
+}
+
+// Ronda 8, punto A1: al borrar una subtarea delegada, o redelegarla a otra
+// persona, quien tenía esa delegación puede quedar sin ningún motivo para
+// seguir en la tarea principal. Se la saca de task_assignees SOLO si (1)
+// nunca fue agregada de forma DIRECTA (via_subtask = 0 — asignación
+// explícita por "Asignados", delegación de la tarea completa, o una tarea
+// recurrente que copia asignados) y (2) ya no le queda NINGUNA OTRA
+// subtarea delegada en esa misma tarea. Los comentarios y fotos que haya
+// dejado no se tocan (no dependen de task_assignees).
+async function maybeRemoveAssignee(taskId, userId) {
+  if (!userId) return;
+  const row = await db.get('SELECT via_subtask FROM task_assignees WHERE task_id = ? AND user_id = ?', [taskId, userId]);
+  if (!row || !row.via_subtask) return;
+  const otherSubtask = await db.get(
+    'SELECT 1 FROM subtasks WHERE task_id = ? AND assigned_to = ?',
+    [taskId, userId]
+  );
+  if (otherSubtask) return;
+  await db.run('DELETE FROM task_assignees WHERE task_id = ? AND user_id = ?', [taskId, userId]);
 }
 
 // Ronda 7, punto 8: delegar una subtarea tampoco mandaba ningún aviso —
@@ -175,9 +200,17 @@ function computeProgress(status, subtasks) {
 }
 
 // ---------------------------------------------------------------------
-// Tareas recurrentes: calcula la próxima fecha de vencimiento a partir de
-// la fecha actual y la regla (diaria/semanal/mensual/anual). Todo en UTC
-// para no depender de la zona horaria del servidor.
+// Tareas recurrentes (Ronda 8, punto A4 — reemplaza por completo el
+// mecanismo de la Ronda 4/5, que solo generaba la próxima ocurrencia al
+// COMPLETAR la anterior). Ahora las ocurrencias se generan por FECHA,
+// aunque la anterior haya quedado sin completar (queda "vencida", a la
+// vista, en vez de tapar a la siguiente) — y de forma idempotente: se
+// recalculan todas las fechas que debería tener la tarea raíz desde su
+// due_date original hasta "hoy" (o hasta recurrence_until si es antes), y
+// se crea una fila nueva solo para las que todavía no existen. Se corre
+// cada vez que se abre un tablero (ver ensureAllRecurrencesUpToDate, GET
+// /api/tasks) — no hace falta un cron porque alcanza con que alguien entre
+// a mirar. Todo en UTC para no depender de la zona horaria del servidor.
 // ---------------------------------------------------------------------
 function parseDateUTC(str) {
   const d = new Date(`${str}T00:00:00Z`);
@@ -186,71 +219,197 @@ function parseDateUTC(str) {
 function toDateStr(d) {
   return d.toISOString().slice(0, 10);
 }
-function computeNextDueDate(currentDueDate, freq, weekdaysCsv) {
+// Ronda 8, puntos A2/A3: timestamp "ahora" en el MISMO formato que usa
+// SQLite para sus columnas `created_at` (DEFAULT (datetime('now')), que
+// da "YYYY-MM-DD HH:MM:SS" en UTC, sin milisegundos y con espacio en vez
+// de "T"). task_reads.last_opened_at se compara contra task_comments
+// .created_at con un simple ">" de texto (son columnas TEXT en SQLite):
+// si acá se guardara new Date().toISOString() ("...T...Z"), la comparación
+// de texto sale mal, porque el caracter "T" (0x54) es "mayor" que el
+// espacio (0x20) en el mismo lugar de la fecha, así que CUALQUIER
+// last_opened_at en formato ISO queda "después" de CUALQUIER created_at
+// en formato sqlite aunque en realidad sea anterior — los comentarios
+// nunca se marcarían como no leídos. Usando este mismo formato en los dos
+// lados, la comparación de texto sí coincide con el orden cronológico
+// real (además funciona igual de bien como TIMESTAMP en Postgres).
+function nowSqlTimestamp() {
+  return new Date().toISOString().slice(0, 19).replace('T', ' ');
+}
+// Lunes de la semana que contiene `d` (ancla arbitraria pero fija, para
+// calcular paridad de semanas en 'quincenal' — no depende de en qué día de
+// la semana caiga la fecha de referencia).
+function startOfWeekUTC(d) {
+  const copy = new Date(d);
+  const day = copy.getUTCDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  copy.setUTCDate(copy.getUTCDate() + diff);
+  return copy;
+}
+// n-ésimo (1..4) o último (-1) día de la semana `weekday` (0=domingo) de un
+// mes dado. Devuelve null si ese mes no tiene, por ejemplo, un "quinto
+// lunes" (ordinal fuera de rango).
+function nthWeekdayOfMonth(year, month, weekday, ordinal) {
+  if (ordinal === -1) {
+    const last = new Date(Date.UTC(year, month, 0));
+    const diff = (last.getUTCDay() - weekday + 7) % 7;
+    last.setUTCDate(last.getUTCDate() - diff);
+    return last;
+  }
+  const first = new Date(Date.UTC(year, month - 1, 1));
+  const diff = (weekday - first.getUTCDay() + 7) % 7;
+  const day = 1 + diff + (ordinal - 1) * 7;
+  const lastDayOfMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (day > lastDayOfMonth) return null;
+  return new Date(Date.UTC(year, month - 1, day));
+}
+function nextNthWeekdayOfMonth(fromDate, weekday, ordinal) {
+  let year = fromDate.getUTCFullYear();
+  let month = fromDate.getUTCMonth() + 1;
+  for (let i = 0; i < 12; i++) {
+    month += 1;
+    if (month > 12) { month = 1; year += 1; }
+    const found = nthWeekdayOfMonth(year, month, weekday, ordinal);
+    if (found) return toDateStr(found);
+  }
+  return null;
+}
+// Próxima fecha después de `currentDueDate`, según la regla de `root`
+// (recurrence_freq/weekdays/month_mode/weekday/week_ordinal) — SIEMPRE
+// ancladas a root.due_date (el día del mes, el mes del año, o la paridad
+// de semana de 'quincenal' nunca "derivan" de qué ocurrencia se haya
+// generado último).
+function computeNextDueDate(currentDueDate, root) {
   const d = parseDateUTC(currentDueDate);
-  if (!d) return null;
+  const anchor = parseDateUTC(root.due_date);
+  if (!d || !anchor) return null;
+  const freq = root.recurrence_freq;
   if (freq === 'diaria') {
     d.setUTCDate(d.getUTCDate() + 1);
     return toDateStr(d);
   }
-  if (freq === 'semanal') {
-    let days = (weekdaysCsv || '').split(',').map((n) => Number(n)).filter((n) => !Number.isNaN(n));
-    if (days.length === 0) days = [d.getUTCDay()];
-    for (let add = 1; add <= 7; add++) {
+  if (freq === 'semanal' || freq === 'quincenal') {
+    let days = (root.recurrence_weekdays || '').split(',').map((n) => Number(n)).filter((n) => !Number.isNaN(n));
+    if (days.length === 0) days = [anchor.getUTCDay()];
+    const anchorWeekStart = startOfWeekUTC(anchor);
+    for (let add = 1; add <= 21; add++) {
       const candidate = new Date(d);
       candidate.setUTCDate(candidate.getUTCDate() + add);
-      if (days.includes(candidate.getUTCDay())) return toDateStr(candidate);
+      if (!days.includes(candidate.getUTCDay())) continue;
+      if (freq === 'quincenal') {
+        const weeksSinceAnchor = Math.round((startOfWeekUTC(candidate) - anchorWeekStart) / (7 * 86400000));
+        if (((weeksSinceAnchor % 2) + 2) % 2 !== 0) continue; // solo semanas "pares" desde la fecha ancla
+      }
+      return toDateStr(candidate);
     }
     return null;
   }
   if (freq === 'mensual') {
-    const day = d.getUTCDate();
+    if (root.recurrence_month_mode === 'nth_weekday' && root.recurrence_weekday != null && root.recurrence_week_ordinal != null) {
+      return nextNthWeekdayOfMonth(d, Number(root.recurrence_weekday), Number(root.recurrence_week_ordinal));
+    }
+    const anchorDay = anchor.getUTCDate();
     const next = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1));
     const lastDayNextMonth = new Date(Date.UTC(next.getUTCFullYear(), next.getUTCMonth() + 1, 0)).getUTCDate();
-    next.setUTCDate(Math.min(day, lastDayNextMonth));
+    next.setUTCDate(Math.min(anchorDay, lastDayNextMonth));
     return toDateStr(next);
   }
   if (freq === 'anual') {
-    const next = new Date(Date.UTC(d.getUTCFullYear() + 1, d.getUTCMonth(), 1));
+    const next = new Date(Date.UTC(d.getUTCFullYear() + 1, anchor.getUTCMonth(), 1));
     const lastDay = new Date(Date.UTC(next.getUTCFullYear(), next.getUTCMonth() + 1, 0)).getUTCDate();
-    next.setUTCDate(Math.min(d.getUTCDate(), lastDay));
+    next.setUTCDate(Math.min(anchor.getUTCDate(), lastDay));
     return toDateStr(next);
   }
   return null;
 }
 
-// Si la tarea completada (o su tarea raíz) tiene una regla de recurrencia
-// vigente, crea la próxima ocurrencia (con los mismos asignados) sin que
-// nadie tenga que hacerlo a mano.
-async function maybeSpawnRecurrence(task) {
-  if (!task.due_date) return;
-  const root = task.recurrence_root_id
-    ? await db.get('SELECT * FROM tasks WHERE id = ?', [task.recurrence_root_id])
-    : task;
-  if (!root || !root.recurrence_freq || !root.recurrence_until) return;
+// Todas las fechas de ocurrencia (estrictamente posteriores a root.due_date)
+// hasta `horizon` (inclusive) o recurrence_until, lo que sea antes.
+function computeOccurrenceDates(root, horizon) {
+  const dates = [];
+  let current = root.due_date;
+  let guard = 0;
+  const limit = root.recurrence_until && root.recurrence_until < horizon ? root.recurrence_until : horizon;
+  while (guard++ < 1000) {
+    const next = computeNextDueDate(current, root);
+    if (!next || next > limit) break;
+    dates.push(next);
+    current = next;
+  }
+  return dates;
+}
 
-  const nextDate = computeNextDueDate(task.due_date, root.recurrence_freq, root.recurrence_weekdays);
-  if (!nextDate || nextDate > root.recurrence_until) return;
-
-  const dup = await db.get(
-    `SELECT id FROM tasks WHERE (recurrence_root_id = ? OR id = ?) AND due_date = ? AND id != ?`,
-    [root.id, root.id, nextDate, task.id]
-  );
-  if (dup) return;
-
+// Crea la ocurrencia de la fecha `date` para la tarea raíz `root`: copia
+// título/descripción/prioridad/turno/área/sucursal (o is_personal/owner_id
+// si es una tarea personal) y, pedido nuevo de esta ronda:
+//  - NO copia asignados por default (queda "Sin asignar" para que lo derive
+//    el supervisor) — salvo que root.recurrence_copy_assignees esté
+//    activado, en cuyo caso copia los asignados ACTUALES de la raíz.
+//  - SIEMPRE copia el checklist (subtareas) de la raíz, sin marcar.
+async function createRecurrenceOccurrence(root, date) {
   const result = await db.run(
-    `INSERT INTO tasks (area_id, sucursal_id, title, description, due_date, priority, shift, created_by,
-       recurrence_freq, recurrence_weekdays, recurrence_until, recurrence_root_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO tasks (area_id, sucursal_id, title, description, priority, shift, created_by,
+       recurrence_freq, recurrence_weekdays, recurrence_until, recurrence_root_id,
+       recurrence_month_mode, recurrence_weekday, recurrence_week_ordinal, recurrence_copy_assignees,
+       is_personal, owner_id, objective_id, due_date)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
-      task.area_id, task.sucursal_id, task.title, task.description, nextDate, task.priority, task.shift,
-      task.created_by, root.recurrence_freq, root.recurrence_weekdays, root.recurrence_until, root.id,
+      root.area_id, root.sucursal_id, root.title, root.description, root.priority, root.shift, root.created_by,
+      root.recurrence_freq, root.recurrence_weekdays, root.recurrence_until, root.id,
+      root.recurrence_month_mode, root.recurrence_weekday, root.recurrence_week_ordinal, root.recurrence_copy_assignees ? 1 : 0,
+      root.is_personal, root.owner_id, root.objective_id, date,
     ]
   );
   const newId = result.lastInsertRowid;
-  const assignees = await db.all('SELECT user_id FROM task_assignees WHERE task_id = ?', [task.id]);
-  for (const a of assignees) {
-    await db.run('INSERT INTO task_assignees (task_id, user_id) VALUES (?, ?)', [newId, a.user_id]);
+  if (root.recurrence_copy_assignees) {
+    const assignees = await db.all('SELECT user_id FROM task_assignees WHERE task_id = ?', [root.id]);
+    for (const a of assignees) {
+      await db.run('INSERT INTO task_assignees (task_id, user_id, via_subtask) VALUES (?, ?, 0)', [newId, a.user_id]);
+    }
+  }
+  const subtasks = await db.all('SELECT title, position FROM subtasks WHERE task_id = ? ORDER BY position, id', [root.id]);
+  for (const s of subtasks) {
+    await db.run('INSERT INTO subtasks (task_id, title, position, created_by) VALUES (?, ?, ?, ?)', [newId, s.title, s.position, root.created_by]);
+  }
+  // Mismo criterio que al crear una tarea a mano (ver POST /api/tasks): el
+  // creador "ya la conoce" apenas se genera, no hace falta que le aparezca
+  // como "Nueva" (ver A2) una tarea que es, en rigor, su propia recurrencia.
+  if (root.created_by) {
+    const now = nowSqlTimestamp();
+    await db.run(
+      'INSERT INTO task_reads (task_id, user_id, read_at, last_opened_at) VALUES (?, ?, ?, ?)',
+      [newId, root.created_by, now, now]
+    ).catch(() => {});
+  }
+}
+
+// Para UNA tarea raíz: genera las ocurrencias que falten hasta hoy.
+async function ensureRecurrenceOccurrences(root) {
+  if (!root.recurrence_freq || !root.due_date) return;
+  const today = toDateStr(new Date());
+  const dates = computeOccurrenceDates(root, today);
+  if (dates.length === 0) return;
+  const existing = await db.all(
+    'SELECT due_date FROM tasks WHERE (recurrence_root_id = ? OR id = ?)',
+    [root.id, root.id]
+  );
+  const existingSet = new Set(existing.map((r) => r.due_date));
+  for (const date of dates) {
+    if (existingSet.has(date)) continue;
+    await createRecurrenceOccurrence(root, date);
+    existingSet.add(date);
+  }
+}
+
+// Se corre cada vez que se pide la lista de tareas (board/Mi Tablero): mira
+// TODAS las tareas raíz recurrentes del sistema (son pocas — una app de un
+// solo cine) y genera lo que les falte. Idempotente: si ya estaban todas
+// generadas, no hace nada.
+async function ensureAllRecurrencesUpToDate() {
+  const roots = await db.all(
+    `SELECT * FROM tasks WHERE recurrence_freq IS NOT NULL AND recurrence_root_id IS NULL AND due_date IS NOT NULL`
+  );
+  for (const root of roots) {
+    await ensureRecurrenceOccurrences(root);
   }
 }
 
@@ -263,11 +422,17 @@ async function maybeSpawnRecurrence(task) {
 // reemplaza por 4 queries en total (con WHERE task_id IN (...) y GROUP BY
 // donde corresponde), agrupadas en JS — mismo resultado por tarea, sin
 // importar cuántas tareas tenga el listado.
-async function attachExtras(tasks) {
+// Ronda 8, puntos A2/A3: `viewerId` agrega dos campos más por tarea, sin
+// queries por tarea (mismo criterio de la Ronda 5 de arriba): "unread"
+// (todavía no la leyó ESTE usuario — para la marca "Nueva" de las
+// tarjetas) y "unread_comments" (cuántos comentarios hay después de la
+// última vez que ESTE usuario abrió el detalle, sin contar los que escribió
+// él mismo).
+async function attachExtras(tasks, viewerId) {
   if (tasks.length === 0) return tasks;
   const ids = tasks.map((t) => t.id);
   const placeholders = ids.map(() => '?').join(',');
-  const [assigneeRows, subtaskRows, imgRows, cmRows] = await Promise.all([
+  const [assigneeRows, subtaskRows, imgRows, cmRows, readRows, unreadCommentRows] = await Promise.all([
     db.all(
       `SELECT ta.task_id AS task_id, u.id AS id, u.name AS name
        FROM task_assignees ta JOIN users u ON u.id = ta.user_id
@@ -277,6 +442,19 @@ async function attachExtras(tasks) {
     db.all(`SELECT task_id, completed FROM subtasks WHERE task_id IN (${placeholders})`, ids),
     db.all(`SELECT task_id, COUNT(*) AS c FROM task_images WHERE task_id IN (${placeholders}) GROUP BY task_id`, ids),
     db.all(`SELECT task_id, COUNT(*) AS c FROM task_comments WHERE task_id IN (${placeholders}) GROUP BY task_id`, ids),
+    viewerId
+      ? db.all(`SELECT task_id FROM task_reads WHERE task_id IN (${placeholders}) AND user_id = ?`, [...ids, viewerId])
+      : Promise.resolve([]),
+    viewerId
+      ? db.all(
+          `SELECT tc.task_id, COUNT(*) AS c FROM task_comments tc
+           LEFT JOIN task_reads tr ON tr.task_id = tc.task_id AND tr.user_id = ?
+           WHERE tc.task_id IN (${placeholders}) AND tc.user_id != ?
+             AND (tr.last_opened_at IS NULL OR tc.created_at > tr.last_opened_at)
+           GROUP BY tc.task_id`,
+          [viewerId, ...ids, viewerId]
+        )
+      : Promise.resolve([]),
   ]);
 
   const groupByTask = (rows) => {
@@ -291,6 +469,8 @@ async function attachExtras(tasks) {
   const subtasksByTask = groupByTask(subtaskRows);
   const imgByTask = new Map(imgRows.map((r) => [r.task_id, Number(r.c)]));
   const cmByTask = new Map(cmRows.map((r) => [r.task_id, Number(r.c)]));
+  const readSet = new Set(readRows.map((r) => r.task_id));
+  const unreadCommentsByTask = new Map(unreadCommentRows.map((r) => [r.task_id, Number(r.c)]));
 
   for (const t of tasks) {
     t.assignees = (assigneesByTask.get(t.id) || []).map((r) => ({ id: r.id, name: r.name }));
@@ -300,6 +480,8 @@ async function attachExtras(tasks) {
     t.progress = computeProgress(t.status, subtasks);
     t.image_count = imgByTask.get(t.id) || 0;
     t.comment_count = cmByTask.get(t.id) || 0;
+    t.unread = viewerId ? !readSet.has(t.id) : false;
+    t.unread_comments = viewerId ? (unreadCommentsByTask.get(t.id) || 0) : 0;
   }
   return tasks;
 }
@@ -307,19 +489,72 @@ async function attachExtras(tasks) {
 async function setAssignees(taskId, assigneeIds) {
   await db.run('DELETE FROM task_assignees WHERE task_id = ?', [taskId]);
   const ids = [...new Set((assigneeIds || []).map(Number).filter((n) => !Number.isNaN(n)))];
+  // Ronda 8, punto A1: esto es siempre una asignación DIRECTA (alguien con
+  // gestión guardó "Asignados", delegó la tarea completa, o una tarea
+  // recurrente copió sus asignados) — via_subtask=0, para que borrar una
+  // subtarea delegada después nunca le toque el acceso a esta gente.
   for (const uid of ids) {
-    await db.run('INSERT INTO task_assignees (task_id, user_id) VALUES (?, ?)', [taskId, uid]);
+    await db.run('INSERT INTO task_assignees (task_id, user_id, via_subtask) VALUES (?, ?, 0)', [taskId, uid]);
   }
   // Mantenemos assignee_id (el primero) solo por compatibilidad con datos viejos.
   await db.run('UPDATE tasks SET assignee_id = ? WHERE id = ?', [ids[0] ?? null, taskId]);
 }
 
-function validateRecurrence({ recurrence_freq, due_date, recurrence_until }) {
+// Ronda 8, punto A3: cuando alguien comenta una tarea, avisa (notificación
+// existente, automática — mismo mecanismo que ya usa notifySubtaskDelegate
+// desde la Ronda 7) a quien la creó y a todos sus asignados actuales,
+// salvo a quien acaba de comentar. En este sistema quien crea la tarea es
+// quien la asigna (no hay un "asignador" distinto guardado aparte), así
+// que created_by ya cubre "quien creó la tarea o la asignó".
+async function notifyNewComment(commenter, task, commentBody) {
+  const recipientIds = new Set();
+  if (task.created_by && task.created_by !== commenter.id) recipientIds.add(task.created_by);
+  const assignees = await db.all('SELECT user_id FROM task_assignees WHERE task_id = ?', [task.id]);
+  for (const a of assignees) { if (a.user_id !== commenter.id) recipientIds.add(a.user_id); }
+  if (recipientIds.size === 0) return;
+  const preview = commentBody.length > 200 ? `${commentBody.slice(0, 200)}…` : commentBody;
+  const result = await db.run(
+    'INSERT INTO notifications (sender_id, title, body) VALUES (?, ?, ?)',
+    [commenter.id, `Nuevo comentario en "${task.title}"`, preview]
+  );
+  for (const uid of recipientIds) {
+    await db.run('INSERT INTO notification_recipients (notification_id, user_id) VALUES (?, ?)', [result.lastInsertRowid, uid]);
+  }
+}
+
+// Ronda 8, punto A2: registra que `userId` leyó la tarea `taskId` — primera
+// vez (read_at, nunca se pisa después, es "cuándo la leyó por primera
+// vez") y "última apertura" (last_opened_at, se actualiza siempre: de ahí
+// sale qué comentarios son "nuevos" para cada quien).
+async function markTaskRead(taskId, userId) {
+  const now = nowSqlTimestamp();
+  const existing = await db.get('SELECT 1 FROM task_reads WHERE task_id = ? AND user_id = ?', [taskId, userId]);
+  if (existing) {
+    await db.run('UPDATE task_reads SET last_opened_at = ? WHERE task_id = ? AND user_id = ?', [now, taskId, userId]);
+  } else {
+    await db.run(
+      'INSERT INTO task_reads (task_id, user_id, read_at, last_opened_at) VALUES (?, ?, ?, ?)',
+      [taskId, userId, now, now]
+    );
+  }
+}
+
+// Ronda 8, punto A4: valida también el modo mensual nuevo ("primer/último X
+// del mes" — recurrence_month_mode = 'nth_weekday'), que necesita día de la
+// semana (0-6) y el ordinal (1..4, o -1 = "última"). El modo 'dia' (default,
+// el de siempre) no necesita nada más que due_date, como antes.
+function validateRecurrence({ recurrence_freq, due_date, recurrence_until, recurrence_month_mode, recurrence_weekday, recurrence_week_ordinal }) {
   if (!recurrence_freq) return null;
   if (!RECURRENCE_FREQS.includes(recurrence_freq)) return 'Frecuencia de repetición inválida';
   if (!due_date) return 'Una tarea recurrente necesita una fecha límite inicial';
   if (!recurrence_until) return 'Una tarea recurrente necesita fecha de fin ("hasta")';
   if (recurrence_until < due_date) return 'La fecha de fin no puede ser anterior a la fecha límite';
+  if (recurrence_freq === 'mensual' && recurrence_month_mode === 'nth_weekday') {
+    const weekday = Number(recurrence_weekday);
+    const ordinal = Number(recurrence_week_ordinal);
+    if (Number.isNaN(weekday) || weekday < 0 || weekday > 6) return 'Elegí un día de la semana válido';
+    if (![1, 2, 3, 4, -1].includes(ordinal)) return 'Elegí "primera/segunda/tercera/cuarta" o "última" semana del mes';
+  }
   return null;
 }
 
@@ -331,6 +566,10 @@ function register(router) {
     const user = requireAuth(req, res);
     if (!user) return;
     const { area_id, sucursal_id, status, priority, shift, assignee_id, assigned_to_me, personal, objective_id } = req.query;
+
+    // Ronda 8, punto A4: antes de armar el listado, se generan las
+    // ocurrencias de recurrencia que falten hasta hoy (idempotente).
+    await ensureAllRecurrencesUpToDate();
 
     const clauses = [];
     const params = [];
@@ -384,7 +623,7 @@ function register(router) {
        ORDER BY (t.priority = 'urgente') DESC, (t.due_date IS NULL), t.due_date ASC, t.id DESC`,
       params
     );
-    await attachExtras(tasks);
+    await attachExtras(tasks, user.id);
     res.json(tasks);
   });
 
@@ -423,6 +662,15 @@ function register(router) {
        WHERE c.task_id = ? ORDER BY c.id`,
       [task.id]
     );
+
+    // Ronda 8, punto A2: abrir el detalle marca la tarea como leída para
+    // quien la abre, y le adjunta a todo el mundo (el frontend decide quién
+    // lo muestra: quien la creó/asignó) la lista de quién la leyó y cuándo.
+    await markTaskRead(task.id, user.id);
+    task.read_by = await db.all(
+      `SELECT u.id, u.name, tr.read_at FROM task_reads tr JOIN users u ON u.id = tr.user_id WHERE tr.task_id = ? ORDER BY tr.read_at`,
+      [task.id]
+    );
     res.json(task);
   });
 
@@ -432,6 +680,7 @@ function register(router) {
     const {
       area_id, sucursal_id, title, description, source, due_date, priority, shift, assignee_ids,
       recurrence_freq, recurrence_weekdays, recurrence_until, is_personal, objective_id,
+      recurrence_month_mode, recurrence_weekday, recurrence_week_ordinal, recurrence_copy_assignees,
     } = req.body || {};
     // Mi Tablero (is_personal) y las tareas de Operaciones tienen distintos
     // roles habilitados para crearlas (Gerente de Mantenimiento puede tener
@@ -441,7 +690,9 @@ function register(router) {
     if (!title || !title.trim()) { res.json({ error: 'El título es obligatorio' }, 400); return; }
     if (priority && !PRIORITIES.includes(priority)) { res.json({ error: 'Prioridad inválida' }, 400); return; }
     if (shift && !SHIFTS.includes(shift)) { res.json({ error: 'Turno inválido' }, 400); return; }
-    const recError = validateRecurrence({ recurrence_freq, due_date, recurrence_until });
+    const recError = validateRecurrence({
+      recurrence_freq, due_date, recurrence_until, recurrence_month_mode, recurrence_weekday, recurrence_week_ordinal,
+    });
     if (recError) { res.json({ error: recError }, 400); return; }
 
     let finalAreaId = area_id;
@@ -489,17 +740,25 @@ function register(router) {
 
     const result = await db.run(
       `INSERT INTO tasks (area_id, sucursal_id, title, description, source, due_date, priority, shift, created_by,
-         recurrence_freq, recurrence_weekdays, recurrence_until, is_personal, owner_id, objective_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         recurrence_freq, recurrence_weekdays, recurrence_until, is_personal, owner_id, objective_id,
+         recurrence_month_mode, recurrence_weekday, recurrence_week_ordinal, recurrence_copy_assignees)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         finalAreaId, finalSucursalId, title.trim(), description || null, source || null, due_date || null, priority || 'media',
         shift || null, user.id,
         recurrence_freq || null, (recurrence_weekdays || []).join(',') || null, recurrence_until || null,
         is_personal ? 1 : 0, ownerId, finalObjectiveId,
+        recurrence_freq ? (recurrence_month_mode || 'dia') : null,
+        recurrence_freq && recurrence_weekday !== undefined && recurrence_weekday !== null ? Number(recurrence_weekday) : null,
+        recurrence_freq && recurrence_week_ordinal !== undefined && recurrence_week_ordinal !== null ? Number(recurrence_week_ordinal) : null,
+        recurrence_freq && recurrence_copy_assignees ? 1 : 0,
       ]
     );
     const taskId = result.lastInsertRowid;
     if (!is_personal) await setAssignees(taskId, assignee_ids);
+    // Ronda 8, punto A2: quien crea la tarea ya "la conoce" — no hace falta
+    // que le aparezca como "Nueva" apenas creada.
+    await markTaskRead(taskId, user.id);
     res.json({ id: taskId });
   });
 
@@ -519,10 +778,9 @@ function register(router) {
       if (!status) { res.json({ error: 'Falta el estado' }, 400); return; }
       const completedAt = status === 'completada' ? new Date().toISOString() : null;
       await db.run('UPDATE tasks SET status = ?, completed_at = ? WHERE id = ?', [status, completedAt, id]);
-      if (status === 'completada') {
-        const fresh = await db.get('SELECT * FROM tasks WHERE id = ?', [id]);
-        await maybeSpawnRecurrence(fresh);
-      }
+      // Ronda 8, punto A4: las ocurrencias ya no se generan al completar
+      // (eso las "tapaba" cuando no se llegaba a completar a tiempo) — se
+      // generan por fecha, en GET /api/tasks (ensureAllRecurrencesUpToDate).
       res.json({ ok: true });
       return;
     }
@@ -591,6 +849,7 @@ function register(router) {
     const {
       title, description, source, due_date, status, area_id, sucursal_id, priority, shift, assignee_ids,
       recurrence_freq, recurrence_weekdays, recurrence_until,
+      recurrence_month_mode, recurrence_weekday, recurrence_week_ordinal, recurrence_copy_assignees,
     } = req.body || {};
     // Las tareas personales nunca cambian de área (vive en la placeholder
     // reservada), así que ese chequeo no aplica para ellas. La sucursal sí
@@ -611,6 +870,9 @@ function register(router) {
         recurrence_freq,
         due_date: due_date !== undefined ? due_date : task.due_date,
         recurrence_until: recurrence_until !== undefined ? recurrence_until : task.recurrence_until,
+        recurrence_month_mode: recurrence_month_mode !== undefined ? recurrence_month_mode : task.recurrence_month_mode,
+        recurrence_weekday: recurrence_weekday !== undefined ? recurrence_weekday : task.recurrence_weekday,
+        recurrence_week_ordinal: recurrence_week_ordinal !== undefined ? recurrence_week_ordinal : task.recurrence_week_ordinal,
       });
       if (recError) { res.json({ error: recError }, 400); return; }
     }
@@ -628,6 +890,17 @@ function register(router) {
     if (recurrence_freq !== undefined) { fields.push('recurrence_freq = ?'); params.push(recurrence_freq || null); }
     if (recurrence_weekdays !== undefined) { fields.push('recurrence_weekdays = ?'); params.push((recurrence_weekdays || []).join(',') || null); }
     if (recurrence_until !== undefined) { fields.push('recurrence_until = ?'); params.push(recurrence_until || null); }
+    // Ronda 8, punto A4: igual que el resto de los campos de recurrencia,
+    // solo se tocan si vienen en el PATCH — así, al editar una tarea
+    // recurrente YA existente, las ocurrencias futuras que ya se habían
+    // generado con la regla anterior no se alteran (cada una tiene su
+    // propia copia de estos campos, ver createRecurrenceOccurrence): la
+    // edición solo cambia la regla de la tarea RAÍZ, que es la que decide
+    // qué se genera de ahí en más.
+    if (recurrence_month_mode !== undefined) { fields.push('recurrence_month_mode = ?'); params.push(recurrence_freq === null ? null : (recurrence_month_mode || 'dia')); }
+    if (recurrence_weekday !== undefined) { fields.push('recurrence_weekday = ?'); params.push(recurrence_weekday === null || recurrence_weekday === '' ? null : Number(recurrence_weekday)); }
+    if (recurrence_week_ordinal !== undefined) { fields.push('recurrence_week_ordinal = ?'); params.push(recurrence_week_ordinal === null || recurrence_week_ordinal === '' ? null : Number(recurrence_week_ordinal)); }
+    if (recurrence_copy_assignees !== undefined) { fields.push('recurrence_copy_assignees = ?'); params.push(recurrence_copy_assignees ? 1 : 0); }
     if (status !== undefined) {
       fields.push('status = ?'); params.push(status);
       fields.push('completed_at = ?'); params.push(status === 'completada' ? new Date().toISOString() : null);
@@ -637,10 +910,9 @@ function register(router) {
       await db.run(`UPDATE tasks SET ${fields.join(', ')} WHERE id = ?`, params);
     }
     if (assignee_ids !== undefined) await setAssignees(id, assignee_ids);
-    if (status === 'completada') {
-      const fresh = await db.get('SELECT * FROM tasks WHERE id = ?', [id]);
-      await maybeSpawnRecurrence(fresh);
-    }
+    // Ronda 8, punto A4: las ocurrencias ya no se generan al completar (ver
+    // nota en la rama de Staff más arriba) — se generan por fecha, en GET
+    // /api/tasks.
     res.json({ ok: true });
   });
 
@@ -730,6 +1002,14 @@ function register(router) {
     if (fields.length === 0) { res.json({ ok: true }); return; }
     params.push(sub.id);
     await db.run(`UPDATE subtasks SET ${fields.join(', ')} WHERE id = ?`, params);
+    // Ronda 8, punto A1: si cambió el delegado (a otra persona, o a nadie),
+    // a quien TENÍA la delegación puede que ya no le quede ningún motivo
+    // para seguir en la tarea principal (ver maybeRemoveAssignee: no se la
+    // saca si fue asignada de forma directa, o si le queda otra subtarea
+    // delegada ahí).
+    if (assigned_to !== undefined && sub.assigned_to && assigned_to !== sub.assigned_to) {
+      await maybeRemoveAssignee(task.id, sub.assigned_to);
+    }
     // Ronda 7, punto 8: misma corrección que al crearla — si se (re)delega
     // a alguien nuevo, se la agrega a la tarea principal y se le avisa.
     // Si assigned_to no cambió (es la misma persona que ya tenía la
@@ -758,6 +1038,10 @@ function register(router) {
       res.json({ error: 'Solo podés borrar las subtareas que vos mismo creaste' }, 403); return;
     }
     await db.run('DELETE FROM subtasks WHERE id = ?', [sub.id]);
+    // Ronda 8, punto A1: bug real — borrar una subtarea delegada dejaba a
+    // esa persona asignada a la tarea principal para siempre, aunque esa
+    // fuera la única razón por la que estaba ahí.
+    if (sub.assigned_to) await maybeRemoveAssignee(task.id, sub.assigned_to);
     res.json({ ok: true });
   });
 
@@ -825,6 +1109,10 @@ function register(router) {
       'INSERT INTO task_comments (task_id, user_id, body, image_data_url) VALUES (?, ?, ?, ?)',
       [task.id, user.id, body.trim(), image_data_url || null]
     );
+    // Ronda 8, punto A3: avisa a quien creó la tarea, a los asignados
+    // actuales y al supervisor/gerencia que la asignó (salvo a quien
+    // escribió el comentario) que hay un comentario nuevo.
+    await notifyNewComment(user, task, body.trim());
     res.json({ id: result.lastInsertRowid });
   });
 }

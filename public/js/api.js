@@ -109,6 +109,26 @@ const Api = {
   reportData: (params) => api(`/api/reports/data?${new URLSearchParams(params).toString()}`),
   reportExportUrl: (params) => `/api/reports/export?${new URLSearchParams(params).toString()}`,
 
+  // Ronda 8, parte B: módulo Rutinas.
+  rutinaTemplates: (sucursalId) => api(`/api/rutinas/templates${sucursalId ? `?sucursal_id=${sucursalId}` : ''}`),
+  rutinaTemplate: (id) => api(`/api/rutinas/templates/${id}`),
+  createRutinaTemplate: (t) => api('/api/rutinas/templates', { method: 'POST', body: JSON.stringify(t) }),
+  updateRutinaTemplate: (id, t) => api(`/api/rutinas/templates/${id}`, { method: 'PATCH', body: JSON.stringify(t) }),
+  deleteRutinaTemplate: (id) => api(`/api/rutinas/templates/${id}`, { method: 'DELETE' }),
+
+  rutinaInstances: (params = {}) => api(`/api/rutinas/instances?${new URLSearchParams(params).toString()}`),
+  rutinaToday: (params = {}) => api(`/api/rutinas/today?${new URLSearchParams(params).toString()}`),
+  rutinaInstance: (id) => api(`/api/rutinas/instances/${id}`),
+  rutinaAsignar: (id, assignedTo) => api(`/api/rutinas/instances/${id}/asignar`, { method: 'PATCH', body: JSON.stringify({ assigned_to: assignedTo }) }),
+  rutinaIniciar: (id) => api(`/api/rutinas/instances/${id}/iniciar`, { method: 'PATCH' }),
+  rutinaTerminar: (id, photoDataUrl) => api(`/api/rutinas/instances/${id}/terminar`, { method: 'PATCH', body: JSON.stringify({ photo_data_url: photoDataUrl || undefined }) }),
+  rutinaValidar: (id) => api(`/api/rutinas/instances/${id}/validar`, { method: 'PATCH' }),
+  rutinaRehacer: (id, note) => api(`/api/rutinas/instances/${id}/rehacer`, { method: 'PATCH', body: JSON.stringify({ note }) }),
+  rutinaParcial: (id, note) => api(`/api/rutinas/instances/${id}/parcial`, { method: 'PATCH', body: JSON.stringify({ note }) }),
+  rutinaReprogramar: (id, newDate, note) => api(`/api/rutinas/instances/${id}/reprogramar`, { method: 'PATCH', body: JSON.stringify({ new_date: newDate, note }) }),
+  toggleRutinaItem: (id, completed) => api(`/api/rutinas/instance-items/${id}`, { method: 'PATCH', body: JSON.stringify({ completed }) }),
+  rutinaExportUrl: (params) => `/api/rutinas/export?${new URLSearchParams(params).toString()}`,
+
   notifications: () => api('/api/notifications'),
   markNotificationRead: (id) => api(`/api/notifications/${id}/read`, { method: 'POST' }),
   sentNotifications: () => api('/api/notifications/sent'),
@@ -209,9 +229,41 @@ const PRIORITIES = ['baja', 'media', 'alta', 'urgente'];
 const PRIORITY_LABEL = { baja: 'Baja', media: 'Media', alta: 'Alta', urgente: 'Urgente' };
 const SHIFTS = ['mañana', 'tarde', 'noche'];
 const SHIFT_LABEL = { 'mañana': 'Mañana', tarde: 'Tarde', noche: 'Noche' };
-const RECURRENCE_FREQS = ['diaria', 'semanal', 'mensual', 'anual'];
-const RECURRENCE_LABEL = { diaria: 'Diaria', semanal: 'Semanal', mensual: 'Mensual', anual: 'Anual' };
+// Ronda 8, punto A4: se agrega 'quincenal' (cada 2 semanas, en los mismos
+// días elegidos) entre 'semanal' y 'mensual'.
+const RECURRENCE_FREQS = ['diaria', 'semanal', 'quincenal', 'mensual', 'anual'];
+const RECURRENCE_LABEL = { diaria: 'Diaria', semanal: 'Semanal', quincenal: 'Quincenal', mensual: 'Mensual', anual: 'Anual' };
 const WEEKDAY_LABEL = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+// Ronda 8, punto A4: para el modo mensual "primer/último X del mes"
+// (recurrence_month_mode = 'nth_weekday'). -1 = "última", igual que valida
+// el backend (validateRecurrence en tasks.js).
+const WEEK_ORDINAL_LABEL = { 1: 'Primer', 2: 'Segundo', 3: 'Tercer', 4: 'Cuarto', '-1': 'Último' };
+const WEEK_ORDINALS = [1, 2, 3, 4, -1];
+
+// Ronda 8, parte B: Rutinas — espejo manual de las constantes de
+// src/schema.js (igual criterio que PRIORITIES/SHIFTS arriba: el frontend
+// no puede "require" un archivo del servidor, así que se duplican a mano).
+const RUTINA_SECTORS = ['salas', 'banos', 'candy', 'hall', 'deposito', 'staff', 'administracion', 'otro'];
+const RUTINA_SECTOR_LABEL = {
+  salas: 'Salas', banos: 'Baños', candy: 'Candy', hall: 'Hall', deposito: 'Depósito',
+  staff: 'Staff', administracion: 'Administración', otro: 'Otro',
+};
+const RUTINA_RESPONSIBLE_TYPES = ['staff', 'supervisor'];
+const RUTINA_RESPONSIBLE_LABEL = { staff: 'Staff', supervisor: 'Supervisor' };
+const RUTINA_FREQUENCIES = ['semanal', 'quincenal', 'mensual'];
+const RUTINA_FREQUENCY_LABEL = { semanal: 'Semanal', quincenal: 'Quincenal (A/B)', mensual: 'Mensual' };
+const RUTINA_MOMENTS = ['apertura', 'durante_dia', 'cierre'];
+const RUTINA_MOMENT_LABEL = { apertura: 'Apertura', durante_dia: 'Durante el día', cierre: 'Cierre' };
+const RUTINA_INSTANCE_STATUSES = ['pendiente', 'asignada', 'en_curso', 'terminada', 'validada', 'rehacer', 'parcial', 'reprogramada', 'no_hecha'];
+const RUTINA_STATUS_LABEL = {
+  pendiente: 'Pendiente', asignada: 'Asignada', en_curso: 'En curso', terminada: 'Terminada (sin validar)',
+  validada: 'Validada', rehacer: 'Rehacer', parcial: 'Parcial', reprogramada: 'Reprogramada', no_hecha: 'No hecha',
+};
+// Colores por estado, para las tarjetas del calendario semanal.
+const RUTINA_STATUS_COLOR = {
+  pendiente: 'muted', asignada: 'blue', en_curso: 'yellow', terminada: 'orange',
+  validada: 'green', rehacer: 'danger', parcial: 'orange', reprogramada: 'blue', no_hecha: 'danger',
+};
 
 function progressColor(pct) {
   if (pct >= 100) return 'green';
@@ -504,7 +556,16 @@ function renderTopbar(user, activePage) {
   // Administración, que tienen su propia sección de navegación).
   const links = [
     { href: '/board.html', label: 'Operaciones', roles: OPS_NAV_ROLES },
-    { href: '/mi-tablero.html', label: 'Mi Tablero', roles: PERSONAL_TASK_ROLES },
+    // Ronda 8, parte B: Rutinas es un módulo separado de Tareas/Tablero —
+    // Gerencia (sin restricción) y Supervisor (acotado a sus sucursales)
+    // ven el calendario semanal y validan; Staff no tiene este link (sus
+    // rutinas de hoy están dentro de "Mi Tablero").
+    { href: '/rutinas.html', label: 'Rutinas', roles: RUTINAS_NAV_ROLES },
+    // Ronda 8, punto B3c: Staff de Operaciones ahora también entra a "Mi
+    // Tablero" (MI_TABLERO_ACCESS_ROLES = PERSONAL_TASK_ROLES + staff_operaciones)
+    // pero solo ve ahí la sección "Mis rutinas de hoy" — nunca tareas
+    // personales ni "Asignadas a mí" (ver mi-tablero.html).
+    { href: '/mi-tablero.html', label: 'Mi Tablero', roles: MI_TABLERO_ACCESS_ROLES },
     { href: '/calendario.html', label: 'Calendario', roles: CALENDAR_VIEW_ROLES },
     { href: '/objetivos.html', label: 'Objetivos', roles: OPS_NAV_ROLES },
     { href: '/mantenimiento.html', label: 'Mantenimiento', roles: MAINT_NAV_ROLES },

@@ -319,6 +319,49 @@ textarea { width: 100%; min-height: 60px; resize: vertical; }
 .status-en_progreso { background: var(--warn); }
 .status-completada { background: var(--accent-2); }
 
+/* Ronda 8, puntos A2/A3: marca de "Nueva" (tarea nunca abierta por este
+   usuario) y de comentarios sin leer, reutilizadas en board.html y
+   mi-tablero.html (ver renderCard/renderPersonalCard). */
+.card.unread-task { border-left: 3px solid var(--accent); }
+.card .new-badge,
+.card .unread-comments-badge {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  margin-left: 6px;
+  vertical-align: middle;
+  color: #fff;
+}
+.card .new-badge { background: var(--accent); }
+.card .unread-comments-badge { background: var(--danger); }
+
+/* Ronda 8, parte B: tarjetas y pastillas de estado del módulo Rutinas
+   (ver RUTINA_STATUS_COLOR en api.js). */
+.rutina-status { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; color: #fff; white-space: nowrap; }
+.rutina-status.muted { background: var(--muted); }
+.rutina-status.blue { background: var(--brand-blue); }
+.rutina-status.yellow { background: #eab308; }
+.rutina-status.orange { background: #f59e0b; }
+.rutina-status.green { background: var(--accent-2); }
+.rutina-status.danger { background: var(--danger); }
+.rutina-card { border-left: 4px solid var(--border); }
+.rutina-card.status-muted { border-left-color: var(--muted); }
+.rutina-card.status-blue { border-left-color: var(--brand-blue); }
+.rutina-card.status-yellow { border-left-color: #eab308; }
+.rutina-card.status-orange { border-left-color: #f59e0b; }
+.rutina-card.status-green { border-left-color: var(--accent-2); }
+.rutina-card.status-danger { border-left-color: var(--danger); }
+.rutina-week-grid { display: grid; grid-template-columns: repeat(7, minmax(140px, 1fr)); gap: 10px; overflow-x: auto; }
+.rutina-day-col { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px; min-width: 140px; }
+.rutina-day-col .day-head { font-weight: 700; font-size: 12px; text-align: center; margin-bottom: 8px; color: var(--muted); }
+.rutina-day-col .day-head.today { color: var(--accent); }
+.rutina-summary-tiles { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+.rutina-summary-tile { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 16px; min-width: 110px; text-align: center; }
+.rutina-summary-tile .num { font-size: 22px; font-weight: 700; }
+.rutina-summary-tile .lbl { font-size: 11px; color: var(--muted); }
+
 .new-task-form {
   border: 1px dashed var(--border);
   border-radius: 8px;

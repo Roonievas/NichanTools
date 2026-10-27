@@ -101,7 +101,14 @@ const TaskDetail = (() => {
     document.body.appendChild(backdrop);
 
     function notifyChange() { if (onChange) onChange(taskId); }
-    function close() { backdrop.remove(); }
+    // Ronda 8, puntos A2/A3: GET /api/tasks/:id (hecho más arriba, al abrir
+    // esto) ya marcó la tarea como leída y actualizó last_opened_at — así
+    // que cerrar el detalle, aunque no se haya tocado nada más, tiene que
+    // avisarle a la pantalla que lo abrió (board.html/mi-tablero.html) para
+    // que recalcule sus marcas de "Nueva"/comentarios sin leer. Antes
+    // close() no llamaba a notifyChange(), así que esas marcas quedaban
+    // visibles hasta el próximo refresh manual de la pantalla.
+    function close() { backdrop.remove(); notifyChange(); }
 
     function renderView() {
       backdrop.innerHTML = `
@@ -138,6 +145,19 @@ const TaskDetail = (() => {
               <div class="field"><label>Creada por</label><div>${task.creator_name ? escapeHtml(task.creator_name) : '—'}</div></div>
             </div>
           </div>
+
+          ${(canManage || isCreator) && !task.is_personal ? `
+            <!-- Ronda 8, punto A2: quien creó/gestiona la tarea ve quién la
+                 leyó y cuándo (primera apertura de cada quien). -->
+            <div class="drawer-section">
+              <h3>Leída por</h3>
+              <div class="read-by-list" style="font-size:13px; color:var(--muted);">
+                ${(task.read_by || []).length > 0
+                  ? task.read_by.map((r) => `<div>${escapeHtml(r.name)} · ${fmtDateTime(r.read_at)}</div>`).join('')
+                  : '<div>Todavía nadie la abrió</div>'}
+              </div>
+            </div>
+          ` : ''}
 
           ${task.is_personal ? '' : `
             <div class="drawer-section">
@@ -224,8 +244,7 @@ const TaskDetail = (() => {
           try {
             await Api.updateTask(taskId, { assignee_ids: [targetId] });
             errorMsg.textContent = '';
-            notifyChange();
-            close();
+            close(); // ya llama a notifyChange()
           } catch (err) { errorMsg.textContent = err.message; }
         });
       }
@@ -288,8 +307,7 @@ const TaskDetail = (() => {
           deleteBtn.addEventListener('click', async () => {
             if (!confirm('¿Seguro que querés eliminar esta tarea?')) return;
             await Api.deleteTask(taskId);
-            close();
-            notifyChange();
+            close(); // ya llama a notifyChange()
           });
         }
       }
@@ -483,11 +501,32 @@ const TaskDetail = (() => {
               <div class="field"><label>Frecuencia</label>
                 <select id="editRecurFreq">${RECURRENCE_FREQS.map((f) => `<option value="${f}" ${f === task.recurrence_freq ? 'selected' : ''}>${RECURRENCE_LABEL[f]}</option>`).join('')}</select>
               </div>
-              <div class="field" id="recurWeekdaysField" style="display:${task.recurrence_freq === 'semanal' ? 'block' : 'none'};">
+              <div class="field" id="recurWeekdaysField" style="display:${(task.recurrence_freq === 'semanal' || task.recurrence_freq === 'quincenal') ? 'block' : 'none'};">
                 <label>Días de la semana</label>
                 <div class="tag-select">${WEEKDAY_LABEL.map((label, i) => `<label><input type="checkbox" class="recurWeekday" value="${i}" ${weekdays.includes(i) ? 'checked' : ''}/> ${label}</label>`).join('')}</div>
               </div>
+              <!-- Ronda 8, punto A4: modo del mes, solo para 'mensual'. -->
+              <div class="field" id="recurMonthModeField" style="display:${task.recurrence_freq === 'mensual' ? 'block' : 'none'};">
+                <label>Repetir por</label>
+                <select id="editRecurMonthMode">
+                  <option value="dia" ${(task.recurrence_month_mode || 'dia') === 'dia' ? 'selected' : ''}>Día del mes</option>
+                  <option value="nth_weekday" ${task.recurrence_month_mode === 'nth_weekday' ? 'selected' : ''}>Día de la semana (ej. "primer lunes")</option>
+                </select>
+              </div>
+              <div class="grid-2" id="recurNthWeekdayField" style="display:${(task.recurrence_freq === 'mensual' && task.recurrence_month_mode === 'nth_weekday') ? 'flex' : 'none'};">
+                <div class="field"><label>Orden</label>
+                  <select id="editRecurWeekOrdinal">${WEEK_ORDINALS.map((o) => `<option value="${o}" ${Number(task.recurrence_week_ordinal) === o ? 'selected' : ''}>${WEEK_ORDINAL_LABEL[o]}</option>`).join('')}</select>
+                </div>
+                <div class="field"><label>Día</label>
+                  <select id="editRecurWeekday">${WEEKDAY_LABEL.map((label, i) => `<option value="${i}" ${Number(task.recurrence_weekday) === i ? 'selected' : ''}>${label}</option>`).join('')}</select>
+                </div>
+              </div>
               <div class="field"><label>Repetir hasta</label><input type="date" id="editRecurUntil" value="${task.recurrence_until || ''}" /></div>
+              ${task.is_personal ? '' : `
+                <label style="display:flex; align-items:center; gap:6px; font-size:13px; margin-top:6px;">
+                  <input type="checkbox" id="editRecurCopyAssignees" ${task.recurrence_copy_assignees ? 'checked' : ''} /> Copiar asignados al repetir
+                </label>
+              `}
             </div>
           </div>
 
@@ -520,15 +559,24 @@ const TaskDetail = (() => {
       backdrop.querySelector('#editRecurEnabled').addEventListener('change', (e) => {
         backdrop.querySelector('#recurFields').style.display = e.target.checked ? 'block' : 'none';
       });
-      backdrop.querySelector('#editRecurFreq').addEventListener('change', (e) => {
-        backdrop.querySelector('#recurWeekdaysField').style.display = e.target.value === 'semanal' ? 'block' : 'none';
-      });
+      function updateEditRecurFreqUI() {
+        const freq = backdrop.querySelector('#editRecurFreq').value;
+        backdrop.querySelector('#recurWeekdaysField').style.display = (freq === 'semanal' || freq === 'quincenal') ? 'block' : 'none';
+        backdrop.querySelector('#recurMonthModeField').style.display = freq === 'mensual' ? 'block' : 'none';
+        const monthMode = backdrop.querySelector('#editRecurMonthMode').value;
+        backdrop.querySelector('#recurNthWeekdayField').style.display = (freq === 'mensual' && monthMode === 'nth_weekday') ? 'flex' : 'none';
+      }
+      backdrop.querySelector('#editRecurFreq').addEventListener('change', updateEditRecurFreqUI);
+      backdrop.querySelector('#editRecurMonthMode').addEventListener('change', updateEditRecurFreqUI);
 
       backdrop.querySelector('#saveEditBtn').addEventListener('click', async () => {
         const errorMsg = backdrop.querySelector('#editError');
         const title = backdrop.querySelector('#editTitle').value.trim();
         if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
         const recurEnabled = backdrop.querySelector('#editRecurEnabled').checked;
+        const recurFreq = recurEnabled ? backdrop.querySelector('#editRecurFreq').value : null;
+        const recurMonthMode = recurFreq === 'mensual' ? backdrop.querySelector('#editRecurMonthMode').value : 'dia';
+        const copyAssigneesCb = backdrop.querySelector('#editRecurCopyAssignees');
         const payload = {
           title,
           description: backdrop.querySelector('#editDesc').value.trim() || null,
@@ -536,9 +584,17 @@ const TaskDetail = (() => {
           shift: backdrop.querySelector('#editShift').value || null,
           due_date: backdrop.querySelector('#editDue').value || null,
           status: backdrop.querySelector('#editStatus').value,
-          recurrence_freq: recurEnabled ? backdrop.querySelector('#editRecurFreq').value : null,
+          recurrence_freq: recurFreq,
           recurrence_weekdays: recurEnabled ? [...backdrop.querySelectorAll('.recurWeekday:checked')].map((cb) => Number(cb.value)) : [],
           recurrence_until: recurEnabled ? (backdrop.querySelector('#editRecurUntil').value || null) : null,
+          // Ronda 8, punto A4: igual criterio que task-form.js (ver ahí el
+          // comentario completo) — editar la regla de repetición de una
+          // tarea raíz solo afecta a las ocurrencias FUTURAS (las ya
+          // generadas quedan con la regla que tenían al crearse).
+          recurrence_month_mode: recurFreq === 'mensual' ? recurMonthMode : null,
+          recurrence_weekday: (recurFreq === 'mensual' && recurMonthMode === 'nth_weekday') ? Number(backdrop.querySelector('#editRecurWeekday').value) : null,
+          recurrence_week_ordinal: (recurFreq === 'mensual' && recurMonthMode === 'nth_weekday') ? Number(backdrop.querySelector('#editRecurWeekOrdinal').value) : null,
+          recurrence_copy_assignees: recurEnabled && copyAssigneesCb ? copyAssigneesCb.checked : false,
         };
         if (task.is_personal) {
           const sucursalVal = backdrop.querySelector('#editSucursal').value;

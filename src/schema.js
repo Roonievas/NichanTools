@@ -226,6 +226,16 @@ async function init() {
   await ensureAppSettingsRow();
   const personalIds = await ensurePersonalPlaceholder();
   await migratePersonalTasksIntoTasks(personalIds);
+
+  // ---------------------------------------------------------------------
+  // Ronda 8
+  // ---------------------------------------------------------------------
+  await migrateTaskAssigneeViaSubtask(isPg);
+  await migrateTaskReadsTable(isPg);
+  await migrateRecurrenceV2Columns(isPg);
+  await migrateRutinasTables(isPg);
+  await migrateRonda8Indexes();
+  await backfillTaskReads();
 }
 
 // Agrega columnas nuevas a "tasks" si vienen de una versión anterior de la
@@ -850,4 +860,243 @@ async function migratePersonalTasksIntoTasks({ areaId, sucursalId }) {
   }
 }
 
-module.exports = { init };
+// ---------------------------------------------------------------------
+// Ronda 8
+// ---------------------------------------------------------------------
+
+// Punto A1: distingue si una fila de task_assignees se agregó de forma
+// DIRECTA (alguien con gestión puso a esa persona en "Asignados", o la
+// delegación de la tarea COMPLETA) de si se agregó SOLO como efecto
+// colateral de delegarle una subtarea (ensureAssignee, Ronda 7 punto 8).
+// Hace falta para poder sacarla de la tarea principal cuando esa subtarea
+// se borra o se redelega, sin tocar a nadie que de verdad fue asignado a
+// propósito. Las filas que ya existían quedan en 0 (directas) por default:
+// es la mejor aproximación posible sin inventar un historial que no existía
+// (mismo criterio que ya usa migrateSubtaskOwnership más arriba).
+async function migrateTaskAssigneeViaSubtask(isPg) {
+  if (!(await columnExists('task_assignees', 'via_subtask', isPg))) {
+    await db.exec('ALTER TABLE task_assignees ADD COLUMN via_subtask INTEGER NOT NULL DEFAULT 0');
+  }
+}
+
+// Puntos A2/A3: "leída" por usuario (read_at = la primera vez que la abrió,
+// para mostrarle a quien creó/asignó la tarea quién la leyó y cuándo) y
+// "última vez que la abrió" (last_opened_at, que se actualiza en CADA
+// apertura) — esta segunda columna es la que decide si hay comentarios
+// nuevos sin leer (cualquier comentario posterior a la última apertura de
+// ESE usuario cuenta como "sin leer" para él).
+async function migrateTaskReadsTable(isPg) {
+  const ts = isPg ? 'TIMESTAMP' : 'TEXT';
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS task_reads (
+      task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      read_at ${ts},
+      last_opened_at ${ts},
+      PRIMARY KEY (task_id, user_id)
+    );
+  `);
+}
+
+// Punto A4: columnas nuevas para los modos de recurrencia que se agregan
+// esta ronda (antes solo existían diaria/semanal/mensual-por-día/anual).
+//  - recurrence_month_mode: 'dia' (el día del mes de siempre, es el default
+//    si la tarea ya tenía mensual) | 'nth_weekday' ("primer/último X del
+//    mes", nuevo).
+//  - recurrence_weekday / recurrence_week_ordinal: para 'nth_weekday'
+//    (0=domingo..6=sábado; ordinal 1..4 = esa semana del mes, -1 = última).
+//  - recurrence_copy_assignees: si al generar una ocurrencia nueva se
+//    copian los asignados actuales de la tarea (0 = no, que pasa a ser el
+//    comportamiento por default pedido esta ronda; antes siempre se
+//    copiaban, sin que hubiera manera de elegir).
+async function migrateRecurrenceV2Columns(isPg) {
+  const newColumns = [
+    { name: 'recurrence_month_mode', ddl: "TEXT DEFAULT 'dia'" },
+    { name: 'recurrence_weekday', ddl: 'INTEGER' },
+    { name: 'recurrence_week_ordinal', ddl: 'INTEGER' },
+    { name: 'recurrence_copy_assignees', ddl: 'INTEGER NOT NULL DEFAULT 0' },
+  ];
+  for (const col of newColumns) {
+    if (!(await columnExists('tasks', col.name, isPg))) {
+      await db.exec(`ALTER TABLE tasks ADD COLUMN ${col.name} ${col.ddl}`);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------
+// Parte B: módulo "Rutinas" — obligaciones fijas de limpieza/control que se
+// miden por cumplimiento, separadas de las tareas de Operaciones y del
+// Calendario de eventos existente. Dos niveles: la PLANTILLA (lo que carga
+// Gerencia, con su frecuencia/checklist) y la INSTANCIA semanal (una fila
+// por semana real, con su propio estado/checklist/foto — igual patrón que
+// "root recurrente" vs. "ocurrencia" ya usado en tasks, pero en tablas
+// propias porque el ciclo de vida (validar, rehacer, parcial, reprogramar)
+// no tiene nada que ver con el de una tarea).
+// ---------------------------------------------------------------------
+const RUTINA_SECTORS = ['salas', 'banos', 'candy', 'hall', 'deposito', 'staff', 'administracion', 'otro'];
+const RUTINA_RESPONSIBLE_TYPES = ['staff', 'supervisor'];
+const RUTINA_FREQUENCIES = ['semanal', 'quincenal', 'mensual'];
+const RUTINA_MOMENTS = ['apertura', 'durante_dia', 'cierre'];
+const RUTINA_INSTANCE_STATUSES = [
+  'pendiente', 'asignada', 'en_curso', 'terminada', 'validada', 'rehacer', 'parcial', 'reprogramada', 'no_hecha',
+];
+
+async function migrateRutinasTables(isPg) {
+  const idType = isPg ? 'SERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
+  const ts = isPg ? 'TIMESTAMP' : 'TEXT';
+  const now = isPg ? '(NOW())' : "(datetime('now'))";
+
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS rutina_templates (
+      id ${idType},
+      title TEXT NOT NULL,
+      description TEXT,
+      sucursal_id INTEGER NOT NULL REFERENCES sucursales(id) ON DELETE CASCADE,
+      sector TEXT NOT NULL CHECK (sector IN (${RUTINA_SECTORS.map((s) => `'${s}'`).join(',')})),
+      responsible_type TEXT NOT NULL CHECK (responsible_type IN (${RUTINA_RESPONSIBLE_TYPES.map((s) => `'${s}'`).join(',')})),
+      frequency_type TEXT NOT NULL CHECK (frequency_type IN (${RUTINA_FREQUENCIES.map((s) => `'${s}'`).join(',')})),
+      weekdays TEXT,
+      quincenal_week TEXT CHECK (quincenal_week IN ('A','B')),
+      monthly_week_ordinal INTEGER,
+      monthly_weekday INTEGER,
+      ab_enabled INTEGER NOT NULL DEFAULT 0,
+      ab_anchor_date TEXT,
+      description_b TEXT,
+      backup_weekday INTEGER,
+      moment TEXT NOT NULL DEFAULT 'durante_dia' CHECK (moment IN (${RUTINA_MOMENTS.map((s) => `'${s}'`).join(',')})),
+      shift TEXT,
+      photo_required INTEGER NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1,
+      start_date TEXT NOT NULL,
+      created_by INTEGER REFERENCES users(id),
+      created_at ${ts} DEFAULT ${now}
+    );
+
+    CREATE TABLE IF NOT EXISTS rutina_template_items (
+      id ${idType},
+      template_id INTEGER NOT NULL REFERENCES rutina_templates(id) ON DELETE CASCADE,
+      version TEXT CHECK (version IN ('A','B')),
+      title TEXT NOT NULL,
+      position INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS rutina_instances (
+      id ${idType},
+      template_id INTEGER NOT NULL REFERENCES rutina_templates(id) ON DELETE CASCADE,
+      occurrence_key TEXT NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT,
+      sucursal_id INTEGER NOT NULL REFERENCES sucursales(id),
+      sector TEXT NOT NULL,
+      responsible_type TEXT NOT NULL,
+      moment TEXT NOT NULL,
+      shift TEXT,
+      photo_required INTEGER NOT NULL DEFAULT 0,
+      version TEXT CHECK (version IN ('A','B')),
+      week_start_date TEXT NOT NULL,
+      scheduled_date TEXT NOT NULL,
+      original_scheduled_date TEXT NOT NULL,
+      backup_weekday INTEGER,
+      status TEXT NOT NULL DEFAULT 'pendiente' CHECK (status IN (${RUTINA_INSTANCE_STATUSES.map((s) => `'${s}'`).join(',')})),
+      assigned_to INTEGER REFERENCES users(id),
+      assigned_by INTEGER REFERENCES users(id),
+      assigned_at ${ts},
+      started_at ${ts},
+      completed_at ${ts},
+      completed_by INTEGER REFERENCES users(id),
+      photo_data_url TEXT,
+      partial_note TEXT,
+      validated_by INTEGER REFERENCES users(id),
+      validated_at ${ts},
+      created_at ${ts} DEFAULT ${now}
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS rutina_instances_template_occurrence_uidx ON rutina_instances(template_id, occurrence_key);
+
+    CREATE TABLE IF NOT EXISTS rutina_instance_items (
+      id ${idType},
+      instance_id INTEGER NOT NULL REFERENCES rutina_instances(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      completed INTEGER NOT NULL DEFAULT 0,
+      position INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS rutina_instance_history (
+      id ${idType},
+      instance_id INTEGER NOT NULL REFERENCES rutina_instances(id) ON DELETE CASCADE,
+      changed_by INTEGER REFERENCES users(id),
+      old_status TEXT,
+      new_status TEXT NOT NULL,
+      note TEXT,
+      created_at ${ts} DEFAULT ${now}
+    );
+  `);
+}
+
+async function migrateRonda8Indexes() {
+  await db.exec(`
+    CREATE INDEX IF NOT EXISTS task_reads_user_id_idx ON task_reads(user_id);
+    CREATE INDEX IF NOT EXISTS rutina_templates_sucursal_id_idx ON rutina_templates(sucursal_id);
+    CREATE INDEX IF NOT EXISTS rutina_templates_active_idx ON rutina_templates(active);
+    CREATE INDEX IF NOT EXISTS rutina_template_items_template_id_idx ON rutina_template_items(template_id);
+    CREATE INDEX IF NOT EXISTS rutina_instances_template_id_idx ON rutina_instances(template_id);
+    CREATE INDEX IF NOT EXISTS rutina_instances_sucursal_id_idx ON rutina_instances(sucursal_id);
+    CREATE INDEX IF NOT EXISTS rutina_instances_scheduled_date_idx ON rutina_instances(scheduled_date);
+    CREATE INDEX IF NOT EXISTS rutina_instances_status_idx ON rutina_instances(status);
+    CREATE INDEX IF NOT EXISTS rutina_instances_assigned_to_idx ON rutina_instances(assigned_to);
+    CREATE INDEX IF NOT EXISTS rutina_instance_items_instance_id_idx ON rutina_instance_items(instance_id);
+    CREATE INDEX IF NOT EXISTS rutina_instance_history_instance_id_idx ON rutina_instance_history(instance_id);
+  `);
+}
+
+// Punto A2: evita que, apenas se despliega esta ronda, TODAS las tareas ya
+// existentes aparezcan como "Nueva" para todo el mundo. Se marcan como ya
+// leídas (a esta fecha) para quien la creó, cada asignado actual, y — en
+// tareas personales — su dueño. Quien nunca tuvo relación directa con la
+// tarea (ej. un gerente mirando el área de otro) sí puede llegar a ver
+// "Nueva" la primera vez que la abra, lo cual es razonable: para esa
+// persona, de verdad es la primera vez que la "lee" en el sistema.
+async function backfillTaskReads() {
+  // Mismo formato que `datetime('now')` de SQLite ("YYYY-MM-DD HH:MM:SS",
+  // sin milisegundos ni "T"/"Z") — ver el comentario en nowSqlTimestamp()
+  // de src/routes/tasks.js: si esto quedara en formato ISO, la comparación
+  // de texto contra task_comments.created_at (columna TEXT) nunca
+  // detectaría comentarios nuevos como "no leídos".
+  const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+  const assigneePending = await db.all(`
+    SELECT ta.task_id, ta.user_id FROM task_assignees ta
+    WHERE NOT EXISTS (SELECT 1 FROM task_reads tr WHERE tr.task_id = ta.task_id AND tr.user_id = ta.user_id)
+  `);
+  for (const r of assigneePending) {
+    await db.run(
+      'INSERT INTO task_reads (task_id, user_id, read_at, last_opened_at) VALUES (?, ?, ?, ?)',
+      [r.task_id, r.user_id, now, now]
+    );
+  }
+  const creatorPending = await db.all(`
+    SELECT id AS task_id, created_by AS user_id FROM tasks
+    WHERE created_by IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM task_reads tr WHERE tr.task_id = tasks.id AND tr.user_id = tasks.created_by)
+  `);
+  for (const r of creatorPending) {
+    await db.run(
+      'INSERT INTO task_reads (task_id, user_id, read_at, last_opened_at) VALUES (?, ?, ?, ?)',
+      [r.task_id, r.user_id, now, now]
+    );
+  }
+  const ownerPending = await db.all(`
+    SELECT id AS task_id, owner_id AS user_id FROM tasks
+    WHERE is_personal = 1 AND owner_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM task_reads tr WHERE tr.task_id = tasks.id AND tr.user_id = tasks.owner_id)
+  `);
+  for (const r of ownerPending) {
+    await db.run(
+      'INSERT INTO task_reads (task_id, user_id, read_at, last_opened_at) VALUES (?, ?, ?, ?)',
+      [r.task_id, r.user_id, now, now]
+    );
+  }
+}
+
+module.exports = {
+  init,
+  RUTINA_SECTORS, RUTINA_RESPONSIBLE_TYPES, RUTINA_FREQUENCIES, RUTINA_MOMENTS, RUTINA_INSTANCE_STATUSES,
+};

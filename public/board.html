@@ -391,10 +391,14 @@ function renderCard(t) {
   const overdue = t.status !== 'completada' && isOverdue(t.due_date);
   const color = progressColor(t.progress);
   const canDrag = OPS_MANAGE_ROLES.includes(currentUser.role);
+  // Ronda 8, puntos A2/A3: "Nueva" (este usuario nunca abrió el detalle) y
+  // comentarios sin leer desde la última vez que lo abrió — ambos vienen
+  // calculados desde el backend (attachExtras, GET /api/tasks) por usuario
+  // viendo la lista, no por tarea en general.
   return `
-    <div class="card ${t.status}" draggable="true" data-task-id="${t.id}">
+    <div class="card ${t.status} ${t.unread ? 'unread-task' : ''}" draggable="true" data-task-id="${t.id}">
       ${canDrag ? '<span class="drag-handle" title="Arrastrar para reasignar">⠿</span>' : ''}
-      <div class="title card-title-clamp">${escapeHtml(t.title)} ${t.recurrence_freq ? '<span title="Tarea recurrente">🔁</span>' : ''}</div>
+      <div class="title card-title-clamp">${escapeHtml(t.title)} ${t.recurrence_freq ? '<span title="Tarea recurrente">🔁</span>' : ''}${t.unread ? '<span class="new-badge">Nueva</span>' : ''}${t.unread_comments > 0 ? `<span class="unread-comments-badge" title="Comentarios sin leer">💬 ${t.unread_comments}</span>` : ''}</div>
       <div class="meta">
         <span class="priority-badge priority-${t.priority}">${PRIORITY_LABEL[t.priority] || t.priority}</span>
         ${t.due_date ? `<span class="due ${overdue ? 'overdue' : ''}">${fmtDate(t.due_date)}</span>` : ''}
@@ -417,7 +421,7 @@ function renderList(filtered) {
     const color = progressColor(t.progress);
     return `
       <tr data-task-id="${t.id}">
-        <td>${escapeHtml(t.title)} ${t.recurrence_freq ? '🔁' : ''}</td>
+        <td>${escapeHtml(t.title)} ${t.recurrence_freq ? '🔁' : ''}${t.unread ? '<span class="new-badge">Nueva</span>' : ''}${t.unread_comments > 0 ? `<span class="unread-comments-badge" title="Comentarios sin leer">💬 ${t.unread_comments}</span>` : ''}</td>
         <td>${t.assignees.map((a) => escapeHtml(a.name)).join(', ') || '<span style="color:var(--muted)">Sin asignar</span>'}</td>
         <td><span class="priority-badge priority-${t.priority}">${PRIORITY_LABEL[t.priority] || t.priority}</span></td>
         <td>${t.shift ? SHIFT_LABEL[t.shift] : '—'}</td>

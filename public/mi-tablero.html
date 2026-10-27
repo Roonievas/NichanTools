@@ -9,52 +9,72 @@
 <body>
 <div class="topbar" id="topbar"></div>
 <div class="container">
-  <div class="board-toolbar">
-    <h1 style="margin:0">Mis tareas personales</h1>
-    <div style="display:flex; gap:10px; align-items:center;">
-      <!-- Sección 14: "Completadas" es una pestaña que SIEMPRE está
-           visible (nunca se oculta) — no es un botón que a veces aparece y
-           a veces no. Lo que cambia según el día es qué tareas se listan
-           en "Pendientes" (ver renderPersonalBoard), nunca la pestaña. -->
-      <div class="view-toggle" id="personalViewToggle">
-        <button id="personalPendientesBtn" class="active" data-view="pendientes">Pendientes</button>
-        <button id="personalCompletadasBtn" data-view="completadas">Completadas</button>
+  <!-- Ronda 8, punto B3c: Staff de Operaciones entra a esta página SOLO
+       por "Mis rutinas de hoy" más abajo — nunca tiene tareas personales
+       ni la tabla "Asignadas a mí" (eso sigue siendo exclusivo de los
+       roles gerenciales/Supervisor de PERSONAL_TASK_ROLES), así que todo
+       este bloque se oculta por completo para ese rol. -->
+  <div id="personalTasksSection">
+    <div class="board-toolbar">
+      <h1 style="margin:0">Mis tareas personales</h1>
+      <div style="display:flex; gap:10px; align-items:center;">
+        <!-- Sección 14: "Completadas" es una pestaña que SIEMPRE está
+             visible (nunca se oculta) — no es un botón que a veces aparece y
+             a veces no. Lo que cambia según el día es qué tareas se listan
+             en "Pendientes" (ver renderPersonalBoard), nunca la pestaña. -->
+        <div class="view-toggle" id="personalViewToggle">
+          <button id="personalPendientesBtn" class="active" data-view="pendientes">Pendientes</button>
+          <button id="personalCompletadasBtn" data-view="completadas">Completadas</button>
+        </div>
+        <button class="btn" id="newPersonalBtn">+ Nueva tarea personal</button>
       </div>
-      <button class="btn" id="newPersonalBtn">+ Nueva tarea personal</button>
     </div>
-  </div>
-  <p style="color:var(--muted); font-size:13px; margin-top:-10px;">
-    Son privadas: solo vos las ves, para organizarte el día a día. Tienen las mismas opciones que las
-    tareas de los tableros (descripción, foto, subtareas, etc.), pero no son tareas delegadas ni las ve nadie más.
-  </p>
-
-  <div class="board" id="personalBoard"></div>
-  <div class="card-panel" id="personalCompletedPanel" style="display:none;">
-    <p style="color:var(--muted); font-size:13px; margin-top:0;">
-      Historial completo de tareas personales completadas (no se borran de la base; una tarea completada
-      deja de listarse en "Pendientes" al otro día, pero siempre se puede consultar acá).
+    <p style="color:var(--muted); font-size:13px; margin-top:-10px;">
+      Son privadas: solo vos las ves, para organizarte el día a día. Tienen las mismas opciones que las
+      tareas de los tableros (descripción, foto, subtareas, etc.), pero no son tareas delegadas ni las ve nadie más.
     </p>
-    <div class="table-scroll">
-      <table class="list-table">
-        <thead><tr><th>Tarea</th><th>Completada</th><th>Vencimiento</th></tr></thead>
-        <tbody id="personalCompletedBody"></tbody>
-      </table>
+
+    <div class="board" id="personalBoard"></div>
+    <div class="card-panel" id="personalCompletedPanel" style="display:none;">
+      <p style="color:var(--muted); font-size:13px; margin-top:0;">
+        Historial completo de tareas personales completadas (no se borran de la base; una tarea completada
+        deja de listarse en "Pendientes" al otro día, pero siempre se puede consultar acá).
+      </p>
+      <div class="table-scroll">
+        <table class="list-table">
+          <thead><tr><th>Tarea</th><th>Completada</th><th>Vencimiento</th></tr></thead>
+          <tbody id="personalCompletedBody"></tbody>
+        </table>
+      </div>
+      <div class="empty-state" id="personalCompletedEmpty" style="display:none">Todavía no completaste ninguna tarea personal.</div>
     </div>
-    <div class="empty-state" id="personalCompletedEmpty" style="display:none">Todavía no completaste ninguna tarea personal.</div>
+
+    <h1 style="margin:36px 0 4px;">Asignadas a mí (todas las sucursales)</h1>
+    <p style="color:var(--muted); font-size:13px; margin-top:0;">
+      Tareas del tablero general en las que estás como asignado, sin importar la sucursal o el área.
+    </p>
+    <div class="card-panel">
+      <div class="table-scroll">
+        <table class="list-table">
+          <thead><tr><th>Tarea</th><th>Sucursal</th><th>Área</th><th>Prioridad</th><th>Vencimiento</th><th>Progreso</th></tr></thead>
+          <tbody id="assignedBody"></tbody>
+        </table>
+      </div>
+      <div class="empty-state" id="assignedEmpty" style="display:none">No tenés tareas asignadas por ahora.</div>
+    </div>
   </div>
 
-  <h1 style="margin:36px 0 4px;">Asignadas a mí (todas las sucursales)</h1>
-  <p style="color:var(--muted); font-size:13px; margin-top:0;">
-    Tareas del tablero general en las que estás como asignado, sin importar la sucursal o el área.
-  </p>
-  <div class="card-panel">
-    <div class="table-scroll">
-      <table class="list-table">
-        <thead><tr><th>Tarea</th><th>Sucursal</th><th>Área</th><th>Prioridad</th><th>Vencimiento</th><th>Progreso</th></tr></thead>
-        <tbody id="assignedBody"></tbody>
-      </table>
-    </div>
-    <div class="empty-state" id="assignedEmpty" style="display:none">No tenés tareas asignadas por ahora.</div>
+  <!-- Ronda 8, punto B3c: sección de Rutinas para Staff de Operaciones —
+       separada de Tareas/Tablero a propósito (mismo criterio que el resto
+       del módulo Rutinas). Oculta para el resto de los roles, que ya
+       tienen su propia pantalla en /rutinas.html. -->
+  <div id="staffRutinasSection" style="display:none;">
+    <h1 style="margin:0 0 4px;">Mis rutinas de hoy</h1>
+    <p style="color:var(--muted); font-size:13px; margin-top:0;">
+      Obligaciones fijas de limpieza/control asignadas a vos para hoy — no son tareas.
+    </p>
+    <div class="board" id="staffRutinasList"></div>
+    <div class="empty-state" id="staffRutinasEmpty" style="display:none">No tenés rutinas asignadas para hoy.</div>
   </div>
 </div>
 
@@ -72,8 +92,17 @@ const P_STATUS_CYCLE = { pendiente: 'en_progreso', en_progreso: 'completada', co
 (async () => {
   currentUser = await requireSession();
   if (!currentUser) return;
-  if (!PERSONAL_TASK_ROLES.includes(currentUser.role)) { window.location.href = roleHome(currentUser.role); return; }
+  if (!MI_TABLERO_ACCESS_ROLES.includes(currentUser.role)) { window.location.href = roleHome(currentUser.role); return; }
   renderTopbar(currentUser, '/mi-tablero.html');
+
+  const isStaffOperaciones = currentUser.role === 'staff_operaciones';
+  document.getElementById('personalTasksSection').style.display = isStaffOperaciones ? 'none' : 'block';
+  document.getElementById('staffRutinasSection').style.display = isStaffOperaciones ? 'block' : 'none';
+
+  if (isStaffOperaciones) {
+    await loadStaffRutinas();
+    return;
+  }
 
   await loadPersonal();
   await loadAssigned();
@@ -84,6 +113,117 @@ const P_STATUS_CYCLE = { pendiente: 'en_progreso', en_progreso: 'completada', co
   document.getElementById('personalPendientesBtn').addEventListener('click', () => setPersonalView('pendientes'));
   document.getElementById('personalCompletadasBtn').addEventListener('click', () => setPersonalView('completadas'));
 })();
+
+// ---------------------------------------------------------------------
+// Rutinas de hoy (Staff de Operaciones) — checklist-gated: el botón
+// "Terminada" se habilita solo cuando TODO el checklist está marcado (el
+// backend valida lo mismo, ver PATCH /api/rutinas/instances/:id/terminar).
+// ---------------------------------------------------------------------
+async function loadStaffRutinas() {
+  const instances = await Api.rutinaToday();
+  const list = document.getElementById('staffRutinasList');
+  document.getElementById('staffRutinasEmpty').style.display = instances.length === 0 ? 'block' : 'none';
+  list.innerHTML = instances.map((i) => `
+    <div class="column" style="min-width:260px;">
+      <div class="column-header"><span>${escapeHtml(RUTINA_SECTOR_LABEL[i.sector] || i.sector)}</span></div>
+      <div class="column-body">
+        <div class="card rutina-card status-${RUTINA_STATUS_COLOR[i.status]}" data-id="${i.id}" style="cursor:pointer;">
+          <div class="title card-title-clamp">${escapeHtml(i.title)}</div>
+          <div class="meta" style="margin-top:4px;"><span class="rutina-status ${RUTINA_STATUS_COLOR[i.status]}">${RUTINA_STATUS_LABEL[i.status]}</span><span>${i.items_total > 0 ? `${i.items_done}/${i.items_total}` : ''}</span></div>
+        </div>
+      </div>
+    </div>
+  `).join('');
+  list.querySelectorAll('.rutina-card').forEach((card) => card.addEventListener('click', () => openStaffRutinaDetail(Number(card.dataset.id))));
+}
+
+async function openStaffRutinaDetail(id) {
+  let inst = await Api.rutinaInstance(id);
+  const backdrop = document.createElement('div');
+  backdrop.className = 'drawer-backdrop';
+  document.body.appendChild(backdrop);
+  function close() { backdrop.remove(); }
+  let photoDataUrl = null;
+
+  function allItemsDone() { return (inst.items || []).length === 0 || inst.items.every((it) => it.completed); }
+
+  function render() {
+    backdrop.innerHTML = `
+      <div class="drawer">
+        <div class="drawer-header"><h2>${escapeHtml(inst.title)}</h2><button class="drawer-close">&times;</button></div>
+        <span class="rutina-status ${RUTINA_STATUS_COLOR[inst.status]}">${RUTINA_STATUS_LABEL[inst.status]}</span>
+        ${inst.description ? `<div class="drawer-section"><h3>Descripción</h3><div class="desc-readonly">${escapeHtml(inst.description)}</div></div>` : ''}
+        <div class="drawer-section">
+          <h3>Checklist</h3>
+          <div id="staffRutItemsList"></div>
+        </div>
+        ${inst.photo_required ? `
+          <div class="drawer-section">
+            <h3>Foto ${inst.photo_data_url ? '' : '(obligatoria para terminar)'}</h3>
+            ${inst.photo_data_url ? `<img src="${inst.photo_data_url}" style="max-width:220px; border-radius:8px;" />` : `
+              <label for="staffRutPhotoInput" class="btn secondary small file-label">📷 Subir foto</label>
+              <input type="file" accept="image/*" id="staffRutPhotoInput" class="visually-hidden" />
+              <span id="staffRutPhotoName" style="font-size:12px; color:var(--muted);"></span>
+            `}
+          </div>
+        ` : ''}
+        <div class="modal-actions">
+          ${['asignada', 'pendiente', 'rehacer'].includes(inst.status) ? '<button class="btn secondary" id="staffBtnIniciar">Empezar</button>' : ''}
+          ${['asignada', 'en_curso', 'rehacer', 'pendiente'].includes(inst.status) ? `<button class="btn" id="staffBtnTerminar" ${allItemsDone() && (!inst.photo_required || inst.photo_data_url || photoDataUrl) ? '' : 'disabled'}>Marcar terminada</button>` : ''}
+          ${!['validada'].includes(inst.status) ? '<button class="btn secondary" id="staffBtnParcial">Parcial (con nota)</button>' : ''}
+        </div>
+        <div class="error-msg" id="staffRutError"></div>
+      </div>
+    `;
+    backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
+    backdrop.querySelector('.drawer-close').addEventListener('click', close);
+    renderItems();
+
+    const photoInput = backdrop.querySelector('#staffRutPhotoInput');
+    if (photoInput) photoInput.addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      try { photoDataUrl = await compressImage(file); backdrop.querySelector('#staffRutPhotoName').textContent = file.name; render(); } catch { photoDataUrl = null; }
+    });
+    const btnIniciar = backdrop.querySelector('#staffBtnIniciar');
+    if (btnIniciar) btnIniciar.addEventListener('click', async () => {
+      try { await Api.rutinaIniciar(id); inst = await Api.rutinaInstance(id); render(); } catch (err) { backdrop.querySelector('#staffRutError').textContent = err.message; }
+    });
+    const btnTerminar = backdrop.querySelector('#staffBtnTerminar');
+    if (btnTerminar) btnTerminar.addEventListener('click', async () => {
+      try { await Api.rutinaTerminar(id, photoDataUrl); close(); await loadStaffRutinas(); } catch (err) { backdrop.querySelector('#staffRutError').textContent = err.message; }
+    });
+    const btnParcial = backdrop.querySelector('#staffBtnParcial');
+    if (btnParcial) btnParcial.addEventListener('click', async () => {
+      const note = prompt('¿Qué parte quedó pendiente?');
+      if (!note || !note.trim()) return;
+      try { await Api.rutinaParcial(id, note.trim()); close(); await loadStaffRutinas(); } catch (err) { backdrop.querySelector('#staffRutError').textContent = err.message; }
+    });
+  }
+
+  function renderItems() {
+    const el = backdrop.querySelector('#staffRutItemsList');
+    el.innerHTML = (inst.items || []).map((it) => `
+      <div class="subtask-row ${it.completed ? 'completed' : ''}" data-id="${it.id}">
+        <input type="checkbox" ${it.completed ? 'checked' : ''} ${['asignada', 'en_curso', 'rehacer', 'pendiente'].includes(inst.status) ? '' : 'disabled'} />
+        <span class="subtask-title">${escapeHtml(it.title)}</span>
+      </div>
+    `).join('') || '<div style="color:var(--muted); font-size:13px;">Esta rutina no tiene checklist</div>';
+    el.querySelectorAll('input[type=checkbox]').forEach((cb) => {
+      cb.addEventListener('change', async () => {
+        const itemId = Number(cb.closest('.subtask-row').dataset.id);
+        try {
+          await Api.toggleRutinaItem(itemId, cb.checked);
+          const item = inst.items.find((i) => i.id === itemId);
+          item.completed = cb.checked;
+          render();
+        } catch (err) { alert(err.message); cb.checked = !cb.checked; }
+      });
+    });
+  }
+
+  render();
+}
 
 function setPersonalView(view) {
   personalView = view;
@@ -175,8 +315,8 @@ function renderPersonalCard(t) {
   const overdue = t.status !== 'completada' && isOverdue(t.due_date);
   const color = progressColor(t.progress);
   return `
-    <div class="card p-card" data-id="${t.id}">
-      <div class="title card-title-clamp">${escapeHtml(t.title)} ${t.recurrence_freq ? '<span title="Tarea recurrente">🔁</span>' : ''}</div>
+    <div class="card p-card ${t.unread ? 'unread-task' : ''}" data-id="${t.id}">
+      <div class="title card-title-clamp">${escapeHtml(t.title)} ${t.recurrence_freq ? '<span title="Tarea recurrente">🔁</span>' : ''}${t.unread ? '<span class="new-badge">Nueva</span>' : ''}${t.unread_comments > 0 ? `<span class="unread-comments-badge" title="Comentarios sin leer">💬 ${t.unread_comments}</span>` : ''}</div>
       ${t.due_date ? `<div class="meta"><span class="due ${overdue ? 'overdue' : ''}">${fmtDate(t.due_date)}</span></div>` : ''}
       <div class="task-progress"><div class="fill ${color}" style="width:${t.progress}%"></div></div>
       <div class="progress-label">
@@ -197,7 +337,7 @@ async function loadAssigned() {
     const color = progressColor(t.progress);
     return `
       <tr data-task-id="${t.id}">
-        <td>${escapeHtml(t.title)}</td>
+        <td>${escapeHtml(t.title)}${t.unread ? '<span class="new-badge">Nueva</span>' : ''}${t.unread_comments > 0 ? `<span class="unread-comments-badge" title="Comentarios sin leer">💬 ${t.unread_comments}</span>` : ''}</td>
         <td>${escapeHtml(t.sucursal_name || '—')}</td>
         <td>${escapeHtml(t.area_name || '—')}</td>
         <td><span class="priority-badge priority-${t.priority}">${PRIORITY_LABEL[t.priority] || t.priority}</span></td>

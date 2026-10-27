@@ -72,7 +72,27 @@ const TaskForm = (() => {
               <label>Días de la semana</label>
               <div class="tag-select" id="tfRecurWeekdays"></div>
             </div>
+            <!-- Ronda 8, punto A4: modo del mes, solo para frecuencia
+                 "mensual" — "Día del mes" (de siempre, usa el día de la
+                 fecha límite) o "Primer/último X del mes" (día de la
+                 semana + orden). -->
+            <div class="field" id="tfRecurMonthModeField" style="display:none;">
+              <label>Repetir por</label>
+              <select id="tfRecurMonthMode">
+                <option value="dia">Día del mes</option>
+                <option value="nth_weekday">Día de la semana (ej. "primer lunes")</option>
+              </select>
+            </div>
+            <div class="grid-2" id="tfRecurNthWeekdayField" style="display:none;">
+              <div class="field"><label>Orden</label><select id="tfRecurWeekOrdinal"></select></div>
+              <div class="field"><label>Día</label><select id="tfRecurWeekday"></select></div>
+            </div>
             <div class="field"><label>Repetir hasta</label><input type="date" id="tfRecurUntil" /></div>
+            ${mode === 'board' ? `
+              <label style="display:flex; align-items:center; gap:6px; font-size:13px; margin-top:6px;">
+                <input type="checkbox" id="tfRecurCopyAssignees" /> Copiar asignados al repetir
+              </label>
+            ` : ''}
           </div>
         </div>
 
@@ -89,6 +109,8 @@ const TaskForm = (() => {
     backdrop.querySelector('#tfShift').innerHTML += SHIFTS.map((s) => `<option value="${s}">${SHIFT_LABEL[s]}</option>`).join('');
     backdrop.querySelector('#tfRecurFreq').innerHTML = RECURRENCE_FREQS.map((f) => `<option value="${f}">${RECURRENCE_LABEL[f]}</option>`).join('');
     backdrop.querySelector('#tfRecurWeekdays').innerHTML = WEEKDAY_LABEL.map((label, i) => `<label><input type="checkbox" class="tfRecurWeekdayCb" value="${i}" /> ${label}</label>`).join('');
+    backdrop.querySelector('#tfRecurWeekOrdinal').innerHTML = WEEK_ORDINALS.map((o) => `<option value="${o}">${WEEK_ORDINAL_LABEL[o]}</option>`).join('');
+    backdrop.querySelector('#tfRecurWeekday').innerHTML = WEEKDAY_LABEL.map((label, i) => `<option value="${i}">${label}</option>`).join('');
 
     let assigneesMs = null;
     if (mode === 'board') {
@@ -102,24 +124,43 @@ const TaskForm = (() => {
     backdrop.querySelector('#tfRecurEnabled').addEventListener('change', (e) => {
       backdrop.querySelector('#tfRecurFields').style.display = e.target.checked ? 'block' : 'none';
     });
-    backdrop.querySelector('#tfRecurFreq').addEventListener('change', (e) => {
-      backdrop.querySelector('#tfRecurWeekdaysField').style.display = e.target.value === 'semanal' ? 'block' : 'none';
-    });
+    function updateRecurFreqUI() {
+      const freq = backdrop.querySelector('#tfRecurFreq').value;
+      // Ronda 8, punto A4: 'quincenal' usa los mismos días de la semana que
+      // 'semanal' (la paridad de la quincena la calcula el backend solo,
+      // anclada a la fecha límite).
+      backdrop.querySelector('#tfRecurWeekdaysField').style.display = (freq === 'semanal' || freq === 'quincenal') ? 'block' : 'none';
+      backdrop.querySelector('#tfRecurMonthModeField').style.display = freq === 'mensual' ? 'block' : 'none';
+      const monthMode = backdrop.querySelector('#tfRecurMonthMode').value;
+      backdrop.querySelector('#tfRecurNthWeekdayField').style.display = (freq === 'mensual' && monthMode === 'nth_weekday') ? 'flex' : 'none';
+    }
+    backdrop.querySelector('#tfRecurFreq').addEventListener('change', updateRecurFreqUI);
+    backdrop.querySelector('#tfRecurMonthMode').addEventListener('change', updateRecurFreqUI);
 
     backdrop.querySelector('#tfSaveBtn').addEventListener('click', async () => {
       const errorMsg = backdrop.querySelector('#tfError');
       const title = backdrop.querySelector('#tfTitle').value.trim();
       if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
       const recurEnabled = backdrop.querySelector('#tfRecurEnabled').checked;
+      const recurFreq = recurEnabled ? backdrop.querySelector('#tfRecurFreq').value : null;
+      const recurMonthMode = recurFreq === 'mensual' ? backdrop.querySelector('#tfRecurMonthMode').value : 'dia';
+      const copyAssigneesCb = backdrop.querySelector('#tfRecurCopyAssignees');
       const payload = {
         title,
         description: backdrop.querySelector('#tfDesc').value.trim() || null,
         due_date: backdrop.querySelector('#tfDue').value || null,
         priority: backdrop.querySelector('#tfPriority').value,
         shift: backdrop.querySelector('#tfShift').value || null,
-        recurrence_freq: recurEnabled ? backdrop.querySelector('#tfRecurFreq').value : null,
+        recurrence_freq: recurFreq,
         recurrence_weekdays: recurEnabled ? [...backdrop.querySelectorAll('.tfRecurWeekdayCb:checked')].map((cb) => Number(cb.value)) : [],
         recurrence_until: recurEnabled ? (backdrop.querySelector('#tfRecurUntil').value || null) : null,
+        // Ronda 8, punto A4: modo del mes ("día del mes" vs "primer/último
+        // X del mes") y "copiar asignados al repetir" (por defecto NO: cada
+        // ocurrencia nueva arranca sin asignar, salvo que se tilde esto).
+        recurrence_month_mode: recurFreq === 'mensual' ? recurMonthMode : null,
+        recurrence_weekday: (recurFreq === 'mensual' && recurMonthMode === 'nth_weekday') ? Number(backdrop.querySelector('#tfRecurWeekday').value) : null,
+        recurrence_week_ordinal: (recurFreq === 'mensual' && recurMonthMode === 'nth_weekday') ? Number(backdrop.querySelector('#tfRecurWeekOrdinal').value) : null,
+        recurrence_copy_assignees: recurEnabled && copyAssigneesCb ? copyAssigneesCb.checked : false,
       };
       if (mode === 'personal') {
         payload.is_personal = true;

@@ -64,10 +64,22 @@ const OBJ_ASSIGN_TO_SUPERVISOR_ROLES = ['admin_general', 'directora_operaciones'
 const OBJ_ASSIGN_TO_STAFF_ROLES = ['admin_general', 'directora_operaciones', 'supervisor', 'gerente_operaciones'];
 const REPORTS_NAV_ROLES = ['admin_general', 'directora_operaciones', 'gerente_mantenimiento', 'gerente_operaciones', 'supervisor'];
 
+// Rutinas (Ronda 8, parte B) — espejo de src/roles.js.
+const RUTINAS_TEMPLATE_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
+const RUTINAS_NAV_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor'];
+const RUTINAS_MANAGE_INSTANCE_ROLES = RUTINAS_NAV_ROLES;
+const RUTINAS_UNRESTRICTED_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
+// Punto B3c: Staff de Operaciones entra a Mi Tablero SOLO para la sección
+// "Mis rutinas de hoy" (ver mi-tablero.html) — no tiene tareas personales
+// ni la tabla "Asignadas a mí", así que sigue sin estar en
+// PERSONAL_TASK_ROLES; esto es un permiso aparte, no una ampliación de ese.
+const MI_TABLERO_ACCESS_ROLES = [...PERSONAL_TASK_ROLES, 'staff_operaciones'];
+
 function isAdmin(role) { return ADMIN_ROLES.includes(role); }
 function isOpsUnrestricted(role) { return OPS_UNRESTRICTED_ROLES.includes(role); }
 function isMaintUnrestricted(role) { return MAINT_UNRESTRICTED_VIEW_ROLES.includes(role); }
 function isStaffRole(role) { return role === 'staff_operaciones' || role === 'staff_mantenimiento'; }
+function canManageRutinaTemplates(role) { return RUTINAS_TEMPLATE_MANAGE_ROLES.includes(role); }
 
 // Página a la que mandar a alguien que entró (por link directo o botón
 // "atrás") a una pantalla que no le corresponde. Gerente/Staff de
