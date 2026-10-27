@@ -40,7 +40,7 @@ if (usePg) {
       // Postgres no devuelve el id insertado a menos que se lo pidamos con
       // RETURNING id. Estas tablas no tienen columna "id" propia (usan
       // clave primaria compuesta), así que las excluimos.
-      const NO_ID_TABLES = new Set(['user_areas', 'task_assignees', 'user_sucursales', 'notification_recipients']);
+      const NO_ID_TABLES = new Set(['user_areas', 'task_assignees', 'user_sucursales', 'notification_recipients', 'task_reads']);
       const insertMatch = /^\s*INSERT\s+INTO\s+(\w+)/i.exec(pgSql);
       if (insertMatch && !/RETURNING/i.test(pgSql) && !NO_ID_TABLES.has(insertMatch[1])) {
         pgSql += ' RETURNING id';

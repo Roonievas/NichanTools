@@ -1,5 +1,14 @@
 # Informe final — Ronda 8 (Cine Gestión)
 
+**Nota sobre esta versión del informe**: después de la primera entrega
+(`cine-gestion-v12.zip`), al intentar el deploy en Render aparecieron dos
+errores reales que solo se manifiestan contra PostgreSQL (la base que usa
+Render en producción) — no contra SQLite, que es lo que se usa acá para
+probar en este entorno. Los dos quedaron corregidos y **verificados contra
+un PostgreSQL real** (no solo releídos) antes de armar este zip
+(`cine-gestion-v13.zip`, el que corresponde usar). El detalle está en la
+sección "Bugs encontrados después de la primera entrega", más abajo.
+
 Dos partes bien separadas, como se pidió: **Parte A** son correcciones y
 mejoras puntuales sobre Tareas (el sistema ya existente de
 Operaciones/Mi Tablero); **Parte B** es un módulo completamente nuevo,
@@ -234,6 +243,50 @@ entran a "Rutinas" ni a los tableros de Operaciones). Todos los datos de
 prueba generados (plantillas, instancias, un usuario de prueba) se
 crearon y se borraron contra el mismo servidor, y se confirmó que no
 quedó ninguno en la base entregada.
+
+## Bugs encontrados después de la primera entrega (solo PostgreSQL/Render)
+
+Rocío intentó el deploy de `cine-gestion-v12.zip` en Render y falló. Los
+dos problemas eran reales, afectaban únicamente al motor PostgreSQL (nunca
+aparecen probando con SQLite, que es el motor por defecto de este
+entorno) y quedaron corregidos y reprobados contra un PostgreSQL de
+verdad instalado para la ocasión — no alcanzaba con revisar el código,
+había que correrlo contra el motor real.
+
+1. **La migración inicial (`backfillTaskReads`, punto A2/A3) rompía el
+   arranque si ya había tareas cargadas.** Causa: la tabla nueva
+   `task_reads` tiene clave primaria compuesta (`task_id` + `user_id`),
+   sin columna `id` propia — igual que otras tablas ya existentes del
+   proyecto (`task_assignees`, por ejemplo). La capa de acceso a datos
+   (`src/db.js`) le agrega automáticamente `RETURNING id` a todo `INSERT`
+   contra PostgreSQL, salvo a una lista corta de tablas sin columna `id`
+   — y me olvidé de agregar `task_reads` a esa lista. El resultado:
+   PostgreSQL tiraba `column "id" does not exist` apenas la migración
+   intentaba completar el historial de lectura de tareas ya existentes
+   (exactamente el error de la captura que mandó Rocío). Con una base
+   recién creada, sin tareas todavía, el error no aparecía — por eso no
+   se detectó en las pruebas de esta ronda, hechas sobre una base de
+   pruebas sin datos previos.
+2. **Asignar/Empezar/Terminar/Validar una rutina habría roto en
+   producción.** Causa: cuatro lugares de `src/routes/rutinas.js`
+   escribían la fecha/hora directamente en SQL como `datetime('now')`
+   — una función exclusiva de SQLite que PostgreSQL no tiene. Se
+   corrigió calculando esa fecha/hora en JavaScript y pasándola como
+   parámetro (el mismo criterio que ya usa el resto del proyecto, por
+   ejemplo al completar una tarea en `tasks.js`), que funciona igual en
+   los dos motores.
+
+**Cómo se verificó**: se instaló PostgreSQL en este mismo entorno, se
+corrió el `seed.js` + arranque del servidor contra esa base (el mismo
+comando que usa Render), primero SIN el arreglo para confirmar que
+reproducía el error exacto de la captura, y después CON el arreglo para
+confirmar que desaparece — incluyendo con tareas ya cargadas de
+antemano (para imitar una base en uso, no una recién creada). Se probó
+también el ciclo completo de una rutina (asignar → empezar → terminar →
+validar) contra esa base PostgreSQL real, de punta a punta, sin errores.
+Se revisó además que no quede ninguna otra tabla nueva de esta ronda con
+el mismo problema (ninguna lo tenía) ni ningún otro uso de `datetime('now')`
+fuera de esos cuatro lugares.
 
 ## Notas
 

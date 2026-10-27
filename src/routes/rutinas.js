@@ -652,7 +652,7 @@ function register(router) {
       const target = await db.get('SELECT * FROM users WHERE id = ?', [assigned_to]);
       if (!target || target.role !== 'staff_operaciones') { res.json({ error: 'Elegí un Staff de Operaciones válido' }, 400); return; }
     }
-    await db.run('UPDATE rutina_instances SET assigned_to = ?, assigned_by = ?, assigned_at = datetime(\'now\'), status = ? WHERE id = ?', [Number(assigned_to), user.id, 'asignada', inst.id]);
+    await db.run('UPDATE rutina_instances SET assigned_to = ?, assigned_by = ?, assigned_at = ?, status = ? WHERE id = ?', [Number(assigned_to), user.id, new Date().toISOString(), 'asignada', inst.id]);
     await logHistory(inst.id, user.id, inst.status, 'asignada', null);
     const updated = await db.get('SELECT * FROM rutina_instances WHERE id = ?', [inst.id]);
     await notifyAssigned(updated, user);
@@ -668,7 +668,7 @@ function register(router) {
     if (!inst) { res.json({ error: 'Instancia no encontrada' }, 404); return; }
     if (!(await canDoFieldWork(user, inst))) { res.json({ error: 'No tenés acceso a esta rutina' }, 403); return; }
     if (!['asignada', 'rehacer', 'pendiente'].includes(inst.status)) { res.json({ error: 'Esta rutina no se puede empezar en su estado actual' }, 400); return; }
-    await db.run('UPDATE rutina_instances SET status = ?, started_at = datetime(\'now\') WHERE id = ?', ['en_curso', inst.id]);
+    await db.run('UPDATE rutina_instances SET status = ?, started_at = ? WHERE id = ?', ['en_curso', new Date().toISOString(), inst.id]);
     await logHistory(inst.id, user.id, inst.status, 'en_curso', null);
     res.json({ ok: true });
   });
@@ -693,8 +693,8 @@ function register(router) {
       }
     }
     await db.run(
-      'UPDATE rutina_instances SET status = ?, completed_at = datetime(\'now\'), completed_by = ?, photo_data_url = COALESCE(?, photo_data_url) WHERE id = ?',
-      ['terminada', user.id, photo_data_url || null, inst.id]
+      'UPDATE rutina_instances SET status = ?, completed_at = ?, completed_by = ?, photo_data_url = COALESCE(?, photo_data_url) WHERE id = ?',
+      ['terminada', new Date().toISOString(), user.id, photo_data_url || null, inst.id]
     );
     await logHistory(inst.id, user.id, inst.status, 'terminada', null);
     const updated = await db.get('SELECT * FROM rutina_instances WHERE id = ?', [inst.id]);
@@ -711,7 +711,7 @@ function register(router) {
     if (!inst) { res.json({ error: 'Instancia no encontrada' }, 404); return; }
     if (!isManager(user.role) || !(await canManagerAccessSucursal(user, inst.sucursal_id))) { res.json({ error: 'No tenés acceso a esta rutina' }, 403); return; }
     if (inst.status !== 'terminada') { res.json({ error: 'Solo se puede validar una rutina ya terminada' }, 400); return; }
-    await db.run('UPDATE rutina_instances SET status = ?, validated_by = ?, validated_at = datetime(\'now\') WHERE id = ?', ['validada', user.id, inst.id]);
+    await db.run('UPDATE rutina_instances SET status = ?, validated_by = ?, validated_at = ? WHERE id = ?', ['validada', user.id, new Date().toISOString(), inst.id]);
     await logHistory(inst.id, user.id, inst.status, 'validada', null);
     res.json({ ok: true });
   });

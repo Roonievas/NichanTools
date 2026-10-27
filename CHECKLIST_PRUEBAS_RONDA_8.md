@@ -172,6 +172,38 @@ no tiene ninguna rutina cargada.
 
 ---
 
+## Corrección post-entrega (PostgreSQL/Render)
+
+Después de la entrega de `cine-gestion-v12.zip`, el deploy en Render
+falló. Se instaló un PostgreSQL real en este entorno para reproducir y
+verificar la corrección (no alcanzaba con SQLite, que no tiene estos
+problemas):
+
+- ✅ Reproducido el error exacto de la captura (`column "id" does not
+  exist` en `backfillTaskReads`) con una base PostgreSQL que ya tenía
+  tareas cargadas, SIN el arreglo. Confirmado que desaparece CON el
+  arreglo (se agregó `task_reads` a la lista de tablas sin columna `id`
+  en `src/db.js`).
+- ✅ Encontrado y corregido un segundo problema del mismo origen (no
+  estaba en la captura, pero habría roto en cuanto alguien usara
+  Rutinas en producción): cuatro lugares de `rutinas.js` usaban
+  `datetime('now')`, una función exclusiva de SQLite — PostgreSQL no la
+  tiene. Corregido calculando la fecha en JavaScript, igual que en el
+  resto del proyecto.
+- ✅ Corrido `node src/seed.js && node src/server.js` (el mismo comando
+  que usa Render) contra PostgreSQL real, con tareas ya cargadas de
+  antemano — arranca sin errores.
+- ✅ Ciclo completo de una rutina (asignar → empezar → terminar →
+  validar) probado de punta a punta contra ese PostgreSQL real, con las
+  cuatro fechas (`assigned_at`/`started_at`/`completed_at`/`validated_at`)
+  guardándose correctamente.
+- ✅ Revisadas las 35 tablas del esquema: ninguna otra tiene el mismo
+  problema de clave sin columna `id`; no quedan más usos de
+  `datetime('now')` fuera de los cuatro ya corregidos.
+- ✅ Vuelto a correr el ciclo completo contra SQLite (el motor de este
+  entorno) después del arreglo, para confirmar que no se rompió nada
+  ahí — sigue funcionando igual.
+
 ## Regresión general
 
 - ✅ 9 pantallas (`board.html`, `mi-tablero.html`, `calendario.html`,
