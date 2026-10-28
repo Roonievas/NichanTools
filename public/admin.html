@@ -303,7 +303,28 @@ function renderUsersTable() {
     openPasswordModal(btn.dataset.id, btn.dataset.name);
   }));
   document.querySelectorAll('.deleteUserBtn').forEach((btn) => btn.addEventListener('click', async () => {
-    if (!confirm(`¿Eliminar a ${btn.dataset.name}? Esta acción no se puede deshacer.`)) return;
+    // Ronda 10, punto 5: antes esto borraba sin avisar que la persona tenía
+    // tareas activas asignadas o creadas — la base las deja sin asignado
+    // (o sin creador) en silencio (ON DELETE CASCADE/SET NULL) y recién se
+    // notaba después, en el tablero, sin explicación. Se consulta el
+    // impacto ANTES de pedir confirmación, para que quien borra sepa lo que
+    // va a pasar.
+    let impact = null;
+    try {
+      impact = await Api.userDeletionImpact(btn.dataset.id);
+    } catch (err) { /* si falla la consulta, se sigue con la confirmación genérica */ }
+    let msg = `¿Eliminar a ${btn.dataset.name}? Esta acción no se puede deshacer.`;
+    if (impact && (impact.activeAssignedCount > 0 || impact.activeCreatedCount > 0)) {
+      const parts = [];
+      if (impact.activeAssignedCount > 0) {
+        parts.push(`tiene ${impact.activeAssignedCount} tarea(s) activa(s) asignada(s) — quedarán sin asignar`);
+      }
+      if (impact.activeCreatedCount > 0) {
+        parts.push(`creó ${impact.activeCreatedCount} tarea(s) activa(s) — quedarán sin creador registrado`);
+      }
+      msg = `¿Eliminar a ${btn.dataset.name}?\n\nAtención: ${parts.join('; ')}.\n\nEsta acción no se puede deshacer.`;
+    }
+    if (!confirm(msg)) return;
     try {
       await Api.deleteUser(btn.dataset.id);
       await loadUsers();

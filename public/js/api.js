@@ -45,6 +45,7 @@ const Api = {
   createUser: (u) => api('/api/users', { method: 'POST', body: JSON.stringify(u) }),
   updateUser: (id, u) => api(`/api/users/${id}`, { method: 'PATCH', body: JSON.stringify(u) }),
   deleteUser: (id) => api(`/api/users/${id}`, { method: 'DELETE' }),
+  userDeletionImpact: (id) => api(`/api/users/${id}/deletion-impact`),
 
   tasks: (params = {}) => {
     const qs = new URLSearchParams(params).toString();
@@ -116,6 +117,9 @@ const Api = {
   createRutinaTemplate: (t) => api('/api/rutinas/templates', { method: 'POST', body: JSON.stringify(t) }),
   updateRutinaTemplate: (id, t) => api(`/api/rutinas/templates/${id}`, { method: 'PATCH', body: JSON.stringify(t) }),
   deleteRutinaTemplate: (id) => api(`/api/rutinas/templates/${id}`, { method: 'DELETE' }),
+  // Ronda 10, punto 2: admin_general "toma" como propia una rutina que
+  // quedó mal atribuida por la migración de la Ronda 9.
+  rutinaTomarPlantilla: (id) => api(`/api/rutinas/templates/${id}/tomar`, { method: 'PATCH' }),
 
   rutinaInstances: (params = {}) => api(`/api/rutinas/instances?${new URLSearchParams(params).toString()}`),
   rutinaToday: (params = {}) => api(`/api/rutinas/today?${new URLSearchParams(params).toString()}`),
@@ -129,6 +133,19 @@ const Api = {
   rutinaReprogramar: (id, newDate, note) => api(`/api/rutinas/instances/${id}/reprogramar`, { method: 'PATCH', body: JSON.stringify({ new_date: newDate, note }) }),
   toggleRutinaItem: (id, completed) => api(`/api/rutinas/instance-items/${id}`, { method: 'PATCH', body: JSON.stringify({ completed }) }),
   rutinaExportUrl: (params) => `/api/rutinas/export?${new URLSearchParams(params).toString()}`,
+
+  // Ronda 10, punto 6: módulo Devoluciones.
+  devolucionesPeople: (params = {}) => api(`/api/devoluciones/people?${new URLSearchParams(params).toString()}`),
+  devolucionesPersonDetail: (id, params = {}) => api(`/api/devoluciones/people/${id}?${new URLSearchParams(params).toString()}`),
+  createDevolucionesPersona: (p) => api('/api/devoluciones/people', { method: 'POST', body: JSON.stringify(p) }),
+  updateDevolucionesPersona: (id, p) => api(`/api/devoluciones/people/${id}`, { method: 'PATCH', body: JSON.stringify(p) }),
+  createDevolucionesEntry: (personId, e) => api(`/api/devoluciones/people/${personId}/entries`, { method: 'POST', body: JSON.stringify(e) }),
+  updateDevolucionesEntry: (id, e) => api(`/api/devoluciones/entries/${id}`, { method: 'PATCH', body: JSON.stringify(e) }),
+  deleteDevolucionesEntry: (id) => api(`/api/devoluciones/entries/${id}`, { method: 'DELETE' }),
+  ocultarDevolucionesEntry: (id, motivo) => api(`/api/devoluciones/entries/${id}/ocultar`, { method: 'PATCH', body: JSON.stringify({ motivo }) }),
+  mostrarDevolucionesEntry: (id) => api(`/api/devoluciones/entries/${id}/mostrar`, { method: 'PATCH' }),
+  devolucionesCategorias: () => api('/api/devoluciones/categorias'),
+  devolucionesExportUrl: (params = {}) => `/api/devoluciones/export?${new URLSearchParams(params).toString()}`,
 
   notifications: () => api('/api/notifications'),
   markNotificationRead: (id) => api(`/api/notifications/${id}/read`, { method: 'POST' }),
@@ -606,6 +623,11 @@ function renderTopbar(user, activePage) {
     { href: '/mi-tablero.html', label: 'Mi Tablero', roles: MI_TABLERO_ACCESS_ROLES },
     { href: '/calendario.html', label: 'Calendario', roles: CALENDAR_VIEW_ROLES },
     { href: '/objetivos.html', label: 'Objetivos', roles: OPS_NAV_ROLES },
+    // Ronda 10, punto 6: Devoluciones es un módulo nuevo, separado de
+    // Objetivos (que tiene puntaje) — Gerencia sin restricción + Supervisor
+    // acotado a su sucursal; Staff NUNCA (ni este link ni el acceso por
+    // API, ver src/routes/devoluciones.js).
+    { href: '/devoluciones.html', label: 'Devoluciones', roles: DEVOLUCIONES_NAV_ROLES },
     { href: '/mantenimiento.html', label: 'Mantenimiento', roles: MAINT_NAV_ROLES },
     { href: '/reportes.html', label: 'Reportes', roles: REPORTS_NAV_ROLES },
     { href: '/notificaciones.html', label: 'Notificaciones', roles: ROLES },

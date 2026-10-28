@@ -263,6 +263,10 @@ async function init() {
   await migrateRutinaGenerationState();
   await migrateMustChangePassword(isPg);
   await backfillMustChangeSeedPassword();
+  await fixRutinaTasksArea();
+  await syncAssigneeIdWithTaskAssignees();
+  await migrateDevolucionesTables(isPg);
+  await migrateRonda10Indexes();
 }
 
 // Agrega columnas nuevas a "tasks" si vienen de una versión anterior de la
@@ -1198,6 +1202,89 @@ async function backfillRutinaTemplateOwnership() {
   await markMigrationApplied(MIGRATION);
 }
 
+// Ronda 10, punto 1 — CORRECCIÓN DE DATOS (bug real encontrado y reportado
+// en producción): la tarea vinculada a una rutina (tasks.source='rutina')
+// se creaba en la PRIMERA área (por id) de la persona asignada, que podía
+// no ser Operaciones — esas tareas quedaban invisibles en el tablero de
+// Operaciones, aunque la notificación sí llegara. Se corrige acá, una sola
+// vez, moviendo TODA tarea de rutina que no esté ya en Operaciones a esa
+// área, y de paso se desarma el área "Rutinas" que el camino viejo podía
+// llegar a crear (caso de borde: alguien sin ninguna área todavía) —
+// usuarios con acceso a esa área la pierden (ya no hace falta, de ahora en
+// más la tarea vinculada siempre es de Operaciones) y la propia área se
+// borra si quedó sin ninguna tarea apuntándole. Se deja un console.log con
+// cuántas filas se corrigieron, para que quede registro en el log de
+// arranque de esta corrección puntual.
+async function fixRutinaTasksArea() {
+  const MIGRATION = 'ronda10_fix_rutina_tasks_area_v1';
+  if (await migrationApplied(MIGRATION)) return;
+  const opsArea = await db.get(`SELECT id FROM areas WHERE name = 'Operaciones'`);
+  if (!opsArea) {
+    // Hallazgo al probar esto contra una base COMPLETAMENTE nueva (no
+    // contra la de producción, que ya tiene el área creada de rondas
+    // anteriores): seed.js llama a schema.init() ANTES de crear las áreas
+    // por defecto — así que en una base recién creada esta función corre
+    // sin que "Operaciones" exista todavía. El comentario original decía
+    // "no debería pasar" y marcaba la migración como aplicada para
+    // siempre apenas pasaba una vez; en los hechos SÍ pasa en cualquier
+    // base nueva, y marcarla como aplicada la dejaba sin volver a
+    // correr nunca más — aunque no hay nada que corregir todavía (una
+    // base nueva no tiene tareas), si alguna vez el área tarda en existir
+    // por otro motivo, esto tiene que poder reintentarse. No se marca
+    // como aplicada: se reintenta en el próximo arranque, cuando el área
+    // ya exista (seed.js la crea siempre).
+    console.log('Ronda 10, punto 1: el área "Operaciones" todavía no existe (normal en una base recién creada) — se reintenta en el próximo arranque.');
+    return;
+  }
+  const fixed = await db.run('UPDATE tasks SET area_id = ? WHERE source = ? AND area_id != ?', [opsArea.id, 'rutina', opsArea.id]);
+  const rutinasArea = await db.get(`SELECT id FROM areas WHERE name = 'Rutinas'`);
+  let removedArea = false;
+  if (rutinasArea) {
+    // Por las dudas, antes de borrar el área: que no quede NINGUNA tarea
+    // apuntándole (la de arriba ya cubre las de source='rutina', pero esto
+    // es más robusto si por algún motivo quedó alguna otra).
+    await db.run('UPDATE tasks SET area_id = ? WHERE area_id = ?', [opsArea.id, rutinasArea.id]);
+    await db.run('DELETE FROM user_areas WHERE area_id = ?', [rutinasArea.id]);
+    await db.run('DELETE FROM areas WHERE id = ?', [rutinasArea.id]);
+    removedArea = true;
+  }
+  console.log(`Ronda 10, punto 1: ${fixed.changes || 0} tarea(s) de rutina movida(s) al área Operaciones.${removedArea ? ' Se eliminó el área "Rutinas" que había quedado de la Ronda 9.' : ''}`);
+  await markMigrationApplied(MIGRATION);
+}
+
+// Ronda 10, punto 5: "sincronizar assignee_id con task_assignees". No es la
+// causa real del bug "Sin asignar" (los dos causantes reales, confirmados
+// con datos reales, son: 1- el ON DELETE CASCADE/SET NULL al borrar un
+// usuario asignado, sin aviso previo; 2- una ocurrencia recurrente nueva
+// nace sin asignados y el Supervisor no podía asignarla por un bug aparte
+// en el PATCH) — tasks.js ya mantiene assignee_id al día en cada
+// creación/edición (ver setAssignees). Pero se pidió explícitamente, así
+// que se corrige además cualquier desincronización que pueda haber quedado
+// de datos viejos (de antes de que setAssignees existiera, o de alguna
+// edición manual directa a la base).
+async function syncAssigneeIdWithTaskAssignees() {
+  const MIGRATION = 'ronda10_sync_assignee_id_v1';
+  if (await migrationApplied(MIGRATION)) return;
+  // "Primer asignado" = el de menor id en task_assignees, mismo criterio
+  // que usa setAssignees (ids[0] de la lista que se guardó).
+  const mismatched = await db.all(`
+    SELECT t.id AS task_id, t.assignee_id AS old_assignee_id,
+      (SELECT MIN(ta.user_id) FROM task_assignees ta WHERE ta.task_id = t.id) AS correct_assignee_id
+    FROM tasks t
+    WHERE t.is_personal = 0
+  `);
+  let fixed = 0;
+  for (const row of mismatched) {
+    const correct = row.correct_assignee_id ?? null;
+    if (row.old_assignee_id !== correct) {
+      await db.run('UPDATE tasks SET assignee_id = ? WHERE id = ?', [correct, row.task_id]);
+      fixed += 1;
+    }
+  }
+  console.log(`Ronda 10, punto 5: ${fixed} tarea(s) con assignee_id desincronizado de task_assignees, corregida(s).`);
+  await markMigrationApplied(MIGRATION);
+}
+
 // Ronda 9, punto 1: una migración de datos (a diferencia de una de esquema,
 // como las ALTER TABLE de más arriba) se ejecuta UNA sola vez en la vida de
 // la base, nunca más — se registra acá para no repetirla en el próximo
@@ -1298,7 +1385,84 @@ async function cleanupFalseAssigneeTaskReads() {
   await markMigrationApplied(MIGRATION);
 }
 
+// ---------------------------------------------------------------------
+// Ronda 10, punto 6: módulo nuevo "Devoluciones" — notas de desempeño
+// positivas/a mejorar, separadas de la evaluación con puntaje
+// (personal_objectives). Dos tablas: "people_profiles" (la ficha de cada
+// persona — de un usuario existente o de alguien sin cuenta, agregado a
+// mano por Gerencia) y "feedback_entries" (cada nota individual dentro de
+// esa ficha).
+//
+// Interpretación marcada para el informe: tu pedido decía "categoría
+// opcional (8 opciones)" pero no las nombraba — elegí 8 categorías
+// genéricas de desempeño para un cine; si no son las que tenías en mente,
+// es un array (FEEDBACK_CATEGORIES, acá abajo) que se cambia en un minuto.
+// ---------------------------------------------------------------------
+const FEEDBACK_TYPES = ['positivo', 'a_mejorar'];
+const FEEDBACK_CATEGORIES = [
+  'puntualidad',
+  'atencion_al_cliente',
+  'trabajo_en_equipo',
+  'iniciativa',
+  'cumplimiento_de_tareas',
+  'presentacion_uniforme',
+  'seguridad_e_higiene',
+  'actitud_companerismo',
+];
+
+async function migrateDevolucionesTables(isPg) {
+  const idType = isPg ? 'SERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
+  const ts = isPg ? 'TIMESTAMP' : 'TEXT';
+  const now = isPg ? '(NOW())' : "(datetime('now'))";
+
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS people_profiles (
+      id ${idType},
+      user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      name TEXT NOT NULL,
+      sucursal_id INTEGER NOT NULL REFERENCES sucursales(id) ON DELETE CASCADE,
+      archived INTEGER NOT NULL DEFAULT 0,
+      created_by INTEGER REFERENCES users(id),
+      created_at ${ts} DEFAULT ${now}
+    );
+
+    CREATE TABLE IF NOT EXISTS feedback_entries (
+      id ${idType},
+      person_id INTEGER NOT NULL REFERENCES people_profiles(id) ON DELETE CASCADE,
+      fecha TEXT NOT NULL,
+      tipo TEXT NOT NULL CHECK (tipo IN (${FEEDBACK_TYPES.map((t) => `'${t}'`).join(',')})),
+      categoria TEXT CHECK (categoria IS NULL OR categoria IN (${FEEDBACK_CATEGORIES.map((c) => `'${c}'`).join(',')})),
+      texto TEXT NOT NULL,
+      se_le_dio INTEGER NOT NULL DEFAULT 0,
+      respuesta TEXT,
+      author_id INTEGER REFERENCES users(id),
+      created_at ${ts} DEFAULT ${now},
+      updated_at ${ts} DEFAULT ${now},
+      hidden_by INTEGER REFERENCES users(id),
+      hidden_reason TEXT,
+      hidden_at ${ts}
+    );
+  `);
+
+  // Un usuario existente solo puede tener UNA ficha ("sin duplicados",
+  // pedido explícito) — las personas sin usuario (user_id NULL) no entran
+  // en esta restricción, puede haber varias con el mismo nombre. Índice
+  // único PARCIAL (WHERE user_id IS NOT NULL): sintaxis soportada tanto por
+  // SQLite como por Postgres, así que es la misma sentencia para los dos.
+  await db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS people_profiles_user_id_uidx ON people_profiles(user_id) WHERE user_id IS NOT NULL`);
+}
+
+async function migrateRonda10Indexes() {
+  await db.exec(`
+    CREATE INDEX IF NOT EXISTS people_profiles_sucursal_id_idx ON people_profiles(sucursal_id);
+    CREATE INDEX IF NOT EXISTS people_profiles_archived_idx ON people_profiles(archived);
+    CREATE INDEX IF NOT EXISTS feedback_entries_person_id_idx ON feedback_entries(person_id);
+    CREATE INDEX IF NOT EXISTS feedback_entries_fecha_idx ON feedback_entries(fecha);
+  `);
+}
+
 module.exports = {
   init,
   RUTINA_SECTORS, RUTINA_RESPONSIBLE_TYPES, RUTINA_FREQUENCIES, RUTINA_MOMENTS, RUTINA_INSTANCE_STATUSES,
+  FEEDBACK_TYPES, FEEDBACK_CATEGORIES,
 };

@@ -388,6 +388,29 @@ function toggleStaffSection() {
   if (!expanded) staffBoard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
+// Ronda 10, punto 3: un círculo por asignado — azul si todavía no abrió la
+// tarea, verde si ya la abrió (read_at de task_reads, SOLO asignados: que
+// el creador, un supervisor o un gerente la hayan abierto no cuenta, eso ya
+// lo calcula el backend en attachExtras/assignee_reads). Nunca depende solo
+// del color: el verde además lleva un tilde adentro, y el título (tooltip
+// nativo, funciona con mouse y con mantener tocado en celular) siempre dice
+// "[Nombre] · leído el dd/mm hh:mm" o "[Nombre] · sin leer". Se muestra
+// solo para Gerencia/Supervisor (pedido explícito: "vista de Gerencia y
+// Supervisor") — Staff viendo sus propias tareas asignadas no necesita ver
+// si ÉL las leyó.
+function renderAssigneeReadDots(t) {
+  if (!OPS_MANAGE_ROLES.includes(currentUser.role)) return '';
+  const r = t.assignee_reads;
+  if (!r || r.total === 0) return '';
+  const dots = r.details.map((d) => {
+    const read = !!d.read_at;
+    const title = `${d.name} · ${read ? `leído el ${fmtDateTime(d.read_at)}` : 'sin leer'}`;
+    return `<span class="read-dot ${read ? 'read' : 'unread'}" title="${escapeHtml(title)}">${read ? '✓' : ''}</span>`;
+  }).join('');
+  const countLabel = r.total > 1 ? `<span class="read-dot-count">${r.read}/${r.total}</span>` : '';
+  return `<div class="meta read-dots-row" style="margin-top:4px;">${dots}${countLabel}</div>`;
+}
+
 function renderCard(t) {
   const overdue = t.status !== 'completada' && isOverdue(t.due_date);
   const color = progressColor(t.progress);
@@ -405,6 +428,7 @@ function renderCard(t) {
         ${t.due_date ? `<span class="due ${overdue ? 'overdue' : ''}">${fmtDate(t.due_date)}</span>` : ''}
       </div>
       ${t.assignees.length > 1 ? `<div class="meta" style="margin-top:4px;">👥 ${t.assignees.map((a) => escapeHtml(a.name)).join(', ')}</div>` : ''}
+      ${renderAssigneeReadDots(t)}
       <div class="task-progress"><div class="fill ${color}" style="width:${t.progress}%"></div></div>
       <div class="progress-label">
         <span>${t.subtask_total > 0 ? `${t.subtask_done}/${t.subtask_total} subtareas` : (t.status === 'completada' ? 'Completada' : t.status === 'en_progreso' ? 'En progreso' : 'Pendiente')}</span>

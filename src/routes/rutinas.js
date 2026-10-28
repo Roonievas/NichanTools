@@ -604,26 +604,41 @@ async function notifyAssigned(instance, assignedByUser, taskId) {
 // responsible_type='staff'. Ver nota grande al principio del archivo.
 // ---------------------------------------------------------------------
 
-// Área a usar para la tarea vinculada. Se usa la PRIMERA área a la que ya
-// pertenece la persona asignada (user_areas) — así la tarea cae, sin nada
-// especial, dentro de lo que esa persona (y su Supervisor, que comparte esa
-// área) ya ve normalmente en su tablero de Operaciones; no hace falta un
-// área "Rutinas" aparte, que habría quedado fuera del alcance de
-// cualquiera que no se le asignara a mano. Si la persona no tiene NINGUNA
-// área (no debería pasar: sin área no puede hacer ningún otro trabajo de
-// Operaciones), se usa/crea un área "Rutinas" y se le da acceso a ella —
-// caso de borde, documentado en el informe.
-async function pickAreaForRutinaTask(assignedToUserId) {
-  const row = await db.get('SELECT area_id FROM user_areas WHERE user_id = ? ORDER BY area_id LIMIT 1', [assignedToUserId]);
-  if (row) return row.area_id;
-  let area = await db.get(`SELECT id FROM areas WHERE name = 'Rutinas'`);
+// Ronda 10, punto 1 — CORRECCIÓN: lo de arriba (ver comentario viejo que
+// describía "primera área por id") era el bug reportado en producción: la
+// tarea vinculada caía en la PRIMERA área (por id) que tuviera la persona
+// asignada, no necesariamente Operaciones — si alguien tenía además
+// Mantenimiento con un id menor, la tarea quedaba en Mantenimiento y
+// desaparecía del tablero de Operaciones (que filtra por area_id), aunque
+// la notificación sí le llegara. El pedido es explícito: la tarea vinculada
+// a una rutina SIEMPRE va al área "Operaciones" (la que ya usa el resto de
+// Operaciones/Mi Tablero) y a la sucursal DE LA RUTINA — nunca a un área
+// "Rutinas" aparte (esa idea se descarta de punta a punta: ver migración
+// `removeRutinasAreaIfPresent` en schema.js, que además limpia cualquier
+// área "Rutinas" que haya quedado de la Ronda 9).
+async function getOperacionesAreaId() {
+  const area = await db.get(`SELECT id FROM areas WHERE name = 'Operaciones'`);
   if (!area) {
-    const result = await db.run('INSERT INTO areas (name) VALUES (?)', ['Rutinas']);
-    area = { id: result.lastInsertRowid };
+    // No debería pasar (seed.js siempre crea esta área), pero si alguien la
+    // renombró o borró desde Administración, mejor un error claro acá que
+    // una tarea cayendo en cualquier lado.
+    throw new Error('No existe un área llamada "Operaciones" — revisá Administración > Áreas.');
   }
-  const already = await db.get('SELECT 1 FROM user_areas WHERE user_id = ? AND area_id = ?', [assignedToUserId, area.id]);
-  if (!already) await db.run('INSERT INTO user_areas (user_id, area_id) VALUES (?, ?)', [assignedToUserId, area.id]);
   return area.id;
+}
+
+// Valida, ANTES de asignar, que la persona elegida realmente tenga acceso a
+// Operaciones y a la sucursal de la rutina — si no, antes se creaba la
+// tarea igual (en la primera área que tuviera, ver comentario de arriba);
+// ahora se avisa en la asignación en vez de fallar en silencio.
+async function validateStaffForRutinaTask(assignedToUserId, sucursalId) {
+  const operacionesAreaId = await getOperacionesAreaId();
+  const hasArea = await db.get('SELECT 1 FROM user_areas WHERE user_id = ? AND area_id = ?', [assignedToUserId, operacionesAreaId]);
+  const hasSucursal = await db.get('SELECT 1 FROM user_sucursales WHERE user_id = ? AND sucursal_id = ?', [assignedToUserId, sucursalId]);
+  if (!hasArea && !hasSucursal) return 'Esa persona no tiene asignada el área Operaciones ni esta sucursal — asignáselas primero desde Administración.';
+  if (!hasArea) return 'Esa persona no tiene asignada el área Operaciones — asignásela primero desde Administración.';
+  if (!hasSucursal) return 'Esa persona no tiene asignada esta sucursal — asignásela primero desde Administración.';
+  return null;
 }
 
 async function getLinkedTask(instanceId) {
@@ -646,7 +661,7 @@ async function createOrUpdateLinkedTask(instance, assignedToUserId, actingUser) 
     );
     return existing.id;
   }
-  const areaId = await pickAreaForRutinaTask(assignedToUserId);
+  const areaId = await getOperacionesAreaId();
   const result = await db.run(
     `INSERT INTO tasks (area_id, sucursal_id, title, description, source, due_date, priority, shift, created_by, rutina_instance_id)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -717,6 +732,26 @@ async function computeOverloadWarnings(sucursalId, excludeTemplateId) {
   return warnings;
 }
 
+// Ronda 10, punto 2 — CORRECCIÓN: la comparación de abajo ahora siempre
+// compara NÚMEROS, nunca el tipo que haya devuelto el motor de base de
+// datos para cada lado (pedido explícito, como defensa adicional —
+// ver nota larga donde se usa el resultado de esta función sobre lo que
+// se pudo y no se pudo confirmar contra Postgres en esta ronda).
+// Además, ahora admin_general SIEMPRE puede editar/eliminar cualquier
+// rutina, sea quien sea el creador (pedido explícito: "como respaldo si
+// quien la creó ya no está"). El resto de los roles de Gerencia
+// (directora_operaciones, gerente_operaciones) siguen en solo lectura si
+// no son quien la creó — se interpreta el pedido literal ("admin_general
+// también puede...El RESTO sigue en solo lectura"), distinto del criterio
+// que se usa en roles.js para ADMIN_ROLES (que sí trata a
+// directora_operaciones igual que admin_general en todo lo demás de la
+// app) — queda documentado acá y en el informe como una interpretación
+// explícita de este punto puntual, no un error ni un olvido.
+function canEditTemplate(tpl, user) {
+  if (user.role === 'admin_general') return true;
+  return Number(tpl.created_by) === Number(user.id);
+}
+
 function validateTemplatePayload(body) {
   const {
     title, sucursal_id, sector, responsible_type, frequency_type, weekdays, quincenal_week,
@@ -784,7 +819,7 @@ function register(router) {
         const nameById = new Map(creatorRows.map((u) => [u.id, u.name]));
         for (const t of templates) {
           t.created_by_name = t.created_by ? (nameById.get(t.created_by) || null) : null;
-          t.can_edit = t.created_by === user.id;
+          t.can_edit = canEditTemplate(t, user);
         }
       } else {
         for (const t of templates) { t.created_by_name = null; t.can_edit = true; }
@@ -808,7 +843,7 @@ function register(router) {
     } else {
       tpl.created_by_name = null;
     }
-    tpl.can_edit = tpl.created_by === user.id;
+    tpl.can_edit = canEditTemplate(tpl, user);
     res.json(tpl);
   });
 
@@ -872,13 +907,9 @@ function register(router) {
     if (!roles.canManageRutinaTemplates(user.role)) { res.json({ error: 'No tenés acceso a las plantillas de Rutinas' }, 403); return; }
     const tpl = await db.get('SELECT * FROM rutina_templates WHERE id = ?', [req.params.id]);
     if (!tpl) { res.json({ error: 'Plantilla no encontrada' }, 404); return; }
-    // Ronda 9, punto 6: solo quien la creó puede editarla — sin excepción
-    // de rol (ni el Administrador General se salta esto si no es el
-    // creador). Las plantillas sin dueño quedaron asignadas al
-    // admin_general principal (ver backfillRutinaTemplateOwnership en
-    // schema.js), así que esto nunca deja una plantilla sin NADIE que
-    // pueda tocarla.
-    if (tpl.created_by !== user.id) { res.json({ error: 'Solo quien creó esta rutina puede modificarla' }, 403); return; }
+    // Ronda 10, punto 2: ver canEditTemplate() — quien la creó, o
+    // admin_general como respaldo, siempre puede. El resto, no.
+    if (!canEditTemplate(tpl, user)) { res.json({ error: 'Solo quien creó esta rutina (o Administración General) puede modificarla' }, 403); return; }
     const body = req.body || {};
     const merged = { ...tpl, ...body };
     merged.weekdays = body.weekdays !== undefined ? body.weekdays : (tpl.weekdays || '').split(',').filter(Boolean).map(Number);
@@ -957,9 +988,8 @@ function register(router) {
     if (!roles.canManageRutinaTemplates(user.role)) { res.json({ error: 'No tenés acceso a las plantillas de Rutinas' }, 403); return; }
     const tpl = await db.get('SELECT * FROM rutina_templates WHERE id = ?', [req.params.id]);
     if (!tpl) { res.json({ error: 'Plantilla no encontrada' }, 404); return; }
-    // Ronda 9, punto 6: mismo criterio que PATCH, más arriba — solo el
-    // creador puede eliminarla.
-    if (tpl.created_by !== user.id) { res.json({ error: 'Solo quien creó esta rutina puede modificarla' }, 403); return; }
+    // Ronda 10, punto 2: mismo criterio que PATCH, más arriba.
+    if (!canEditTemplate(tpl, user)) { res.json({ error: 'Solo quien creó esta rutina (o Administración General) puede eliminarla' }, 403); return; }
     const todayStr = toDateStr(new Date());
     const toRemove = await db.all(
       `SELECT id FROM rutina_instances WHERE template_id = ? AND status = 'pendiente' AND scheduled_date >= ?`,
@@ -977,6 +1007,26 @@ function register(router) {
     }
     await db.run('UPDATE rutina_templates SET deleted = 1, active = 0 WHERE id = ?', [tpl.id]);
     res.json({ ok: true, removed_pending_instances: toRemove.length });
+  });
+
+  // Ronda 10, punto 2: "si no se puede saber [quién la creó de verdad],
+  // que admin_general pueda tomarlas". La migración de la Ronda 9
+  // (backfillRutinaTemplateOwnership, en schema.js) le puso created_by al
+  // primer admin_general por id a TODA plantilla que no tuviera dueño
+  // todavía — un dato inventado, no el creador real, que no se puede
+  // reconstruir de los datos que quedaron. En vez de adivinar una
+  // reasignación automática (que sería igual de arbitraria), se deja que
+  // cualquier admin_general la "tome" a mano, una por una, cuando
+  // corresponda — por ejemplo, para que quede atribuida a quien
+  // realmente la usa/mantiene de ahí en más.
+  router.patch('/api/rutinas/templates/:id/tomar', async (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    if (user.role !== 'admin_general') { res.json({ error: 'Solo Administración General puede tomar una rutina' }, 403); return; }
+    const tpl = await db.get('SELECT * FROM rutina_templates WHERE id = ?', [req.params.id]);
+    if (!tpl) { res.json({ error: 'Plantilla no encontrada' }, 404); return; }
+    await db.run('UPDATE rutina_templates SET created_by = ? WHERE id = ?', [user.id, tpl.id]);
+    res.json({ ok: true });
   });
 
   // =====================================================================
@@ -1067,6 +1117,12 @@ function register(router) {
     if (inst.responsible_type === 'staff') {
       const target = await db.get('SELECT * FROM users WHERE id = ?', [assigned_to]);
       if (!target || target.role !== 'staff_operaciones') { res.json({ error: 'Elegí un Staff de Operaciones válido' }, 400); return; }
+      // Ronda 10, punto 1: antes de crear/actualizar la tarea vinculada, hay
+      // que confirmar que esta persona realmente va a poder verla en su
+      // tablero (Operaciones + la sucursal de la rutina) — si no, se avisa
+      // acá en vez de crear la tarea en un área donde nadie la va a ver.
+      const problem = await validateStaffForRutinaTask(Number(assigned_to), inst.sucursal_id);
+      if (problem) { res.json({ error: problem }, 400); return; }
     }
     await db.run('UPDATE rutina_instances SET assigned_to = ?, assigned_by = ?, assigned_at = ?, status = ? WHERE id = ?', [Number(assigned_to), user.id, new Date().toISOString(), 'asignada', inst.id]);
     await logHistory(inst.id, user.id, inst.status, 'asignada', null);

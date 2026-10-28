@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Devoluciones · Cine Gestión</title>
+<link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+<div class="topbar" id="topbar"></div>
+<div class="container">
+
+  <!-- ===================== Vista: lista de personas ===================== -->
+  <div id="listView">
+    <h1>Devoluciones</h1>
+    <p style="color:var(--muted); font-size:13px; margin-top:-8px;">
+      Notas de desempeño del día a día (positivas / a mejorar) — separado de Objetivos. Nunca se muestra a Staff.
+    </p>
+
+    <div class="card-panel">
+      <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px;">
+        <select id="sucursalFilter" style="min-width:180px;"></select>
+        <input id="personSearchInput" placeholder="Buscar por nombre..." style="flex:1; min-width:180px;" />
+        <label style="display:flex; align-items:center; gap:4px; font-size:13px; color:var(--muted);">
+          <input type="checkbox" id="incluirArchivadasCheck" style="width:auto;" /> Incluir archivadas
+        </label>
+        <button class="btn secondary small" id="addPersonaBtn" style="display:none;">+ Persona sin usuario</button>
+        <a class="btn secondary small" id="exportBtn" style="display:none;" target="_blank">Exportar a Excel</a>
+      </div>
+      <table id="peopleTable">
+        <thead><tr><th>Nombre</th><th>Sucursal</th><th>Notas</th><th>Última nota</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div id="peopleEmptyState" class="empty-state" style="display:none; padding:24px; text-align:center;">
+        No hay personas para mostrar con este filtro.
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== Vista: detalle de persona ===================== -->
+  <div id="detailView" style="display:none;">
+    <a href="#" id="backToListLink" style="font-size:13px;">← Volver a la lista</a>
+    <h1 id="personName" style="margin-top:4px;"></h1>
+    <p id="personMeta" style="color:var(--muted); font-size:13px; margin-top:-8px;"></p>
+
+    <div class="card-panel" id="quickAddPanel">
+      <h2>Agregar nota</h2>
+      <div class="field"><label>Fecha</label><input type="date" id="entryFecha" /></div>
+      <div class="field"><label>Tipo</label>
+        <select id="entryTipo">
+          <option value="positivo">Positivo</option>
+          <option value="a_mejorar">A mejorar</option>
+        </select>
+      </div>
+      <div class="field"><label>Categoría (opcional)</label><select id="entryCategoria"><option value="">— Sin categoría —</option></select></div>
+      <div class="field"><label>Texto</label><textarea id="entryTexto" rows="3" placeholder="Describí la situación concreta..."></textarea></div>
+      <div class="field">
+        <label style="display:flex; align-items:center; gap:6px;">
+          <input type="checkbox" id="entrySeLeDio" style="width:auto;" /> Se le dio / se habló con la persona
+        </label>
+      </div>
+      <div class="field" id="entryRespuestaField" style="display:none;">
+        <label>Respuesta de la persona (opcional)</label>
+        <textarea id="entryRespuesta" rows="2"></textarea>
+      </div>
+      <div class="error-msg" id="entryError"></div>
+      <button class="btn" id="saveEntryBtn">Guardar nota</button>
+    </div>
+
+    <div class="card-panel">
+      <h2>Historial</h2>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+        <select id="filterTipo"><option value="">Todos los tipos</option><option value="positivo">Positivo</option><option value="a_mejorar">A mejorar</option></select>
+        <select id="filterCategoria"><option value="">Todas las categorías</option></select>
+        <input type="date" id="filterDesde" title="Desde" />
+        <input type="date" id="filterHasta" title="Hasta" />
+      </div>
+      <div id="entriesTimeline"></div>
+      <div id="entriesEmptyState" class="empty-state" style="display:none; padding:24px; text-align:center;">
+        Sin notas con este filtro.
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<!-- Modal: agregar persona sin usuario (Gerencia) -->
+<div class="modal-backdrop" id="addPersonaModalBackdrop" style="display:none;">
+  <div class="modal">
+    <h3>Agregar persona sin usuario</h3>
+    <p style="color:var(--muted); font-size:13px;">
+      Para alguien que todavía no tiene cuenta en el sistema (ej. recién contratado). Se puede vincular a una cuenta real más adelante.
+    </p>
+    <div class="field"><label>Nombre completo</label><input id="newPersonaName" /></div>
+    <div class="field"><label>Sucursal</label><select id="newPersonaSucursal"></select></div>
+    <div class="error-msg" id="addPersonaError"></div>
+    <div class="modal-actions">
+      <button class="btn secondary" id="addPersonaCancelBtn">Cancelar</button>
+      <button class="btn" id="addPersonaSaveBtn">Agregar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: ocultar nota con motivo (Gerencia) -->
+<div class="modal-backdrop" id="ocultarModalBackdrop" style="display:none;">
+  <div class="modal">
+    <h3>Ocultar nota</h3>
+    <p style="color:var(--muted); font-size:13px;">Esta acción queda registrada (quién, cuándo y por qué).</p>
+    <div class="field"><label>Motivo</label><textarea id="ocultarMotivo" rows="2"></textarea></div>
+    <div class="error-msg" id="ocultarError"></div>
+    <div class="modal-actions">
+      <button class="btn secondary" id="ocultarCancelBtn">Cancelar</button>
+      <button class="btn danger" id="ocultarSaveBtn">Ocultar</button>
+    </div>
+  </div>
+</div>
+
+<script src="/js/api.js"></script>
+<script src="/js/roles.js"></script>
+<script>
+const CATEGORY_LABEL = {
+  puntualidad: 'Puntualidad',
+  atencion_al_cliente: 'Atención al cliente',
+  trabajo_en_equipo: 'Trabajo en equipo',
+  iniciativa: 'Iniciativa',
+  cumplimiento_de_tareas: 'Cumplimiento de tareas',
+  presentacion_uniforme: 'Presentación / uniforme',
+  seguridad_e_higiene: 'Seguridad e higiene',
+  actitud_companerismo: 'Actitud / compañerismo',
+};
+
+let currentUser = null;
+let sucursales = [];
+let currentPersonId = null;
+let categoriasList = [];
+
+(async () => {
+  const user = await requireSession();
+  if (!user) return;
+  if (!DEVOLUCIONES_NAV_ROLES.includes(user.role)) { window.location.href = roleHome(user.role); return; }
+  currentUser = user;
+  document.body.classList.add('ready');
+  renderTopbar(user, '/devoluciones.html');
+
+  const isGerencia = DEVOLUCIONES_GERENCIA_ROLES.includes(user.role);
+  document.getElementById('addPersonaBtn').style.display = isGerencia ? '' : 'none';
+  document.getElementById('exportBtn').style.display = isGerencia ? '' : 'none';
+  document.getElementById('incluirArchivadasCheck').parentElement.style.display = isGerencia ? '' : 'none';
+
+  sucursales = await Api.sucursales();
+  const { categorias } = await Api.devolucionesCategorias();
+  categoriasList = categorias;
+  document.getElementById('sucursalFilter').innerHTML = '<option value="">Todas las sucursales</option>'
+    + sucursales.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
+  const categoryOptionsHtml = categorias.map((c) => `<option value="${c}">${escapeHtml(CATEGORY_LABEL[c] || c)}</option>`).join('');
+  document.getElementById('entryCategoria').innerHTML += categoryOptionsHtml;
+  document.getElementById('filterCategoria').innerHTML += categoryOptionsHtml;
+  document.getElementById('newPersonaSucursal').innerHTML = sucursales.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
+  document.getElementById('entryFecha').value = new Date().toISOString().slice(0, 10);
+
+  await loadPeople();
+
+  document.getElementById('sucursalFilter').addEventListener('change', loadPeople);
+  document.getElementById('incluirArchivadasCheck').addEventListener('change', loadPeople);
+  let searchTimer = null;
+  document.getElementById('personSearchInput').addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(loadPeople, 250);
+  });
+  document.getElementById('addPersonaBtn').addEventListener('click', () => {
+    document.getElementById('newPersonaName').value = '';
+    document.getElementById('addPersonaError').textContent = '';
+    document.getElementById('addPersonaModalBackdrop').style.display = 'flex';
+  });
+  document.getElementById('addPersonaCancelBtn').addEventListener('click', () => {
+    document.getElementById('addPersonaModalBackdrop').style.display = 'none';
+  });
+  document.getElementById('addPersonaSaveBtn').addEventListener('click', saveNewPersona);
+  document.getElementById('backToListLink').addEventListener('click', (e) => { e.preventDefault(); showListView(); });
+  document.getElementById('entrySeLeDio').addEventListener('change', (e) => {
+    document.getElementById('entryRespuestaField').style.display = e.target.checked ? '' : 'none';
+  });
+  document.getElementById('saveEntryBtn').addEventListener('click', saveNewEntry);
+  document.getElementById('filterTipo').addEventListener('change', loadPersonDetail);
+  document.getElementById('filterCategoria').addEventListener('change', loadPersonDetail);
+  document.getElementById('filterDesde').addEventListener('change', loadPersonDetail);
+  document.getElementById('filterHasta').addEventListener('change', loadPersonDetail);
+})();
+
+function updateExportLink() {
+  const sucursalId = document.getElementById('sucursalFilter').value;
+  document.getElementById('exportBtn').href = Api.devolucionesExportUrl(sucursalId ? { sucursal_id: sucursalId } : {});
+}
+
+async function loadPeople() {
+  updateExportLink();
+  const params = {};
+  const sucursalId = document.getElementById('sucursalFilter').value;
+  if (sucursalId) params.sucursal_id = sucursalId;
+  const q = document.getElementById('personSearchInput').value.trim();
+  if (q) params.q = q;
+  if (document.getElementById('incluirArchivadasCheck').checked) params.incluir_archivadas = '1';
+  const people = await Api.devolucionesPeople(params);
+  const tbody = document.querySelector('#peopleTable tbody');
+  tbody.innerHTML = people.map((p) => `
+    <tr class="clickable-row" data-id="${p.id}">
+      <td>${escapeHtml(p.name)}${p.archived ? ' <span class="pill">Archivada</span>' : ''}${!p.user_id ? ' <span class="pill">Sin usuario</span>' : ''}</td>
+      <td>${escapeHtml(p.sucursal_name)}</td>
+      <td>${p.entry_count}</td>
+      <td>${p.last_fecha || '—'}</td>
+      <td></td>
+    </tr>
+  `).join('');
+  document.getElementById('peopleEmptyState').style.display = people.length === 0 ? '' : 'none';
+  document.querySelectorAll('#peopleTable tbody tr').forEach((tr) => {
+    tr.addEventListener('click', () => openPersonDetail(Number(tr.dataset.id)));
+  });
+}
+
+async function saveNewPersona() {
+  const name = document.getElementById('newPersonaName').value.trim();
+  const sucursal_id = document.getElementById('newPersonaSucursal').value;
+  if (!name) { document.getElementById('addPersonaError').textContent = 'Falta el nombre'; return; }
+  try {
+    await Api.createDevolucionesPersona({ name, sucursal_id });
+    document.getElementById('addPersonaModalBackdrop').style.display = 'none';
+    await loadPeople();
+  } catch (err) { document.getElementById('addPersonaError').textContent = err.message; }
+}
+
+function showListView() {
+  document.getElementById('detailView').style.display = 'none';
+  document.getElementById('listView').style.display = '';
+  currentPersonId = null;
+  loadPeople();
+}
+
+async function openPersonDetail(id) {
+  currentPersonId = id;
+  document.getElementById('listView').style.display = 'none';
+  document.getElementById('detailView').style.display = '';
+  document.getElementById('entryFecha').value = new Date().toISOString().slice(0, 10);
+  document.getElementById('entryTexto').value = '';
+  document.getElementById('entrySeLeDio').checked = false;
+  document.getElementById('entryRespuesta').value = '';
+  document.getElementById('entryRespuestaField').style.display = 'none';
+  document.getElementById('entryError').textContent = '';
+  document.getElementById('filterTipo').value = '';
+  document.getElementById('filterCategoria').value = '';
+  document.getElementById('filterDesde').value = '';
+  document.getElementById('filterHasta').value = '';
+  await loadPersonDetail();
+}
+
+async function loadPersonDetail() {
+  if (!currentPersonId) return;
+  const params = {};
+  const tipo = document.getElementById('filterTipo').value;
+  const categoria = document.getElementById('filterCategoria').value;
+  const desde = document.getElementById('filterDesde').value;
+  const hasta = document.getElementById('filterHasta').value;
+  if (tipo) params.tipo = tipo;
+  if (categoria) params.categoria = categoria;
+  if (desde) params.desde = desde;
+  if (hasta) params.hasta = hasta;
+  let detail;
+  try {
+    detail = await Api.devolucionesPersonDetail(currentPersonId, params);
+  } catch (err) {
+    alert(err.message);
+    showListView();
+    return;
+  }
+  document.getElementById('personName').textContent = detail.name;
+  document.getElementById('personMeta').textContent = detail.archived ? 'Ficha archivada' : '';
+  document.getElementById('quickAddPanel').style.display = detail.archived ? 'none' : '';
+  renderEntriesTimeline(detail.entries);
+}
+
+function renderEntriesTimeline(entries) {
+  const container = document.getElementById('entriesTimeline');
+  document.getElementById('entriesEmptyState').style.display = entries.length === 0 ? '' : 'none';
+  const isGerencia = DEVOLUCIONES_GERENCIA_ROLES.includes(currentUser.role);
+  container.innerHTML = entries.map((e) => {
+    const isOwn = e.author_id === currentUser.id;
+    const ageMs = Date.now() - new Date((e.created_at || '').replace(' ', 'T') + (String(e.created_at).includes('Z') ? '' : 'Z')).getTime();
+    const withinWindow = ageMs < 24 * 60 * 60 * 1000;
+    const canEdit = isOwn && withinWindow;
+    const tipoLabel = e.tipo === 'positivo' ? '<span class="pill" style="background:var(--accent-2)">Positivo</span>' : '<span class="pill" style="background:var(--brand-blue)">A mejorar</span>';
+    return `
+      <div class="card-panel" style="margin-bottom:10px; ${e.hidden_by ? 'opacity:0.6;' : ''}" data-entry-id="${e.id}">
+        <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px;">
+          <div>${tipoLabel} ${e.categoria ? `<span class="pill">${escapeHtml(CATEGORY_LABEL[e.categoria] || e.categoria)}</span>` : ''} <strong>${e.fecha}</strong></div>
+          <div style="font-size:12px; color:var(--muted);">${escapeHtml(e.author_name || '—')}</div>
+        </div>
+        <p style="margin:8px 0;">${escapeHtml(e.texto)}</p>
+        ${e.se_le_dio ? `<p style="font-size:13px; color:var(--muted);">Se le dio${e.respuesta ? ` — Respuesta: ${escapeHtml(e.respuesta)}` : ''}</p>` : ''}
+        ${e.hidden_by ? `<p style="font-size:12px; color:var(--danger, #c0392b);">Oculta por ${escapeHtml(e.hidden_by_name || '—')}: ${escapeHtml(e.hidden_reason || '')}</p>` : ''}
+        <div style="display:flex; gap:6px; margin-top:6px;">
+          ${canEdit ? `<button class="btn secondary small editEntryBtn" data-id="${e.id}">Editar</button>` : ''}
+          ${canEdit ? `<button class="btn danger small deleteEntryBtn" data-id="${e.id}">Eliminar</button>` : ''}
+          ${isGerencia && !e.hidden_by ? `<button class="btn secondary small hideEntryBtn" data-id="${e.id}">Ocultar</button>` : ''}
+          ${isGerencia && e.hidden_by ? `<button class="btn secondary small showEntryBtn" data-id="${e.id}">Mostrar de nuevo</button>` : ''}
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  container.querySelectorAll('.editEntryBtn').forEach((btn) => btn.addEventListener('click', () => editEntryInline(entries.find((e) => e.id === Number(btn.dataset.id)))));
+  container.querySelectorAll('.deleteEntryBtn').forEach((btn) => btn.addEventListener('click', async () => {
+    if (!confirm('¿Eliminar esta nota? No se puede deshacer.')) return;
+    try { await Api.deleteDevolucionesEntry(btn.dataset.id); await loadPersonDetail(); } catch (err) { alert(err.message); }
+  }));
+  container.querySelectorAll('.hideEntryBtn').forEach((btn) => btn.addEventListener('click', () => openOcultarModal(btn.dataset.id)));
+  container.querySelectorAll('.showEntryBtn').forEach((btn) => btn.addEventListener('click', async () => {
+    try { await Api.mostrarDevolucionesEntry(btn.dataset.id); await loadPersonDetail(); } catch (err) { alert(err.message); }
+  }));
+}
+
+function editEntryInline(entry) {
+  const nuevoTexto = prompt('Editar texto de la nota:', entry.texto);
+  if (nuevoTexto === null) return;
+  Api.updateDevolucionesEntry(entry.id, { texto: nuevoTexto }).then(loadPersonDetail).catch((err) => alert(err.message));
+}
+
+let ocultarEntryId = null;
+function openOcultarModal(id) {
+  ocultarEntryId = id;
+  document.getElementById('ocultarMotivo').value = '';
+  document.getElementById('ocultarError').textContent = '';
+  document.getElementById('ocultarModalBackdrop').style.display = 'flex';
+}
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('ocultarCancelBtn').addEventListener('click', () => {
+    document.getElementById('ocultarModalBackdrop').style.display = 'none';
+  });
+  document.getElementById('ocultarSaveBtn').addEventListener('click', async () => {
+    const motivo = document.getElementById('ocultarMotivo').value.trim();
+    if (!motivo) { document.getElementById('ocultarError').textContent = 'Indicá el motivo'; return; }
+    try {
+      await Api.ocultarDevolucionesEntry(ocultarEntryId, motivo);
+      document.getElementById('ocultarModalBackdrop').style.display = 'none';
+      await loadPersonDetail();
+    } catch (err) { document.getElementById('ocultarError').textContent = err.message; }
+  });
+});
+
+async function saveNewEntry() {
+  const fecha = document.getElementById('entryFecha').value;
+  const tipo = document.getElementById('entryTipo').value;
+  const categoria = document.getElementById('entryCategoria').value;
+  const texto = document.getElementById('entryTexto').value.trim();
+  const se_le_dio = document.getElementById('entrySeLeDio').checked;
+  const respuesta = document.getElementById('entryRespuesta').value.trim();
+  if (!texto) { document.getElementById('entryError').textContent = 'Falta el texto de la nota'; return; }
+  try {
+    await Api.createDevolucionesEntry(currentPersonId, { fecha, tipo, categoria: categoria || null, texto, se_le_dio, respuesta: respuesta || null });
+    document.getElementById('entryTexto').value = '';
+    document.getElementById('entrySeLeDio').checked = false;
+    document.getElementById('entryRespuesta').value = '';
+    document.getElementById('entryRespuestaField').style.display = 'none';
+    document.getElementById('entryError').textContent = '';
+    await loadPersonDetail();
+  } catch (err) { document.getElementById('entryError').textContent = err.message; }
+}
+</script>
+</body>
+</html>

@@ -177,6 +177,35 @@ function register(router) {
     res.json({ ok: true });
   });
 
+  // Ronda 10, punto 5: antes de borrar, Administración no tenía ninguna
+  // forma de saber que esa persona tenía tareas activas asignadas — el
+  // ON DELETE CASCADE/SET NULL de la base se las sacaba en silencio, sin
+  // avisar, y esas tareas terminaban en "Sin asignar" sin que quedara
+  // rastro de qué pasó (confirmado reproduciendo el borrado con datos
+  // reales). Este endpoint deja que el frontend muestre esa cantidad ANTES
+  // de confirmar el borrado, para que nunca vuelva a pasar en silencio.
+  router.get('/api/users/:id/deletion-impact', async (req, res) => {
+    const user = requireRole(req, res, roles.ADMIN_ROLES);
+    if (!user) return;
+    const id = req.params.id;
+    const target = await db.get('SELECT id FROM users WHERE id = ?', [id]);
+    if (!target) { res.json({ error: 'Usuario no encontrado' }, 404); return; }
+    const activeAssigned = await db.get(
+      `SELECT COUNT(DISTINCT t.id) AS c
+       FROM tasks t JOIN task_assignees ta ON ta.task_id = t.id
+       WHERE ta.user_id = ? AND t.status != 'completada' AND t.is_personal = 0`,
+      [id]
+    );
+    const createdTasks = await db.get(
+      `SELECT COUNT(*) AS c FROM tasks WHERE created_by = ? AND status != 'completada'`,
+      [id]
+    );
+    res.json({
+      activeAssignedCount: Number(activeAssigned.c) || 0,
+      activeCreatedCount: Number(createdTasks.c) || 0,
+    });
+  });
+
   // Eliminar usuario (Gerencia, con confirmación ya pedida del lado del
   // navegador). Sus tareas personales (privadas, sin sentido sin dueño) se
   // borran con él; el resto de los registros que tocó (tareas creadas,

@@ -344,7 +344,13 @@ async function openInstanceDetail(id) {
     let staffOptions = '';
     if (canManageHere && inst.responsible_type === 'staff' && ['pendiente', 'reprogramada', 'rehacer'].includes(inst.status)) {
       const users = await Api.users();
-      const candidates = users.filter((u) => u.active && u.role === 'staff_operaciones' && u.sucursales.some((s) => s.id === inst.sucursal_id));
+      // Ronda 10, punto 1: el desplegable ahora también filtra por área
+      // Operaciones (antes solo filtraba por sucursal) — así nunca se puede
+      // elegir a alguien a quien, igual, el backend le va a rechazar la
+      // asignación por no tener acceso a Operaciones.
+      const candidates = users.filter((u) => u.active && u.role === 'staff_operaciones'
+        && u.sucursales.some((s) => s.id === inst.sucursal_id)
+        && u.areas.some((a) => a.name === 'Operaciones'));
       staffOptions = `
         <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
           <select id="assignSelect" style="min-width:180px;">
@@ -575,6 +581,12 @@ async function openTemplateForm(templateId = null) {
     <div class="drawer">
       <div class="drawer-header"><h2>${isEdit ? (readOnly ? 'Plantilla (solo lectura)' : 'Editar plantilla') : 'Nueva plantilla'}</h2><button class="drawer-close">&times;</button></div>
       ${readOnly ? `<div class="error-msg" style="color:inherit; opacity:.8;">Creada por <strong>${escapeHtml(tpl.created_by_name || 'Desconocido')}</strong> — solo quien la creó puede editarla, desactivarla o eliminarla.</div>` : ''}
+      ${isEdit && !readOnly && currentUser.role === 'admin_general' && tpl.created_by !== currentUser.id ? `
+        <div class="meta" style="margin:-6px 0 10px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span>Figura como creada por <strong>${escapeHtml(tpl.created_by_name || 'Desconocido')}</strong> (la podés editar igual, como Administración General).</span>
+          <button type="button" class="btn secondary small" id="tplTomarBtn">Tomar como propia</button>
+        </div>
+      ` : ''}
 
       <div class="field"><label>Título</label><input type="text" id="tplTitle" value="${isEdit ? escapeHtml(tpl.title) : ''}" /></div>
       <div class="field"><label>Descripción${isEdit && tpl.ab_enabled ? ' (versión A)' : ''}</label><textarea id="tplDesc">${isEdit ? escapeHtml(tpl.description || '') : ''}</textarea></div>
@@ -716,6 +728,17 @@ async function openTemplateForm(templateId = null) {
       } catch (err) { backdrop.querySelector('#tplError').textContent = err.message; }
     });
   }
+
+  const tomarBtn = backdrop.querySelector('#tplTomarBtn');
+  if (tomarBtn) tomarBtn.addEventListener('click', async () => {
+    if (!confirm('¿Tomar esta rutina como propia? Vas a quedar vos como "Creada por".')) return;
+    try {
+      await Api.rutinaTomarPlantilla(templateId);
+      close();
+      await loadTemplates();
+      openTemplateForm(templateId);
+    } catch (err) { alert(err.message); }
+  });
 
   if (readOnly) return; // sin botón de Guardar ni listener que lo use.
 

@@ -75,6 +75,11 @@ const RUTINAS_UNRESTRICTED_ROLES = ['admin_general', 'directora_operaciones', 'g
 // de Operaciones. Mi Tablero vuelve a ser exactamente PERSONAL_TASK_ROLES.
 const MI_TABLERO_ACCESS_ROLES = PERSONAL_TASK_ROLES;
 
+// Devoluciones (Ronda 10, punto 6) — espejo de src/roles.js. Staff nunca
+// entra (ni a la propia ni a la de nadie), ni siquiera a la navegación.
+const DEVOLUCIONES_GERENCIA_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
+const DEVOLUCIONES_NAV_ROLES = [...DEVOLUCIONES_GERENCIA_ROLES, 'supervisor'];
+
 function isAdmin(role) { return ADMIN_ROLES.includes(role); }
 function isOpsUnrestricted(role) { return OPS_UNRESTRICTED_ROLES.includes(role); }
 function isMaintUnrestricted(role) { return MAINT_UNRESTRICTED_VIEW_ROLES.includes(role); }

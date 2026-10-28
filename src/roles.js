@@ -138,6 +138,22 @@ const RUTINAS_MANAGE_INSTANCE_ROLES = RUTINAS_NAV_ROLES;
 // las propias (Supervisor) — mismo patrón que OPS_UNRESTRICTED_ROLES.
 const RUTINAS_UNRESTRICTED_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
 
+// ---------------------------------------------------------------------
+// Devoluciones (Ronda 10, punto 6): notas de desempeño del día a día,
+// separadas de Objetivos (que usa puntaje). Mismo criterio jerárquico que
+// ya usa Objetivos para "quién evalúa a quién" (EVAL_SUPERVISOR_ROLES):
+// Gerencia (Admin General, Directora de Operaciones, Gerente de
+// Operaciones) ve y escribe TODO, incluidas las fichas de Supervisores;
+// Supervisor ve y escribe únicamente las fichas de SU Staff de Operaciones
+// (misma sucursal); Staff no tiene acceso de ninguna forma (ni API ni
+// navegación) — ni a la suya ni a la de nadie. Mantenimiento (Gerente de
+// Mantenimiento/Staff de Mantenimiento) queda fuera del alcance de este
+// módulo en esta ronda: el pedido solo nombra Staff/Supervisor/Gerencia, y
+// Mantenimiento no tiene un rol "Supervisor" equivalente — se deja
+// documentado como alcance en el informe, no como lo que se pidió.
+const DEVOLUCIONES_GERENCIA_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
+const DEVOLUCIONES_NAV_ROLES = [...DEVOLUCIONES_GERENCIA_ROLES, 'supervisor'];
+
 // Jerarquía de Notificaciones: quién puede mandarle un mensaje a quién.
 // Entre sí, sin restricción: Admin, Directora de Operaciones, Gerente de
 // Mantenimiento, Gerente de Operaciones y Supervisor. Hacia abajo, cada uno
@@ -169,5 +185,6 @@ module.exports = {
   EVAL_SUPERVISOR_ROLES, EVAL_STAFF_ROLES, OBJ_ASSIGN_TO_SUPERVISOR_ROLES, OBJ_ASSIGN_TO_STAFF_ROLES,
   REPORTS_NAV_ROLES,
   RUTINAS_TEMPLATE_MANAGE_ROLES, RUTINAS_NAV_ROLES, RUTINAS_MANAGE_INSTANCE_ROLES, RUTINAS_UNRESTRICTED_ROLES,
+  DEVOLUCIONES_GERENCIA_ROLES, DEVOLUCIONES_NAV_ROLES,
   isAdmin, isOpsUnrestricted, isMaintUnrestricted, isStaffRole, canManageRutinaTemplates, isRutinasUnrestricted,
 };

@@ -432,7 +432,13 @@ async function attachExtras(tasks, viewerId) {
   if (tasks.length === 0) return tasks;
   const ids = tasks.map((t) => t.id);
   const placeholders = ids.map(() => '?').join(',');
-  const [assigneeRows, subtaskRows, imgRows, cmRows, readRows, unreadCommentRows] = await Promise.all([
+  // Ronda 10, punto 3: se agrega `assigneeReadRows` — a diferencia de
+  // `readRows` (de abajo, que solo dice si EL VIEWER leyó, para la marca
+  // "Nueva"), esto trae el read_at de TODOS los asignados de estas tareas,
+  // sin filtrar por viewer, para poder armar el indicador azul/verde "por
+  // asignado" en la tarjeta sin una query por tarea (mismo criterio de
+  // "agrupado, una sola consulta" que ya usa el resto de esta función).
+  const [assigneeRows, subtaskRows, imgRows, cmRows, readRows, unreadCommentRows, assigneeReadRows] = await Promise.all([
     db.all(
       `SELECT ta.task_id AS task_id, u.id AS id, u.name AS name
        FROM task_assignees ta JOIN users u ON u.id = ta.user_id
@@ -455,6 +461,7 @@ async function attachExtras(tasks, viewerId) {
           [viewerId, ...ids, viewerId]
         )
       : Promise.resolve([]),
+    db.all(`SELECT task_id, user_id, read_at FROM task_reads WHERE task_id IN (${placeholders})`, ids),
   ]);
 
   const groupByTask = (rows) => {
@@ -471,9 +478,11 @@ async function attachExtras(tasks, viewerId) {
   const cmByTask = new Map(cmRows.map((r) => [r.task_id, Number(r.c)]));
   const readSet = new Set(readRows.map((r) => r.task_id));
   const unreadCommentsByTask = new Map(unreadCommentRows.map((r) => [r.task_id, Number(r.c)]));
+  const readAtByTaskUser = new Map(assigneeReadRows.map((r) => [`${r.task_id}:${r.user_id}`, r.read_at]));
 
   for (const t of tasks) {
-    t.assignees = (assigneesByTask.get(t.id) || []).map((r) => ({ id: r.id, name: r.name }));
+    const assignees = (assigneesByTask.get(t.id) || []).map((r) => ({ id: r.id, name: r.name }));
+    t.assignees = assignees;
     const subtasks = subtasksByTask.get(t.id) || [];
     t.subtask_total = subtasks.length;
     t.subtask_done = subtasks.filter((s) => s.completed).length;
@@ -482,6 +491,15 @@ async function attachExtras(tasks, viewerId) {
     t.comment_count = cmByTask.get(t.id) || 0;
     t.unread = viewerId ? !readSet.has(t.id) : false;
     t.unread_comments = viewerId ? (unreadCommentsByTask.get(t.id) || 0) : 0;
+    // Ronda 10, punto 3: indicador de lectura POR ASIGNADO — se basa
+    // únicamente en read_at de los ASIGNADOS (pedido explícito: que el
+    // creador, un supervisor o un gerente la abran no cuenta). "all_read"
+    // es true solo cuando TODOS los asignados ya la leyeron, para el
+    // círculo verde; si hay al menos uno sin leer, el frontend usa
+    // "read/total" para mostrar "2/3".
+    const details = assignees.map((a) => ({ id: a.id, name: a.name, read_at: readAtByTaskUser.get(`${t.id}:${a.id}`) || null }));
+    const readCount = details.filter((d) => d.read_at).length;
+    t.assignee_reads = { total: details.length, read: readCount, all_read: details.length > 0 && readCount === details.length, details };
   }
   return tasks;
 }
@@ -500,35 +518,27 @@ async function setAssignees(taskId, assigneeIds) {
   await db.run('UPDATE tasks SET assignee_id = ? WHERE id = ?', [ids[0] ?? null, taskId]);
 }
 
-// Ronda 8, punto A3: cuando alguien comenta una tarea, avisa (notificación
-// existente, automática — mismo mecanismo que ya usa notifySubtaskDelegate
-// desde la Ronda 7) a quien la creó y a todos sus asignados actuales,
-// salvo a quien acaba de comentar. En este sistema quien crea la tarea es
-// quien la asigna (no hay un "asignador" distinto guardado aparte), así
-// que created_by ya cubre "quien creó la tarea o la asignó".
-async function notifyNewComment(commenter, task, commentBody) {
-  const recipientIds = new Set();
-  if (task.created_by && task.created_by !== commenter.id) recipientIds.add(task.created_by);
-  const assignees = await db.all('SELECT user_id FROM task_assignees WHERE task_id = ?', [task.id]);
-  for (const a of assignees) { if (a.user_id !== commenter.id) recipientIds.add(a.user_id); }
-  if (recipientIds.size === 0) return;
-  const preview = commentBody.length > 200 ? `${commentBody.slice(0, 200)}…` : commentBody;
-  const result = await db.run(
-    'INSERT INTO notifications (sender_id, title, body) VALUES (?, ?, ?)',
-    [commenter.id, `Nuevo comentario en "${task.title}"`, preview]
-  );
-  for (const uid of recipientIds) {
-    await db.run('INSERT INTO notification_recipients (notification_id, user_id) VALUES (?, ?)', [result.lastInsertRowid, uid]);
-  }
-}
+// Ronda 8, punto A3: esto mandaba una notificación al módulo de
+// Notificaciones cada vez que alguien comentaba una tarea.
+// Ronda 10, punto 4 — CORRECCIÓN (pedido explícito: "sacar la notificación
+// por comentario nuevo... los comentarios NO van al módulo de
+// Notificaciones"): se reemplaza por el globito de "sin leer" en la propia
+// tarjeta (ver unread_comments en attachExtras, más arriba, que ya existía
+// desde la Ronda 8 para la marca de "Nueva" y ahora además alimenta ese
+// globito) — esta función queda sin uso y SIN llamarse desde ningún lado;
+// se deja el nombre comentado acá, no una función viva, para que quien
+// busque "notifyNewComment" en el código encuentre esta nota en vez de
+// código muerto.
 
 // Ronda 8, punto A2: registra que `userId` leyó la tarea `taskId` — primera
 // vez (read_at, nunca se pisa después, es "cuándo la leyó por primera
 // vez") y "última apertura" (last_opened_at, se actualiza siempre: de ahí
 // sale qué comentarios son "nuevos" para cada quien).
 // Ronda 9, punto 1: devuelve si esta llamada fue la PRIMERA lectura (hubo
-// que insertar, no solo actualizar) — lo usa el caller para decidir si
-// corresponde avisarle a quien creó la tarea (ver notifyTaskFirstRead).
+// que insertar, no solo actualizar). Ronda 10, punto 3: ya no dispara
+// ninguna notificación (ver nota donde antes estaba notifyTaskFirstRead) —
+// el valor de retorno queda sin usar en el caller, se mantiene por si hace
+// falta más adelante y porque no cuesta nada mantenerlo.
 async function markTaskRead(taskId, userId) {
   const now = nowSqlTimestamp();
   const existing = await db.get('SELECT 1 FROM task_reads WHERE task_id = ? AND user_id = ?', [taskId, userId]);
@@ -543,23 +553,18 @@ async function markTaskRead(taskId, userId) {
   return true;
 }
 
-// Ronda 9, punto 1: "la idea del leído es que el STAFF, la primera vez que
-// abre la tarea, nos avise que ya está al tanto" — así que esto se dispara
-// solo cuando: (a) de verdad es la primera lectura (ver markTaskRead) y
-// (b) quien la abre es un ASIGNADO de la tarea (no el creador mirando su
-// propia tarea — ya se marca leída al crearla, nunca dispara esto — ni
-// Gerencia/Supervisor de paso por el área, que no son el "destinatario" de
-// este aviso).
-async function notifyTaskFirstRead(reader, task) {
-  if (!task.created_by || task.created_by === reader.id) return;
-  const isAssignee = await db.get('SELECT 1 FROM task_assignees WHERE task_id = ? AND user_id = ?', [task.id, reader.id]);
-  if (!isAssignee) return;
-  const result = await db.run(
-    'INSERT INTO notifications (sender_id, title, body) VALUES (?, ?, ?)',
-    [reader.id, `${reader.name} leyó la tarea`, `"${task.title}"`]
-  );
-  await db.run('INSERT INTO notification_recipients (notification_id, user_id) VALUES (?, ?)', [result.lastInsertRowid, task.created_by]);
-}
+// Ronda 9, punto 1: esto mandaba, la primera vez que un asignado abría la
+// tarea, una notificación "[Nombre] leyó la tarea" al módulo de
+// Notificaciones.
+// Ronda 10, punto 3 — CORRECCIÓN (pedido explícito: "sacar la notificación
+// '[Nombre] leyó la tarea'... este aviso NO va al módulo de
+// Notificaciones"): se reemplaza por el indicador azul/verde por asignado
+// en la propia tarjeta (ver reads_summary en attachExtras, más arriba) —
+// se puede ver de un vistazo quién leyó sin generar una notificación por
+// cada apertura. markTaskRead() sigue registrando read_at/last_opened_at
+// como siempre (eso alimenta tanto el indicador de la tarjeta como el
+// "Leída por" del detalle, con fecha y hora de Argentina) — lo único que
+// se saca es el aviso al módulo de Notificaciones.
 
 // Ronda 8, punto A4: valida también el modo mensual nuevo ("primer/último X
 // del mes" — recurrence_month_mode = 'nth_weekday'), que necesita día de la
@@ -790,8 +795,7 @@ function register(router) {
     // primera lectura si ya la abrió o null si todavía no ("Sin leer") —
     // no "cualquiera que haya tocado task_reads alguna vez", que incluiría
     // también a Gerencia/Supervisor solo de paso.
-    const isFirstRead = await markTaskRead(task.id, user.id);
-    if (isFirstRead) await notifyTaskFirstRead(user, task);
+    await markTaskRead(task.id, user.id);
     task.read_by = await db.all(
       `SELECT u.id, u.name, tr.read_at FROM task_assignees ta
        JOIN users u ON u.id = ta.user_id
@@ -956,7 +960,21 @@ function register(router) {
         res.json({ error: 'Solo la persona asignada a esta tarea puede cambiar su progreso' }, 403); return;
       }
     } else if (isPureFullDelegation) {
-      if (!(await isAssignee(id, user.id))) {
+      // Ronda 10, punto 5 (d): esto exigía que el Supervisor YA estuviera
+      // asignado para poder "delegar" — pensado para el caso de la sección
+      // 7 (recibió la tarea, se la pasa a un Staff). Pero una ocurrencia de
+      // rutina recurrente sin asignar (creada por Gerencia) no tiene a
+      // NADIE asignado todavía, así que esto bloqueaba también la
+      // asignación inicial desde la columna "Sin asignar" (confirmado:
+      // board.html arrastra una tarjeta mandando únicamente
+      // {assignee_ids}, cayendo en esta misma rama) — un Supervisor nunca
+      // podía poblarla, aunque el pedido es que SÍ pueda asignarla (solo no
+      // pueda borrarla). Si la tarea está genuinamente sin asignar todavía,
+      // se trata como asignación inicial, no como "redelegación", y no se
+      // exige ser ya asignado.
+      const currentAssignees = await db.all('SELECT user_id FROM task_assignees WHERE task_id = ?', [id]);
+      const isGenuinelyUnassigned = currentAssignees.length === 0;
+      if (!isGenuinelyUnassigned && !(await isAssignee(id, user.id))) {
         res.json({ error: 'Solo podés delegar una tarea que tengas asignada' }, 403); return;
       }
       const delegateError = await validateFullTaskDelegate(user, req.body.assignee_ids, task);
@@ -1072,9 +1090,29 @@ function register(router) {
     // por Gerencia/Admin; ahora aplica a cualquier tarea principal ajena,
     // haya sido creada por quien sea — recibirla asignada no alcanza).
     if (user.role === 'supervisor' && task.created_by && task.created_by !== user.id) {
-      res.json({ error: 'No podés eliminar una tarea principal que no creaste vos' }, 403); return;
+      // Ronda 10, punto 5: el mensaje genérico anterior no decía por qué,
+      // así que un supervisor nunca sabía si el problema era la tarea en sí
+      // o si directamente le faltaba permiso. Ahora se nombra a quien la
+      // creó (dato que ya teníamos: task.created_by) para que el mensaje
+      // explique la regla en vez de solo bloquear.
+      const creator = await db.get('SELECT name FROM users WHERE id = ?', [task.created_by]);
+      const creatorName = creator ? creator.name : 'otra persona';
+      res.json({ error: `La creó ${creatorName}; solo quien la creó o Gerencia puede borrarla` }, 403); return;
     }
-    await db.run('DELETE FROM tasks WHERE id = ?', [id]);
+    // Ronda 10, punto 5 (hallazgo adicional, no uno de los 4 candidatos
+    // pedidos, pero en el mismo endpoint y mismo tema de "no fallar en
+    // silencio"): recurrence_root_id (en las ocurrencias generadas de una
+    // tarea recurrente) referencia tasks(id) SIN ON DELETE CASCADE/SET
+    // NULL. Confirmado con datos reales: borrar la tarea RAÍZ de una
+    // recurrente mientras todavía existan ocurrencias generadas tira
+    // "FOREIGN KEY constraint failed" — un error 500 genérico, sin ningún
+    // mensaje para quien borra, en vez de completar el borrado o explicar
+    // el problema. Borrar "la tarea recurrente" tiene que borrar la serie
+    // completa (la raíz y sus ocurrencias ya generadas) — no tendría
+    // sentido dejar ocurrencias huérfanas sin su raíz. El resto de las
+    // relaciones de cada fila (subtareas, asignados, comentarios, fotos)
+    // ya se limpian solas vía sus propios ON DELETE CASCADE.
+    await db.run('DELETE FROM tasks WHERE id = ? OR recurrence_root_id = ?', [id, id]);
     res.json({ ok: true });
   });
 
@@ -1252,10 +1290,11 @@ function register(router) {
       'INSERT INTO task_comments (task_id, user_id, body, image_data_url) VALUES (?, ?, ?, ?)',
       [task.id, user.id, body.trim(), image_data_url || null]
     );
-    // Ronda 8, punto A3: avisa a quien creó la tarea, a los asignados
-    // actuales y al supervisor/gerencia que la asignó (salvo a quien
-    // escribió el comentario) que hay un comentario nuevo.
-    await notifyNewComment(user, task, body.trim());
+    // Ronda 10, punto 4: ya no se manda notificación por comentario nuevo
+    // (ver nota donde antes estaba notifyNewComment, más arriba) — queda
+    // reflejado como globito de "sin leer" en la tarjeta (unread_comments,
+    // calculado en attachExtras), que se limpia solo al abrir la tarea
+    // (markTaskRead actualiza last_opened_at).
     res.json({ id: result.lastInsertRowid });
   });
 }

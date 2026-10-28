@@ -349,6 +349,21 @@ textarea { width: 100%; min-height: 60px; resize: vertical; }
 .card .new-badge { background: var(--accent); }
 .card .unread-comments-badge { background: var(--danger); }
 
+/* Ronda 10, punto 3: un círculo por asignado en la tarjeta — azul = todavía
+   no la abrió, verde con tilde = ya la abrió. Nunca depende solo del
+   color: el verde lleva el tilde adentro, y el título (tooltip, ver
+   renderAssigneeReadDots en board.html) siempre dice el nombre y la fecha. */
+.read-dots-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.read-dot {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 14px; height: 14px; border-radius: 50%;
+  font-size: 9px; font-weight: 700; color: #fff; line-height: 1;
+  flex-shrink: 0;
+}
+.read-dot.unread { background: var(--brand-blue); }
+.read-dot.read { background: var(--accent-2); }
+.read-dot-count { font-size: 11px; color: var(--muted); margin-left: 2px; }
+
 /* Ronda 8, parte B: tarjetas y pastillas de estado del módulo Rutinas
    (ver RUTINA_STATUS_COLOR en api.js). */
 .rutina-status { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; color: #fff; white-space: nowrap; }
@@ -423,6 +438,11 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: upp
 .pill-pending { color: var(--muted); }
 
 .empty-state { color: var(--muted); text-align: center; padding: 40px 10px; font-size: 14px; }
+
+/* Ronda 10, punto 6 (Devoluciones): filas de tabla que abren un detalle al
+   hacer click (lista de personas). */
+.clickable-row { cursor: pointer; }
+.clickable-row:hover { background: var(--panel-2); }
 
 .tag-select { display: flex; flex-wrap: wrap; gap: 6px; }
 .tag-select label { display: flex; align-items: center; gap: 4px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 999px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
