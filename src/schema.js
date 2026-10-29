@@ -281,6 +281,13 @@ async function init() {
   // dando vueltas mientras tanto.
   await deleteExistingAssignmentNotifications();
   await cleanupInstancesOfDeletedRutinaTemplates();
+
+  // ---------------------------------------------------------------------
+  // Ajuste post-Ronda 11 (reportado después del deploy): tareas recurrentes
+  // sin asignar apareciendo duplicadas en "Sin asignar".
+  // ---------------------------------------------------------------------
+  await deduplicateRecurrenceOccurrences();
+  await addRecurrenceOccurrenceUniqueIndex();
 }
 
 // Agrega columnas nuevas a "tasks" si vienen de una versión anterior de la
@@ -1368,6 +1375,76 @@ async function cleanupInstancesOfDeletedRutinaTemplates() {
   }
   console.log(`Ronda 11, punto 1: ${totalInstances} instancia(s) futura(s) sin terminar de rutinas ya eliminadas, corregida(s) (${totalTasks} tarea(s) vinculada(s) borrada(s) junto con ellas).`);
   await markMigrationApplied(MIGRATION);
+}
+
+// Ajuste post-Ronda 11: "una tarea recurrente sin asignar aparece
+// multiplicada en 'Sin asignar'". Causa real: ensureRecurrenceOccurrences
+// (routes/tasks.js) hace, para cada tarea raíz recurrente, un SELECT de
+// las fechas ya generadas y, si falta la de hoy, un INSERT -- sin
+// transacción ni índice UNIQUE que lo proteja. En SQLite (dev) cada
+// consulta es sincrónica, así que esa ventana entre el SELECT y el INSERT
+// prácticamente no existe. En Postgres (producción) cada consulta es un
+// viaje de red real, así que SÍ hay una ventana real: si dos pedidos a
+// /api/tasks llegan casi juntos (dos pestañas, el tablero y Mi Tablero
+// cargando a la vez, el celular y la compu, etc.), los dos pueden hacer el
+// SELECT antes de que cualquiera termine el INSERT, ver que "falta" la
+// ocurrencia de hoy, y crearla los dos -- misma tarea, misma fecha,
+// duplicada. Como pasa en CUALQUIER día en que se dé esa coincidencia
+// (no todos), el resultado con el tiempo es justo lo que se ve: varias
+// fechas con una sola ocurrencia, y alguna con dos o más. Se corrige en
+// dos partes:
+//  1) Esta migración, UNA sola vez, junta los duplicados que ya existan
+//     (mismo recurrence_root_id + due_date) y se queda con el más viejo
+//     (menor id) de cada grupo -- es el que se generó primero, osea el
+//     que corresponde.
+//  2) addRecurrenceOccurrenceUniqueIndex (justo abajo) agrega un índice
+//     UNIQUE parcial que, de ahora en más, hace imposible que se vuelva a
+//     duplicar -- mismo criterio que ya se usa en esta app para el mismo
+//     tipo de problema (ver rutina_instances_template_occurrence_uidx y
+//     maintenance_reports_request_token_uidx). createRecurrenceOccurrence
+//     (routes/tasks.js) ahora atrapa la violación de ese índice y la
+//     ignora en vez de fallar, para el caso (raro, pero ahora sí posible)
+//     de que dos pedidos lleguen a intentar el INSERT casi a la vez.
+async function deduplicateRecurrenceOccurrences() {
+  const MIGRATION = 'post_ronda11_dedupe_recurrence_occurrences_v1';
+  if (await migrationApplied(MIGRATION)) return;
+  const dupGroups = await db.all(
+    `SELECT recurrence_root_id, due_date, COUNT(*) AS total, MIN(id) AS keep_id
+     FROM tasks
+     WHERE recurrence_root_id IS NOT NULL
+     GROUP BY recurrence_root_id, due_date
+     HAVING COUNT(*) > 1`
+  );
+  let totalRemoved = 0;
+  for (const g of dupGroups) {
+    const dupRows = await db.all(
+      'SELECT id FROM tasks WHERE recurrence_root_id = ? AND due_date = ? AND id != ?',
+      [g.recurrence_root_id, g.due_date, g.keep_id]
+    );
+    const dupIds = dupRows.map((r) => r.id);
+    if (dupIds.length === 0) continue;
+    const placeholders = dupIds.map(() => '?').join(',');
+    // Mismo cuidado que en deleteTasksSafely (routes/rutinas.js): notifications.task_id
+    // no tiene ON DELETE, hay que desvincularlo antes de borrar la tarea.
+    await db.run(`UPDATE notifications SET task_id = NULL WHERE task_id IN (${placeholders})`, dupIds);
+    await db.run(`DELETE FROM tasks WHERE id IN (${placeholders})`, dupIds);
+    totalRemoved += dupIds.length;
+  }
+  console.log(`Ajuste post-Ronda 11: ${totalRemoved} tarea(s) duplicada(s) por la condición de carrera en la generación de recurrentes, borrada(s) (se conservó la más vieja de cada grupo).`);
+  await markMigrationApplied(MIGRATION);
+}
+
+// Ver comentario de deduplicateRecurrenceOccurrences — debe correr SIEMPRE
+// después de esa limpieza (si hubiera duplicados viejos, el índice UNIQUE
+// fallaría al crearse). Índice parcial (WHERE recurrence_root_id IS NOT
+// NULL): las tareas raíz y las tareas normales (sin recurrencia) no entran
+// en esta regla, solo las ocurrencias generadas. Mismo estilo que
+// people_profiles_user_id_uidx, más abajo en este archivo.
+async function addRecurrenceOccurrenceUniqueIndex() {
+  await db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS tasks_recurrence_occurrence_uidx
+      ON tasks(recurrence_root_id, due_date) WHERE recurrence_root_id IS NOT NULL
+  `);
 }
 
 // Ronda 9, punto 1: una migración de datos (a diferencia de una de esquema,

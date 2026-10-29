@@ -367,19 +367,15 @@ function renderBoard(filtered) {
 
   const visiblePeople = peopleWithAssignedTasks(people, filtered);
   const isManagerRole = OPS_MANAGE_ROLES.includes(currentUser.role);
-  // Ronda 11, punto 2: la propia columna de quien ingresó va siempre
-  // primera, aunque no tenga ninguna tarea visible -- antes "visiblePeople"
-  // (arriba) solo incluía a quien tuviera al menos una, así que la propia
-  // podía no aparecer directamente, o aparecer en cualquier posición según
-  // el orden (sin ordenar) de Api.users(). Si la propia persona ni siquiera
-  // está en "people" (no tiene esta área+sucursal — no debería pasar para
-  // quien puede ver este tablero, pero por las dudas), no se fuerza nada.
-  const selfPerson = people.find((p) => p.id === currentUser.id);
-  const basePeople = (selfPerson && !visiblePeople.some((p) => p.id === selfPerson.id))
-    ? [selfPerson, ...visiblePeople]
-    : visiblePeople;
-  const nonStaffPeople = withSelfFirst(isManagerRole ? basePeople.filter((p) => !isStaffRole(p.role)) : basePeople);
-  const staffPeople = isManagerRole ? withSelfFirst(basePeople.filter((p) => isStaffRole(p.role))) : [];
+  // Ronda 11, punto 2 (ajustado después del deploy, a pedido de Rocío): la
+  // propia columna de quien ingresó va primera SOLO si tiene al menos una
+  // tarea visible -- ya no se fuerza a aparecer con 0 tareas (eso se probó
+  // en producción y no era lo que quería: una supervisora sin tareas
+  // asignadas no debe ocupar un lugar en el tablero). El resto del orden
+  // (propia columna primera, cuando corresponde, y el resto alfabético) se
+  // mantiene igual via withSelfFirst.
+  const nonStaffPeople = withSelfFirst(isManagerRole ? visiblePeople.filter((p) => !isStaffRole(p.role)) : visiblePeople);
+  const staffPeople = isManagerRole ? withSelfFirst(visiblePeople.filter((p) => isStaffRole(p.role))) : [];
 
   board.innerHTML = nonStaffPeople.map((person) => renderColumn(person, filtered)).join('');
 

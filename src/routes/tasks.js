@@ -7,6 +7,16 @@ const SHIFTS = ['mañana', 'tarde', 'noche'];
 // Ronda 8, punto A4: se agrega 'quincenal' (cada 2 semanas).
 const RECURRENCE_FREQS = ['diaria', 'semanal', 'quincenal', 'mensual', 'anual'];
 
+// Ajuste post-Ronda 11: protección ante dos pedidos concurrentes generando
+// la misma ocurrencia recurrente a la vez (ver ensureRecurrenceOccurrences
+// más abajo y el índice tasks_recurrence_occurrence_uidx en schema.js).
+// Misma función, a propósito duplicada acá (ver isUniqueViolation en
+// routes/maintenance.js -- "módulos separados").
+function isUniqueViolation(e) {
+  const msg = String((e && e.message) || '');
+  return !!(e && (e.code === '23505' || /UNIQUE constraint failed/i.test(msg) || /duplicate key value/i.test(msg)));
+}
+
 async function userAreaIds(userId) {
   const rows = await db.all('SELECT area_id FROM user_areas WHERE user_id = ?', [userId]);
   return rows.map((r) => r.area_id);
@@ -342,20 +352,32 @@ function computeOccurrenceDates(root, horizon) {
 //    el supervisor) — salvo que root.recurrence_copy_assignees esté
 //    activado, en cuyo caso copia los asignados ACTUALES de la raíz.
 //  - SIEMPRE copia el checklist (subtareas) de la raíz, sin marcar.
+// Devuelve false (y no crea nada) si ya existe una ocurrencia para esa
+// fecha -- ajuste post-Ronda 11: dos pedidos concurrentes pueden llegar
+// hasta acá los dos pensando que falta (ver ensureRecurrenceOccurrences),
+// así que el índice tasks_recurrence_occurrence_uidx (schema.js) es la
+// única garantía real; esto solo evita que el segundo pedido explote con
+// un error 500 en vez de simplemente no duplicar nada.
 async function createRecurrenceOccurrence(root, date) {
-  const result = await db.run(
-    `INSERT INTO tasks (area_id, sucursal_id, title, description, priority, shift, created_by,
-       recurrence_freq, recurrence_weekdays, recurrence_until, recurrence_root_id,
-       recurrence_month_mode, recurrence_weekday, recurrence_week_ordinal, recurrence_copy_assignees,
-       is_personal, owner_id, objective_id, due_date)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      root.area_id, root.sucursal_id, root.title, root.description, root.priority, root.shift, root.created_by,
-      root.recurrence_freq, root.recurrence_weekdays, root.recurrence_until, root.id,
-      root.recurrence_month_mode, root.recurrence_weekday, root.recurrence_week_ordinal, root.recurrence_copy_assignees ? 1 : 0,
-      root.is_personal, root.owner_id, root.objective_id, date,
-    ]
-  );
+  let result;
+  try {
+    result = await db.run(
+      `INSERT INTO tasks (area_id, sucursal_id, title, description, priority, shift, created_by,
+         recurrence_freq, recurrence_weekdays, recurrence_until, recurrence_root_id,
+         recurrence_month_mode, recurrence_weekday, recurrence_week_ordinal, recurrence_copy_assignees,
+         is_personal, owner_id, objective_id, due_date)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        root.area_id, root.sucursal_id, root.title, root.description, root.priority, root.shift, root.created_by,
+        root.recurrence_freq, root.recurrence_weekdays, root.recurrence_until, root.id,
+        root.recurrence_month_mode, root.recurrence_weekday, root.recurrence_week_ordinal, root.recurrence_copy_assignees ? 1 : 0,
+        root.is_personal, root.owner_id, root.objective_id, date,
+      ]
+    );
+  } catch (e) {
+    if (isUniqueViolation(e)) return false;
+    throw e;
+  }
   const newId = result.lastInsertRowid;
   if (root.recurrence_copy_assignees) {
     const assignees = await db.all('SELECT user_id FROM task_assignees WHERE task_id = ?', [root.id]);
@@ -377,6 +399,7 @@ async function createRecurrenceOccurrence(root, date) {
       [newId, root.created_by, now, now]
     ).catch(() => {});
   }
+  return true;
 }
 
 // Para UNA tarea raíz: genera las ocurrencias que falten hasta hoy.
