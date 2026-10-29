@@ -294,19 +294,35 @@ async function ensureInstancesForTemplate(tpl, toStr, fromStrOverride) {
   }
 }
 
-// Ronda 9, punto 4: al editar una plantilla, propaga los datos nuevos a
-// sus instancias "pendiente" (nunca asignadas/tocadas) con scheduled_date
-// de hoy en adelante — esas todavía no son "de nadie", así que no hay
-// ambigüedad en pisar su copia vieja con la nueva. Una instancia que ya
-// avanzó (asignada, en curso, terminada, etc.) o que ya quedó en el
-// pasado NUNCA se toca por este camino.
-async function propagateTemplateEditToPendingInstances(templateId, tpl) {
+// Ronda 9, punto 4 (ampliado después, a pedido explícito de Rocío): al
+// editar una plantilla, propaga los datos nuevos a sus instancias futuras
+// (scheduled_date de hoy en adelante) que todavía no están terminadas ni
+// validadas — originalmente esto solo alcanzaba a 'pendiente' (nunca
+// tocadas); ahora alcanza también a 'asignada', 'en_curso', 'reprogramada'
+// y 'rehacer'. Rocío confirmó que prefiere esto a que el calendario quede
+// desactualizado, aunque implique resetear los tildes del checklist de esa
+// instancia (y, si corresponde, los de su tarea vinculada — ver abajo).
+// Una instancia 'terminada'/'validada' (o ya en el pasado) NUNCA se toca
+// por este camino — es el historial de cumplimiento que este módulo existe
+// para medir, mismo criterio que ya se usa en el resto de la app.
+//
+// Dos campos quedan afuera del alcance ampliado, a propósito:
+// sucursal_id y responsible_type. Cambiarlos en una instancia que YA está
+// asignada/en curso rompería la lógica de acceso (quién la puede ver o
+// gestionar depende de su sucursal) y, para 'staff', el vínculo con su
+// tarea en Operaciones (que se creó para una sucursal/tipo de responsable
+// que dejaría de coincidir con la instancia) — para esos dos campos, el
+// cambio sigue aplicando solo a 'pendiente', igual que antes.
+const FUTURE_UNFINISHED_STATUSES = ['pendiente', 'asignada', 'en_curso', 'reprogramada', 'rehacer'];
+
+async function propagateTemplateEditToFutureInstances(templateId, tpl) {
   const todayStr = toDateStr(new Date());
-  const pendingInstances = await db.all(
-    `SELECT * FROM rutina_instances WHERE template_id = ? AND status = 'pendiente' AND scheduled_date >= ?`,
-    [templateId, todayStr]
+  const placeholders = FUTURE_UNFINISHED_STATUSES.map(() => '?').join(',');
+  const futureInstances = await db.all(
+    `SELECT * FROM rutina_instances WHERE template_id = ? AND scheduled_date >= ? AND status IN (${placeholders})`,
+    [templateId, todayStr, ...FUTURE_UNFINISHED_STATUSES]
   );
-  if (pendingInstances.length === 0) return;
+  if (futureInstances.length === 0) return;
   const itemsByVersion = new Map();
   async function itemsFor(version) {
     const key = version || '__none__';
@@ -317,23 +333,59 @@ async function propagateTemplateEditToPendingInstances(templateId, tpl) {
     itemsByVersion.set(key, rows);
     return rows;
   }
-  for (const inst of pendingInstances) {
+  for (const inst of futureInstances) {
     // La versión A/B de CADA instancia no cambia (depende de en qué semana
     // cae, no de la plantilla) — lo que puede haber cambiado es el
     // CONTENIDO de esa versión.
     const version = tpl.ab_enabled ? inst.version : null;
     const title = tpl.title.trim();
     const description = version === 'B' ? (tpl.description_b || null) : (tpl.description || null);
-    await db.run(
-      `UPDATE rutina_instances SET
-        title = ?, description = ?, sucursal_id = ?, sector = ?, responsible_type = ?, moment = ?, shift = ?, photo_required = ?
-       WHERE id = ?`,
-      [title, description, Number(tpl.sucursal_id), tpl.sector, tpl.responsible_type, tpl.moment || 'durante_dia', tpl.shift || null, tpl.photo_required ? 1 : 0, inst.id]
-    );
+    if (inst.status === 'pendiente') {
+      await db.run(
+        `UPDATE rutina_instances SET
+          title = ?, description = ?, sucursal_id = ?, sector = ?, responsible_type = ?, moment = ?, shift = ?, photo_required = ?
+         WHERE id = ?`,
+        [title, description, Number(tpl.sucursal_id), tpl.sector, tpl.responsible_type, tpl.moment || 'durante_dia', tpl.shift || null, tpl.photo_required ? 1 : 0, inst.id]
+      );
+    } else {
+      // Ya asignada/en curso/reprogramada/para rehacer: se actualiza el
+      // contenido, pero NO sucursal_id ni responsible_type (ver comentario
+      // de arriba, por qué esos dos quedan afuera).
+      await db.run(
+        `UPDATE rutina_instances SET
+          title = ?, description = ?, sector = ?, moment = ?, shift = ?, photo_required = ?
+         WHERE id = ?`,
+        [title, description, tpl.sector, tpl.moment || 'durante_dia', tpl.shift || null, tpl.photo_required ? 1 : 0, inst.id]
+      );
+    }
     await db.run('DELETE FROM rutina_instance_items WHERE instance_id = ?', [inst.id]);
     const items = await itemsFor(version);
     for (const it of items) {
       await db.run('INSERT INTO rutina_instance_items (instance_id, title, position) VALUES (?, ?, ?)', [inst.id, it.title, it.position]);
+    }
+    // Si es de tipo Staff y ya tiene una tarea vinculada en Operaciones
+    // (createOrUpdateLinkedTask la crea recién al asignar — una instancia
+    // 'pendiente' nunca la tiene todavía), esa tarea es una COPIA aparte:
+    // sin esto, quedaría con el título/checklist viejo mientras acá ya se
+    // ve el nuevo — la misma clase de problema de "dos copias desincroni-
+    // zadas" que ya se corrigió en otros puntos de esta app. Se actualiza
+    // el título/descripción de la tarea, y se reemplazan SOLO las
+    // subtareas que vinieron del checklist de la rutina (siempre con
+    // created_by NULL — ver createOrUpdateLinkedTask); cualquier subtarea
+    // agregada o delegada a mano después (siempre tiene created_by) se
+    // deja intacta.
+    if (inst.responsible_type === 'staff') {
+      const linkedTask = await db.get('SELECT id FROM tasks WHERE rutina_instance_id = ?', [inst.id]);
+      if (linkedTask) {
+        await db.run('UPDATE tasks SET title = ?, description = ? WHERE id = ?', [title, description, linkedTask.id]);
+        await db.run('DELETE FROM subtasks WHERE task_id = ? AND created_by IS NULL', [linkedTask.id]);
+        const countRow = await db.get('SELECT COUNT(*) AS c FROM subtasks WHERE task_id = ?', [linkedTask.id]);
+        let pos = countRow.c;
+        for (const it of items) {
+          await db.run('INSERT INTO subtasks (task_id, title, position, completed) VALUES (?, ?, ?, 0)', [linkedTask.id, it.title, pos]);
+          pos += 1;
+        }
+      }
     }
   }
 }
@@ -919,14 +971,15 @@ function register(router) {
     // alguien ya había mirado esa semana en el calendario) se quedaba
     // para siempre con la copia vieja, aunque todavía no la hubiera tocado
     // nadie — el pedido es explícito: el cambio tiene que propagarse a esas.
-    // Se elige, como alcance, SOLO instancias en 'pendiente' (nunca
-    // asignadas/tocadas) con scheduled_date >= hoy — una vez que alguien la
-    // asignó/empezó/terminó, ya "es suya" con esos datos, y tocarla desde
-    // atrás podría contradecir lo que esa persona ya está haciendo (ver
-    // el mismo criterio para la propagación en DELETE, más abajo). Pasado
-    // esto, desactivarla (active=0) sigue sin tocar ninguna instancia ya
-    // generada, sea pendiente o no — solo detiene la generación de
-    // instancias NUEVAS, como ya documentaba la ronda 8.
+    // Alcance ampliado después (ver propagateTemplateEditToFutureInstances,
+    // más arriba en este archivo, para el detalle completo): al principio
+    // esto solo alcanzaba a 'pendiente' (nunca tocada); Rocío pidió
+    // explícitamente que el cambio llegue también a una instancia ya
+    // asignada/en curso/reprogramada/para rehacer, aceptando que eso
+    // resetea los tildes de su checklist (y los de su tarea vinculada en
+    // Operaciones, si la tiene). Desactivarla (active=0) sigue sin tocar
+    // ninguna instancia ya generada, sea cual sea su estado — solo detiene
+    // la generación de instancias NUEVAS, como ya documentaba la ronda 8.
     await db.run(
       `UPDATE rutina_templates SET
         title = ?, description = ?, sucursal_id = ?, sector = ?, responsible_type = ?, frequency_type = ?, weekdays = ?,
@@ -952,7 +1005,7 @@ function register(router) {
       // directamente para no dejar basura en la tabla.
       await db.run('DELETE FROM rutina_template_items WHERE template_id = ? AND version = ?', [tpl.id, 'B']);
     }
-    await propagateTemplateEditToPendingInstances(tpl.id, merged);
+    await propagateTemplateEditToFutureInstances(tpl.id, merged);
     // Ronda 9, punto 5: disparador en edición — si la edición extendió la
     // frecuencia/días o reactivó la plantilla, generar lo que corresponda
     // ahora mismo (ver triggerInstanceGenerationForTemplate), sin esperar
