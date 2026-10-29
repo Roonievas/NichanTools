@@ -1005,15 +1005,22 @@ function register(router) {
       // directamente para no dejar basura en la tabla.
       await db.run('DELETE FROM rutina_template_items WHERE template_id = ? AND version = ?', [tpl.id, 'B']);
     }
-    await propagateTemplateEditToFutureInstances(tpl.id, merged);
-    // Ronda 9, punto 5: disparador en edición — si la edición extendió la
-    // frecuencia/días o reactivó la plantilla, generar lo que corresponda
-    // ahora mismo (ver triggerInstanceGenerationForTemplate), sin esperar
-    // al barrido diario.
     const savedTpl = await db.get('SELECT * FROM rutina_templates WHERE id = ?', [tpl.id]);
+    const todayStr = toDateStr(new Date());
+    // Ronda 13, punto 4: ORDEN importa --
+    //  1) recalcular primero: borra las instancias futuras no terminadas
+    //     que la plantilla GUARDADA (frecuencia/días/paridad/fecha de
+    //     inicio/activo nuevos) ya no genera -- incluye desactivar (ningún
+    //     futuro queda "válido", así que esto por sí solo cubre ese caso).
+    //  2) propagar CONTENIDO a las que sobrevivieron al paso 1 (título,
+    //     descripción, checklist, etc. -- ver propagateTemplateEditToFutureInstances).
+    //  3) generar lo que la nueva regla pide y todavía no existe (incluye
+    //     reactivar: si se reactivó, vuelve a generar su futuro).
+    const { removedInstances, removedLinkedTasks } = await recalculateFutureInstancesForScheduleChange(savedTpl, todayStr);
+    await propagateTemplateEditToFutureInstances(tpl.id, merged);
     await triggerInstanceGenerationForTemplate(savedTpl);
     const warnings = await computeOverloadWarnings(Number(merged.sucursal_id), tpl.id);
-    res.json({ ok: true, warnings });
+    res.json({ ok: true, warnings, removed_future_instances: removedInstances, removed_linked_tasks: removedLinkedTasks });
   });
 
   // Ronda 9, punto 4 — CORRECCIÓN: antes, borrar una plantilla era
@@ -1069,10 +1076,14 @@ function register(router) {
     await db.run(`DELETE FROM tasks WHERE id IN (${placeholders})`, taskIds);
   }
 
-  async function removeFutureUnfinishedInstances(templateId, todayStr) {
-    const toRemove = await futureUnfinishedInstancesFor(templateId, todayStr);
-    if (toRemove.length === 0) return { removedInstances: 0, removedLinkedTasks: 0 };
-    const ids = toRemove.map((r) => r.id);
+  // Ronda 13, punto 4: se separa el borrado en sí (removeInstancesByIds) de
+  // "qué instancias hay que borrar" -- antes esto solo se usaba desde
+  // eliminar/desactivar una plantilla entera; ahora también lo usa
+  // recalculateFutureInstancesForScheduleChange (más abajo) para borrar
+  // SOLO las instancias puntuales que la nueva frecuencia/días ya no
+  // generan, sin tocar el resto.
+  async function removeInstancesByIds(ids) {
+    if (ids.length === 0) return { removedInstances: 0, removedLinkedTasks: 0 };
     const linkedTasks = await linkedTasksForInstances(ids);
     const taskIds = linkedTasks.map((t) => t.id);
     await deleteTasksSafely(taskIds);
@@ -1081,6 +1092,51 @@ function register(router) {
     await db.run(`DELETE FROM rutina_instance_history WHERE instance_id IN (${placeholders})`, ids);
     await db.run(`DELETE FROM rutina_instances WHERE id IN (${placeholders})`, ids);
     return { removedInstances: ids.length, removedLinkedTasks: taskIds.length };
+  }
+
+  async function removeFutureUnfinishedInstances(templateId, todayStr) {
+    const toRemove = await futureUnfinishedInstancesFor(templateId, todayStr);
+    return removeInstancesByIds(toRemove.map((r) => r.id));
+  }
+
+  // Ronda 13, punto 4: al editar una plantilla y cambiar algo que decide QUÉ
+  // FECHAS le corresponden (frecuencia, días de semana, paridad quincenal,
+  // día/semana del mes, fecha de inicio) -- o al desactivarla -- las
+  // instancias futuras no terminadas que ya estaban generadas para una
+  // fecha que la regla NUEVA ya no produce quedaban "huérfanas" del
+  // calendario para siempre (antes, editar una plantilla solo actualizaba
+  // CONTENIDO de las instancias existentes -- ver
+  // propagateTemplateEditToFutureInstances -- nunca recalculaba qué fechas
+  // debían existir). Esta función las borra (instancia + tarea vinculada si
+  // la tiene); las fechas que la regla nueva SÍ pide y todavía no existen
+  // las genera triggerInstanceGenerationForTemplate, que ya se llama
+  // después en el mismo PATCH. Si la plantilla quedó desactivada, el
+  // conjunto de fechas válidas es vacío -- equivale a
+  // removeFutureUnfinishedInstances, que es exactamente lo que se pide al
+  // desactivar.  Nunca toca el pasado ni terminada/validada -- mismo
+  // alcance que futureUnfinishedInstancesFor.
+  async function recalculateFutureInstancesForScheduleChange(tpl, todayStr) {
+    const current = await futureUnfinishedInstancesFor(tpl.id, todayStr);
+    if (current.length === 0) return { removedInstances: 0, removedLinkedTasks: 0 };
+    let validDates = new Set();
+    if (tpl.active) {
+      const state = await db.get('SELECT * FROM rutina_generation_state WHERE id = 1');
+      const defaultHorizon = toDateStr(addDaysUTC(parseDateUTC(todayStr), 60));
+      const horizon = state && state.horizon_to && state.horizon_to > defaultHorizon ? state.horizon_to : defaultHorizon;
+      validDates = new Set(computeOccurrenceDates(tpl, todayStr, horizon));
+    }
+    const ids = current.map((r) => r.id);
+    const rows = await db.all(
+      `SELECT id, original_scheduled_date FROM rutina_instances WHERE id IN (${ids.map(() => '?').join(',')})`,
+      ids
+    );
+    // Se compara contra original_scheduled_date (no scheduled_date): una
+    // instancia reprogramada a su día de respaldo sigue representando la
+    // ocurrencia ORIGINAL que la generó -- lo que hay que preguntar es si
+    // esa fecha original sigue siendo una ocurrencia válida de la regla
+    // nueva, no si coincide con la fecha donde quedó reprogramada.
+    const obsoleteIds = rows.filter((r) => !validDates.has(r.original_scheduled_date)).map((r) => r.id);
+    return removeInstancesByIds(obsoleteIds);
   }
 
   // Ronda 11, punto 1: para que el cartel de confirmación del frontend diga

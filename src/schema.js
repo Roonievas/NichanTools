@@ -62,6 +62,22 @@ async function init() {
       PRIMARY KEY (task_id, user_id)
     );
 
+    -- Ronda 13, punto 3: cuando se borra UNA ocurrencia puntual de una tarea
+    -- recurrente (no toda la serie), se guarda su fecha acá para que
+    -- ensureRecurrenceOccurrences (routes/tasks.js) nunca la vuelva a crear
+    -- -- antes, borrar una ocurrencia no evitaba que reapareciera en el
+    -- próximo load del tablero/calendario, porque esa fecha seguía
+    -- "faltando" según la raíz. root_id siempre apunta a la tarea que tiene
+    -- la config de recurrencia activa en ese momento (normalmente la raíz
+    -- original, pero puede pasar a ser una ocurrencia ascendida si la raíz
+    -- original se borró con la opción "solo esta", ver deleteSingleRecurrenceOccurrence).
+    CREATE TABLE IF NOT EXISTS recurrence_exceptions (
+      root_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      excluded_date TEXT NOT NULL,
+      created_at ${ts} DEFAULT ${now},
+      PRIMARY KEY (root_id, excluded_date)
+    );
+
     CREATE TABLE IF NOT EXISTS subtasks (
       id ${idType},
       task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -245,6 +261,18 @@ async function init() {
   await migrateRecurrenceV2Columns(isPg);
   await migrateRutinasTables(isPg);
   await migrateRonda8Indexes();
+
+  // ---------------------------------------------------------------------
+  // Ronda 13, Punto 1: antes de evaluar CUALQUIER migración de "una sola
+  // vez", nos asegura que las que ya corrieron de verdad en producción
+  // (antes de este fix) queden marcadas como aplicadas, para que el fix de
+  // markMigrationApplied/db.js no las vuelva a correr una vez más en el
+  // primer restart post-deploy. Tiene que ir ANTES de backfillTaskReads()
+  // y cleanupFalseAssigneeTaskReads() -- las primeras migraciones
+  // guardadas que se evalúan en este init().
+  // ---------------------------------------------------------------------
+  await preserveMigrationsThatAlreadyRanBeforeThisFix();
+
   await backfillTaskReads();
   await cleanupFalseAssigneeTaskReads();
 
@@ -288,6 +316,15 @@ async function init() {
   // ---------------------------------------------------------------------
   await deduplicateRecurrenceOccurrences();
   await addRecurrenceOccurrenceUniqueIndex();
+
+  // ---------------------------------------------------------------------
+  // Ronda 13, punto 3: la columna "Sin asignar" se sacó del tablero y la
+  // generación de ocurrencias recurrentes ya nunca crea fechas pasadas (ver
+  // routes/tasks.js), pero eso no limpia solo las ocurrencias VIEJAS que ya
+  // habían quedado generadas en producción por el bug de antes. Esta
+  // migración, de una sola vez, las revisa y decide qué hacer con cada una.
+  // ---------------------------------------------------------------------
+  await cleanupOrphanUnassignedRecurrenceOccurrences();
 }
 
 // Agrega columnas nuevas a "tasks" si vienen de una versión anterior de la
@@ -1447,6 +1484,50 @@ async function addRecurrenceOccurrenceUniqueIndex() {
   `);
 }
 
+// Ronda 13, punto 3: limpieza de una sola vez de las ocurrencias
+// recurrentes YA generadas (de antes de este fix) que quedaron sin
+// asignar -- las mismas que llenaban la columna "Sin asignar" que ahora se
+// sacó del tablero. Por cada una:
+//  - Si nadie hizo ningún trabajo sobre ella (sin comentarios, sin fotos,
+//    sin ningún ítem del checklist tildado): se borra directamente, no
+//    aporta nada conservarla.
+//  - Si alguien SÍ dejó algo (un comentario, una foto, o tildó algo del
+//    checklist) aunque nunca se haya asignado formalmente: se reasigna a
+//    quien creó la tarea raíz de esa serie, para que no se pierda ese
+//    trabajo y alguien quede responsable de seguirla.
+// Devuelve los contadores (se usan en el log y en el informe).
+async function cleanupOrphanUnassignedRecurrenceOccurrences() {
+  const MIGRATION = 'ronda13_cleanup_unassigned_recurrence_occurrences_v1';
+  if (await migrationApplied(MIGRATION)) return;
+  const candidates = await db.all(`
+    SELECT t.id, root.created_by AS root_creator
+    FROM tasks t
+    LEFT JOIN tasks root ON root.id = t.recurrence_root_id
+    WHERE t.recurrence_root_id IS NOT NULL
+      AND t.status = 'pendiente'
+      AND NOT EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id)
+  `);
+  let deletedCount = 0;
+  let reassignedCount = 0;
+  for (const c of candidates) {
+    const hasComment = await db.get('SELECT 1 FROM task_comments WHERE task_id = ?', [c.id]);
+    const hasImage = await db.get('SELECT 1 FROM task_images WHERE task_id = ?', [c.id]);
+    const hasCheckedSubtask = await db.get('SELECT 1 FROM subtasks WHERE task_id = ? AND completed = 1', [c.id]);
+    const hasWork = !!(hasComment || hasImage || hasCheckedSubtask);
+    if (hasWork && c.root_creator) {
+      await db.run('DELETE FROM task_assignees WHERE task_id = ?', [c.id]);
+      await db.run('INSERT INTO task_assignees (task_id, user_id, via_subtask) VALUES (?, ?, 0)', [c.id, c.root_creator]);
+      await db.run('UPDATE tasks SET assignee_id = ? WHERE id = ?', [c.root_creator, c.id]);
+      reassignedCount += 1;
+    } else {
+      await db.run('DELETE FROM tasks WHERE id = ?', [c.id]);
+      deletedCount += 1;
+    }
+  }
+  console.log(`Ronda 13, punto 3: limpieza de ocurrencias recurrentes sin asignar -- ${deletedCount} borrada(s) (sin ningún trabajo encima), ${reassignedCount} reasignada(s) a quien creó la serie (tenían comentarios, fotos o checklist marcado).`);
+  await markMigrationApplied(MIGRATION);
+}
+
 // Ronda 9, punto 1: una migración de datos (a diferencia de una de esquema,
 // como las ALTER TABLE de más arriba) se ejecuta UNA sola vez en la vida de
 // la base, nunca más — se registra acá para no repetirla en el próximo
@@ -1456,7 +1537,53 @@ async function migrationApplied(name) {
   return !!row;
 }
 async function markMigrationApplied(name) {
-  await db.run('INSERT INTO schema_migrations (name) VALUES (?)', [name]).catch(() => {});
+  // Ronda 13, Punto 1: antes este INSERT tenía un .catch(() => {}) que
+  // tragaba CUALQUIER error silenciosamente. En Postgres, el INSERT fallaba
+  // SIEMPRE (porque db.js le pedía "RETURNING id" a una tabla sin columna
+  // "id") así que esta función nunca marcaba nada como aplicado, y cada
+  // migración de "una sola vez" se repetía en cada restart del servidor,
+  // ronda tras ronda. Se saca el catch para que, si vuelve a fallar por
+  // cualquier motivo, quede un error visible en el log en vez de fallar en
+  // silencio otra vez.
+  await db.run('INSERT INTO schema_migrations (name) VALUES (?)', [name]);
+}
+
+// Ronda 13, Punto 1: por el bug de arriba (markMigrationApplied nunca
+// insertaba nada en Postgres, silenciado por el catch que acabamos de
+// sacar), ninguna de las 9 migraciones de "una sola vez" que ya corrieron
+// en producción quedó realmente registrada en schema_migrations -- así que,
+// apenas se despliegue este fix, todas intentarían correr una vez más en el
+// próximo restart. Eso es seguro para la mayoría (son idempotentes), pero
+// NO para cleanupFalseAssigneeTaskReads: esa borra TODAS las lecturas de
+// tareas de los asignados sin condición, y dejarla correr una vez más
+// volvería a hacer exactamente lo que venía pasando (ver Punto 2 del
+// informe). Esta función corre una sola vez (ella misma usa el mismo
+// mecanismo) y marca las 9 migraciones históricas como ya aplicadas SIN
+// ejecutar sus cuerpos -- asumiendo que, si estamos en producción, ya
+// corrieron al menos una vez de verdad (su daño o backfill ya está hecho).
+// En SQLite (donde el bug nunca existió, porque ese motor no necesita
+// RETURNING id) esto es un no-op: las 9 ya están marcadas de antes, así que
+// el loop de abajo no inserta nada -- sólo queda registrada esta migración
+// nueva para no volver a entrar.
+async function preserveMigrationsThatAlreadyRanBeforeThisFix() {
+  const MIGRATION = 'ronda13_preserve_already_ran_migrations_v1';
+  if (await migrationApplied(MIGRATION)) return;
+  const alreadyRan = [
+    'backfill_must_change_seed_password_v1',
+    'backfill_rutina_template_ownership_v1',
+    'ronda10_fix_rutina_tasks_area_v1',
+    'ronda10_sync_assignee_id_v1',
+    'ronda11_delete_assignment_notifications_v1',
+    'ronda11_cleanup_deleted_rutina_instances_v1',
+    'post_ronda11_dedupe_recurrence_occurrences_v1',
+    'backfill_task_reads_creator_owner_v2',
+    'cleanup_false_assignee_task_reads_v1',
+  ];
+  for (const name of alreadyRan) {
+    const exists = await db.get('SELECT 1 FROM schema_migrations WHERE name = ?', [name]);
+    if (!exists) await db.run('INSERT INTO schema_migrations (name) VALUES (?)', [name]);
+  }
+  await markMigrationApplied(MIGRATION);
 }
 
 // Punto A2 (Ronda 8): evita que, apenas se desplegó esa ronda, TODAS las

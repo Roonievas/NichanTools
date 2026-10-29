@@ -33,16 +33,36 @@ if (usePg) {
     ssl: { rejectUnauthorized: false },
   });
 
+  // Postgres no devuelve el id insertado a menos que se lo pidamos con
+  // RETURNING id, y eso solo tiene sentido si la tabla efectivamente tiene
+  // una columna "id" (algunas usan clave primaria compuesta y no la tienen).
+  // Antes esto era una lista fija a mano (NO_ID_TABLES) que había que
+  // mantener actualizada con cada tabla nueva -- y a la que además le
+  // faltaba "schema_migrations", lo que rompía por completo el sistema de
+  // migraciones (ver Ronda 13, Punto 1: el INSERT fallaba con "column id
+  // does not exist" en cada intento, silenciado por un catch vacío en
+  // markMigrationApplied). Para que esto no vuelva a pasar con ninguna
+  // tabla futura, ahora se consulta directamente al catálogo de Postgres
+  // si la tabla tiene columna "id" (con cache, para no pagar esa consulta
+  // extra en cada INSERT).
+  const tableHasIdColumnCache = new Map();
+  async function tableHasIdColumn(table) {
+    if (tableHasIdColumnCache.has(table)) return tableHasIdColumnCache.get(table);
+    const res = await pool.query(
+      `SELECT 1 FROM information_schema.columns WHERE table_name = $1 AND column_name = 'id'`,
+      [table]
+    );
+    const has = res.rows.length > 0;
+    tableHasIdColumnCache.set(table, has);
+    return has;
+  }
+
   engine = {
     kind: 'pg',
     async run(sql, params = []) {
       let pgSql = toPgPlaceholders(sql);
-      // Postgres no devuelve el id insertado a menos que se lo pidamos con
-      // RETURNING id. Estas tablas no tienen columna "id" propia (usan
-      // clave primaria compuesta), así que las excluimos.
-      const NO_ID_TABLES = new Set(['user_areas', 'task_assignees', 'user_sucursales', 'notification_recipients', 'task_reads']);
       const insertMatch = /^\s*INSERT\s+INTO\s+(\w+)/i.exec(pgSql);
-      if (insertMatch && !/RETURNING/i.test(pgSql) && !NO_ID_TABLES.has(insertMatch[1])) {
+      if (insertMatch && !/RETURNING/i.test(pgSql) && (await tableHasIdColumn(insertMatch[1]))) {
         pgSql += ' RETURNING id';
       }
       const res = await pool.query(pgSql, params);

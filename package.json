@@ -8,7 +8,7 @@
     "seed": "node src/seed.js"
   },
   "optionalDependencies": {
-    "pg": "^8.12.0"
+    "pg": "8.12.0"
   },
   "engines": {
     "node": ">=22"

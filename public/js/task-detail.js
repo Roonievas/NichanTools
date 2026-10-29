@@ -342,9 +342,35 @@ const TaskDetail = (() => {
         const deleteBtn = backdrop.querySelector('#deleteTaskBtn');
         if (deleteBtn) {
           deleteBtn.addEventListener('click', async () => {
-            if (!confirm('¿Seguro que querés eliminar esta tarea?')) return;
+            // Ronda 13, punto 3: si es parte de una serie recurrente (sea la
+            // raíz o una ocurrencia ya generada), hay que preguntar qué
+            // alcance tiene el borrado -- antes "eliminar" una ocurrencia
+            // puntual y "eliminar la tarea recurrente completa" eran la
+            // misma acción sin distinción, y según cuál tarea de la serie se
+            // tocara, el resultado cambiaba sin avisar.
+            const isRecurring = !!task.recurrence_freq || !!task.recurrence_root_id;
+            let scope;
+            if (isRecurring) {
+              const wantsSeries = confirm(
+                '"' + task.title + '" es parte de una tarea recurrente.\n\n' +
+                'Aceptar = borrar TODA la serie (esta y todas sus repeticiones ya generadas).\n' +
+                'Cancelar = elegir borrar solo esta fecha puntual.'
+              );
+              if (wantsSeries) {
+                scope = 'series';
+              } else {
+                const onlyThis = confirm(
+                  '¿Confirmás borrar SOLO esta fecha (' + (task.due_date || 'sin fecha') + ')?\n\n' +
+                  'La serie sigue generando las próximas repeticiones -- esta fecha puntual no va a volver a aparecer.'
+                );
+                if (!onlyThis) return;
+                scope = 'occurrence';
+              }
+            } else if (!confirm('¿Seguro que querés eliminar esta tarea?')) {
+              return;
+            }
             try {
-              await Api.deleteTask(taskId);
+              await Api.deleteTask(taskId, scope);
               close(); // ya llama a notifyChange()
             } catch (err) { alert(err.message); }
           });

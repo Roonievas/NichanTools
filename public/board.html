@@ -309,8 +309,21 @@ function renderCurrentView() {
   else renderList(filtered);
 }
 
+// Ronda 13, punto 3: la columna "Sin asignar" se sacó del tablero (generaba
+// un pozo de tareas recurrentes viejas sin nadie responsable, que nadie
+// podía borrar de forma definitiva -- ver detalle en el informe). Pero una
+// tarea puede legítimamente terminar sin ningún asignado (por ejemplo, se
+// desactivó a la persona que la tenía) y no puede quedar invisible para
+// siempre: en ese caso aparece en la columna de quien la CREÓ, marcada con
+// la etiqueta "Sin asignar" en la tarjeta misma, para que quien la creó la
+// vea y decida qué hacer (reasignarla o borrarla).
+function taskBelongsInColumn(task, person) {
+  if (task.assignees.some((a) => a.id === person.id)) return true;
+  return task.assignees.length === 0 && task.created_by === person.id;
+}
+
 function renderColumn(person, filtered) {
-  const personTasks = filtered.filter((t) => t.assignees.some((a) => a.id === person.id));
+  const personTasks = filtered.filter((t) => taskBelongsInColumn(t, person));
   const cards = personTasks.map(renderCard).join('') || '<div class="empty-state" style="padding:16px">Sin tareas</div>';
   // Ronda 11, punto 2: la propia columna (ver withSelfFirst, más abajo) se
   // marca "(vos)" para que quede claro por qué está primera aunque no sea
@@ -349,7 +362,7 @@ function withSelfFirst(list) {
 // tenga nada visible. Se calcula sobre "filtered" (la lista ya filtrada),
 // no sobre "tasks" sin filtrar.
 function peopleWithAssignedTasks(list, filtered) {
-  return list.filter((p) => filtered.some((t) => t.assignees.some((a) => a.id === p.id)));
+  return list.filter((p) => filtered.some((t) => taskBelongsInColumn(t, p)));
 }
 
 // El tablero de Gerencia/Supervisor separa las columnas de Staff en una
@@ -378,14 +391,6 @@ function renderBoard(filtered) {
   const staffPeople = isManagerRole ? withSelfFirst(visiblePeople.filter((p) => isStaffRole(p.role))) : [];
 
   board.innerHTML = nonStaffPeople.map((person) => renderColumn(person, filtered)).join('');
-
-  const unassigned = filtered.filter((t) => t.assignees.length === 0);
-  board.insertAdjacentHTML('beforeend', `
-    <div class="column" data-person-id="">
-      <div class="column-header"><span>Sin asignar</span><span class="count">${unassigned.length}</span></div>
-      <div class="column-body" data-person-id="">${unassigned.map(renderCard).join('') || '<div class="empty-state" style="padding:16px">Vacío</div>'}</div>
-    </div>
-  `);
 
   const staffSection = document.getElementById('staffSection');
   const staffBoard = document.getElementById('staffBoard');
@@ -450,6 +455,7 @@ function renderCard(t) {
         ${t.due_date ? `<span class="due ${overdue ? 'overdue' : ''}">${fmtDate(t.due_date)}</span>` : ''}
       </div>
       ${t.assignees.length > 1 ? `<div class="meta" style="margin-top:4px;">👥 ${t.assignees.map((a) => escapeHtml(a.name)).join(', ')}</div>` : ''}
+      ${t.assignees.length === 0 ? '<div class="meta" style="margin-top:4px;"><span class="priority-badge" style="background:var(--muted); color:#fff;">Sin asignar</span></div>' : ''}
       ${renderAssigneeReadDots(t)}
       <div class="task-progress"><div class="fill ${color}" style="width:${t.progress}%"></div></div>
       <div class="progress-label">

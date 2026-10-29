@@ -347,10 +347,15 @@ function computeOccurrenceDates(root, horizon) {
 
 // Crea la ocurrencia de la fecha `date` para la tarea raíz `root`: copia
 // título/descripción/prioridad/turno/área/sucursal (o is_personal/owner_id
-// si es una tarea personal) y, pedido nuevo de esta ronda:
-//  - NO copia asignados por default (queda "Sin asignar" para que lo derive
-//    el supervisor) — salvo que root.recurrence_copy_assignees esté
-//    activado, en cuyo caso copia los asignados ACTUALES de la raíz.
+// si es una tarea personal) y:
+//  - Ronda 13, punto 3: copia SIEMPRE los asignados ACTUALES de la raíz (ya
+//    no depende de recurrence_copy_assignees). Antes, por default, una
+//    ocurrencia nueva quedaba "Sin asignar" a propósito -- eso era
+//    justamente lo que, con generación de muchos días atrasados a la vez
+//    (ver ensureRecurrenceOccurrences), inundaba esa columna de copias de
+//    la misma tarea. recurrence_copy_assignees se deja en el esquema por
+//    compatibilidad con datos existentes, pero ya no se usa para decidir
+//    esto.
 //  - SIEMPRE copia el checklist (subtareas) de la raíz, sin marcar.
 // Devuelve false (y no crea nada) si ya existe una ocurrencia para esa
 // fecha -- ajuste post-Ronda 11: dos pedidos concurrentes pueden llegar
@@ -379,12 +384,11 @@ async function createRecurrenceOccurrence(root, date) {
     throw e;
   }
   const newId = result.lastInsertRowid;
-  if (root.recurrence_copy_assignees) {
-    const assignees = await db.all('SELECT user_id FROM task_assignees WHERE task_id = ?', [root.id]);
-    for (const a of assignees) {
-      await db.run('INSERT INTO task_assignees (task_id, user_id, via_subtask) VALUES (?, ?, 0)', [newId, a.user_id]);
-    }
-  }
+  // setAssignees (no una inserción manual) para que, además de
+  // task_assignees, quede sincronizado assignee_id -- el mismo campo que
+  // la Ronda 10 ya tuvo que reparar porque algo lo dejaba desactualizado.
+  const assignees = await db.all('SELECT user_id FROM task_assignees WHERE task_id = ?', [root.id]);
+  await setAssignees(newId, assignees.map((a) => a.user_id));
   const subtasks = await db.all('SELECT title, position FROM subtasks WHERE task_id = ? ORDER BY position, id', [root.id]);
   for (const s of subtasks) {
     await db.run('INSERT INTO subtasks (task_id, title, position, created_by) VALUES (?, ?, ?, ?)', [newId, s.title, s.position, root.created_by]);
@@ -394,15 +398,21 @@ async function createRecurrenceOccurrence(root, date) {
   // como "Nueva" (ver A2) una tarea que es, en rigor, su propia recurrencia.
   if (root.created_by) {
     const now = nowSqlTimestamp();
+    // Ronda 13, punto 1 (auditoría de catches silenciosos): esto es
+    // cosmético (como mucho, al creador le aparece "Nueva" en su propia
+    // ocurrencia recurrente) así que una falla acá no debe frenar la
+    // creación de la ocurrencia -- pero antes el catch vacío no dejaba
+    // ningún rastro. Ahora, si falla, se loguea (nunca en silencio).
     await db.run(
       'INSERT INTO task_reads (task_id, user_id, read_at, last_opened_at) VALUES (?, ?, ?, ?)',
       [newId, root.created_by, now, now]
-    ).catch(() => {});
+    ).catch((e) => console.error('createRecurrenceOccurrence: no se pudo marcar como leída para el creador', e.message));
   }
   return true;
 }
 
-// Para UNA tarea raíz: genera las ocurrencias que falten hasta hoy.
+// Para UNA tarea raíz: genera la ocurrencia de HOY si falta (nunca fechas
+// pasadas -- ver nota de Ronda 13, punto 3 más abajo).
 async function ensureRecurrenceOccurrences(root) {
   if (!root.recurrence_freq || !root.due_date) return;
   const today = toDateStr(new Date());
@@ -413,11 +423,91 @@ async function ensureRecurrenceOccurrences(root) {
     [root.id, root.id]
   );
   const existingSet = new Set(existing.map((r) => r.due_date));
+  // Ronda 13, punto 3: fechas que alguien borró a propósito (ver
+  // recordRecurrenceException/DELETE /api/tasks/:id?scope=occurrence) nunca
+  // se vuelven a generar.
+  const exceptions = await db.all(
+    'SELECT excluded_date FROM recurrence_exceptions WHERE root_id = ?',
+    [root.id]
+  );
+  const exceptionSet = new Set(exceptions.map((r) => r.excluded_date));
   for (const date of dates) {
     if (existingSet.has(date)) continue;
+    if (exceptionSet.has(date)) continue;
+    // Ronda 13, punto 3: antes, computeOccurrenceDates(root, today) podía
+    // devolver MUCHAS fechas pasadas (si nadie abrió el tablero/calendario
+    // en varios días, o si la tarea recurrente se creó con una fecha de
+    // inicio vieja) y este loop las creaba TODAS de una -- eso era
+    // exactamente lo que llenaba "Sin asignar" de copias de "Reseñas de
+    // Google" con fechas distintas. De ahora en más, una fecha pasada nunca
+    // se materializa: se saltea en silencio (no hace falta "la tarea de
+    // ayer que nadie hizo", ya pasó) y solo se genera la ocurrencia de HOY.
+    if (date < today) continue;
     await createRecurrenceOccurrence(root, date);
     existingSet.add(date);
   }
+}
+
+// Ronda 13, punto 3: registra que una fecha de una serie recurrente fue
+// borrada a propósito, para que ensureRecurrenceOccurrences nunca la vuelva
+// a crear.
+async function recordRecurrenceException(rootId, date) {
+  if (!date) return;
+  await db.run(
+    'INSERT INTO recurrence_exceptions (root_id, excluded_date) VALUES (?, ?)',
+    [rootId, date]
+  ).catch((e) => {
+    if (!isUniqueViolation(e)) throw e; // ya estaba registrada, no es un problema
+  });
+}
+
+// Ronda 13, punto 3: borra SOLO una fecha puntual de una serie recurrente,
+// dejando el resto de la serie viva y generando las próximas repeticiones
+// con normalidad.
+//  - Si `task` es una ocurrencia ya generada (tiene recurrence_root_id):
+//    caso simple, se borra esa fila y se registra la excepción bajo su raíz.
+//  - Si `task` es la RAÍZ (tiene la config de recurrencia encima), borrarla
+//    sin más rompería la serie entera (la config de recurrencia vive en esa
+//    fila). En ese caso, se "asciende" la ocurrencia ya generada más
+//    próxima a nueva raíz (copiándole la config de recurrencia) antes de
+//    borrar la fila vieja, para que la serie siga generando las próximas
+//    fechas igual que antes. Si todavía no había ninguna otra ocurrencia
+//    generada, no hay nada para ascender -- en ese caso "borrar solo esta"
+//    es, en los hechos, borrar la serie completa (todavía no generó ninguna
+//    otra fecha para seguir viva).
+async function deleteSingleRecurrenceOccurrence(task) {
+  if (task.recurrence_root_id) {
+    await recordRecurrenceException(task.recurrence_root_id, task.due_date);
+    await db.run('DELETE FROM tasks WHERE id = ?', [task.id]);
+    return;
+  }
+  const nextOccurrence = await db.get(
+    'SELECT * FROM tasks WHERE recurrence_root_id = ? ORDER BY due_date ASC LIMIT 1',
+    [task.id]
+  );
+  await recordRecurrenceException(task.id, task.due_date);
+  if (!nextOccurrence) {
+    await db.run('DELETE FROM tasks WHERE id = ?', [task.id]);
+    return;
+  }
+  await db.run(
+    `UPDATE tasks SET recurrence_freq = ?, recurrence_weekdays = ?, recurrence_until = ?,
+       recurrence_month_mode = ?, recurrence_weekday = ?, recurrence_week_ordinal = ?,
+       recurrence_copy_assignees = ?, recurrence_root_id = NULL
+     WHERE id = ?`,
+    [
+      task.recurrence_freq, task.recurrence_weekdays, task.recurrence_until,
+      task.recurrence_month_mode, task.recurrence_weekday, task.recurrence_week_ordinal,
+      task.recurrence_copy_assignees, nextOccurrence.id,
+    ]
+  );
+  // El resto de las ocurrencias (y las excepciones ya registradas) de la
+  // raíz vieja pasan a depender de la nueva -- en ese orden, DESPUÉS de
+  // haber dejado a nextOccurrence con recurrence_root_id = NULL arriba, así
+  // que este UPDATE masivo no la vuelve a tocar a ella.
+  await db.run('UPDATE tasks SET recurrence_root_id = ? WHERE recurrence_root_id = ?', [nextOccurrence.id, task.id]);
+  await db.run('UPDATE recurrence_exceptions SET root_id = ? WHERE root_id = ?', [nextOccurrence.id, task.id]);
+  await db.run('DELETE FROM tasks WHERE id = ?', [task.id]);
 }
 
 // Se corre cada vez que se pide la lista de tareas (board/Mi Tablero): mira
@@ -1127,12 +1217,28 @@ function register(router) {
     // recurrente mientras todavía existan ocurrencias generadas tira
     // "FOREIGN KEY constraint failed" — un error 500 genérico, sin ningún
     // mensaje para quien borra, en vez de completar el borrado o explicar
-    // el problema. Borrar "la tarea recurrente" tiene que borrar la serie
-    // completa (la raíz y sus ocurrencias ya generadas) — no tendría
-    // sentido dejar ocurrencias huérfanas sin su raíz. El resto de las
-    // relaciones de cada fila (subtareas, asignados, comentarios, fotos)
-    // ya se limpian solas vía sus propios ON DELETE CASCADE.
-    await db.run('DELETE FROM tasks WHERE id = ? OR recurrence_root_id = ?', [id, id]);
+    // el problema. El resto de las relaciones de cada fila (subtareas,
+    // asignados, comentarios, fotos) ya se limpian solas vía sus propios ON
+    // DELETE CASCADE.
+    //
+    // Ronda 13, punto 3: antes, borrar CUALQUIER tarea de una serie
+    // recurrente (la raíz o una ocurrencia ya generada) borraba SIEMPRE
+    // toda la serie, sin preguntar y sin que la fecha borrada quedara
+    // registrada en ningún lado -- así que una ocurrencia puntual
+    // "borrada" volvía a aparecer sola en el próximo load (porque
+    // ensureRecurrenceOccurrences la seguía viendo como "faltante"). Ahora,
+    // si la tarea es parte de una serie (recurrence_freq o
+    // recurrence_root_id), el frontend tiene que elegir el alcance con
+    // ?scope=occurrence|series; si no manda nada (u otro valor), se asume
+    // "series" -- mismo comportamiento que había antes de este punto, para
+    // no romper ningún otro llamador que no conozca este parámetro nuevo.
+    const isPartOfSeries = !!task.recurrence_freq || !!task.recurrence_root_id;
+    if (isPartOfSeries && req.query.scope === 'occurrence') {
+      await deleteSingleRecurrenceOccurrence(task);
+    } else {
+      const rootId = task.recurrence_root_id || task.id;
+      await db.run('DELETE FROM tasks WHERE id = ? OR recurrence_root_id = ?', [rootId, rootId]);
+    }
     res.json({ ok: true });
   });
 

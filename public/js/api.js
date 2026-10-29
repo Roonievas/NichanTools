@@ -54,7 +54,9 @@ const Api = {
   task: (id) => api(`/api/tasks/${id}`),
   createTask: (t) => api('/api/tasks', { method: 'POST', body: JSON.stringify(t) }),
   updateTask: (id, t) => api(`/api/tasks/${id}`, { method: 'PATCH', body: JSON.stringify(t) }),
-  deleteTask: (id) => api(`/api/tasks/${id}`, { method: 'DELETE' }),
+  // Ronda 13, punto 3: scope ('occurrence' | 'series') solo aplica a tareas
+  // que son parte de una serie recurrente -- ver DELETE /api/tasks/:id.
+  deleteTask: (id, scope) => api(`/api/tasks/${id}${scope ? `?scope=${scope}` : ''}`, { method: 'DELETE' }),
 
   // Sección 10 (ronda 6): assigned_to opcional — delegación a un Staff de
   // Operaciones propio al crear la subtarea (el backend valida a quién se
