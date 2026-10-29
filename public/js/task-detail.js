@@ -237,111 +237,150 @@ const TaskDetail = (() => {
     function attachViewHandlers() {
       backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
       backdrop.querySelector('.drawer-close').addEventListener('click', close);
-      if (canEditTask) backdrop.querySelector('#editTaskBtn').addEventListener('click', renderEditForm);
-      if (canDelegateFullTask) {
-        backdrop.querySelector('#delegateFullTaskBtn').addEventListener('click', async () => {
-          const errorMsg = backdrop.querySelector('#delegateFullTaskError');
-          const sel = backdrop.querySelector('#delegateFullTaskSelect');
-          const targetId = sel.value ? Number(sel.value) : null;
-          if (!targetId) { errorMsg.textContent = 'Elegí a quién le delegás la tarea'; return; }
-          try {
-            await Api.updateTask(taskId, { assignee_ids: [targetId] });
-            errorMsg.textContent = '';
-            close(); // ya llama a notifyChange()
-          } catch (err) { errorMsg.textContent = err.message; }
-        });
-      }
 
-      backdrop.querySelector('#statusBtn').addEventListener('click', async () => {
-        if (!canTouchProgress) return;
-        try {
-          const next = STATUS_CYCLE[task.status];
-          await Api.updateTask(taskId, { status: next });
-          task.status = next;
-          task.progress = calcProgress(task.status, task.subtasks);
-          const btn = backdrop.querySelector('#statusBtn');
-          btn.textContent = STATUS_LABEL[next];
-          btn.className = `status-btn ${next}`;
-          updateProgressUI();
-          notifyChange();
-        } catch (err) { alert(err.message); }
-      });
+      // Nota técnica (soporte post-entrega Ronda 10): antes, todos los
+      // listeners de este panel se cableaban en una sola secuencia larga sin
+      // ningún try/catch. Si CUALQUIERA de ellos tiraba una excepción (por
+      // ejemplo, por algún dato puntual e inesperado de una tarea en
+      // particular), todos los que venían DESPUÉS en esa misma secuencia —
+      // incluido "Eliminar tarea" — nunca llegaban a cablearse, sin ningún
+      // aviso visible: el botón se veía normal pero no hacía nada al
+      // tocarlo (ni siquiera el cartel de confirmación). Ahora cada sección
+      // es independiente (su propio try/catch + aviso en la consola), así
+      // una falla puntual en una no le puede sacar la funcionalidad a las
+      // demás — en particular, "Eliminar tarea" queda aislado de todo lo
+      // demás.
+      try {
+        if (canEditTask) backdrop.querySelector('#editTaskBtn').addEventListener('click', renderEditForm);
+      } catch (err) { console.error('TaskDetail: fallo al cablear editTaskBtn', err); }
 
-      if (canManage) {
-        backdrop.querySelector('#addSubtaskBtn').addEventListener('click', async () => {
-          const input = backdrop.querySelector('#newSubtaskInput');
-          const title = input.value.trim();
-          if (!title) return;
-          // Sección 10: delegación opcional a un Staff de Operaciones propio.
-          const assigneeSel = backdrop.querySelector('#newSubtaskAssignee');
-          const assigned_to = (assigneeSel && assigneeSel.value) ? Number(assigneeSel.value) : undefined;
+      try {
+        if (canDelegateFullTask) {
+          backdrop.querySelector('#delegateFullTaskBtn').addEventListener('click', async () => {
+            const errorMsg = backdrop.querySelector('#delegateFullTaskError');
+            const sel = backdrop.querySelector('#delegateFullTaskSelect');
+            const targetId = sel.value ? Number(sel.value) : null;
+            if (!targetId) { errorMsg.textContent = 'Elegí a quién le delegás la tarea'; return; }
+            try {
+              await Api.updateTask(taskId, { assignee_ids: [targetId] });
+              errorMsg.textContent = '';
+              close(); // ya llama a notifyChange()
+            } catch (err) { errorMsg.textContent = err.message; }
+          });
+        }
+      } catch (err) { console.error('TaskDetail: fallo al cablear delegateFullTaskBtn', err); }
+
+      try {
+        backdrop.querySelector('#statusBtn').addEventListener('click', async () => {
+          if (!canTouchProgress) return;
           try {
-            const { id } = await Api.addSubtask(taskId, title, assigned_to);
-            const assignedName = assigned_to ? (delegateCandidates().find((p) => p.id === assigned_to) || {}).name : null;
-            task.subtasks.push({ id, title, completed: 0, assigned_to: assigned_to || null, assigned_to_name: assignedName, created_by: currentUser.id });
+            const next = STATUS_CYCLE[task.status];
+            await Api.updateTask(taskId, { status: next });
+            task.status = next;
             task.progress = calcProgress(task.status, task.subtasks);
-            input.value = '';
-            renderSubtasks();
+            const btn = backdrop.querySelector('#statusBtn');
+            btn.textContent = STATUS_LABEL[next];
+            btn.className = `status-btn ${next}`;
             updateProgressUI();
             notifyChange();
           } catch (err) { alert(err.message); }
         });
-        backdrop.querySelector('#imageInput').addEventListener('change', async (e) => {
-          // Selección múltiple: se suben todas de una, sin tener que volver
-          // a abrir el picker por cada foto. Se procesan una por una (cada
-          // una comprimida y mandada por separado, como antes) pero en una
-          // sola tanda; el borrado individual sigue funcionando igual.
-          const files = [...e.target.files];
-          if (files.length === 0) return;
-          for (const file of files) {
+      } catch (err) { console.error('TaskDetail: fallo al cablear statusBtn', err); }
+
+      try {
+        if (canManage) {
+          backdrop.querySelector('#addSubtaskBtn').addEventListener('click', async () => {
+            const input = backdrop.querySelector('#newSubtaskInput');
+            const title = input.value.trim();
+            if (!title) return;
+            // Sección 10: delegación opcional a un Staff de Operaciones propio.
+            const assigneeSel = backdrop.querySelector('#newSubtaskAssignee');
+            const assigned_to = (assigneeSel && assigneeSel.value) ? Number(assigneeSel.value) : undefined;
             try {
-              const dataUrl = await compressImage(file);
-              const { id } = await Api.addImage(taskId, dataUrl);
-              task.images.push({ id, data_url: dataUrl });
-              renderImages();
-            } catch (err) { alert(`${file.name}: ${err.message}`); }
-          }
-          e.target.value = '';
-        });
+              const { id } = await Api.addSubtask(taskId, title, assigned_to);
+              const assignedName = assigned_to ? (delegateCandidates().find((p) => p.id === assigned_to) || {}).name : null;
+              task.subtasks.push({ id, title, completed: 0, assigned_to: assigned_to || null, assigned_to_name: assignedName, created_by: currentUser.id });
+              task.progress = calcProgress(task.status, task.subtasks);
+              input.value = '';
+              renderSubtasks();
+              updateProgressUI();
+              notifyChange();
+            } catch (err) { alert(err.message); }
+          });
+        }
+      } catch (err) { console.error('TaskDetail: fallo al cablear addSubtaskBtn', err); }
+
+      try {
+        if (canManage) {
+          backdrop.querySelector('#imageInput').addEventListener('change', async (e) => {
+            // Selección múltiple: se suben todas de una, sin tener que volver
+            // a abrir el picker por cada foto. Se procesan una por una (cada
+            // una comprimida y mandada por separado, como antes) pero en una
+            // sola tanda; el borrado individual sigue funcionando igual.
+            const files = [...e.target.files];
+            if (files.length === 0) return;
+            for (const file of files) {
+              try {
+                const dataUrl = await compressImage(file);
+                const { id } = await Api.addImage(taskId, dataUrl);
+                task.images.push({ id, data_url: dataUrl });
+                renderImages();
+              } catch (err) { alert(`${file.name}: ${err.message}`); }
+            }
+            e.target.value = '';
+          });
+        }
+      } catch (err) { console.error('TaskDetail: fallo al cablear imageInput', err); }
+
+      // El botón de Eliminar se cablea en SU PROPIO try/catch, separado por
+      // completo de subtareas/fotos/comentarios de arriba — así, aunque
+      // alguna de esas secciones falle por algo puntual de esta tarea en
+      // particular, "Eliminar tarea" sigue funcionando igual.
+      try {
         // Sección 20.1: el botón solo existe en el DOM si canDeleteTask (un
         // Supervisor sin ser el creador de la tarea no lo ve).
         const deleteBtn = backdrop.querySelector('#deleteTaskBtn');
         if (deleteBtn) {
           deleteBtn.addEventListener('click', async () => {
             if (!confirm('¿Seguro que querés eliminar esta tarea?')) return;
-            await Api.deleteTask(taskId);
-            close(); // ya llama a notifyChange()
+            try {
+              await Api.deleteTask(taskId);
+              close(); // ya llama a notifyChange()
+            } catch (err) { alert(err.message); }
           });
         }
-      }
-      if (canManage || isAssignee) {
-        let newCommentPhotoDataUrl = null;
-        backdrop.querySelector('#newCommentPhoto').addEventListener('change', async (e) => {
-          const file = e.target.files[0];
-          if (!file) { newCommentPhotoDataUrl = null; backdrop.querySelector('#newCommentPhotoName').textContent = ''; return; }
-          try {
-            newCommentPhotoDataUrl = await compressImage(file);
-            backdrop.querySelector('#newCommentPhotoName').textContent = file.name;
-          } catch { newCommentPhotoDataUrl = null; }
-        });
-        backdrop.querySelector('#addCommentBtn').addEventListener('click', async () => {
-          const input = backdrop.querySelector('#newCommentInput');
-          const body = input.value.trim();
-          if (!body) return;
-          try {
-            await Api.addComment(taskId, body, newCommentPhotoDataUrl);
-            task.comments.push({
-              body, user_name: currentUser.name, created_at: new Date().toISOString(),
-              image_data_url: newCommentPhotoDataUrl,
-            });
-            input.value = '';
-            newCommentPhotoDataUrl = null;
-            backdrop.querySelector('#newCommentPhoto').value = '';
-            backdrop.querySelector('#newCommentPhotoName').textContent = '';
-            renderComments();
-          } catch (err) { alert(err.message); }
-        });
-      }
+      } catch (err) { console.error('TaskDetail: fallo al cablear deleteTaskBtn', err); }
+
+      try {
+        if (canManage || isAssignee) {
+          let newCommentPhotoDataUrl = null;
+          backdrop.querySelector('#newCommentPhoto').addEventListener('change', async (e) => {
+            const file = e.target.files[0];
+            if (!file) { newCommentPhotoDataUrl = null; backdrop.querySelector('#newCommentPhotoName').textContent = ''; return; }
+            try {
+              newCommentPhotoDataUrl = await compressImage(file);
+              backdrop.querySelector('#newCommentPhotoName').textContent = file.name;
+            } catch { newCommentPhotoDataUrl = null; }
+          });
+          backdrop.querySelector('#addCommentBtn').addEventListener('click', async () => {
+            const input = backdrop.querySelector('#newCommentInput');
+            const body = input.value.trim();
+            if (!body) return;
+            try {
+              await Api.addComment(taskId, body, newCommentPhotoDataUrl);
+              task.comments.push({
+                body, user_name: currentUser.name, created_at: new Date().toISOString(),
+                image_data_url: newCommentPhotoDataUrl,
+              });
+              input.value = '';
+              newCommentPhotoDataUrl = null;
+              backdrop.querySelector('#newCommentPhoto').value = '';
+              backdrop.querySelector('#newCommentPhotoName').textContent = '';
+              renderComments();
+            } catch (err) { alert(err.message); }
+          });
+        }
+      } catch (err) { console.error('TaskDetail: fallo al cablear comentarios', err); }
     }
 
     function updateProgressUI() {

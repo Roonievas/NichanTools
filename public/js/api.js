@@ -117,6 +117,9 @@ const Api = {
   createRutinaTemplate: (t) => api('/api/rutinas/templates', { method: 'POST', body: JSON.stringify(t) }),
   updateRutinaTemplate: (id, t) => api(`/api/rutinas/templates/${id}`, { method: 'PATCH', body: JSON.stringify(t) }),
   deleteRutinaTemplate: (id) => api(`/api/rutinas/templates/${id}`, { method: 'DELETE' }),
+  // Ronda 11, punto 1: cuántas instancias futuras (sin terminar/validar) y
+  // tareas vinculadas se van a borrar, para avisar ANTES de confirmar.
+  rutinaTemplateDeletionImpact: (id) => api(`/api/rutinas/templates/${id}/deletion-impact`),
   // Ronda 10, punto 2: admin_general "toma" como propia una rutina que
   // quedó mal atribuida por la migración de la Ronda 9.
   rutinaTomarPlantilla: (id) => api(`/api/rutinas/templates/${id}/tomar`, { method: 'PATCH' }),

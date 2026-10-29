@@ -312,15 +312,30 @@ function renderCurrentView() {
 function renderColumn(person, filtered) {
   const personTasks = filtered.filter((t) => t.assignees.some((a) => a.id === person.id));
   const cards = personTasks.map(renderCard).join('') || '<div class="empty-state" style="padding:16px">Sin tareas</div>';
+  // Ronda 11, punto 2: la propia columna (ver withSelfFirst, más abajo) se
+  // marca "(vos)" para que quede claro por qué está primera aunque no sea
+  // alfabético, y que no es "la tarjeta vacía" por error.
+  const isSelf = person.id === currentUser.id;
   return `
     <div class="column" data-person-id="${person.id}">
       <div class="column-header">
-        <span>${escapeHtml(person.name)}</span>
+        <span>${escapeHtml(person.name)}${isSelf ? ' <span style="color:var(--muted); font-weight:400;">(vos)</span>' : ''}</span>
         <span class="count">${personTasks.length}</span>
       </div>
       <div class="column-body" data-person-id="${person.id}">${cards}</div>
     </div>
   `;
+}
+
+// Ronda 11, punto 2: "la primera columna del tablero es siempre la de
+// quien ingresó, aunque no tenga tareas (con 'Vacío')" + "después, el
+// resto de las personas, en orden alfabético". Se aplica sobre la lista
+// que ya corresponda (gerencia/supervisores o Staff, según el caso) --
+// nunca mezcla ambos grupos entre sí, eso ya lo separa renderBoard.
+function withSelfFirst(list) {
+  const self = list.filter((p) => p.id === currentUser.id);
+  const rest = list.filter((p) => p.id !== currentUser.id).sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  return [...self, ...rest];
 }
 
 // Sección 7 (ajustado en Ronda 8): el Tablero solo muestra columnas de
@@ -352,8 +367,19 @@ function renderBoard(filtered) {
 
   const visiblePeople = peopleWithAssignedTasks(people, filtered);
   const isManagerRole = OPS_MANAGE_ROLES.includes(currentUser.role);
-  const nonStaffPeople = isManagerRole ? visiblePeople.filter((p) => !isStaffRole(p.role)) : visiblePeople;
-  const staffPeople = isManagerRole ? visiblePeople.filter((p) => isStaffRole(p.role)) : [];
+  // Ronda 11, punto 2: la propia columna de quien ingresó va siempre
+  // primera, aunque no tenga ninguna tarea visible -- antes "visiblePeople"
+  // (arriba) solo incluía a quien tuviera al menos una, así que la propia
+  // podía no aparecer directamente, o aparecer en cualquier posición según
+  // el orden (sin ordenar) de Api.users(). Si la propia persona ni siquiera
+  // está en "people" (no tiene esta área+sucursal — no debería pasar para
+  // quien puede ver este tablero, pero por las dudas), no se fuerza nada.
+  const selfPerson = people.find((p) => p.id === currentUser.id);
+  const basePeople = (selfPerson && !visiblePeople.some((p) => p.id === selfPerson.id))
+    ? [selfPerson, ...visiblePeople]
+    : visiblePeople;
+  const nonStaffPeople = withSelfFirst(isManagerRole ? basePeople.filter((p) => !isStaffRole(p.role)) : basePeople);
+  const staffPeople = isManagerRole ? withSelfFirst(basePeople.filter((p) => isStaffRole(p.role))) : [];
 
   board.innerHTML = nonStaffPeople.map((person) => renderColumn(person, filtered)).join('');
 

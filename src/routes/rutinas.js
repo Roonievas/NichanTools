@@ -584,20 +584,16 @@ async function attachExtrasToInstances(instances) {
   return instances;
 }
 
-// Notificaciones automáticas (mismo mecanismo genérico que ya usan
-// notifications.js/tasks.js: una fila en notifications + una por destinatario).
-// Ronda 9, punto 2: si la asignación generó (o ya tenía) una tarea
-// vinculada, la notificación la referencia (notifications.task_id) para
-// que "abra esa tarea" en vez de solo avisar por texto (ver
-// notificaciones.html, botón "Ver tarea").
-async function notifyAssigned(instance, assignedByUser, taskId) {
-  if (!instance.assigned_to) return;
-  const result = await db.run(
-    'INSERT INTO notifications (sender_id, title, body, task_id) VALUES (?, ?, ?, ?)',
-    [assignedByUser.id, `Rutina asignada: "${instance.title}"`, `Para el ${instance.scheduled_date}.`, taskId || null]
-  );
-  await db.run('INSERT INTO notification_recipients (notification_id, user_id) VALUES (?, ?)', [result.lastInsertRowid, instance.assigned_to]);
-}
+// Ronda 11, punto 3: ESTA función (notifyAssigned, "Rutina asignada: ...")
+// se ELIMINA a propósito -- asignar o reasignar una rutina ya no manda
+// ninguna notificación al panel. El aviso de que hay algo nuevo lo sigue
+// dando la tarea vinculada en el tablero (queda marcada "Nueva"/sin leer
+// hasta que la persona la abre, ver task_reads) -- eso no cambia. Las
+// notificaciones ya mandadas con este título, de antes de este cambio, se
+// borran una sola vez en schema.js (deleteExistingAssignmentNotifications).
+// notifyTerminada, un poco más abajo, es un aviso DISTINTO (que una rutina
+// quedó terminada, pendiente de validar, a Supervisor/Gerencia) y no se
+// toca -- ver INFORME_RONDA_11.md, punto 3.
 
 // ---------------------------------------------------------------------
 // Ronda 9, punto 2: tarea de Operaciones vinculada a una instancia de
@@ -973,15 +969,83 @@ function register(router) {
   // práctica "Eliminar" casi nunca funcionaba — el pedido es explícito:
   // eliminar tiene que funcionar SIEMPRE (con confirmación, que hace el
   // frontend). Ahora es un soft-delete (deleted=1, también active=0): la
-  // plantilla desaparece del listado y deja de generar instancias nuevas,
-  // y se borran sus instancias "pendiente" (nunca tocadas) con fecha de
-  // hoy en adelante — nada se asignó ni se hizo sobre ellas, así que no
-  // hay historial que perder. Las instancias que ya están en curso o que
-  // ya pasaron (cualquier otro estado, o cualquier fecha ya vencida) se
-  // CONSERVAN intactas, con su propia plantilla "fantasma" (deleted=1) de
-  // referencia — es justamente el historial de cumplimiento que este
-  // módulo existe para medir, y no se pierde solo porque alguien borró la
-  // plantilla después.
+  // plantilla desaparece del listado y deja de generar instancias nuevas.
+  //
+  // Ronda 11, punto 1 — CORRECCIÓN: lo de arriba solo borraba instancias
+  // en 'pendiente' (nunca tocadas) con fecha de hoy en adelante. El pedido
+  // es más amplio: CUALQUIER instancia futura que no esté terminada ni
+  // validada (pendiente, asignada, en_curso, reprogramada o rehacer) tiene
+  // que borrarse al eliminar la rutina, junto con su tarea vinculada en
+  // Operaciones si la tiene (para que tampoco le quede al Staff en el
+  // tablero) — antes, una instancia ya asignada (con tarea vinculada
+  // activa) quedaba huérfana de su plantilla pero seguía viva en el
+  // calendario y en el tablero del Staff, que es justo el bug reportado.
+  // Las instancias pasadas o ya terminadas/validadas (cualquier fecha) se
+  // CONSERVAN intactas -- es el historial de cumplimiento que este módulo
+  // existe para medir -- y se ocultan del calendario del otro lado (ver
+  // GET /instances y /today, filtro por rutina_templates.deleted).
+  const FUTURE_DELETABLE_INSTANCE_STATUSES = ['pendiente', 'asignada', 'en_curso', 'reprogramada', 'rehacer'];
+
+  async function futureUnfinishedInstancesFor(templateId, todayStr) {
+    const placeholders = FUTURE_DELETABLE_INSTANCE_STATUSES.map(() => '?').join(',');
+    return db.all(
+      `SELECT id FROM rutina_instances WHERE template_id = ? AND scheduled_date >= ? AND status IN (${placeholders})`,
+      [templateId, todayStr, ...FUTURE_DELETABLE_INSTANCE_STATUSES]
+    );
+  }
+
+  async function linkedTasksForInstances(instanceIds) {
+    if (instanceIds.length === 0) return [];
+    const placeholders = instanceIds.map(() => '?').join(',');
+    return db.all(`SELECT id FROM tasks WHERE rutina_instance_id IN (${placeholders})`, instanceIds);
+  }
+
+  // Borra tareas vinculadas a rutinas de forma segura. El resto de lo que
+  // cuelga de una tarea (asignados, subtareas, fotos, comentarios,
+  // lecturas) ya se limpia solo vía ON DELETE CASCADE -- notifications.
+  // task_id es la única relación sin cascada (ver migrateNotificationTaskLink
+  // en schema.js): en teoría nunca debería quedar una fila apuntando a
+  // estas tareas después del punto 3 (notifyAssigned, la única que la
+  // usaba, se elimina ahí), pero se limpia de todos modos antes de borrar
+  // -- mismo criterio defensivo que ya se usó con recurrence_root_id
+  // (Ronda 10, punto 5: borrar sin esto tira "FOREIGN KEY constraint failed").
+  async function deleteTasksSafely(taskIds) {
+    if (taskIds.length === 0) return;
+    const placeholders = taskIds.map(() => '?').join(',');
+    await db.run(`UPDATE notifications SET task_id = NULL WHERE task_id IN (${placeholders})`, taskIds);
+    await db.run(`DELETE FROM tasks WHERE id IN (${placeholders})`, taskIds);
+  }
+
+  async function removeFutureUnfinishedInstances(templateId, todayStr) {
+    const toRemove = await futureUnfinishedInstancesFor(templateId, todayStr);
+    if (toRemove.length === 0) return { removedInstances: 0, removedLinkedTasks: 0 };
+    const ids = toRemove.map((r) => r.id);
+    const linkedTasks = await linkedTasksForInstances(ids);
+    const taskIds = linkedTasks.map((t) => t.id);
+    await deleteTasksSafely(taskIds);
+    const placeholders = ids.map(() => '?').join(',');
+    await db.run(`DELETE FROM rutina_instance_items WHERE instance_id IN (${placeholders})`, ids);
+    await db.run(`DELETE FROM rutina_instance_history WHERE instance_id IN (${placeholders})`, ids);
+    await db.run(`DELETE FROM rutina_instances WHERE id IN (${placeholders})`, ids);
+    return { removedInstances: ids.length, removedLinkedTasks: taskIds.length };
+  }
+
+  // Ronda 11, punto 1: para que el cartel de confirmación del frontend diga
+  // cuántas instancias y tareas se van a borrar ANTES de que la persona
+  // confirme (mismo patrón que GET /api/users/:id/deletion-impact, Ronda 10).
+  router.get('/api/rutinas/templates/:id/deletion-impact', async (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    if (!roles.canManageRutinaTemplates(user.role)) { res.json({ error: 'No tenés acceso a las plantillas de Rutinas' }, 403); return; }
+    const tpl = await db.get('SELECT * FROM rutina_templates WHERE id = ?', [req.params.id]);
+    if (!tpl) { res.json({ error: 'Plantilla no encontrada' }, 404); return; }
+    const todayStr = toDateStr(new Date());
+    const toRemove = await futureUnfinishedInstancesFor(tpl.id, todayStr);
+    const ids = toRemove.map((r) => r.id);
+    const linkedTasks = await linkedTasksForInstances(ids);
+    res.json({ future_instances: ids.length, linked_tasks: linkedTasks.length });
+  });
+
   router.delete('/api/rutinas/templates/:id', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
@@ -991,22 +1055,9 @@ function register(router) {
     // Ronda 10, punto 2: mismo criterio que PATCH, más arriba.
     if (!canEditTemplate(tpl, user)) { res.json({ error: 'Solo quien creó esta rutina (o Administración General) puede eliminarla' }, 403); return; }
     const todayStr = toDateStr(new Date());
-    const toRemove = await db.all(
-      `SELECT id FROM rutina_instances WHERE template_id = ? AND status = 'pendiente' AND scheduled_date >= ?`,
-      [tpl.id, todayStr]
-    );
-    if (toRemove.length > 0) {
-      const ids = toRemove.map((r) => r.id);
-      const placeholders = ids.map(() => '?').join(',');
-      // Una instancia 'pendiente' nunca llegó a tener tarea vinculada (esa
-      // solo se crea al asignarla — ver createOrUpdateLinkedTask), así que
-      // no hace falta limpiar nada de tasks/subtasks acá.
-      await db.run(`DELETE FROM rutina_instance_items WHERE instance_id IN (${placeholders})`, ids);
-      await db.run(`DELETE FROM rutina_instance_history WHERE instance_id IN (${placeholders})`, ids);
-      await db.run(`DELETE FROM rutina_instances WHERE id IN (${placeholders})`, ids);
-    }
+    const { removedInstances, removedLinkedTasks } = await removeFutureUnfinishedInstances(tpl.id, todayStr);
     await db.run('UPDATE rutina_templates SET deleted = 1, active = 0 WHERE id = ?', [tpl.id]);
-    res.json({ ok: true, removed_pending_instances: toRemove.length });
+    res.json({ ok: true, removed_future_instances: removedInstances, removed_linked_tasks: removedLinkedTasks });
   });
 
   // Ronda 10, punto 2: "si no se puede saber [quién la creó de verdad],
@@ -1041,7 +1092,17 @@ function register(router) {
     const to = req.query.to || toDateStr(addDaysUTC(parseDateUTC(from), 6));
     await ensureRutinasUpToDate(to > todayStr ? to : todayStr);
 
-    const clauses = ['scheduled_date >= ?', 'scheduled_date <= ?'];
+    // Ronda 11, punto 1: el calendario (semanal/mensual acá, "hoy" más
+    // abajo) nunca debe mostrar instancias de una rutina eliminada --
+    // antes este endpoint no filtraba por rutina_templates.deleted, así
+    // que una instancia pasada o ya terminada/validada (que el DELETE
+    // conserva a propósito, ver más arriba) seguía viéndose en el
+    // calendario como si la rutina siguiera existiendo. El historial sigue
+    // intacto en la base para reportes/Excel -- esto solo oculta la vista.
+    const clauses = [
+      'scheduled_date >= ?', 'scheduled_date <= ?',
+      'template_id NOT IN (SELECT id FROM rutina_templates WHERE deleted = 1)',
+    ];
     const params = [from, to];
     if (!isUnrestricted(user.role)) {
       const allowed = await userSucursalIds(user.id);
@@ -1073,7 +1134,8 @@ function register(router) {
     if (!isManager(user.role)) { res.json({ error: 'No tenés acceso a Rutinas' }, 403); return; }
     const todayStr = toDateStr(new Date());
     await ensureRutinasUpToDate(todayStr);
-    const clauses = ['scheduled_date = ?'];
+    // Ronda 11, punto 1: mismo filtro que GET /instances, ver comentario ahí.
+    const clauses = ['scheduled_date = ?', 'template_id NOT IN (SELECT id FROM rutina_templates WHERE deleted = 1)'];
     const params = [todayStr];
     if (!isUnrestricted(user.role)) {
       const allowed = await userSucursalIds(user.id);
@@ -1132,11 +1194,12 @@ function register(router) {
     // — de ahí en más, Staff hace el trabajo de campo con esa tarea, nunca
     // con esta API. Una instancia "supervisor" nunca genera tarea (sigue
     // gestionándose 100% desde Rutinas, como siempre).
-    let taskId = null;
     if (updated.responsible_type === 'staff') {
-      taskId = await createOrUpdateLinkedTask(updated, Number(assigned_to), user);
+      await createOrUpdateLinkedTask(updated, Number(assigned_to), user);
     }
-    await notifyAssigned(updated, user, taskId);
+    // Ronda 11, punto 3: ya no se notifica la asignación (ver notifyAssigned,
+    // eliminada más arriba) -- el aviso queda en la tarjeta de la tarea
+    // vinculada en el tablero ("Nueva"/sin leer hasta que la persona la abre).
     res.json({ ok: true });
   });
 
@@ -1312,9 +1375,25 @@ function register(router) {
     }
     const instances = await db.all(`SELECT ${INSTANCE_LIST_COLUMNS} FROM rutina_instances WHERE ${clauses.join(' AND ')} ORDER BY scheduled_date, sucursal_id`, params);
     await attachExtrasToInstances(instances);
+    // Ronda 11, punto 1: a diferencia del calendario (GET /instances y
+    // /today, que ocultan toda instancia de una rutina eliminada), el
+    // Excel de resumen semanal SIGUE mostrando las de semanas pasadas tal
+    // cual ya lo hacía -- es el historial de cumplimiento. El único cambio
+    // es marcar con "(eliminada)" el título de las que vienen de una
+    // plantilla ya borrada, para que no parezca que esa rutina sigue vigente.
+    const templateIds = [...new Set(instances.map((i) => i.template_id))];
+    const deletedTemplateIds = new Set();
+    if (templateIds.length > 0) {
+      const deletedRows = await db.all(
+        `SELECT id FROM rutina_templates WHERE deleted = 1 AND id IN (${templateIds.map(() => '?').join(',')})`,
+        templateIds
+      );
+      for (const r of deletedRows) deletedTemplateIds.add(r.id);
+    }
     const header = ['Fecha', 'Sucursal', 'Sector', 'Título', 'Responsable', 'Asignado a', 'Estado', 'Checklist', 'Validado por', 'Nota'];
     const rows = [header, ...instances.map((i) => [
-      i.scheduled_date, i.sucursal_name || '', i.sector, i.title,
+      i.scheduled_date, i.sucursal_name || '', i.sector,
+      deletedTemplateIds.has(i.template_id) ? `${i.title} (eliminada)` : i.title,
       i.responsible_type === 'staff' ? 'Staff' : 'Supervisor',
       i.assigned_to_name || '', i.status, `${i.items_done}/${i.items_total}`,
       i.validated_by_name || '', i.partial_note || '',

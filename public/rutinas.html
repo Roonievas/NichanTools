@@ -504,6 +504,23 @@ async function refreshCurrentView() {
 // ---------------------------------------------------------------------
 // Plantillas (punto B1) — exclusivo de Gerencia.
 // ---------------------------------------------------------------------
+
+// Ronda 11, punto 1: antes de confirmar el borrado, se le pregunta al
+// backend cuántas instancias futuras (sin terminar/validar) y tareas
+// vinculadas en Operaciones se van a borrar junto con la rutina — mismo
+// patrón que el aviso de borrado de usuario (admin.html, Ronda 10).
+async function confirmRutinaTemplateDeletion(templateId) {
+  let impact = null;
+  try { impact = await Api.rutinaTemplateDeletionImpact(templateId); } catch { /* si falla, se sigue con el cartel genérico */ }
+  let msg = '¿Eliminar esta plantilla? El historial de instancias pasadas o ya terminadas/validadas se conserva (solo se oculta del calendario).';
+  if (impact && (impact.future_instances > 0 || impact.linked_tasks > 0)) {
+    msg = `¿Eliminar esta plantilla? Se van a borrar ${impact.future_instances} instancia${impact.future_instances === 1 ? '' : 's'} futura${impact.future_instances === 1 ? '' : 's'} sin terminar`
+      + (impact.linked_tasks > 0 ? `, junto con ${impact.linked_tasks} tarea${impact.linked_tasks === 1 ? '' : 's'} vinculada${impact.linked_tasks === 1 ? '' : 's'} en el tablero de Operaciones` : '')
+      + '. El historial de instancias pasadas o ya terminadas/validadas se conserva (solo se oculta del calendario).';
+  }
+  return confirm(msg);
+}
+
 async function loadTemplates() {
   const templates = await Api.rutinaTemplates(currentSucursalId);
   const list = document.getElementById('templateList');
@@ -553,8 +570,8 @@ async function loadTemplates() {
   }));
   list.querySelectorAll('.tplDeleteRowBtn').forEach((btn) => btn.addEventListener('click', async (e) => {
     e.stopPropagation();
-    if (!confirm('¿Eliminar esta plantilla? Se van a borrar sus instancias pendientes futuras; el historial de instancias ya asignadas/hechas se conserva.')) return;
     const id = Number(btn.dataset.id);
+    if (!(await confirmRutinaTemplateDeletion(id))) return;
     try {
       await Api.deleteRutinaTemplate(id);
       await loadTemplates();
@@ -720,7 +737,7 @@ async function openTemplateForm(templateId = null) {
 
   if (isEdit && !readOnly) {
     backdrop.querySelector('#tplDeleteBtn').addEventListener('click', async () => {
-      if (!confirm('¿Eliminar esta plantilla?')) return;
+      if (!(await confirmRutinaTemplateDeletion(templateId))) return;
       try {
         await Api.deleteRutinaTemplate(templateId);
         close();

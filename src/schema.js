@@ -267,6 +267,20 @@ async function init() {
   await syncAssigneeIdWithTaskAssignees();
   await migrateDevolucionesTables(isPg);
   await migrateRonda10Indexes();
+
+  // ---------------------------------------------------------------------
+  // Ronda 11
+  // ---------------------------------------------------------------------
+  // deleteExistingAssignmentNotifications va ANTES de
+  // cleanupInstancesOfDeletedRutinaTemplates a propósito: limpia de una
+  // vez las notificaciones "Rutina asignada: ..." que puedan estar
+  // referenciando (notifications.task_id) alguna de las tareas que la otra
+  // migración está a punto de borrar -- aunque esa limpieza de tareas ya
+  // es segura por su cuenta (ver deleteTasksSafely en routes/rutinas.js),
+  // no tiene sentido dejar notificaciones de un tipo que ya no existe más
+  // dando vueltas mientras tanto.
+  await deleteExistingAssignmentNotifications();
+  await cleanupInstancesOfDeletedRutinaTemplates();
 }
 
 // Agrega columnas nuevas a "tasks" si vienen de una versión anterior de la
@@ -1282,6 +1296,77 @@ async function syncAssigneeIdWithTaskAssignees() {
     }
   }
   console.log(`Ronda 10, punto 5: ${fixed} tarea(s) con assignee_id desincronizado de task_assignees, corregida(s).`);
+  await markMigrationApplied(MIGRATION);
+}
+
+// Ronda 11, punto 3: "asignar/reasignar una tarea, rutina o subtarea NO
+// genera notificación en el panel" -- de ahora en más (ver notifyAssigned
+// en routes/rutinas.js y notifySubtaskDelegate en routes/tasks.js, ambas
+// eliminadas), pero las que ya se mandaron ANTES de este cambio quedan
+// dando vueltas en el panel de cualquier Staff que las haya recibido. Se
+// identifican por su título exacto (estas dos funciones nunca variaron el
+// título, solo el cuerpo): "Rutina asignada: ..." (el resto del título es
+// el nombre de la rutina, por eso el LIKE) y "Te delegaron una subtarea"
+// (siempre literal). notification_recipients y notification_replies
+// cascadean solas al borrar la fila de notifications (ver su ON DELETE
+// CASCADE en este archivo), así que no hace falta limpiarlas a mano.
+async function deleteExistingAssignmentNotifications() {
+  const MIGRATION = 'ronda11_delete_assignment_notifications_v1';
+  if (await migrationApplied(MIGRATION)) return;
+  const removed = await db.run(
+    `DELETE FROM notifications WHERE title = 'Te delegaron una subtarea' OR title LIKE 'Rutina asignada: %'`
+  );
+  console.log(`Ronda 11, punto 3: ${removed.changes || 0} notificación(es) vieja(s) de asignación de tarea/rutina/subtarea, borrada(s) del panel.`);
+  await markMigrationApplied(MIGRATION);
+}
+
+// Ronda 11, punto 1: corrige, UNA sola vez, las rutinas que ya se habían
+// eliminado ANTES de este cambio (rutina_templates.deleted = 1) -- el
+// DELETE viejo solo borraba instancias 'pendiente' futuras, así que
+// cualquier instancia futura ya asignada/en curso/reprogramada/para
+// rehacer (y su tarea vinculada en Operaciones) había quedado huérfana de
+// su plantilla pero seguía viva en el calendario y en el tablero del
+// Staff -- el mismo bug reportado, pero para rutinas eliminadas en el
+// pasado. Mismo criterio y mismo SQL que removeFutureUnfinishedInstances
+// (routes/rutinas.js): se duplica a propósito, no se importa ese módulo
+// desde acá (mismo criterio de "módulos separados" que ya usa el resto de
+// esta app -- ver notifyRutinaTerminadaFromTask en tasks.js).
+async function cleanupInstancesOfDeletedRutinaTemplates() {
+  const MIGRATION = 'ronda11_cleanup_deleted_rutina_instances_v1';
+  if (await migrationApplied(MIGRATION)) return;
+  const deletedTemplates = await db.all('SELECT id FROM rutina_templates WHERE deleted = 1');
+  if (deletedTemplates.length === 0) {
+    console.log('Ronda 11, punto 1: no hay rutinas eliminadas de antes de este cambio -- nada para corregir.');
+    await markMigrationApplied(MIGRATION);
+    return;
+  }
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const statuses = ['pendiente', 'asignada', 'en_curso', 'reprogramada', 'rehacer'];
+  const statusPlaceholders = statuses.map(() => '?').join(',');
+  let totalInstances = 0;
+  let totalTasks = 0;
+  for (const tpl of deletedTemplates) {
+    const toRemove = await db.all(
+      `SELECT id FROM rutina_instances WHERE template_id = ? AND scheduled_date >= ? AND status IN (${statusPlaceholders})`,
+      [tpl.id, todayStr, ...statuses]
+    );
+    if (toRemove.length === 0) continue;
+    const ids = toRemove.map((r) => r.id);
+    const idPlaceholders = ids.map(() => '?').join(',');
+    const linkedTasks = await db.all(`SELECT id FROM tasks WHERE rutina_instance_id IN (${idPlaceholders})`, ids);
+    const taskIds = linkedTasks.map((t) => t.id);
+    if (taskIds.length > 0) {
+      const taskPlaceholders = taskIds.map(() => '?').join(',');
+      await db.run(`UPDATE notifications SET task_id = NULL WHERE task_id IN (${taskPlaceholders})`, taskIds);
+      await db.run(`DELETE FROM tasks WHERE id IN (${taskPlaceholders})`, taskIds);
+    }
+    await db.run(`DELETE FROM rutina_instance_items WHERE instance_id IN (${idPlaceholders})`, ids);
+    await db.run(`DELETE FROM rutina_instance_history WHERE instance_id IN (${idPlaceholders})`, ids);
+    await db.run(`DELETE FROM rutina_instances WHERE id IN (${idPlaceholders})`, ids);
+    totalInstances += ids.length;
+    totalTasks += taskIds.length;
+  }
+  console.log(`Ronda 11, punto 1: ${totalInstances} instancia(s) futura(s) sin terminar de rutinas ya eliminadas, corregida(s) (${totalTasks} tarea(s) vinculada(s) borrada(s) junto con ellas).`);
   await markMigrationApplied(MIGRATION);
 }
 

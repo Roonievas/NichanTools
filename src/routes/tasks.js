@@ -62,17 +62,14 @@ async function maybeRemoveAssignee(taskId, userId) {
   await db.run('DELETE FROM task_assignees WHERE task_id = ? AND user_id = ?', [taskId, userId]);
 }
 
-// Ronda 7, punto 8: delegar una subtarea tampoco mandaba ningún aviso —
-// se usa el mismo mecanismo genérico de notificaciones manuales que ya
-// tiene el resto de la app (ver POST /api/notifications), pero disparado
-// automáticamente, la primera vez que algo en esta app notifica solo.
-async function notifySubtaskDelegate(senderId, delegateUserId, taskTitle, subtaskTitle) {
-  const result = await db.run(
-    'INSERT INTO notifications (sender_id, title, body) VALUES (?, ?, ?)',
-    [senderId, 'Te delegaron una subtarea', `"${subtaskTitle}", de la tarea "${taskTitle}".`]
-  );
-  await db.run('INSERT INTO notification_recipients (notification_id, user_id) VALUES (?, ?)', [result.lastInsertRowid, delegateUserId]);
-}
+// Ronda 11, punto 3: ESTA función (notifySubtaskDelegate, "Te delegaron
+// una subtarea") se ELIMINA a propósito -- delegar una subtarea ya no
+// manda ninguna notificación al panel. El aviso de que hay algo nuevo lo
+// sigue dando la tarjeta de la tarea en el tablero (queda marcada "Nueva"/
+// sin leer hasta que la persona la abre, ver task_reads) -- eso no cambia.
+// Las notificaciones ya mandadas con este título, de antes de este
+// cambio, se borran una sola vez en schema.js
+// (deleteExistingAssignmentNotifications). Ver INFORME_RONDA_11.md, punto 3.
 
 // Ronda 6, sección 10: a quién puede delegarle una subtarea quien la crea.
 // Admin/Directora de Operaciones/Gerente de Operaciones no tienen
@@ -1141,7 +1138,6 @@ function register(router) {
     );
     if (assigned_to) {
       await ensureAssignee(task.id, assigned_to);
-      await notifySubtaskDelegate(user.id, assigned_to, task.title, title.trim());
     }
     res.json({ id: result.lastInsertRowid });
   });
@@ -1191,13 +1187,12 @@ function register(router) {
     if (assigned_to !== undefined && sub.assigned_to && assigned_to !== sub.assigned_to) {
       await maybeRemoveAssignee(task.id, sub.assigned_to);
     }
-    // Ronda 7, punto 8: misma corrección que al crearla — si se (re)delega
-    // a alguien nuevo, se la agrega a la tarea principal y se le avisa.
-    // Si assigned_to no cambió (es la misma persona que ya tenía la
-    // subtarea) no se manda un aviso de nuevo.
+    // Ronda 7, punto 8 / Ronda 11, punto 3: si se (re)delega a alguien
+    // nuevo, se la sigue agregando a la tarea principal -- el aviso por
+    // notificación que esto mandaba se eliminó (ver notifySubtaskDelegate,
+    // más arriba).
     if (assigned_to && assigned_to !== sub.assigned_to) {
       await ensureAssignee(task.id, assigned_to);
-      await notifySubtaskDelegate(user.id, assigned_to, task.title, title !== undefined ? title : sub.title);
     }
     res.json({ ok: true });
   });
