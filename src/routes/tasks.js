@@ -769,8 +769,15 @@ async function syncRutinaInstanceFromTask(task, newStatus, actingUser) {
   );
 }
 
-// Duplicado deliberado de notifyTerminada (routes/rutinas.js) — mismo
-// criterio de no requerir ese módulo desde acá.
+// Ronda 14, punto 4: routes/rutinas.js eliminó su propia notifyTerminada
+// (el camino de "un manager la marca directo" ya no pasa por "terminada,
+// pendiente de validar" -- va derecho a "validada", ver ese archivo) pero
+// ESTA función se mantiene intacta -- el camino de "Staff la completa a
+// través de su tarea vinculada" sigue dejando la instancia en "terminada,
+// pendiente de validar" exactamente como siempre, y ese aviso sigue
+// teniendo sentido ahí. Duplicada a propósito en vez de requerir
+// routes/rutinas.js desde acá (mismo criterio de "módulos separados" de
+// siempre).
 async function notifyRutinaTerminadaFromTask(inst, actingUser) {
   const supervisorRows = await db.all(
     `SELECT DISTINCT u.id FROM users u JOIN user_sucursales us ON us.user_id = u.id

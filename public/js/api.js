@@ -131,13 +131,24 @@ const Api = {
   rutinaInstance: (id) => api(`/api/rutinas/instances/${id}`),
   rutinaAsignar: (id, assignedTo) => api(`/api/rutinas/instances/${id}/asignar`, { method: 'PATCH', body: JSON.stringify({ assigned_to: assignedTo }) }),
   rutinaIniciar: (id) => api(`/api/rutinas/instances/${id}/iniciar`, { method: 'PATCH' }),
-  rutinaTerminar: (id, photoDataUrl) => api(`/api/rutinas/instances/${id}/terminar`, { method: 'PATCH', body: JSON.stringify({ photo_data_url: photoDataUrl || undefined }) }),
+  // Ronda 14, punto 4: `comment` es obligatorio solo si el checklist quedó
+  // incompleto (el backend lo valida); si no hace falta, se manda vacío.
+  rutinaTerminar: (id, photoDataUrl, comment) => api(`/api/rutinas/instances/${id}/terminar`, { method: 'PATCH', body: JSON.stringify({ photo_data_url: photoDataUrl || undefined, comment: comment || undefined }) }),
   rutinaValidar: (id) => api(`/api/rutinas/instances/${id}/validar`, { method: 'PATCH' }),
   rutinaRehacer: (id, note) => api(`/api/rutinas/instances/${id}/rehacer`, { method: 'PATCH', body: JSON.stringify({ note }) }),
   rutinaParcial: (id, note) => api(`/api/rutinas/instances/${id}/parcial`, { method: 'PATCH', body: JSON.stringify({ note }) }),
   rutinaReprogramar: (id, newDate, note) => api(`/api/rutinas/instances/${id}/reprogramar`, { method: 'PATCH', body: JSON.stringify({ new_date: newDate, note }) }),
   toggleRutinaItem: (id, completed) => api(`/api/rutinas/instance-items/${id}`, { method: 'PATCH', body: JSON.stringify({ completed }) }),
   rutinaExportUrl: (params) => `/api/rutinas/export?${new URLSearchParams(params).toString()}`,
+  // Ronda 14, punto 1: "supervisor a cargo" — separado de rutinaAsignar
+  // (que sigue siendo "quién de Staff hace el trabajo").
+  rutinaAsignarSupervisor: (id, supervisorId) => api(`/api/rutinas/instances/${id}/supervisor`, { method: 'PATCH', body: JSON.stringify({ supervisor_id: supervisorId || null }) }),
+  rutinaBulkAsignarSupervisor: (ids, supervisorId) => api('/api/rutinas/instances/bulk-supervisor', { method: 'PATCH', body: JSON.stringify({ ids, supervisor_id: supervisorId || null }) }),
+  rutinaTomarInstancia: (id) => api(`/api/rutinas/instances/${id}/tomar`, { method: 'PATCH' }),
+  // Ronda 14, punto 3: comentarios de una instancia (la lista viaja incluida
+  // en GET /api/rutinas/instances/:id, como inst.comments — esto solo manda
+  // uno nuevo).
+  addRutinaComment: (id, body, imageDataUrl) => api(`/api/rutinas/instances/${id}/comments`, { method: 'POST', body: JSON.stringify({ body, image_data_url: imageDataUrl || undefined }) }),
 
   // Ronda 10, punto 6: módulo Devoluciones.
   devolucionesPeople: (params = {}) => api(`/api/devoluciones/people?${new URLSearchParams(params).toString()}`),
@@ -300,8 +311,12 @@ const RUTINA_FREQUENCY_LABEL = { semanal: 'Semanal', quincenal: 'Quincenal (A/B)
 const RUTINA_MOMENTS = ['apertura', 'durante_dia', 'cierre'];
 const RUTINA_MOMENT_LABEL = { apertura: 'Apertura', durante_dia: 'Durante el día', cierre: 'Cierre' };
 const RUTINA_INSTANCE_STATUSES = ['pendiente', 'asignada', 'en_curso', 'terminada', 'validada', 'rehacer', 'parcial', 'reprogramada', 'no_hecha'];
+// Ronda 14, punto 4: "terminada" pasa a mostrarse como "Realizada (falta
+// validar)" (pedido explícito de rótulos) — es el mismo estado de siempre
+// (Staff completó su tarea vinculada, pendiente de que un Supervisor/
+// Gerencia valide), solo cambia el texto. El resto no cambia.
 const RUTINA_STATUS_LABEL = {
-  pendiente: 'Pendiente', asignada: 'Asignada', en_curso: 'En curso', terminada: 'Terminada (sin validar)',
+  pendiente: 'Pendiente', asignada: 'Asignada', en_curso: 'En curso', terminada: 'Realizada (falta validar)',
   validada: 'Validada', rehacer: 'Rehacer', parcial: 'Parcial', reprogramada: 'Reprogramada', no_hecha: 'No hecha',
 };
 // Colores por estado, para las tarjetas del calendario semanal.

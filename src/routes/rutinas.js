@@ -59,8 +59,18 @@ const INSTANCE_LIST_COLUMNS = `
   id, template_id, occurrence_key, title, description, sucursal_id, sector, responsible_type, moment, shift,
   photo_required, version, week_start_date, scheduled_date, original_scheduled_date, backup_weekday, status,
   assigned_to, assigned_by, assigned_at, started_at, completed_at, completed_by, partial_note, validated_by,
-  validated_at, created_at
+  validated_at, supervisor_id, created_at
 `;
+
+// Ronda 14, punto 3: mismo criterio que nowSqlTimestamp() de routes/tasks.js
+// (duplicado a propósito, ver cabecera de este archivo sobre módulos
+// separados) — rutina_instance_reads.last_opened_at se compara con un
+// simple ">" de texto contra rutina_instance_comments.created_at, así que
+// tiene que guardarse en el mismo formato que usa datetime('now') de
+// SQLite ("YYYY-MM-DD HH:MM:SS"), nunca new Date().toISOString().
+function nowSqlTimestamp() {
+  return new Date().toISOString().slice(0, 19).replace('T', ' ');
+}
 
 // ---------------------------------------------------------------------
 // Fechas, todo en UTC (igual criterio que tasks.js, para no depender de
@@ -572,22 +582,31 @@ async function canManagerAccessSucursal(user, sucursalId) {
   return false;
 }
 
-// Quién puede hacer el trabajo DE LA RUTINA en sí (empezar/terminar) A
-// TRAVÉS DE ESTA API: para responsible_type='supervisor', cualquier
-// Supervisor/Gerencia con acceso a esa sucursal (es "el supervisor de
-// turno", no una persona fija) — esto no cambió.
+// Quién puede hacer el trabajo DE LA RUTINA en sí (empezar/terminar/
+// checklist/parcial) A TRAVÉS DE ESTA API: cualquier Supervisor/Gerencia
+// con acceso a esa sucursal — "el supervisor a cargo, cualquier supervisor
+// de la sucursal, o Gerencia", sin que importe quién sea el supervisor a
+// cargo (supervisor_id) ni si la instancia es de tipo 'staff' o
+// 'supervisor' (Ronda 14, punto 4 — ver tabla final en
+// INFORME_RONDA_14.md).
 //
-// Ronda 9, punto 2: para responsible_type='staff' esto ahora es SIEMPRE
-// false — Staff de Operaciones ya no tiene pantalla de Rutinas ni usa esta
-// API directamente; su trabajo de campo (empezar/terminar/foto/checklist)
-// pasa exclusivamente por la tarea de Operaciones vinculada (ver
-// tasks.rutina_instance_id y la nota grande al principio del archivo). Se
-// valida server-side acá, no solo ocultando los botones en la UI (pedido
-// explícito de la ronda, punto 7): aunque alguien armara el PATCH a mano,
-// la instancia de tipo "staff" no se puede tocar por este camino.
+// Ronda 9, punto 2 (YA NO aplica tal cual): hasta la Ronda 13, esto
+// devolvía SIEMPRE false para responsible_type='staff' — Staff de
+// Operaciones no tiene pantalla de Rutinas, así que esto nunca habilitaba
+// a Staff (su trabajo de campo normal sigue pasando por la tarea de
+// Operaciones vinculada, ver tasks.rutina_instance_id y la nota grande al
+// principio del archivo) — lo que bloqueaba sin querer era que un
+// Supervisor/Gerencia pudiera marcar DIRECTAMENTE una rutina de Staff
+// desde esta pantalla (el bug que Rocío encontró leyendo el código: el
+// botón "Terminar" no aparecía para una rutina de Staff, solo "Parcial con
+// nota", porque /parcial ya tenía un fallback a canManage pero /iniciar,
+// /terminar e /instance-items llamaban a canDoFieldWork solos). Ronda 14,
+// punto 4 pide exactamente lo contrario: que un manager SÍ pueda marcarla
+// directamente — ver PATCH .../terminar más abajo, que distingue "la
+// completó el Staff por su tarea" (sigue en 'terminada', sin tocar) de "un
+// manager la marcó acá directo" (pasa a 'validada' de una, y cierra la
+// tarea vinculada si la hay).
 async function canDoFieldWork(user, instance) {
-  if (instance.responsible_type === 'staff') return false;
-  // responsible_type === 'supervisor'
   return isManager(user.role) && (await canManagerAccessSucursal(user, instance.sucursal_id));
 }
 
@@ -606,13 +625,17 @@ function attachItemsAndExtras(instances, itemsRows) {
   return instances;
 }
 
-async function attachExtrasToInstances(instances) {
+// Ronda 14: `viewerUserId` (opcional) agrega comment_count/unread_count
+// PARA ESE usuario — se omite en contextos sin un usuario puntual (no
+// hace falta hoy, pero se deja preparado). Todo lo demás (checklist,
+// nombres, sucursal, tarea vinculada) no depende del viewer, como antes.
+async function attachExtrasToInstances(instances, viewerUserId) {
   if (instances.length === 0) return instances;
   const ids = instances.map((i) => i.id);
   const placeholders = ids.map(() => '?').join(',');
   const itemsRows = await db.all(`SELECT * FROM rutina_instance_items WHERE instance_id IN (${placeholders})`, ids);
   attachItemsAndExtras(instances, itemsRows);
-  const userIds = [...new Set(instances.flatMap((i) => [i.assigned_to, i.assigned_by, i.completed_by, i.validated_by]).filter(Boolean))];
+  const userIds = [...new Set(instances.flatMap((i) => [i.assigned_to, i.assigned_by, i.completed_by, i.validated_by, i.supervisor_id]).filter(Boolean))];
   if (userIds.length > 0) {
     const userRows = await db.all(`SELECT id, name FROM users WHERE id IN (${userIds.map(() => '?').join(',')})`, userIds);
     const nameById = new Map(userRows.map((u) => [u.id, u.name]));
@@ -621,7 +644,12 @@ async function attachExtrasToInstances(instances) {
       inst.assigned_by_name = inst.assigned_by ? nameById.get(inst.assigned_by) || null : null;
       inst.completed_by_name = inst.completed_by ? nameById.get(inst.completed_by) || null : null;
       inst.validated_by_name = inst.validated_by ? nameById.get(inst.validated_by) || null : null;
+      // Ronda 14, punto 1: "supervisor a cargo" — distinto de assigned_to
+      // (ver cabecera del archivo y migrateRutinaSupervisorColumn).
+      inst.supervisor_name = inst.supervisor_id ? nameById.get(inst.supervisor_id) || null : null;
     }
+  } else {
+    for (const inst of instances) inst.supervisor_name = null;
   }
   const sucursalIds = [...new Set(instances.map((i) => i.sucursal_id))];
   const sucRows = await db.all(`SELECT id, name FROM sucursales WHERE id IN (${sucursalIds.map(() => '?').join(',')})`, sucursalIds);
@@ -633,6 +661,31 @@ async function attachExtrasToInstances(instances) {
   const taskRows = await db.all(`SELECT id, rutina_instance_id FROM tasks WHERE rutina_instance_id IN (${placeholders})`, ids);
   const taskIdByInstance = new Map(taskRows.map((t) => [t.rutina_instance_id, t.id]));
   for (const inst of instances) inst.linked_task_id = taskIdByInstance.get(inst.id) || null;
+
+  // Ronda 14, punto 3: cantidad de comentarios (todos) + "sin leer" PARA
+  // ESTE viewer — mismo patrón exacto que ya usa unreadCommentRows en
+  // routes/tasks.js (ver attachExtras ahí) con rutina_instance_reads en
+  // vez de task_reads. Un comentario propio del viewer nunca cuenta como
+  // "sin leer" (excluido con user_id != ?, igual que tasks.js).
+  const [countRows, unreadRows] = await Promise.all([
+    db.all(`SELECT instance_id, COUNT(*) AS c FROM rutina_instance_comments WHERE instance_id IN (${placeholders}) GROUP BY instance_id`, ids),
+    viewerUserId
+      ? db.all(
+          `SELECT ric.instance_id, COUNT(*) AS c FROM rutina_instance_comments ric
+           LEFT JOIN rutina_instance_reads rir ON rir.instance_id = ric.instance_id AND rir.user_id = ?
+           WHERE ric.instance_id IN (${placeholders}) AND (ric.user_id IS NULL OR ric.user_id != ?)
+             AND (rir.last_opened_at IS NULL OR ric.created_at > rir.last_opened_at)
+           GROUP BY ric.instance_id`,
+          [viewerUserId, ...ids, viewerUserId]
+        )
+      : Promise.resolve([]),
+  ]);
+  const countByInstance = new Map(countRows.map((r) => [r.instance_id, r.c]));
+  const unreadByInstance = new Map(unreadRows.map((r) => [r.instance_id, r.c]));
+  for (const inst of instances) {
+    inst.comment_count = Number(countByInstance.get(inst.id) || 0);
+    inst.unread_comment_count = Number(unreadByInstance.get(inst.id) || 0);
+  }
   return instances;
 }
 
@@ -643,9 +696,17 @@ async function attachExtrasToInstances(instances) {
 // hasta que la persona la abre, ver task_reads) -- eso no cambia. Las
 // notificaciones ya mandadas con este título, de antes de este cambio, se
 // borran una sola vez en schema.js (deleteExistingAssignmentNotifications).
-// notifyTerminada, un poco más abajo, es un aviso DISTINTO (que una rutina
-// quedó terminada, pendiente de validar, a Supervisor/Gerencia) y no se
-// toca -- ver INFORME_RONDA_11.md, punto 3.
+// Hasta la Ronda 13 había, un poco más abajo, una función notifyTerminada
+// -- un aviso DISTINTO (que una rutina quedó terminada, pendiente de
+// validar, a Supervisor/Gerencia) que no se tocó en la Ronda 11 (ver
+// INFORME_RONDA_11.md, punto 3). Ronda 14, punto 4: esa función SE ELIMINA
+// -- PATCH .../terminar más abajo ya no deja una instancia en "terminada,
+// pendiente de validar" cuando la marca un manager por esta vía (pasa
+// derecho a 'validada', ver ese endpoint), así que ese aviso ya no tiene
+// ningún momento en el que mandarse desde ACÁ. El aviso equivalente para
+// cuando la completa el STAFF a través de su tarea vinculada sigue
+// existiendo tal cual, duplicado en routes/tasks.js como
+// notifyRutinaTerminadaFromTask -- ese camino no cambió en nada.
 
 // ---------------------------------------------------------------------
 // Ronda 9, punto 2: tarea de Operaciones vinculada a una instancia de
@@ -731,29 +792,6 @@ async function createOrUpdateLinkedTask(instance, assignedToUserId, actingUser) 
   await db.run('INSERT INTO task_reads (task_id, user_id, read_at, last_opened_at) VALUES (?, ?, ?, ?)', [taskId, actingUser.id, now, now]);
   return taskId;
 }
-async function notifyTerminada(instance, actingUser) {
-  // Avisa a los Supervisores de esa sucursal + toda la Gerencia sin
-  // restricción (mismo criterio de alcance que el resto del módulo).
-  const supervisorRows = await db.all(
-    `SELECT DISTINCT u.id FROM users u JOIN user_sucursales us ON us.user_id = u.id
-     WHERE u.role = 'supervisor' AND us.sucursal_id = ? AND u.active = 1 AND u.id != ?`,
-    [instance.sucursal_id, actingUser.id]
-  );
-  const gerenciaRows = await db.all(
-    `SELECT id FROM users WHERE role IN ('admin_general','directora_operaciones','gerente_operaciones') AND active = 1 AND id != ?`,
-    [actingUser.id]
-  );
-  const recipientIds = [...new Set([...supervisorRows.map((r) => r.id), ...gerenciaRows.map((r) => r.id)])];
-  if (recipientIds.length === 0) return;
-  const result = await db.run(
-    'INSERT INTO notifications (sender_id, title, body) VALUES (?, ?, ?)',
-    [actingUser.id, `Rutina terminada, pendiente de validar: "${instance.title}"`, `${instance.sucursal_name || ''} · ${instance.scheduled_date}`]
-  );
-  for (const uid of recipientIds) {
-    await db.run('INSERT INTO notification_recipients (notification_id, user_id) VALUES (?, ?)', [result.lastInsertRowid, uid]);
-  }
-}
-
 // Punto B1 (aviso no bloqueante): si un día de la semana queda con más de 3
 // rutinas de tipo "Staff" activas en la misma sucursal, se avisa (nunca se
 // bloquea el guardado). Aproximado para frecuencia mensual (se cuenta el
@@ -1228,8 +1266,15 @@ function register(router) {
       clauses.push('sector = ?'); params.push(req.query.sector);
     }
     const instances = await db.all(`SELECT ${INSTANCE_LIST_COLUMNS} FROM rutina_instances WHERE ${clauses.join(' AND ')} ORDER BY scheduled_date, sucursal_id`, params);
-    await attachExtrasToInstances(instances);
-    res.json(instances);
+    // Ronda 14, punto 1: filtro opcional por "supervisor a cargo" en la
+    // vista semanal (además de los filtros de responsable/sector que ya
+    // había) -- se filtra en JS, no en SQL, porque ya se trajeron todas las
+    // instancias del rango/sucursal y es un conjunto chico (una semana).
+    const filtered = req.query.supervisor_id
+      ? instances.filter((i) => Number(i.supervisor_id) === Number(req.query.supervisor_id))
+      : instances;
+    await attachExtrasToInstances(filtered, user.id);
+    res.json(filtered);
   });
 
   // Punto B3b: "hoy" — Supervisor/Gerencia ven el cronograma del día a
@@ -1255,7 +1300,7 @@ function register(router) {
       clauses.push('sucursal_id = ?'); params.push(Number(req.query.sucursal_id));
     }
     const instances = await db.all(`SELECT ${INSTANCE_LIST_COLUMNS} FROM rutina_instances WHERE ${clauses.join(' AND ')} ORDER BY sucursal_id, moment`, params);
-    await attachExtrasToInstances(instances);
+    await attachExtrasToInstances(instances, user.id);
     res.json(instances);
   });
 
@@ -1266,12 +1311,32 @@ function register(router) {
     if (!inst) { res.json({ error: 'Instancia no encontrada' }, 404); return; }
     const allowed = isManager(user.role) ? await canManagerAccessSucursal(user, inst.sucursal_id) : await canDoFieldWork(user, inst);
     if (!allowed) { res.json({ error: 'No tenés acceso a esta rutina' }, 403); return; }
-    await attachExtrasToInstances([inst]);
+    await attachExtrasToInstances([inst], user.id);
     inst.history = await db.all(
       `SELECT h.*, u.name AS changed_by_name FROM rutina_instance_history h LEFT JOIN users u ON u.id = h.changed_by
        WHERE h.instance_id = ? ORDER BY h.created_at, h.id`,
       [inst.id]
     );
+    // Ronda 14, punto 3: comentarios de la instancia (incluye las notas de
+    // Parcial/Rehacer, insertadas acá mismo con kind correspondiente — ver
+    // PATCH .../parcial y .../rehacer más abajo), más viejo primero (igual
+    // orden que ya usa el historial).
+    inst.comments = await db.all(
+      `SELECT c.*, u.name AS user_name FROM rutina_instance_comments c LEFT JOIN users u ON u.id = c.user_id
+       WHERE c.instance_id = ? ORDER BY c.created_at, c.id`,
+      [inst.id]
+    );
+    // Se marca como "abierta ahora" DESPUÉS de calcular unread_comment_count
+    // (más arriba, en attachExtrasToInstances) -- si no, esta misma apertura
+    // se contaría a sí misma como ya leída y el número que se mandó recién
+    // sería inconsistente con lo que WithExtras() ya calculó un instante
+    // antes para esta respuesta.
+    const nowTs = nowSqlTimestamp();
+    if (await db.get('SELECT 1 FROM rutina_instance_reads WHERE instance_id = ? AND user_id = ?', [inst.id, user.id])) {
+      await db.run('UPDATE rutina_instance_reads SET last_opened_at = ? WHERE instance_id = ? AND user_id = ?', [nowTs, inst.id, user.id]);
+    } else {
+      await db.run('INSERT INTO rutina_instance_reads (instance_id, user_id, last_opened_at) VALUES (?, ?, ?)', [inst.id, user.id, nowTs]);
+    }
     res.json(inst);
   });
 
@@ -1312,6 +1377,79 @@ function register(router) {
     res.json({ ok: true });
   });
 
+  // Ronda 14, punto 1: "supervisor a cargo" de UNA instancia -- exclusivo de
+  // Gerencia (asignar/reasignar/quitar). Es un campo totalmente separado de
+  // assigned_to (de arriba, "quién de Staff hace el trabajo") y nunca crea
+  // ni toca la tarea vinculada -- solo dice quién es responsable de que la
+  // rutina avance. supervisor_id = null lo deja "sin asignar" (punto 2:
+  // cualquier supervisor de la sucursal puede seguir actuando igual).
+  router.patch('/api/rutinas/instances/:id/supervisor', async (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    if (!isUnrestricted(user.role)) { res.json({ error: 'Solo Gerencia puede asignar el supervisor a cargo' }, 403); return; }
+    const inst = await db.get('SELECT * FROM rutina_instances WHERE id = ?', [req.params.id]);
+    if (!inst) { res.json({ error: 'Instancia no encontrada' }, 404); return; }
+    const { supervisor_id } = req.body || {};
+    if (supervisor_id) {
+      const target = await db.get('SELECT * FROM users WHERE id = ? AND role = ? AND active = 1', [Number(supervisor_id), 'supervisor']);
+      if (!target) { res.json({ error: 'Elegí un supervisor activo válido' }, 400); return; }
+      const sucIds = await userSucursalIds(target.id);
+      if (!sucIds.includes(inst.sucursal_id)) { res.json({ error: 'Ese supervisor no tiene esta sucursal asignada' }, 400); return; }
+    }
+    await db.run('UPDATE rutina_instances SET supervisor_id = ? WHERE id = ?', [supervisor_id ? Number(supervisor_id) : null, inst.id]);
+    res.json({ ok: true });
+  });
+
+  // Ronda 14, punto 1: lo mismo que arriba, pero para varias instancias de
+  // una sola vez (multi-selección en el calendario semanal o "Rutinas de
+  // hoy", y la opción "asignar para toda la semana/el día" -- el frontend
+  // resuelve esas dos juntando los ids de todas las instancias de ese rango
+  // y mandándolos todos acá).
+  router.patch('/api/rutinas/instances/bulk-supervisor', async (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    if (!isUnrestricted(user.role)) { res.json({ error: 'Solo Gerencia puede asignar el supervisor a cargo' }, 403); return; }
+    const { ids, supervisor_id } = req.body || {};
+    if (!Array.isArray(ids) || ids.length === 0) { res.json({ error: 'Elegí al menos una rutina' }, 400); return; }
+    const numericIds = ids.map(Number).filter((n) => !Number.isNaN(n));
+    if (numericIds.length === 0) { res.json({ error: 'Elegí al menos una rutina' }, 400); return; }
+    let supervisorRow = null;
+    if (supervisor_id) {
+      supervisorRow = await db.get('SELECT * FROM users WHERE id = ? AND role = ? AND active = 1', [Number(supervisor_id), 'supervisor']);
+      if (!supervisorRow) { res.json({ error: 'Elegí un supervisor activo válido' }, 400); return; }
+    }
+    const instances = await db.all(`SELECT id, sucursal_id FROM rutina_instances WHERE id IN (${numericIds.map(() => '?').join(',')})`, numericIds);
+    if (supervisorRow) {
+      const sucIds = await userSucursalIds(supervisorRow.id);
+      if (instances.some((i) => !sucIds.includes(i.sucursal_id))) {
+        res.json({ error: 'Ese supervisor no tiene asignadas todas las sucursales de las rutinas elegidas' }, 400);
+        return;
+      }
+    }
+    for (const idsChunk of chunk(numericIds, CHUNK_SIZE)) {
+      await db.run(
+        `UPDATE rutina_instances SET supervisor_id = ? WHERE id IN (${idsChunk.map(() => '?').join(',')})`,
+        [supervisor_id ? Number(supervisor_id) : null, ...idsChunk]
+      );
+    }
+    res.json({ ok: true, updated: instances.length });
+  });
+
+  // Ronda 14, punto 2: "Me hago cargo" -- cualquier Supervisor/Gerencia con
+  // acceso a la sucursal puede tomar una instancia que TODAVÍA no tiene
+  // supervisor a cargo (si ya tiene uno, esto no la "roba" -- reasignarla
+  // es cosa de Gerencia, con el endpoint de arriba).
+  router.patch('/api/rutinas/instances/:id/tomar', async (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const inst = await db.get('SELECT * FROM rutina_instances WHERE id = ?', [req.params.id]);
+    if (!inst) { res.json({ error: 'Instancia no encontrada' }, 404); return; }
+    if (!isManager(user.role) || !(await canManagerAccessSucursal(user, inst.sucursal_id))) { res.json({ error: 'No tenés acceso a esta rutina' }, 403); return; }
+    if (inst.supervisor_id) { res.json({ error: 'Esta rutina ya tiene un supervisor a cargo' }, 400); return; }
+    await db.run('UPDATE rutina_instances SET supervisor_id = ? WHERE id = ?', [user.id, inst.id]);
+    res.json({ ok: true });
+  });
+
   // Empezar (quien hace el trabajo de campo: Staff asignado, o cualquier
   // Supervisor/Gerencia de la sucursal si responsible_type='supervisor').
   router.patch('/api/rutinas/instances/:id/iniciar', async (req, res) => {
@@ -1326,33 +1464,58 @@ function register(router) {
     res.json({ ok: true });
   });
 
-  // Terminar: valida checklist completo + foto si es obligatoria.
+  // Ronda 14, punto 4: "Marcar como realizada" — quien la marca por esta vía
+  // (supervisor a cargo, cualquier supervisor de la sucursal, o Gerencia:
+  // ver canDoFieldWork) YA tiene autoridad para validar, así que la
+  // instancia pasa DIRECTO a 'validada' (no queda un paso intermedio de
+  // "terminada, pendiente de validar" -- ese paso queda EXCLUSIVO para
+  // cuando la completa el Staff a través de su tarea vinculada, ver
+  // syncRutinaInstanceFromTask en routes/tasks.js, que esto no toca). Si la
+  // instancia es de tipo 'staff' y tiene una tarea vinculada, esa tarea se
+  // cierra como completada también -- para que no quede abierta en el
+  // tablero de Operaciones mientras la rutina ya se dio por hecha acá.
+  //
+  // Checklist: ya NO es obligatorio completarlo para marcar como
+  // realizada (antes sí) -- pero si queda algo sin tildar, pide un
+  // comentario contando qué faltó (obligatorio solo en ese caso; si el
+  // checklist está completo, el comentario sigue siendo opcional).
   router.patch('/api/rutinas/instances/:id/terminar', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
     const inst = await db.get('SELECT * FROM rutina_instances WHERE id = ?', [req.params.id]);
     if (!inst) { res.json({ error: 'Instancia no encontrada' }, 404); return; }
     if (!(await canDoFieldWork(user, inst))) { res.json({ error: 'No tenés acceso a esta rutina' }, 403); return; }
-    if (!['asignada', 'en_curso', 'rehacer', 'pendiente'].includes(inst.status)) { res.json({ error: 'Esta rutina no se puede marcar terminada en su estado actual' }, 400); return; }
+    if (!['asignada', 'en_curso', 'rehacer', 'pendiente'].includes(inst.status)) { res.json({ error: 'Esta rutina no se puede marcar como realizada en su estado actual' }, 400); return; }
     const items = await db.all('SELECT * FROM rutina_instance_items WHERE instance_id = ?', [inst.id]);
-    if (items.length > 0 && items.some((i) => !i.completed)) { res.json({ error: 'Todavía hay ítems del checklist sin marcar' }, 400); return; }
-    const { photo_data_url } = req.body || {};
+    const hasIncompleteItems = items.length > 0 && items.some((i) => !i.completed);
+    const { photo_data_url, comment } = req.body || {};
+    if (hasIncompleteItems && (!comment || !comment.trim())) {
+      res.json({ error: 'El checklist quedó incompleto -- contá qué faltó en un comentario para poder marcarla como realizada' }, 400);
+      return;
+    }
     if (inst.photo_required) {
       const photo = photo_data_url || inst.photo_data_url;
-      if (!photo) { res.json({ error: 'Esta rutina necesita una foto para marcarse como terminada' }, 400); return; }
+      if (!photo) { res.json({ error: 'Esta rutina necesita una foto para marcarse como realizada' }, 400); return; }
       if (photo_data_url) {
         if (!photo_data_url.startsWith('data:image/')) { res.json({ error: 'Imagen inválida' }, 400); return; }
         if (photo_data_url.length > 3_500_000) { res.json({ error: 'La imagen es muy pesada, probá con otra' }, 400); return; }
       }
     }
+    const now = new Date().toISOString();
     await db.run(
-      'UPDATE rutina_instances SET status = ?, completed_at = ?, completed_by = ?, photo_data_url = COALESCE(?, photo_data_url) WHERE id = ?',
-      ['terminada', new Date().toISOString(), user.id, photo_data_url || null, inst.id]
+      `UPDATE rutina_instances SET status = 'validada', completed_at = ?, completed_by = ?, validated_by = ?, validated_at = ?,
+        photo_data_url = COALESCE(?, photo_data_url) WHERE id = ?`,
+      [now, user.id, user.id, now, photo_data_url || null, inst.id]
     );
-    await logHistory(inst.id, user.id, inst.status, 'terminada', null);
-    const updated = await db.get('SELECT * FROM rutina_instances WHERE id = ?', [inst.id]);
-    await attachExtrasToInstances([updated]);
-    await notifyTerminada(updated, user);
+    await logHistory(inst.id, user.id, inst.status, 'validada', comment && comment.trim() ? comment.trim() : null);
+    if (comment && comment.trim()) {
+      await db.run('INSERT INTO rutina_instance_comments (instance_id, user_id, body) VALUES (?, ?, ?)', [inst.id, user.id, comment.trim()]);
+    }
+    const linkedTask = await getLinkedTask(inst.id);
+    if (linkedTask && linkedTask.status !== 'completada') {
+      await db.run('UPDATE tasks SET status = ?, completed_at = ? WHERE id = ?', ['completada', now, linkedTask.id]);
+      await db.run('UPDATE subtasks SET completed = 1 WHERE task_id = ?', [linkedTask.id]);
+    }
     res.json({ ok: true });
   });
 
@@ -1382,6 +1545,14 @@ function register(router) {
     await db.run('UPDATE rutina_instances SET status = ?, completed_at = NULL, completed_by = NULL, photo_data_url = NULL WHERE id = ?', ['rehacer', inst.id]);
     await db.run('UPDATE rutina_instance_items SET completed = 0 WHERE instance_id = ?', [inst.id]);
     await logHistory(inst.id, user.id, inst.status, 'rehacer', note || null);
+    // Ronda 14, punto 3: la nota de "rehacer" también queda en la lista de
+    // comentarios de la instancia (marcada kind='rehacer'), además de en el
+    // historial de arriba -- así cualquier supervisor de la sucursal o
+    // Gerencia la ve sin tener que abrir el historial aparte.
+    await db.run(
+      'INSERT INTO rutina_instance_comments (instance_id, user_id, body, kind) VALUES (?, ?, ?, ?)',
+      [inst.id, user.id, note && note.trim() ? note.trim() : 'Se pidió rehacer esta rutina.', 'rehacer']
+    );
     // Ronda 9, punto 2: si esta instancia tiene una tarea de Operaciones
     // vinculada (responsible_type='staff'), "rehacer" la reabre también:
     // vuelve a pendiente, se limpia el checklist (subtareas) y la foto ya
@@ -1424,6 +1595,9 @@ function register(router) {
     if (!note || !note.trim()) { res.json({ error: 'Contá qué parte quedó pendiente' }, 400); return; }
     await db.run('UPDATE rutina_instances SET status = ?, partial_note = ? WHERE id = ?', ['parcial', note.trim(), inst.id]);
     await logHistory(inst.id, user.id, inst.status, 'parcial', note.trim());
+    // Ronda 14, punto 3: mismo criterio que "rehacer" más arriba -- la nota
+    // de "parcial" también queda en la lista de comentarios, marcada como tal.
+    await db.run('INSERT INTO rutina_instance_comments (instance_id, user_id, body, kind) VALUES (?, ?, ?, ?)', [inst.id, user.id, note.trim(), 'parcial']);
     res.json({ ok: true });
   });
 
@@ -1463,6 +1637,35 @@ function register(router) {
   });
 
   // =====================================================================
+  // Comentarios (punto 3) — visibles para cualquier Supervisor/Gerencia con
+  // acceso a la sucursal de la instancia (mismo alcance que ya usa
+  // canManagerAccessSucursal en el resto del módulo). Foto opcional, mismo
+  // criterio de validación que ya usa POST /api/tasks/:id/comments.
+  // =====================================================================
+  router.post('/api/rutinas/instances/:id/comments', async (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const inst = await db.get('SELECT * FROM rutina_instances WHERE id = ?', [req.params.id]);
+    if (!inst) { res.json({ error: 'Instancia no encontrada' }, 404); return; }
+    if (!isManager(user.role) || !(await canManagerAccessSucursal(user, inst.sucursal_id))) { res.json({ error: 'No tenés acceso a esta rutina' }, 403); return; }
+    const { body, image_data_url } = req.body || {};
+    if (!body || !body.trim()) { res.json({ error: 'El comentario no puede estar vacío' }, 400); return; }
+    if (image_data_url !== undefined && image_data_url !== null) {
+      if (!image_data_url.startsWith('data:image/')) { res.json({ error: 'Imagen inválida' }, 400); return; }
+      if (image_data_url.length > 3_500_000) { res.json({ error: 'La imagen es muy pesada, probá con otra' }, 400); return; }
+    }
+    // Ronda 14, punto 3: comentar NO cuenta como "notificación al panel" (el
+    // pedido es explícito: "sin notificaciones de panel") -- solo queda
+    // reflejado en el globito de comentarios de la tarjeta (comment_count/
+    // unread_comment_count, ver attachExtrasToInstances).
+    await db.run(
+      'INSERT INTO rutina_instance_comments (instance_id, user_id, body, image_data_url) VALUES (?, ?, ?, ?)',
+      [inst.id, user.id, body.trim(), image_data_url || null]
+    );
+    res.json({ ok: true });
+  });
+
+  // =====================================================================
   // Exportar resumen semanal a Excel (punto B3, reutiliza xlsx-writer.js).
   // =====================================================================
   router.get('/api/rutinas/export', async (req, res) => {
@@ -1483,7 +1686,7 @@ function register(router) {
       clauses.push('sucursal_id = ?'); params.push(Number(req.query.sucursal_id));
     }
     const instances = await db.all(`SELECT ${INSTANCE_LIST_COLUMNS} FROM rutina_instances WHERE ${clauses.join(' AND ')} ORDER BY scheduled_date, sucursal_id`, params);
-    await attachExtrasToInstances(instances);
+    await attachExtrasToInstances(instances, user.id);
     // Ronda 11, punto 1: a diferencia del calendario (GET /instances y
     // /today, que ocultan toda instancia de una rutina eliminada), el
     // Excel de resumen semanal SIGUE mostrando las de semanas pasadas tal
@@ -1499,15 +1702,35 @@ function register(router) {
       );
       for (const r of deletedRows) deletedTemplateIds.add(r.id);
     }
-    const header = ['Fecha', 'Sucursal', 'Sector', 'Título', 'Responsable', 'Asignado a', 'Estado', 'Checklist', 'Validado por', 'Nota'];
+    // Ronda 14, punto 1: columna "Supervisor a cargo" + una segunda hoja con
+    // el cumplimiento (% validadas) agrupado por ese mismo supervisor --
+    // "Sin asignar" agrupa las instancias sin supervisor a cargo, para que
+    // no se pierdan del resumen.
+    const header = ['Fecha', 'Sucursal', 'Sector', 'Título', 'Responsable', 'Supervisor a cargo', 'Asignado a', 'Estado', 'Checklist', 'Validado por', 'Nota'];
     const rows = [header, ...instances.map((i) => [
       i.scheduled_date, i.sucursal_name || '', i.sector,
       deletedTemplateIds.has(i.template_id) ? `${i.title} (eliminada)` : i.title,
       i.responsible_type === 'staff' ? 'Staff' : 'Supervisor',
+      i.supervisor_name || '',
       i.assigned_to_name || '', i.status, `${i.items_done}/${i.items_total}`,
       i.validated_by_name || '', i.partial_note || '',
     ])];
-    const buf = buildXlsxBuffer([{ name: 'Rutinas', rows }]);
+    const bySupervisor = new Map(); // nombre -> { total, validadas }
+    for (const i of instances) {
+      const key = i.supervisor_name || 'Sin asignar';
+      if (!bySupervisor.has(key)) bySupervisor.set(key, { total: 0, validadas: 0 });
+      const entry = bySupervisor.get(key);
+      entry.total += 1;
+      if (i.status === 'validada') entry.validadas += 1;
+    }
+    const complianceHeader = ['Supervisor a cargo', 'Total', 'Validadas', 'Cumplimiento %'];
+    const complianceRows = [complianceHeader, ...[...bySupervisor.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([name, entry]) => [
+        name, entry.total, entry.validadas,
+        entry.total > 0 ? Math.round((entry.validadas / entry.total) * 100) : 0,
+      ])];
+    const buf = buildXlsxBuffer([{ name: 'Rutinas', rows }, { name: 'Cumplimiento por supervisor', rows: complianceRows }]);
     res.writeHead(200, {
       'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       'Content-Disposition': `attachment; filename="rutinas-${from}-a-${to}.xlsx"`,

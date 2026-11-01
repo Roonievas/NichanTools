@@ -43,11 +43,16 @@
         <select id="rutFilterSector" style="font-size:12px;">
           <option value="">Todos los sectores</option>
         </select>
+        <select id="rutFilterSupervisor" style="font-size:12px; display:none;">
+          <option value="">Todos los supervisores a cargo</option>
+        </select>
         <button class="btn secondary small" id="rutExportBtn">⬇ Exportar resumen semanal</button>
+        <button class="btn secondary small" id="rutSelectModeBtn" style="display:none;">Asignar supervisor a cargo...</button>
         <button class="btn small" id="rutAddFromCalendarBtn" style="display:none;">+ Agregar rutina</button>
       </div>
     </div>
     <div class="rutina-summary-tiles" id="rutSummaryTiles"></div>
+    <div id="rutBulkBarCalendario"></div>
     <div class="rutina-week-grid" id="rutWeekGrid"></div>
 
     <div class="card-panel" style="margin-top:24px;">
@@ -71,6 +76,12 @@
 
   <!-- ===================== RUTINAS DE HOY ===================== -->
   <div id="tabHoy" style="display:none;">
+    <div class="board-toolbar" style="margin-bottom:10px;">
+      <div></div>
+      <button class="btn secondary small" id="rutSelectModeHoyBtn" style="display:none;">Asignar supervisor a cargo...</button>
+    </div>
+    <div id="rutBulkBarHoy"></div>
+    <div id="rutHoyAMiCargo"></div>
     <div id="rutHoyList" class="board"></div>
     <div class="empty-state" id="rutHoyEmpty" style="display:none">No hay rutinas programadas hoy.</div>
   </div>
@@ -100,6 +111,12 @@ let weekStart = null; // Date (jueves)
 let weekInstances = [];
 let monthViewDate = null;
 const WEEKDAY_LABEL_FULL = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+// Ronda 14, punto 1: selección múltiple para "Asignar a supervisor..." —
+// compartida entre Calendario y "Rutinas de hoy" (se limpia al cambiar de
+// pestaña, ver switchTab). Solo Gerencia la puede activar.
+let rutSelectMode = false;
+let rutSelectedIds = new Set();
+let supervisoresCache = []; // activos de la sucursal actual, para los <select>
 
 (async () => {
   currentUser = await requireSession();
@@ -114,6 +131,13 @@ const WEEKDAY_LABEL_FULL = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves'
   // Acceso directo para no tener que ir primero a "Editar rutinas": mismo
   // formulario (openTemplateForm), solo para Gerencia, igual que la pestaña.
   document.getElementById('rutAddFromCalendarBtn').style.display = canManageTemplates ? '' : 'none';
+  // Ronda 14, punto 1: "asignar supervisor a cargo" (selección múltiple) es
+  // exclusivo de Gerencia -- el filtro por supervisor a cargo en cambio se
+  // deja visible para cualquiera (le sirve a un Supervisor para ver rápido
+  // "lo mío" en medio de todo lo de la sucursal).
+  document.getElementById('rutSelectModeBtn').style.display = unrestricted ? '' : 'none';
+  document.getElementById('rutSelectModeHoyBtn').style.display = unrestricted ? '' : 'none';
+  document.getElementById('rutFilterSupervisor').style.display = '';
 
   document.getElementById('rutFilterSector').innerHTML += RUTINA_SECTORS.map((s) => `<option value="${s}">${RUTINA_SECTOR_LABEL[s]}</option>`).join('');
 
@@ -125,6 +149,7 @@ const WEEKDAY_LABEL_FULL = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves'
   }
   renderSucursalTabs(visibleSucursales);
   currentSucursalId = visibleSucursales[0] ? visibleSucursales[0].id : null;
+  await loadSupervisoresCache();
 
   weekStart = startOfRutinaWeekUTC(new Date());
   monthViewDate = new Date();
@@ -137,18 +162,40 @@ const WEEKDAY_LABEL_FULL = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves'
   document.getElementById('rutTodayBtn').addEventListener('click', () => { weekStart = startOfRutinaWeekUTC(new Date()); loadCalendar(); });
   document.getElementById('rutFilterResp').addEventListener('change', loadCalendar);
   document.getElementById('rutFilterSector').addEventListener('change', loadCalendar);
+  document.getElementById('rutFilterSupervisor').addEventListener('change', loadCalendar);
   document.getElementById('rutExportBtn').addEventListener('click', exportWeek);
   document.getElementById('rutPrevMonthBtn').addEventListener('click', () => { monthViewDate.setMonth(monthViewDate.getMonth() - 1); loadMonthView(); });
   document.getElementById('rutNextMonthBtn').addEventListener('click', () => { monthViewDate.setMonth(monthViewDate.getMonth() + 1); loadMonthView(); });
   if (canManageTemplates) document.getElementById('newTemplateBtn').addEventListener('click', () => openTemplateForm());
   if (canManageTemplates) document.getElementById('rutAddFromCalendarBtn').addEventListener('click', () => openTemplateForm());
+  document.getElementById('rutSelectModeBtn').addEventListener('click', () => toggleSelectMode('rutBulkBarCalendario', () => weekInstances.map((i) => i.id)));
+  document.getElementById('rutSelectModeHoyBtn').addEventListener('click', () => toggleSelectMode('rutBulkBarHoy', () => hoyInstances.map((i) => i.id)));
 
   await loadCalendar();
   await loadMonthView();
 })();
 
+// Ronda 14, punto 1: supervisores activos de la sucursal actual -- para el
+// <select> de "Asignar supervisor a cargo" (en la tarjeta de detalle, en la
+// barra de selección múltiple y en el filtro de la vista semanal). Se
+// recarga cada vez que cambia la sucursal (ver renderSucursalTabs).
+async function loadSupervisoresCache() {
+  if (!currentSucursalId) { supervisoresCache = []; return; }
+  const users = await Api.users();
+  supervisoresCache = users.filter((u) => u.active && u.role === 'supervisor' && (u.sucursales || []).some((s) => s.id === currentSucursalId));
+  const sel = document.getElementById('rutFilterSupervisor');
+  const current = sel.value;
+  sel.innerHTML = '<option value="">Todos los supervisores a cargo</option>'
+    + supervisoresCache.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
+  sel.value = current;
+}
+
 function switchTab(tab) {
   currentTab = tab;
+  // Ronda 14, punto 1: la selección múltiple no sobrevive un cambio de
+  // pestaña -- empezar de nuevo evita arrastrar ids de una lista distinta.
+  rutSelectMode = false;
+  rutSelectedIds.clear();
   document.querySelectorAll('#rutinasTabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   document.getElementById('tabCalendario').style.display = tab === 'calendario' ? 'block' : 'none';
   document.getElementById('tabHoy').style.display = tab === 'hoy' ? 'block' : 'none';
@@ -161,6 +208,69 @@ function switchTab(tab) {
   if (tab === 'plantillas') loadTemplates();
 }
 
+// ---------------------------------------------------------------------
+// Ronda 14, punto 1: selección múltiple + barra de acción masiva. Se
+// comparte entre Calendario ("toda la semana visible") y "Rutinas de hoy"
+// ("todo el día") -- cada una pasa su propio contenedor y su propio
+// `allIdsFn` (qué significa "seleccionar todas" en ESA vista).
+// ---------------------------------------------------------------------
+function toggleSelectMode(containerId, allIdsFn) {
+  rutSelectMode = !rutSelectMode;
+  rutSelectedIds.clear();
+  renderBulkBar(containerId, allIdsFn);
+  if (currentTab === 'calendario') renderWeekGrid(dstr(weekStart));
+  else renderHoyList();
+}
+
+function renderBulkBar(containerId, allIdsFn) {
+  const el = document.getElementById(containerId);
+  if (!rutSelectMode) { el.innerHTML = ''; return; }
+  el.innerHTML = `
+    <div class="card-panel" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:10px 0; padding:10px;">
+      <strong style="font-size:13px;">${rutSelectedIds.size} seleccionada(s)</strong>
+      <button type="button" class="btn secondary small" id="${containerId}SelectAllBtn">Seleccionar todas las de esta vista</button>
+      <select id="${containerId}SupSelect" style="font-size:12px;">
+        <option value="">Sin asignar (quitar)</option>
+        ${supervisoresCache.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('')}
+      </select>
+      <button type="button" class="btn small" id="${containerId}ApplyBtn">Asignar a los seleccionados</button>
+      <button type="button" class="btn secondary small" id="${containerId}CancelBtn">Cancelar</button>
+      <span class="error-msg" id="${containerId}Error"></span>
+    </div>
+  `;
+  el.querySelector(`#${containerId}SelectAllBtn`).addEventListener('click', () => {
+    allIdsFn().forEach((id) => rutSelectedIds.add(id));
+    renderBulkBar(containerId, allIdsFn);
+    if (currentTab === 'calendario') renderWeekGrid(dstr(weekStart));
+    else renderHoyList();
+  });
+  el.querySelector(`#${containerId}CancelBtn`).addEventListener('click', () => toggleSelectMode(containerId, allIdsFn));
+  el.querySelector(`#${containerId}ApplyBtn`).addEventListener('click', async () => {
+    const errorEl = el.querySelector(`#${containerId}Error`);
+    if (rutSelectedIds.size === 0) { errorEl.textContent = 'Elegí al menos una rutina'; return; }
+    const supervisorId = el.querySelector(`#${containerId}SupSelect`).value || null;
+    try {
+      await Api.rutinaBulkAsignarSupervisor([...rutSelectedIds], supervisorId);
+      errorEl.textContent = '';
+      toggleSelectMode(containerId, allIdsFn);
+      await refreshCurrentView();
+    } catch (err) { errorEl.textContent = err.message; }
+  });
+}
+
+// Checkbox de una tarjeta (seleccionar/deseleccionar) -- se usa tanto en el
+// grid semanal como en "Rutinas de hoy".
+function wireSelectCheckboxes(root, containerId, allIdsFn) {
+  root.querySelectorAll('.rutina-select-cb').forEach((cb) => {
+    cb.addEventListener('click', (e) => e.stopPropagation());
+    cb.addEventListener('change', () => {
+      const id = Number(cb.dataset.id);
+      if (cb.checked) rutSelectedIds.add(id); else rutSelectedIds.delete(id);
+      renderBulkBar(containerId, allIdsFn);
+    });
+  });
+}
+
 function renderSucursalTabs(list) {
   const wrap = document.getElementById('rutSucursalTabs');
   if (list.length <= 1) { wrap.innerHTML = ''; return; }
@@ -169,6 +279,7 @@ function renderSucursalTabs(list) {
     btn.addEventListener('click', () => {
       currentSucursalId = Number(btn.dataset.id);
       wrap.querySelectorAll('button').forEach((b) => b.classList.toggle('active', Number(b.dataset.id) === currentSucursalId));
+      loadSupervisoresCache();
       loadCalendar(); loadMonthView();
       if (currentTab === 'hoy') loadHoy();
     });
@@ -196,11 +307,14 @@ async function loadCalendar() {
   if (currentSucursalId) params.sucursal_id = currentSucursalId;
   const respFilter = document.getElementById('rutFilterResp').value;
   const sectorFilter = document.getElementById('rutFilterSector').value;
+  const supervisorFilter = document.getElementById('rutFilterSupervisor').value;
   if (respFilter) params.responsible_type = respFilter;
   if (sectorFilter) params.sector = sectorFilter;
+  if (supervisorFilter) params.supervisor_id = supervisorFilter;
   weekInstances = await Api.rutinaInstances(params);
   renderSummaryTiles();
   renderWeekGrid(from);
+  renderBulkBar('rutBulkBarCalendario', () => weekInstances.map((i) => i.id));
 }
 
 function renderSummaryTiles() {
@@ -237,8 +351,19 @@ function renderWeekGrid(fromStr) {
   }
   grid.innerHTML = html;
   grid.querySelectorAll('.rutina-card').forEach((card) => {
-    card.addEventListener('click', () => openInstanceDetail(Number(card.dataset.id)));
+    card.addEventListener('click', () => {
+      // Ronda 14, punto 1: en modo selección, cualquier click en la
+      // tarjeta tilda/destilda (no abre el detalle) -- más fácil que
+      // apuntarle al checkbox chiquito en el celular.
+      if (rutSelectMode) {
+        const cb = card.querySelector('.rutina-select-cb');
+        if (cb) { cb.checked = !cb.checked; cb.dispatchEvent(new Event('change')); }
+        return;
+      }
+      openInstanceDetail(Number(card.dataset.id));
+    });
   });
+  wireSelectCheckboxes(grid, 'rutBulkBarCalendario', () => weekInstances.map((i) => i.id));
 }
 
 // Ronda 9, punto 3: una rutina de responsable "Supervisor" nunca tiene
@@ -255,10 +380,32 @@ function rutinaResponsibleDisplay(i) {
   return i.responsible_type === 'supervisor' ? 'Supervisor de turno' : 'Sin asignar';
 }
 
+// Ronda 14, punto 3: globito de comentarios en la tarjeta — cantidad total
+// y, si hay alguno "nuevo" para este usuario, resaltado (mismo criterio
+// visual que ya usa el tablero de Tareas para comentarios sin leer).
+function rutinaCommentBadge(i) {
+  if (!i.comment_count) return '';
+  // Mismo estilo que ya usa el tablero de Tareas para "comentarios sin
+  // leer" (unread-comments-badge) cuando hay alguno nuevo para este
+  // usuario; si no, un simple contador (pill).
+  if (i.unread_comment_count > 0) {
+    return `<span class="unread-comments-badge" title="${i.unread_comment_count} comentario(s) nuevo(s)">💬 ${i.comment_count}</span>`;
+  }
+  return `<span class="pill" title="${i.comment_count} comentario(s)">💬 ${i.comment_count}</span>`;
+}
+
 function renderInstanceCard(i) {
   const color = RUTINA_STATUS_COLOR[i.status] || 'muted';
+  // Ronda 14, punto 1: selección múltiple (Gerencia, "Asignar a
+  // supervisor...") — el checkbox solo se pinta mientras rutSelectMode está
+  // activo; el resto de la tarjeta es idéntico, así que fuera de ese modo
+  // no cambia nada de lo que ya había.
+  const checkbox = (typeof rutSelectMode !== 'undefined' && rutSelectMode)
+    ? `<input type="checkbox" class="rutina-select-cb" data-id="${i.id}" ${rutSelectedIds.has(i.id) ? 'checked' : ''} style="position:absolute; top:8px; right:8px;" />`
+    : '';
   return `
-    <div class="card rutina-card status-${color}" data-id="${i.id}" style="margin-bottom:8px;">
+    <div class="card rutina-card status-${color}" data-id="${i.id}" style="margin-bottom:8px; position:relative;">
+      ${checkbox}
       <div class="title card-title-clamp" style="font-size:12px;">${escapeHtml(i.title)} ${i.version ? `<span class="pill" title="Versión de contenido">${i.version}</span>` : ''}</div>
       <div class="meta" style="margin-top:4px;">
         <span>${escapeHtml(RUTINA_SECTOR_LABEL[i.sector] || i.sector)}</span>
@@ -267,6 +414,10 @@ function renderInstanceCard(i) {
       <div class="meta" style="margin-top:4px;">
         <span>${escapeHtml(rutinaResponsibleDisplay(i))}</span>
         <span>${i.items_total > 0 ? `${i.items_done}/${i.items_total}` : ''}</span>
+      </div>
+      <div class="meta" style="margin-top:4px;">
+        <span>${i.supervisor_name ? `A cargo: ${escapeHtml(i.supervisor_name)}` : ''}</span>
+        ${rutinaCommentBadge(i)}
       </div>
     </div>
   `;
@@ -305,20 +456,65 @@ function exportWeek() {
 
 // ---------------------------------------------------------------------
 // "Rutinas de hoy" — cronograma a hacer cumplir (Gerencia/Supervisor).
+// Ronda 14, punto 1: para un Supervisor, se separa primero un bloque
+// "A mi cargo" (lo que Gerencia le asignó a ÉL) y después el resto del día
+// — Gerencia sigue viendo todo junto (no tiene un "a mi cargo" propio, ella
+// es quien asigna). Punto 2: esto no cambia qué puede VER cada supervisor
+// (ya veía todo el día de su sucursal) — solo reordena para que lo suyo
+// salte primero.
 // ---------------------------------------------------------------------
+let hoyInstances = [];
 async function loadHoy() {
   const params = {};
   if (currentSucursalId) params.sucursal_id = currentSucursalId;
-  const instances = await Api.rutinaToday(params);
+  hoyInstances = await Api.rutinaToday(params);
+  document.getElementById('rutHoyEmpty').style.display = hoyInstances.length === 0 ? 'block' : 'none';
+  renderHoyList();
+}
+
+function renderHoyList() {
+  const amiCargoEl = document.getElementById('rutHoyAMiCargo');
   const list = document.getElementById('rutHoyList');
-  document.getElementById('rutHoyEmpty').style.display = instances.length === 0 ? 'block' : 'none';
-  list.innerHTML = instances.map((i) => `
+  let resto = hoyInstances;
+  if (currentUser.role === 'supervisor') {
+    const mias = hoyInstances.filter((i) => i.supervisor_id === currentUser.id);
+    resto = hoyInstances.filter((i) => i.supervisor_id !== currentUser.id);
+    amiCargoEl.innerHTML = mias.length === 0 ? '' : `
+      <div class="card-panel" style="margin-bottom:16px;">
+        <h3 style="margin:0 0 8px;">A mi cargo (${mias.length})</h3>
+        <div class="board">
+          ${mias.map((i) => `
+            <div class="column" style="min-width:260px;">
+              <div class="column-header"><span>${escapeHtml(i.sucursal_name || '')} · ${escapeHtml(RUTINA_SECTOR_LABEL[i.sector] || i.sector)}</span></div>
+              <div class="column-body">${renderInstanceCard(i)}</div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  } else {
+    amiCargoEl.innerHTML = '';
+  }
+  list.innerHTML = resto.map((i) => `
     <div class="column" style="min-width:260px;">
       <div class="column-header"><span>${escapeHtml(i.sucursal_name || '')} · ${escapeHtml(RUTINA_SECTOR_LABEL[i.sector] || i.sector)}</span></div>
       <div class="column-body">${renderInstanceCard(i)}</div>
     </div>
   `).join('');
-  list.querySelectorAll('.rutina-card').forEach((card) => card.addEventListener('click', () => openInstanceDetail(Number(card.dataset.id))));
+  [amiCargoEl, list].forEach((root) => {
+    root.querySelectorAll('.rutina-card').forEach((card) => {
+      card.addEventListener('click', () => {
+        if (rutSelectMode) {
+          const cb = card.querySelector('.rutina-select-cb');
+          if (cb) { cb.checked = !cb.checked; cb.dispatchEvent(new Event('change')); }
+          return;
+        }
+        openInstanceDetail(Number(card.dataset.id));
+      });
+    });
+    wireSelectCheckboxes(root, 'rutBulkBarHoy', () => hoyInstances.map((i) => i.id));
+  });
+  renderBulkBar('rutBulkBarHoy', () => hoyInstances.map((i) => i.id));
 }
 
 // ---------------------------------------------------------------------
@@ -326,6 +522,15 @@ async function loadHoy() {
 // parcial/reprogramar, según rol y estado (el backend valida igual, esto
 // solo evita mostrar botones que el servidor rechazaría).
 // ---------------------------------------------------------------------
+// Ronda 14, punto 3: una nota de "parcial"/"rehacer" (kind != 'comentario')
+// se muestra en la lista de comentarios marcada como tal, en vez de como un
+// comentario común.
+function rutinaCommentKindLabel(kind) {
+  if (kind === 'parcial') return 'Nota de "Parcial"';
+  if (kind === 'rehacer') return 'Nota de "Rehacer"';
+  return null;
+}
+
 async function openInstanceDetail(id) {
   let inst;
   try { inst = await Api.rutinaInstance(id); } catch (err) { alert(err.message); return; }
@@ -335,9 +540,12 @@ async function openInstanceDetail(id) {
   function close() { backdrop.remove(); }
 
   const isManagerRole = RUTINAS_MANAGE_INSTANCE_ROLES.includes(currentUser.role);
+  // Ronda 14, punto 4: ya no hay distinción staff/supervisor acá -- "el
+  // supervisor a cargo, cualquier supervisor de la sucursal, o Gerencia"
+  // pueden hacer el trabajo de campo DE CUALQUIER rutina (ver
+  // canDoFieldWork en el backend, que ahora es exactamente esto mismo).
   const canManageHere = isManagerRole && (unrestricted || (currentUser.sucursales || []).some((s) => s.id === inst.sucursal_id));
-  const isAssignedStaff = currentUser.role === 'staff_operaciones' && inst.assigned_to === currentUser.id;
-  const canFieldWork = inst.responsible_type === 'staff' ? isAssignedStaff : canManageHere;
+  const canFieldWork = canManageHere;
 
   async function renderDetail() {
     inst = await Api.rutinaInstance(id);
@@ -362,6 +570,29 @@ async function openInstanceDetail(id) {
       `;
     }
 
+    // Ronda 14, punto 1: "supervisor a cargo" -- Gerencia puede asignar/
+    // reasignar/quitar desde un desplegable (se recalculan los candidatos
+    // acá, para la sucursal DE ESTA instancia -- puede no ser
+    // currentSucursalId, p.ej. al abrir desde "Rutinas de hoy" sin filtro
+    // de sucursal). Cualquier manager con acceso puede "tomarla" si todavía
+    // no tiene a nadie asignado.
+    let supervisorControls = '';
+    if (unrestricted) {
+      const users = await Api.users();
+      const sucSupervisors = users.filter((u) => u.active && u.role === 'supervisor' && (u.sucursales || []).some((s) => s.id === inst.sucursal_id));
+      supervisorControls = `
+        <div style="display:flex; gap:8px; margin-top:6px; flex-wrap:wrap; align-items:center;">
+          <select id="supervisorSelect" style="min-width:180px;">
+            <option value="">Sin asignar</option>
+            ${sucSupervisors.map((u) => `<option value="${u.id}" ${inst.supervisor_id === u.id ? 'selected' : ''}>${escapeHtml(u.name)}</option>`).join('')}
+          </select>
+          <button class="btn small" id="supervisorBtn">Asignar</button>
+        </div>
+      `;
+    } else if (canManageHere && !inst.supervisor_id) {
+      supervisorControls = `<div style="margin-top:6px;"><button class="btn secondary small" id="tomarBtn">Me hago cargo</button></div>`;
+    }
+
     backdrop.innerHTML = `
       <div class="drawer">
         <div class="drawer-header">
@@ -374,22 +605,27 @@ async function openInstanceDetail(id) {
           <div class="field"><label>Sector</label><div>${escapeHtml(RUTINA_SECTOR_LABEL[inst.sector] || inst.sector)}</div></div>
           <div class="field"><label>Fecha</label><div>${fmtDate(inst.scheduled_date)}${inst.scheduled_date !== inst.original_scheduled_date ? ` (original: ${fmtDate(inst.original_scheduled_date)})` : ''}</div></div>
           <div class="field"><label>Responsable</label><div>${RUTINA_RESPONSIBLE_LABEL[inst.responsible_type]}</div></div>
-          <div class="field"><label>Asignado a</label><div>${escapeHtml(rutinaResponsibleDisplay(inst))}</div></div>
+          ${inst.responsible_type === 'staff' ? `<div class="field"><label>Staff que la hace</label><div>${escapeHtml(rutinaResponsibleDisplay(inst))}</div></div>` : ''}
           ${inst.version ? `<div class="field"><label>Versión</label><div>${inst.version}</div></div>` : ''}
+        </div>
+        <div class="field" style="margin-top:4px;">
+          <label>Supervisor a cargo</label>
+          <div>${inst.supervisor_name ? escapeHtml(inst.supervisor_name) : 'Sin asignar (cualquier supervisor de la sucursal puede avanzarla)'}</div>
+          ${supervisorControls}
         </div>
         ${inst.description ? `<div class="drawer-section"><h3>Descripción</h3><div class="desc-readonly">${escapeHtml(inst.description)}</div></div>` : ''}
         ${staffOptions}
 
         <div class="drawer-section">
           <h3>Checklist</h3>
-          ${inst.responsible_type === 'staff' ? `<div style="color:var(--muted); font-size:12px; margin:-4px 0 8px;">El trabajo real pasa por la tarea vinculada — esto se actualiza completo cuando se marca terminada.</div>` : ''}
+          ${inst.responsible_type === 'staff' ? `<div style="color:var(--muted); font-size:12px; margin:-4px 0 8px;">El trabajo normal de Staff pasa por la tarea vinculada — pero cualquier supervisor de la sucursal también puede tildarlo y marcar la rutina como realizada directamente desde acá.</div>` : ''}
           <div id="rutItemsList"></div>
         </div>
 
         ${inst.photo_data_url ? `<div class="drawer-section"><h3>Foto</h3><img src="${inst.photo_data_url}" style="max-width:220px; border-radius:8px;" /></div>` : ''}
         ${inst.photo_required && !inst.photo_data_url && canFieldWork ? `
           <div class="drawer-section">
-            <h3>Foto (obligatoria para terminar)</h3>
+            <h3>Foto (obligatoria para marcar como realizada)</h3>
             <label for="rutPhotoInput" class="btn secondary small file-label">📷 Subir foto</label>
             <input type="file" accept="image/*" id="rutPhotoInput" class="visually-hidden" />
             <span id="rutPhotoName" style="font-size:12px; color:var(--muted);"></span>
@@ -400,13 +636,27 @@ async function openInstanceDetail(id) {
         <div class="modal-actions" style="flex-wrap:wrap;">
           ${inst.linked_task_id ? `<button class="btn secondary" id="btnVerTarea">✓ Ver tarea vinculada</button>` : ''}
           ${canFieldWork && ['asignada', 'pendiente', 'rehacer'].includes(inst.status) ? '<button class="btn secondary" id="btnIniciar">Empezar</button>' : ''}
-          ${canFieldWork && ['asignada', 'en_curso', 'rehacer', 'pendiente'].includes(inst.status) ? '<button class="btn" id="btnTerminar">Marcar terminada</button>' : ''}
-          ${(canFieldWork || canManageHere) && !['validada'].includes(inst.status) ? '<button class="btn secondary" id="btnParcial">Parcial (con nota)</button>' : ''}
+          ${canFieldWork && ['asignada', 'en_curso', 'rehacer', 'pendiente'].includes(inst.status) ? '<button class="btn" id="btnTerminar">Marcar como realizada</button>' : ''}
+          ${canManageHere && !['validada'].includes(inst.status) ? '<button class="btn secondary" id="btnParcial">Parcial (con nota)</button>' : ''}
           ${canManageHere && inst.status === 'terminada' ? '<button class="btn" id="btnValidar">Validar</button>' : ''}
           ${canManageHere && inst.status === 'terminada' ? '<button class="btn danger" id="btnRehacer">Pedir que la rehagan</button>' : ''}
           ${canManageHere && !['validada'].includes(inst.status) ? '<button class="btn secondary" id="btnReprogramar">Reprogramar</button>' : ''}
         </div>
         <div class="error-msg" id="rutDetailError"></div>
+
+        <div class="drawer-section">
+          <h3>Comentarios</h3>
+          <div id="rutCommentList"></div>
+          ${canManageHere ? `
+            <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; align-items:center;">
+              <input type="text" id="rutNewCommentInput" placeholder="Escribir un comentario..." style="flex:1; min-width:160px;" />
+              <label for="rutNewCommentPhoto" class="btn secondary small file-label" title="Adjuntar una foto (opcional)">📷</label>
+              <input type="file" accept="image/*" id="rutNewCommentPhoto" class="visually-hidden" />
+              <span id="rutNewCommentPhotoName" style="font-size:12px; color:var(--muted);"></span>
+              <button class="btn small" id="rutAddCommentBtn">Comentar</button>
+            </div>
+          ` : ''}
+        </div>
 
         <div class="drawer-section">
           <h3>Historial</h3>
@@ -418,6 +668,7 @@ async function openInstanceDetail(id) {
     `;
     attachHandlers();
     renderItems();
+    renderComments();
   }
 
   function renderItems() {
@@ -433,6 +684,43 @@ async function openInstanceDetail(id) {
         const itemId = Number(cb.closest('.subtask-row').dataset.id);
         try { await Api.toggleRutinaItem(itemId, cb.checked); } catch (err) { alert(err.message); cb.checked = !cb.checked; }
       });
+    });
+  }
+
+  // Ronda 14, punto 3: lista de comentarios (mezcla comentarios comunes con
+  // las notas de "Parcial"/"Rehacer", marcadas como tales -- ver
+  // rutinaCommentKindLabel). Si la rutina es de Staff y tiene tarea
+  // vinculada, se agrega un link para ver los comentarios de ESA tarea
+  // también (fusionar los dos listados complicaría de más el modelo de
+  // datos para el beneficio que da -- este link cubre el pedido mínimo).
+  function renderComments() {
+    const el = backdrop.querySelector('#rutCommentList');
+    if (!el) return;
+    const comments = inst.comments || [];
+    el.innerHTML = (inst.linked_task_id ? `<div style="margin-bottom:8px;"><a href="#" id="rutVerComentariosTarea" style="font-size:12px;">Ver comentarios de la tarea vinculada</a></div>` : '')
+      + (comments.map((c) => {
+        const kindLabel = rutinaCommentKindLabel(c.kind);
+        return `
+          <div class="comment">
+            <div class="comment-meta">${escapeHtml(c.user_name || 'Sistema')} · ${fmtDateTime(c.created_at)}${kindLabel ? ` · <strong>${kindLabel}</strong>` : ''}</div>
+            <div>${escapeHtml(c.body)}</div>
+            ${c.image_data_url ? `<img class="comment-photo" src="${c.image_data_url}" style="max-width:160px; border-radius:8px; margin-top:6px; display:block; cursor:pointer;" />` : ''}
+          </div>
+        `;
+      }).join('') || '<div style="color:var(--muted); font-size:13px;">Sin comentarios todavía</div>');
+    el.querySelectorAll('.comment-photo').forEach((imgEl) => {
+      imgEl.addEventListener('click', () => {
+        const lb = document.createElement('div');
+        lb.className = 'lightbox-backdrop';
+        lb.innerHTML = `<img src="${imgEl.src}" />`;
+        lb.addEventListener('click', () => lb.remove());
+        document.body.appendChild(lb);
+      });
+    });
+    const verTareaComentarios = el.querySelector('#rutVerComentariosTarea');
+    if (verTareaComentarios) verTareaComentarios.addEventListener('click', (e) => {
+      e.preventDefault();
+      TaskDetail.open(inst.linked_task_id, currentUser, { onChange: renderDetail });
     });
   }
 
@@ -453,6 +741,18 @@ async function openInstanceDetail(id) {
       try { await Api.rutinaAsignar(id, Number(sel.value)); await renderDetail(); await refreshCurrentView(); } catch (err) { errorMsg.textContent = err.message; }
     });
 
+    // Ronda 14, punto 1: asignar/reasignar/quitar el supervisor a cargo
+    // (Gerencia) o tomarla cuando nadie la tiene todavía (cualquier manager).
+    const supervisorBtn = backdrop.querySelector('#supervisorBtn');
+    if (supervisorBtn) supervisorBtn.addEventListener('click', async () => {
+      const sel = backdrop.querySelector('#supervisorSelect');
+      try { await Api.rutinaAsignarSupervisor(id, sel.value ? Number(sel.value) : null); await renderDetail(); await refreshCurrentView(); } catch (err) { errorMsg.textContent = err.message; }
+    });
+    const tomarBtn = backdrop.querySelector('#tomarBtn');
+    if (tomarBtn) tomarBtn.addEventListener('click', async () => {
+      try { await Api.rutinaTomarInstancia(id); await renderDetail(); await refreshCurrentView(); } catch (err) { errorMsg.textContent = err.message; }
+    });
+
     let photoDataUrl = null;
     const photoInput = backdrop.querySelector('#rutPhotoInput');
     if (photoInput) photoInput.addEventListener('change', async (e) => {
@@ -467,7 +767,17 @@ async function openInstanceDetail(id) {
     });
     const btnTerminar = backdrop.querySelector('#btnTerminar');
     if (btnTerminar) btnTerminar.addEventListener('click', async () => {
-      try { await Api.rutinaTerminar(id, photoDataUrl); await renderDetail(); await refreshCurrentView(); } catch (err) { errorMsg.textContent = err.message; }
+      // Ronda 14, punto 4: el checklist ya no es obligatorio para marcar
+      // como realizada -- pero si queda algo sin tildar, el backend exige
+      // un comentario contando qué faltó (se pide acá ANTES de llamar a la
+      // API, para no gastar un viaje al servidor solo para que lo rechace).
+      const incomplete = (inst.items || []).some((it) => !it.completed);
+      let comment = '';
+      if (incomplete) {
+        comment = prompt('El checklist quedó incompleto -- contá qué faltó para poder marcarla como realizada:') || '';
+        if (!comment.trim()) return;
+      }
+      try { await Api.rutinaTerminar(id, photoDataUrl, comment); await renderDetail(); await refreshCurrentView(); } catch (err) { errorMsg.textContent = err.message; }
     });
     const btnValidar = backdrop.querySelector('#btnValidar');
     if (btnValidar) btnValidar.addEventListener('click', async () => {
@@ -490,6 +800,32 @@ async function openInstanceDetail(id) {
       if (!newDate) return;
       const note = prompt('Motivo (opcional):') || '';
       try { await Api.rutinaReprogramar(id, newDate, note); await renderDetail(); await refreshCurrentView(); } catch (err) { errorMsg.textContent = err.message; }
+    });
+
+    // Ronda 14, punto 3: comentar (sin notificación de panel -- ver backend).
+    let newCommentPhotoDataUrl = null;
+    const newCommentPhotoInput = backdrop.querySelector('#rutNewCommentPhoto');
+    if (newCommentPhotoInput) newCommentPhotoInput.addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) { newCommentPhotoDataUrl = null; backdrop.querySelector('#rutNewCommentPhotoName').textContent = ''; return; }
+      try {
+        newCommentPhotoDataUrl = await compressImage(file);
+        backdrop.querySelector('#rutNewCommentPhotoName').textContent = file.name;
+      } catch { newCommentPhotoDataUrl = null; }
+    });
+    const addCommentBtn = backdrop.querySelector('#rutAddCommentBtn');
+    if (addCommentBtn) addCommentBtn.addEventListener('click', async () => {
+      const input = backdrop.querySelector('#rutNewCommentInput');
+      const body = input.value.trim();
+      if (!body) return;
+      try {
+        await Api.addRutinaComment(id, body, newCommentPhotoDataUrl);
+        input.value = '';
+        newCommentPhotoDataUrl = null;
+        backdrop.querySelector('#rutNewCommentPhoto').value = '';
+        backdrop.querySelector('#rutNewCommentPhotoName').textContent = '';
+        await renderDetail();
+      } catch (err) { errorMsg.textContent = err.message; }
     });
   }
 

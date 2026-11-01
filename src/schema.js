@@ -325,6 +325,15 @@ async function init() {
   // migración, de una sola vez, las revisa y decide qué hacer con cada una.
   // ---------------------------------------------------------------------
   await cleanupOrphanUnassignedRecurrenceOccurrences();
+
+  // ---------------------------------------------------------------------
+  // Ronda 14: dos niveles de asignación en Rutinas (supervisor a cargo,
+  // separado de quién hace el trabajo de campo) + comentarios por
+  // instancia + indicador de comentarios sin leer.
+  // ---------------------------------------------------------------------
+  await migrateRutinaSupervisorColumn(isPg);
+  await migrateRutinaInstanceCommentsTable(isPg);
+  await migrateRutinaInstanceReadsTable(isPg);
 }
 
 // Agrega columnas nuevas a "tasks" si vienen de una versión anterior de la
@@ -1173,6 +1182,70 @@ async function migrateRutinaTemplateSoftDelete(isPg) {
   if (!(await columnExists('rutina_templates', 'deleted', isPg))) {
     await db.exec('ALTER TABLE rutina_templates ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0');
   }
+}
+
+// Ronda 14, punto 1: "supervisor a cargo" (lo asigna Gerencia desde el
+// calendario semanal o "Rutinas de hoy", o lo toma un supervisor con
+// "Me hago cargo" cuando nadie lo asignó todavía) es un campo DISTINTO de
+// assigned_to — assigned_to sigue siendo exclusivamente "quién de Staff
+// hace el trabajo" en una rutina de tipo 'staff' (no cambia en nada: ver
+// nota grande al principio de routes/rutinas.js). supervisor_id en cambio
+// aplica a CUALQUIER rutina (de Staff o de Supervisor) y nunca controla
+// por sí solo el acceso — cualquier Supervisor/Gerencia de la sucursal
+// puede seguir actuando sobre la instancia tenga o no alguien "a cargo"
+// (punto 2: "si Gerencia no asignó, cualquier supervisor avanza igual" —
+// ver canManagerAccessSucursal en routes/rutinas.js, que ya no cambia).
+async function migrateRutinaSupervisorColumn(isPg) {
+  if (!(await columnExists('rutina_instances', 'supervisor_id', isPg))) {
+    await db.exec('ALTER TABLE rutina_instances ADD COLUMN supervisor_id INTEGER REFERENCES users(id)');
+  }
+}
+
+// Ronda 14, punto 3: comentarios por instancia de rutina, visibles para
+// todos los supervisores de la sucursal + Gerencia (mismo alcance que ya
+// usa canManagerAccessSucursal). `kind` distingue un comentario común de
+// una nota de "Parcial"/"Rehacer" que TAMBIÉN se inserta acá (además de
+// seguir quedando en rutina_instance_history, que no se toca) para que el
+// pedido "que las notas de Parcial/Rehacer aparezcan en esta lista,
+// marcadas como tales" salga de una sola tabla ordenada por fecha, sin
+// tener que mezclar dos consultas distintas del lado del frontend.
+async function migrateRutinaInstanceCommentsTable(isPg) {
+  const idType = isPg ? 'SERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
+  const ts = isPg ? 'TIMESTAMP' : 'TEXT';
+  const now = isPg ? '(NOW())' : "(datetime('now'))";
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS rutina_instance_comments (
+      id ${idType},
+      instance_id INTEGER NOT NULL REFERENCES rutina_instances(id) ON DELETE CASCADE,
+      user_id INTEGER REFERENCES users(id),
+      body TEXT NOT NULL,
+      image_data_url TEXT,
+      kind TEXT NOT NULL DEFAULT 'comentario' CHECK (kind IN ('comentario','parcial','rehacer')),
+      created_at ${ts} DEFAULT ${now}
+    );
+    CREATE INDEX IF NOT EXISTS rutina_instance_comments_instance_id_idx ON rutina_instance_comments(instance_id);
+  `);
+}
+
+// Ronda 14, punto 3: "globito con cantidad de comentarios (+ sin leer)" —
+// mismo patrón exacto que ya usa task_reads/last_opened_at para el mismo
+// indicador en Tareas (ver markTaskRead/nowSqlTimestamp en routes/tasks.js
+// y el comentario largo ahí sobre el formato de fecha): last_opened_at
+// tiene que guardarse en el MISMO formato de texto que usa
+// rutina_instance_comments.created_at (datetime('now') de SQLite), nunca
+// new Date().toISOString() — si no, la comparación de texto ">" sale mal
+// y ningún comentario se marcaría nunca como "nuevo" (ver
+// nowSqlTimestamp() en routes/rutinas.js, agregado para esto).
+async function migrateRutinaInstanceReadsTable(isPg) {
+  const ts = isPg ? 'TIMESTAMP' : 'TEXT';
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS rutina_instance_reads (
+      instance_id INTEGER NOT NULL REFERENCES rutina_instances(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      last_opened_at ${ts},
+      PRIMARY KEY (instance_id, user_id)
+    );
+  `);
 }
 
 // Ronda 9, punto 5 (rendimiento): antes, CADA GET a /api/rutinas/instances
