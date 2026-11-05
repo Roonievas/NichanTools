@@ -1,6 +1,7 @@
 const db = require('../db');
 const { requireRole } = require('../middleware/auth');
 const roles = require('../roles');
+const { validateImageDataUrl } = require('../image-validate');
 
 const IMAGE_FIELDS = ['logo_data_url', 'watermark_data_url'];
 const MAX_IMAGE_LEN = 2_500_000; // ~1.8MB de imagen real, de sobra para logo/marca de agua
@@ -26,11 +27,9 @@ function register(router) {
     for (const field of IMAGE_FIELDS) {
       const value = req.body ? req.body[field] : undefined;
       if (value === undefined) continue;
-      if (value !== null && !value.startsWith('data:image/')) {
-        res.json({ error: 'Imagen inválida' }, 400); return;
-      }
-      if (value && value.length > MAX_IMAGE_LEN) {
-        res.json({ error: 'La imagen es muy pesada, probá con otra' }, 400); return;
+      if (value !== null) {
+        const imgErr = validateImageDataUrl(value, { maxBytes: MAX_IMAGE_LEN });
+        if (imgErr) { res.json({ error: imgErr }, 400); return; }
       }
       fields.push(`${field} = ?`);
       params.push(value ?? null);

@@ -1,6 +1,7 @@
 const db = require('../db');
 const { requireRole } = require('../middleware/auth');
 const roles = require('../roles');
+const audit = require('../audit');
 
 // Backup manual: el Administrador General puede descargar un JSON con
 // todos los datos. Es la red de seguridad para cuando se usa el motor
@@ -39,6 +40,7 @@ function register(router) {
       objectives, sub_objectives, evaluations, user_areas, user_sucursales, personal_tasks,
       notifications, notification_recipients, notification_replies, maintenance_reports,
     };
+    await audit.log(req, { action: 'data_export', targetType: 'backup', detail: 'descargó el respaldo completo (JSON)' });
     res.writeHead(200, {
       'Content-Type': 'application/json; charset=utf-8',
       'Content-Disposition': `attachment; filename="backup-${Date.now()}.json"`,

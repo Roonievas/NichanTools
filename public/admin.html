@@ -11,10 +11,52 @@
 <div class="container">
   <h1>Administración</h1>
 
-  <div class="grid-2">
+  <!-- Ronda 15, punto 2: la barra superior ya no tiene "Cambiar contraseña"
+       — este es el único lugar desde donde Admin/Directora/Gerente de
+       Operaciones pueden cambiar la SUYA. Supervisor/Staff no llegan a
+       esta pantalla (no están en ADMIN_NAV_ROLES), así que no la ven. -->
+  <div class="card-panel">
+    <h2>Mi cuenta</h2>
+    <div class="grid-2">
+      <div class="field">
+        <label>Contraseña actual</label>
+        <input type="password" id="myCurrentPassword" autocomplete="current-password" />
+      </div>
+      <div class="field">
+        <label>Contraseña nueva</label>
+        <input type="password" id="myNewPassword" autocomplete="new-password" minlength="10" />
+      </div>
+    </div>
+    <div class="error-msg" id="myPwError"></div>
+    <button class="btn secondary" id="changeMyPwBtn">Cambiar mi contraseña</button>
+  </div>
+
+  <!-- Ronda 15, punto 5: registro de auditoría — "visible solo para
+       admin_general" (pedido literal: ni siquiera directora_operaciones,
+       aunque comparta el resto de los permisos de Administración). Por eso
+       usa su propia clase (audit-only-section), más estricta que
+       admin-only-section (que sí incluye a directora_operaciones). -->
+  <div class="card-panel audit-only-section" style="display:none;">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+      <h2 style="margin:0">Registro de auditoría</h2>
+      <button class="btn secondary small" id="auditRefreshBtn">↻ Actualizar</button>
+    </div>
+    <p style="color:var(--muted); font-size:13px; margin-top:-6px;">
+      Quién creó, editó o borró usuarios, cambió contraseñas y exportó datos — con fecha e IP. Ver GUIA_SEGURIDAD.md para cómo leer esto.
+    </p>
+    <div class="table-scroll">
+      <table class="list-table">
+        <thead><tr><th>Fecha</th><th>Quién</th><th>Acción</th><th>Detalle</th><th>IP</th></tr></thead>
+        <tbody id="auditLogBody"></tbody>
+      </table>
+    </div>
+    <div class="empty-state" id="auditLogEmpty" style="display:none">Todavía no hay movimientos registrados.</div>
+  </div>
+
+  <div class="grid-2 admin-only-section">
     <div class="card-panel">
       <h2>Áreas</h2>
-      <table id="areasTable"><thead><tr><th>Nombre</th><th></th></tr></thead><tbody></tbody></table>
+      <div class="table-scroll"><table id="areasTable"><thead><tr><th>Nombre</th><th></th></tr></thead><tbody></tbody></table></div>
       <div style="display:flex; gap:8px; margin-top:12px;">
         <input id="newAreaName" placeholder="Nombre del área (ej: Mantenimiento)" style="flex:1" />
         <button class="btn" id="addAreaBtn">Agregar</button>
@@ -23,7 +65,7 @@
 
     <div class="card-panel">
       <h2>Sucursales</h2>
-      <table id="sucursalesTable"><thead><tr><th>Nombre</th><th></th></tr></thead><tbody></tbody></table>
+      <div class="table-scroll"><table id="sucursalesTable"><thead><tr><th>Nombre</th><th></th></tr></thead><tbody></tbody></table></div>
       <div style="display:flex; gap:8px; margin-top:12px;">
         <input id="newSucursalName" placeholder="Nombre de la sucursal (ej: Alto Verde)" style="flex:1" />
         <button class="btn" id="addSucursalBtn">Agregar</button>
@@ -31,7 +73,7 @@
     </div>
   </div>
 
-  <div class="grid-2">
+  <div class="grid-2 admin-only-section">
     <div class="card-panel">
       <h2>Respaldo de datos</h2>
       <p style="color:var(--muted); font-size:13px;">
@@ -54,7 +96,7 @@
     </div>
   </div>
 
-  <div class="card-panel">
+  <div class="card-panel admin-only-section">
     <h2>Marca de agua de la landing</h2>
     <p style="color:var(--muted); font-size:13px;">
       Se muestra de fondo, bien tenue, en la pantalla de inicio de sesión (la que ve todo el mundo
@@ -169,19 +211,46 @@
 <script>
 let areas = [];
 let sucursales = [];
+let isFullAdmin = true; // admin_general / directora_operaciones; false para gerente_operaciones
 (async () => {
   const user = await requireSession();
   if (!user) return;
-  if (!isAdmin(user.role)) { window.location.href = roleHome(user.role); return; }
+  // Ronda 15, punto 1: Administración ya no es exclusivo de Admin/Directora
+  // — Gerente de Operaciones también entra, pero muy acotado (nunca
+  // Áreas/Sucursales/Logo/Marca de agua/Respaldo, que siguen siendo
+  // exclusivos de Admin/Directora; su lista de Usuarios y lo que puede
+  // crear/editar ya vienen acotados por el backend — ver src/routes/users.js).
+  if (!ADMIN_NAV_ROLES.includes(user.role)) { window.location.href = roleHome(user.role); return; }
+  isFullAdmin = isSucursalUnrestricted(user.role); // admin_general / directora_operaciones
   document.body.classList.add('ready');
   renderTopbar(user, '/admin.html');
+
+  if (!isFullAdmin) {
+    // Gerente de Operaciones: oculta por completo las secciones que
+    // siguen siendo exclusivas de Admin/Directora.
+    document.querySelectorAll('.admin-only-section').forEach((el) => { el.style.display = 'none'; });
+    // Rol: solo puede crear/editar Supervisor o Staff de Operaciones.
+    const roleOptionsHtml = GERENTE_MANAGEABLE_ROLES.map((r) => `<option value="${r}">${escapeHtml(ROLE_LABEL[r])}</option>`).join('');
+    document.getElementById('newUserRole').innerHTML = roleOptionsHtml;
+    document.getElementById('editUserRole').innerHTML = roleOptionsHtml;
+  }
 
   await loadAreas();
   await loadSucursales();
   await loadUsers();
-  await loadLogo();
-  await loadWatermark();
+  if (isFullAdmin) {
+    await loadLogo();
+    await loadWatermark();
+  }
+  // Ronda 15, punto 5: "visible solo para admin_general" -- ni siquiera
+  // directora_operaciones, aunque isFullAdmin sea true para ella también.
+  if (user.role === 'admin_general') {
+    document.querySelector('.audit-only-section').style.display = 'block';
+    await loadAuditLog();
+    document.getElementById('auditRefreshBtn').addEventListener('click', loadAuditLog);
+  }
 
+  document.getElementById('changeMyPwBtn').addEventListener('click', changeMyPassword);
   document.getElementById('addAreaBtn').addEventListener('click', addArea);
   document.getElementById('addSucursalBtn').addEventListener('click', addSucursal);
   document.getElementById('createUserBtn').addEventListener('click', createUser);
@@ -196,6 +265,49 @@ let sucursales = [];
   document.getElementById('editUserSaveBtn').addEventListener('click', saveEditUser);
   document.getElementById('userSearchInput').addEventListener('input', renderUsersTable);
 })();
+
+async function changeMyPassword() {
+  const current_password = document.getElementById('myCurrentPassword').value;
+  const new_password = document.getElementById('myNewPassword').value;
+  const errorMsg = document.getElementById('myPwError');
+  errorMsg.textContent = '';
+  if (!current_password || !new_password) { errorMsg.textContent = 'Completá tu contraseña actual y la nueva'; return; }
+  try {
+    await Api.changeMyPassword(current_password, new_password);
+    // Ronda 15, punto 2: cambiar la contraseña cierra todas las sesiones de
+    // esta cuenta (incluida esta misma, ver PATCH /api/me/password) —
+    // volvemos a Login para iniciar sesión con la nueva.
+    window.location.href = '/login.html?motivo=password_cambiada';
+  } catch (err) { errorMsg.textContent = err.message; }
+}
+
+const AUDIT_ACTION_LABEL = {
+  user_create: 'Creó usuario', user_update: 'Editó usuario', user_delete: 'Borró usuario',
+  password_change_self: 'Cambió su contraseña', data_export: 'Exportó datos',
+};
+async function loadAuditLog() {
+  const tbody = document.getElementById('auditLogBody');
+  const empty = document.getElementById('auditLogEmpty');
+  let rows;
+  try {
+    rows = await Api.auditLog({ limit: 200 });
+  } catch (err) {
+    tbody.innerHTML = '';
+    empty.textContent = 'No se pudo cargar el registro de auditoría: ' + err.message;
+    empty.style.display = 'block';
+    return;
+  }
+  empty.style.display = rows.length === 0 ? 'block' : 'none';
+  tbody.innerHTML = rows.map((r) => `
+    <tr>
+      <td>${fmtDateTime(r.created_at)}</td>
+      <td>${escapeHtml(r.actor_name || '—')}${r.actor_role ? ` <span class="pill">${escapeHtml(ROLE_LABEL[r.actor_role] || r.actor_role)}</span>` : ''}</td>
+      <td>${escapeHtml(AUDIT_ACTION_LABEL[r.action] || r.action)}</td>
+      <td>${escapeHtml(r.detail || '—')}</td>
+      <td>${escapeHtml(r.ip || '—')}</td>
+    </tr>
+  `).join('');
+}
 
 async function loadAreas() {
   areas = await Api.areas();
@@ -216,6 +328,7 @@ async function loadAreas() {
   document.getElementById('newUserAreas').innerHTML = areas.map((a) => `
     <label><input type="checkbox" value="${a.id}" /> ${escapeHtml(a.name)}</label>
   `).join('');
+  attachSelectAllToCheckboxList(document.getElementById('newUserAreas'));
 }
 
 async function loadSucursales() {
@@ -237,6 +350,7 @@ async function loadSucursales() {
   document.getElementById('newUserSucursales').innerHTML = sucursales.map((s) => `
     <label><input type="checkbox" value="${s.id}" /> ${escapeHtml(s.name)}</label>
   `).join('');
+  attachSelectAllToCheckboxList(document.getElementById('newUserSucursales'));
 }
 
 async function addArea() {
@@ -288,7 +402,7 @@ function renderUsersTable() {
         <button class="btn secondary small editUserBtn" data-id="${u.id}">Editar</button>
         <button class="btn secondary small toggleActiveBtn" data-id="${u.id}" data-active="${u.active}" style="margin-left:6px;">${u.active ? 'Desactivar' : 'Activar'}</button>
         <button class="btn secondary small changePwBtn" data-id="${u.id}" data-name="${escapeHtml(u.name)}" style="margin-left:6px;">Cambiar contraseña</button>
-        <button class="btn danger small deleteUserBtn" data-id="${u.id}" data-name="${escapeHtml(u.name)}" style="margin-left:6px;">Eliminar</button>
+        ${isFullAdmin ? `<button class="btn danger small deleteUserBtn" data-id="${u.id}" data-name="${escapeHtml(u.name)}" style="margin-left:6px;">Eliminar</button>` : ''}
       </td>
     </tr>
   `).join('');
@@ -340,9 +454,11 @@ function openEditUserModal(user) {
   document.getElementById('editUserAreas').innerHTML = areas.map((a) => `
     <label><input type="checkbox" value="${a.id}" ${user.areas.some((ua) => ua.id === a.id) ? 'checked' : ''} /> ${escapeHtml(a.name)}</label>
   `).join('');
+  attachSelectAllToCheckboxList(document.getElementById('editUserAreas'));
   document.getElementById('editUserSucursales').innerHTML = sucursales.map((s) => `
     <label><input type="checkbox" value="${s.id}" ${user.sucursales.some((us) => us.id === s.id) ? 'checked' : ''} /> ${escapeHtml(s.name)}</label>
   `).join('');
+  attachSelectAllToCheckboxList(document.getElementById('editUserSucursales'));
   document.getElementById('editUserError').textContent = '';
   document.getElementById('editUserModalBackdrop').style.display = 'flex';
 }

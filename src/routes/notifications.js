@@ -10,6 +10,11 @@ const roles = require('../roles');
 // Mantenimiento -> Staff de Mantenimiento; Gerente de Operaciones y
 // Supervisor -> Staff de Operaciones (roles.NOTIF_PEER_ROLES /
 // roles.NOTIF_DOWNWARD_TARGETS).
+async function userSucursalIds(userId) {
+  const rows = await db.all('SELECT sucursal_id FROM user_sucursales WHERE user_id = ?', [userId]);
+  return rows.map((r) => r.sucursal_id);
+}
+
 async function sendableUserIds(user) {
   if (roles.isAdmin(user.role)) {
     const rows = await db.all('SELECT id FROM users WHERE active = 1');
@@ -27,9 +32,27 @@ async function sendableUserIds(user) {
   if (roleTargets.size === 0) return [];
   const targetRoles = [...roleTargets];
   const rows = await db.all(
-    `SELECT id FROM users WHERE active = 1 AND role IN (${targetRoles.map(() => '?').join(',')})`,
+    `SELECT id, role FROM users WHERE active = 1 AND role IN (${targetRoles.map(() => '?').join(',')})`,
     targetRoles
   );
+  // Ronda 15, punto 1: gerente_operaciones ya no llega a cualquier
+  // Supervisor/Staff de Operaciones (antes sin restricción) — solo a los
+  // de SUS sucursales. El resto de roles "pares" alcanzados acá (p.ej.
+  // Gerente de Mantenimiento) no es sucursal-restringido y sigue igual.
+  if (user.role === 'gerente_operaciones') {
+    const allowedSucursales = await userSucursalIds(user.id);
+    if (allowedSucursales.length === 0) return [];
+    const scopedIds = [];
+    for (const r of rows) {
+      if (r.role === 'supervisor' || r.role === 'staff_operaciones') {
+        const theirSucursales = await userSucursalIds(r.id);
+        if (theirSucursales.some((s) => allowedSucursales.includes(s))) scopedIds.push(r.id);
+      } else {
+        scopedIds.push(r.id);
+      }
+    }
+    return scopedIds;
+  }
   return rows.map((r) => r.id);
 }
 

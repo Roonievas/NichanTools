@@ -1,6 +1,7 @@
 const db = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const roles = require('../roles');
+const { validateImageDataUrl } = require('../image-validate');
 
 const PRIORITIES = ['baja', 'media', 'alta', 'urgente'];
 const SHIFTS = ['mañana', 'tarde', 'noche'];
@@ -101,10 +102,15 @@ async function validateSubtaskDelegate(delegator, assignedTo, task) {
   if (!assignedTo) return null; // des-delegar (null) siempre es válido
   const target = await db.get('SELECT * FROM users WHERE id = ? AND active = 1', [assignedTo]);
   if (!target || target.role !== 'staff_operaciones') return 'Elegí un Staff de Operaciones válido';
+  // Ronda 15, punto 1: área y sucursal se chequean por separado — Gerente de
+  // Operaciones sigue sin restricción de ÁREA, pero ahora SÍ de sucursal.
   if (!roles.isAdmin(delegator.role) && !roles.isOpsUnrestricted(delegator.role)) {
     const okArea = await userHasAreaAccess(assignedTo, task.area_id);
+    if (!okArea) return 'Ese Staff no pertenece a tu área';
+  }
+  if (!roles.isAdmin(delegator.role) && !roles.isSucursalUnrestricted(delegator.role)) {
     const okSucursal = await userHasSucursalAccess(assignedTo, task.sucursal_id);
-    if (!okArea || !okSucursal) return 'Ese Staff no pertenece a tu área o sucursal';
+    if (!okSucursal) return 'Ese Staff no pertenece a tu sucursal';
   }
   return null;
 }
@@ -126,6 +132,11 @@ async function validateFullTaskDelegate(delegator, assigneeIds, task) {
   }
   return null;
 }
+// Nota: validateFullTaskDelegate se usa SOLO desde el camino de Supervisor
+// (ver comentario de findRestrictedAssignee más abajo: "ya están
+// condicionadas a user.role === 'supervisor'"), nunca desde Gerente de
+// Operaciones, así que no necesitaba el mismo split área/sucursal que
+// validateSubtaskDelegate — Supervisor ya estaba acotado en ambas de antes.
 
 // Un Supervisor no puede asignar tareas a Gerente de Operaciones / Admin
 // General, ni borrar una tarea que alguno de ellos creó. Devuelve el id del
@@ -155,18 +166,23 @@ async function findRestrictedAssignee(assigneeIds) {
   return rows.length > 0 ? rows[0].id : null;
 }
 
-// Admin General / Gerente de Operaciones: acceso total. Resto (Supervisor,
-// Gerente de Mantenimiento sin áreas propias, Staff): solo dentro de sus
-// áreas asignadas.
+// Admin General / Gerente de Operaciones: acceso total a ÁREAS (esto no
+// cambió en la Ronda 15 — no se pidió restringir área, solo sucursal).
+// Resto (Supervisor, Gerente de Mantenimiento sin áreas propias, Staff):
+// solo dentro de sus áreas asignadas.
 async function canAccessArea(user, areaId) {
   if (roles.isAdmin(user.role) || roles.isOpsUnrestricted(user.role)) return true;
   const allowed = await userAreaIds(user.id);
   return allowed.includes(Number(areaId));
 }
 
-// Igual que canAccessArea, pero para sucursales.
+// Igual que canAccessArea, pero para sucursales. Ronda 15, punto 1: ahora
+// usa isSucursalUnrestricted (SOLO Admin/Directora) en vez de
+// isOpsUnrestricted — Gerente de Operaciones deja de tener acceso total acá
+// y pasa a necesitar la sucursal asignada en user_sucursales, igual que un
+// Supervisor.
 async function canAccessSucursal(user, sucursalId) {
-  if (roles.isAdmin(user.role) || roles.isOpsUnrestricted(user.role)) return true;
+  if (roles.isAdmin(user.role) || roles.isSucursalUnrestricted(user.role)) return true;
   if (!sucursalId) return true;
   const allowed = await userSucursalIds(user.id);
   return allowed.includes(Number(sucursalId));
@@ -177,9 +193,12 @@ async function canAccessSucursal(user, sucursalId) {
 // Las tareas personales (Mi Tablero) son 100% privadas de su dueño: ni
 // siquiera Gerencia puede verlas, así se mantiene la misma privacidad que
 // tenía el tablero personal antes de reusar la tabla de tareas normal.
+// Ronda 15, punto 1: se saca el atajo "isOpsUnrestricted => true" que había
+// acá — canAccessArea y canAccessSucursal ya resuelven cada uno su propio
+// alcance (Admin/Directora pasan los dos sin restricción; Gerente de
+// Operaciones pasa el de área pero ahora SÍ es evaluado en el de sucursal).
 async function canAccessTask(user, task) {
   if (task.is_personal) return task.owner_id === user.id;
-  if (roles.isAdmin(user.role) || roles.isOpsUnrestricted(user.role)) return true;
   return (await canAccessArea(user, task.area_id)) && (await canAccessSucursal(user, task.sucursal_id));
 }
 
@@ -826,12 +845,20 @@ function register(router) {
       clauses.push('t.is_personal = 0');
     } else {
       clauses.push('t.is_personal = 0');
+      // Ronda 15, punto 1: área y sucursal se filtran por separado. Gerente
+      // de Operaciones sigue sin restricción de área (isOpsUnrestricted)
+      // pero ahora SÍ de sucursal (isSucursalUnrestricted, solo
+      // Admin/Directora) — antes un solo chequeo combinado dejaba pasar los
+      // dos juntos para Gerente de Operaciones.
       if (!roles.isAdmin(user.role) && !roles.isOpsUnrestricted(user.role)) {
         const allowedAreas = await userAreaIds(user.id);
-        const allowedSucursales = await userSucursalIds(user.id);
-        if (allowedAreas.length === 0 || allowedSucursales.length === 0) { res.json([]); return; }
+        if (allowedAreas.length === 0) { res.json([]); return; }
         clauses.push(`t.area_id IN (${allowedAreas.map(() => '?').join(',')})`);
         params.push(...allowedAreas);
+      }
+      if (!roles.isAdmin(user.role) && !roles.isSucursalUnrestricted(user.role)) {
+        const allowedSucursales = await userSucursalIds(user.id);
+        if (allowedSucursales.length === 0) { res.json([]); return; }
         clauses.push(`t.sucursal_id IN (${allowedSucursales.map(() => '?').join(',')})`);
         params.push(...allowedSucursales);
       }
@@ -1370,8 +1397,8 @@ function register(router) {
     if (!task) { res.json({ error: 'Tarea no encontrada' }, 404); return; }
     if (!(await canAccessTask(user, task))) { res.json({ error: 'No tenés acceso a esta tarea' }, 403); return; }
     const { data_url } = req.body || {};
-    if (!data_url || !data_url.startsWith('data:image/')) { res.json({ error: 'Imagen inválida' }, 400); return; }
-    if (data_url.length > 3_500_000) { res.json({ error: 'La imagen es muy pesada, probá con otra' }, 400); return; }
+    const imgErr = validateImageDataUrl(data_url, { maxBytes: 3_500_000 });
+    if (imgErr) { res.json({ error: imgErr }, 400); return; }
     const result = await db.run(
       'INSERT INTO task_images (task_id, data_url, uploaded_by) VALUES (?, ?, ?)',
       [task.id, data_url, user.id]
@@ -1414,8 +1441,8 @@ function register(router) {
     // los comentarios de solo texto que ya existen). Misma validación que
     // ya usa POST /api/tasks/:id/images para cualquier otra foto de la app.
     if (image_data_url !== undefined && image_data_url !== null) {
-      if (!image_data_url.startsWith('data:image/')) { res.json({ error: 'Imagen inválida' }, 400); return; }
-      if (image_data_url.length > 3_500_000) { res.json({ error: 'La imagen es muy pesada, probá con otra' }, 400); return; }
+      const imgErr = validateImageDataUrl(image_data_url, { maxBytes: 3_500_000 });
+      if (imgErr) { res.json({ error: imgErr }, 400); return; }
     }
     const result = await db.run(
       'INSERT INTO task_comments (task_id, user_id, body, image_data_url) VALUES (?, ?, ?, ?)',

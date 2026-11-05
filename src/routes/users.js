@@ -1,7 +1,13 @@
 const db = require('../db');
-const { hashPassword } = require('../auth');
+const { hashPassword, destroySessionsForUser, validatePasswordStrength } = require('../auth');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const roles = require('../roles');
+const audit = require('../audit');
+
+async function userSucursalIds(userId) {
+  const rows = await db.all('SELECT sucursal_id FROM user_sucursales WHERE user_id = ?', [userId]);
+  return rows.map((r) => r.sucursal_id);
+}
 
 // Ronda 5, sección 15 (rendimiento): esto hacía 2 queries POR USUARIO (una
 // de áreas, una de sucursales) en un loop — con N usuarios, 1 + 2N queries
@@ -46,16 +52,38 @@ async function attachAreas(users) {
 }
 
 function register(router) {
-  // Admin/Gerente de Operaciones/Gerente de Mantenimiento: ven a todos (no
-  // tienen por qué tener áreas asignadas para poder elegir a alguien).
+  // Admin/Directora: ven a todos, sin restricción (Administración incluida).
+  // Gerente de Mantenimiento: ve a todos también (no está acotado por
+  // sucursal, es responsable general de su área — sin cambios).
+  // Ronda 15, punto 1: Gerente de Operaciones YA NO ve a todos — antes
+  // entraba en "ve todos" vía isOpsUnrestricted (que mezclaba alcance de
+  // área con alcance de sucursal); ahora sigue sin necesitar área asignada,
+  // pero solo ve gente de SUS PROPIAS sucursales (tanto para elegir
+  // asignados en otras pantallas como para la lista de Administración).
   // Supervisor y Staff: ven la gente de sus áreas (para poder asignarles tareas).
   router.get('/api/users', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
-    const seesAllUsers = roles.isAdmin(user.role) || roles.isOpsUnrestricted(user.role) || roles.MAINT_MANAGE_ROLES.includes(user.role);
     let users;
-    if (seesAllUsers) {
+    if (roles.isSucursalUnrestricted(user.role) || roles.MAINT_MANAGE_ROLES.includes(user.role)) {
       users = await db.all('SELECT id, name, username, role, active, birth_date FROM users ORDER BY name');
+    } else if (user.role === 'gerente_operaciones') {
+      // El pedido es explícito: "nunca ve usuarios de otra sucursal NI a
+      // admin_general/directora_operaciones" — no alcanza con filtrar por
+      // sucursal, porque admin/directora (y Gerente/Staff de Mantenimiento)
+      // también pueden estar vinculados a Ruta 20. Se acota directamente a
+      // los roles que de verdad gestiona (roles.GERENTE_MANAGEABLE_ROLES =
+      // Supervisor + Staff de Operaciones), que además es exactamente a
+      // quién puede crear/editar/dar de baja — ver POST/PATCH abajo.
+      const allowedSucursales = await userSucursalIds(user.id);
+      users = allowedSucursales.length === 0 ? [] : await db.all(
+        `SELECT DISTINCT u.id, u.name, u.username, u.role, u.active, u.birth_date
+         FROM users u JOIN user_sucursales us ON us.user_id = u.id
+         WHERE us.sucursal_id IN (${allowedSucursales.map(() => '?').join(',')})
+           AND u.role IN (${roles.GERENTE_MANAGEABLE_ROLES.map(() => '?').join(',')})
+         ORDER BY u.name`,
+        [...allowedSucursales, ...roles.GERENTE_MANAGEABLE_ROLES]
+      );
     } else {
       users = await db.all(
         `SELECT DISTINCT u.id, u.name, u.username, u.role, u.active, u.birth_date
@@ -73,7 +101,11 @@ function register(router) {
   });
 
   router.post('/api/users', async (req, res) => {
-    const user = requireRole(req, res, roles.ADMIN_ROLES);
+    // Ronda 15, punto 1: Administración (crear usuarios) ya no es exclusivo
+    // de Admin/Directora — Gerente de Operaciones también puede, pero muy
+    // acotado (ver validaciones debajo). roles.ADMIN_NAV_ROLES = Admin +
+    // Directora + Gerente de Operaciones.
+    const user = requireRole(req, res, roles.ADMIN_NAV_ROLES);
     if (!user) return;
     const { name, username, password, role, area_ids = [], sucursal_ids = [], birth_date } = req.body || {};
     if (!name || !username || !password || !role) {
@@ -83,6 +115,28 @@ function register(router) {
     if (!roles.ROLES.includes(role)) {
       res.json({ error: 'Rol inválido' }, 400);
       return;
+    }
+    const pwError = validatePasswordStrength(password, username);
+    if (pwError) { res.json({ error: pwError }, 400); return; }
+    if (!roles.isSucursalUnrestricted(user.role)) {
+      // Solo gerente_operaciones llega hasta acá (el resto de
+      // ADMIN_NAV_ROLES ya es sucursal-unrestricted): nunca puede crear un
+      // Gerente/Admin/Directora, y el usuario nuevo tiene que quedar
+      // EXCLUSIVAMENTE en sucursales que el gerente mismo tiene asignadas
+      // — nunca en una ajena.
+      if (!roles.GERENTE_MANAGEABLE_ROLES.includes(role)) {
+        res.json({ error: 'Solo podés crear usuarios con rol Supervisor o Staff de Operaciones' }, 400); return;
+      }
+      const gerenteSucursales = await userSucursalIds(user.id);
+      if (gerenteSucursales.length === 0) {
+        res.json({ error: 'No tenés sucursales asignadas' }, 403); return;
+      }
+      if (!Array.isArray(sucursal_ids) || sucursal_ids.length === 0) {
+        res.json({ error: 'Elegí al menos una sucursal' }, 400); return;
+      }
+      if (sucursal_ids.some((sid) => !gerenteSucursales.includes(Number(sid)))) {
+        res.json({ error: 'No podés asignar una sucursal que no es la tuya' }, 403); return;
+      }
     }
     // Validación preventiva: si algún área/sucursal elegida ya no existe
     // (ej. alguien la borró justo antes, o el checkbox quedó con un valor
@@ -148,20 +202,65 @@ function register(router) {
       res.json({ error: 'No se pudo asignar alguna de las áreas o sucursales elegidas. Volvé a intentar.' }, 400);
       return;
     }
+    await audit.log(req, { action: 'user_create', targetType: 'user', targetId: userId, detail: `creó a "${username.trim()}" (rol: ${role})` });
     res.json({ id: userId, name, username, role });
   });
 
   router.patch('/api/users/:id', async (req, res) => {
-    const user = requireRole(req, res, roles.ADMIN_ROLES);
+    // Ronda 15, punto 1: mismo criterio que POST — Gerente de Operaciones
+    // puede editar, pero solo a SU gente (ver validaciones debajo).
+    const user = requireRole(req, res, roles.ADMIN_NAV_ROLES);
     if (!user) return;
     const { name, role, active, password, area_ids, sucursal_ids, birth_date } = req.body || {};
     const id = req.params.id;
     if (role !== undefined && !roles.ROLES.includes(role)) { res.json({ error: 'Rol inválido' }, 400); return; }
+
+    // Se busca una sola vez acá (antes solo se buscaba dentro de la rama de
+    // gerente_operaciones) porque ahora también hace falta el username para
+    // validar la fuerza de la contraseña si se está reseteando, y para el
+    // detalle del registro de auditoría — sin importar quién sea el actor.
+    const targetForPw = await db.get('SELECT username FROM users WHERE id = ?', [id]);
+    if (password) {
+      const pwError = validatePasswordStrength(password, targetForPw && targetForPw.username);
+      if (pwError) { res.json({ error: pwError }, 400); return; }
+    }
+
+    if (!roles.isSucursalUnrestricted(user.role)) {
+      // Solo gerente_operaciones llega hasta acá. No puede tocar a nadie
+      // de rango igual o superior al suyo (ni aunque ya lo haya sido antes
+      // de este pedido), ni a nadie fuera de su propia sucursal, ni subirle
+      // el rol a algo fuera de lo que puede gestionar, ni moverlo a una
+      // sucursal ajena.
+      const target = await db.get('SELECT id, role FROM users WHERE id = ?', [id]);
+      if (!target) { res.json({ error: 'Usuario no encontrado' }, 404); return; }
+      if (!roles.GERENTE_MANAGEABLE_ROLES.includes(target.role)) {
+        res.json({ error: 'No podés modificar ese usuario' }, 403); return;
+      }
+      const gerenteSucursales = await userSucursalIds(user.id);
+      const targetSucursales = await userSucursalIds(target.id);
+      if (!targetSucursales.some((s) => gerenteSucursales.includes(s))) {
+        res.json({ error: 'Ese usuario no pertenece a tu sucursal' }, 403); return;
+      }
+      if (role !== undefined && !roles.GERENTE_MANAGEABLE_ROLES.includes(role)) {
+        res.json({ error: 'Solo podés asignar el rol Supervisor o Staff de Operaciones' }, 400); return;
+      }
+      if (sucursal_ids !== undefined) {
+        if (!Array.isArray(sucursal_ids) || sucursal_ids.length === 0 || sucursal_ids.some((sid) => !gerenteSucursales.includes(Number(sid)))) {
+          res.json({ error: 'No podés asignar una sucursal que no es la tuya' }, 403); return;
+        }
+      }
+    }
+
     if (name !== undefined) await db.run('UPDATE users SET name = ? WHERE id = ?', [name, id]);
     if (role !== undefined) await db.run('UPDATE users SET role = ? WHERE id = ?', [role, id]);
     if (birth_date !== undefined) await db.run('UPDATE users SET birth_date = ? WHERE id = ?', [birth_date || null, id]);
     if (active !== undefined) await db.run('UPDATE users SET active = ? WHERE id = ?', [active ? 1 : 0, id]);
     if (password) await db.run('UPDATE users SET password_hash = ? WHERE id = ?', [hashPassword(password), id]);
+    // Ronda 15, puntos 2 y 5: si se le resetea la contraseña o se la
+    // desactiva, cualquier sesión abierta de esa persona (en cualquier
+    // dispositivo) se cierra — no puede seguir usando el sistema con la
+    // contraseña vieja ni con una cuenta que ya no está activa.
+    if (password || active === false) destroySessionsForUser(Number(id));
     if (area_ids !== undefined) {
       await db.run('DELETE FROM user_areas WHERE user_id = ?', [id]);
       for (const areaId of area_ids) {
@@ -174,6 +273,19 @@ function register(router) {
         await db.run('INSERT INTO user_sucursales (user_id, sucursal_id) VALUES (?, ?)', [id, sucursalId]);
       }
     }
+    const changedParts = [];
+    if (name !== undefined) changedParts.push('nombre');
+    if (role !== undefined) changedParts.push(`rol -> ${role}`);
+    if (active !== undefined) changedParts.push(active ? 'reactivado' : 'desactivado');
+    if (password) changedParts.push('contraseña reseteada');
+    if (area_ids !== undefined) changedParts.push('áreas');
+    if (sucursal_ids !== undefined) changedParts.push('sucursales');
+    await audit.log(req, {
+      action: 'user_update',
+      targetType: 'user',
+      targetId: Number(id),
+      detail: `${targetForPw ? `"${targetForPw.username}": ` : ''}${changedParts.join(', ') || 'sin cambios'}`,
+    });
     res.json({ ok: true });
   });
 
@@ -184,6 +296,13 @@ function register(router) {
   // rastro de qué pasó (confirmado reproduciendo el borrado con datos
   // reales). Este endpoint deja que el frontend muestre esa cantidad ANTES
   // de confirmar el borrado, para que nunca vuelva a pasar en silencio.
+  // Ronda 15, punto 1 — nota de interpretación: el pedido dice que el
+  // Gerente de Operaciones puede "crear, editar y desactivar" usuarios de
+  // su sucursal, pero nunca menciona "eliminar". "Desactivar" ya existe
+  // como PATCH .../:id {active:false} (arriba, ya habilitado para él); el
+  // DELETE de abajo es un borrado DEFINITIVO (hard delete), que se decide
+  // dejar exclusivo de ADMIN_ROLES (Admin/Directora) — documentado también
+  // en INFORME_RONDA_15.md.
   router.get('/api/users/:id/deletion-impact', async (req, res) => {
     const user = requireRole(req, res, roles.ADMIN_ROLES);
     if (!user) return;
@@ -230,6 +349,8 @@ function register(router) {
     await db.run(`UPDATE maintenance_reports SET assigned_to = NULL, status = 'pendiente' WHERE assigned_to = ?`, [id]);
 
     await db.run('DELETE FROM users WHERE id = ?', [id]);
+    destroySessionsForUser(Number(id));
+    await audit.log(req, { action: 'user_delete', targetType: 'user', targetId: Number(id), detail: `borró a "${target.username}" (rol: ${target.role})` });
     res.json({ ok: true });
   });
 }

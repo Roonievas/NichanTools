@@ -2,6 +2,11 @@ const db = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const roles = require('../roles');
 
+async function userSucursalIds(userId) {
+  const rows = await db.all('SELECT sucursal_id FROM user_sucursales WHERE user_id = ?', [userId]);
+  return rows.map((r) => r.sucursal_id);
+}
+
 function register(router) {
   // Todos pueden VER los objetivos (percap, sub-objetivos). Solo Admin
   // General edita (funcionalidad no mencionada en el nuevo esquema de
@@ -72,11 +77,25 @@ function register(router) {
     const user = requireAuth(req, res);
     if (!user) return;
     let rows;
-    if (roles.isAdmin(user.role) || user.role === 'gerente_operaciones') {
+    if (roles.isSucursalUnrestricted(user.role)) {
       rows = await db.all(
         `SELECT e.*, u.name AS supervisor_name FROM evaluations e
          JOIN users u ON u.id = e.supervisor_id ORDER BY e.id DESC`
       );
+    } else if (user.role === 'gerente_operaciones') {
+      // Ronda 15, punto 1: antes veía las evaluaciones de CUALQUIER
+      // supervisor; ahora solo las de los supervisores de sus sucursales.
+      const allowed = await userSucursalIds(user.id);
+      if (allowed.length === 0) { rows = []; }
+      else {
+        rows = await db.all(
+          `SELECT e.*, u.name AS supervisor_name FROM evaluations e
+           JOIN users u ON u.id = e.supervisor_id
+           WHERE EXISTS (SELECT 1 FROM user_sucursales us WHERE us.user_id = e.supervisor_id AND us.sucursal_id IN (${allowed.map(() => '?').join(',')}))
+           ORDER BY e.id DESC`,
+          allowed
+        );
+      }
     } else if (user.role === 'supervisor') {
       rows = await db.all(
         `SELECT e.*, u.name AS supervisor_name FROM evaluations e
@@ -100,6 +119,14 @@ function register(router) {
     if (!supervisor_id || !period_label || score === undefined) {
       res.json({ error: 'Faltan datos (supervisor, período, puntaje)' }, 400);
       return;
+    }
+    if (!roles.isSucursalUnrestricted(user.role)) {
+      // gerente_operaciones: solo puede evaluar supervisores de su propia sucursal.
+      const target = await db.all('SELECT sucursal_id FROM user_sucursales WHERE user_id = ?', [supervisor_id]);
+      const allowed = await userSucursalIds(user.id);
+      if (!target.some((t) => allowed.includes(t.sucursal_id))) {
+        res.json({ error: 'Ese supervisor no pertenece a tu sucursal' }, 403); return;
+      }
     }
     const result = await db.run(
       `INSERT INTO evaluations (supervisor_id, period_label, score, notes, created_by) VALUES (?, ?, ?, ?, ?)`,

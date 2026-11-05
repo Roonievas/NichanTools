@@ -32,6 +32,10 @@ const Api = {
   logout: () => api('/api/logout', { method: 'POST' }),
   touch: () => api('/api/auth/touch', { method: 'POST' }),
   changeMyPassword: (current_password, new_password) => api('/api/me/password', { method: 'PATCH', body: JSON.stringify({ current_password, new_password }) }),
+  // Ronda 15, punto 5: registro de auditoría (solo admin_general en el
+  // backend; ver src/routes/audit.js — acá no se repite ningún chequeo de
+  // rol, la pantalla ya lo gatea antes de llamar a esto).
+  auditLog: (params = {}) => api(`/api/audit-log?${new URLSearchParams(params).toString()}`),
 
   areas: () => api('/api/areas'),
   createArea: (name) => api('/api/areas', { method: 'POST', body: JSON.stringify({ name }) }),
@@ -508,11 +512,45 @@ function renderMultiSelect(container, items, selectedIds, opts = {}) {
     return list;
   }
 
+  // Ronda 15, punto 6: fila "Seleccionar todos" — tilda/destilda TODO lo
+  // que esté visible en ese momento (respeta el filtro de rol y el
+  // buscador activos, nunca lo que no se está mostrando), con estado
+  // intermedio cuando hay una mezcla, y un contador al lado. Reusa
+  // visibleItems(), la MISMA lista que ya decide qué checkboxes se
+  // dibujan — así "todos" siempre significa "todos los que se ven".
+  function selectAllRowHtml(visible) {
+    if (visible.length === 0) return '';
+    const selectedCount = visible.filter((it) => selected.has(Number(it.id))).length;
+    return `
+      <label class="ms-select-all">
+        <input type="checkbox" class="ms-select-all-cb" />
+        <span>Seleccionar todos</span>
+        <span class="ms-select-all-count">${selectedCount} de ${visible.length} seleccionados</span>
+      </label>
+    `;
+  }
+
+  // Ronda 15, punto 6: atajos por grupo para listas de personas agrupadas
+  // por rol (pedido explícito: "Todos los supervisores" y "Todo el
+  // staff") — un clic elige ese rol Y tilda a todos sus integrantes de
+  // una vez, sin pisar lo que ya estuviera tildado de otros roles.
+  const ROLE_SHORTCUT_LABEL = { supervisor: 'Todos los supervisores', staff_operaciones: 'Todo el staff' };
+  function roleShortcutsHtml() {
+    if (rolesPresent.length < 2) return '';
+    return `
+      <div class="ms-role-shortcuts">
+        ${rolesPresent.map((r) => `<button type="button" class="btn secondary small ms-role-shortcut" data-role="${escapeHtml(r)}">${escapeHtml(ROLE_SHORTCUT_LABEL[r] || `Todos: ${roleLabel(r)}`)}</button>`).join('')}
+      </div>
+    `;
+  }
+
   function panelBodyHtml() {
     if (!groupByRole) {
-      return items.map(renderOptionRow).join('') || '<div class="empty-state" style="padding:8px 4px;">Sin opciones</div>';
+      const visible = visibleItems();
+      return selectAllRowHtml(visible) + (visible.map(renderOptionRow).join('') || '<div class="empty-state" style="padding:8px 4px;">Sin opciones</div>');
     }
     const roleStep = `
+      ${roleShortcutsHtml()}
       <div class="field" style="margin:0 0 8px;">
         <select class="ms-role-filter">
           <option value="">Elegí un tipo de usuario...</option>
@@ -525,7 +563,7 @@ function renderMultiSelect(container, items, selectedIds, opts = {}) {
     }
     const searchStep = `<input type="text" class="ms-search" placeholder="Buscar por nombre..." value="${escapeHtml(searchText)}" />`;
     const rows = visibleItems();
-    const rowsHtml = rows.map(renderOptionRow).join('') || '<div class="empty-state" style="padding:8px 4px;">Nadie con ese nombre.</div>';
+    const rowsHtml = selectAllRowHtml(rows) + (rows.map(renderOptionRow).join('') || '<div class="empty-state" style="padding:8px 4px;">Nadie con ese nombre.</div>');
     return roleStep + searchStep + rowsHtml;
   }
 
@@ -542,11 +580,43 @@ function renderMultiSelect(container, items, selectedIds, opts = {}) {
   const panel = root.querySelector('.multiselect-panel');
 
   function wirePanelInputs() {
-    panel.querySelectorAll('input[type=checkbox]').forEach((cb) => {
+    panel.querySelectorAll('input[type=checkbox]:not(.ms-select-all-cb)').forEach((cb) => {
       cb.addEventListener('change', () => {
         const id = Number(cb.value);
         if (cb.checked) selected.add(id); else selected.delete(id);
         renderTags();
+        syncSelectAllCheckbox();
+      });
+    });
+    // Ronda 15, punto 6: "Seleccionar todos" opera SOLO sobre visibleItems()
+    // (lo que el buscador/filtro de rol está mostrando en este momento),
+    // nunca sobre la lista completa sin filtrar -- tildar todo no debe
+    // agregar gente que ni siquiera se está viendo. Destildar uno después
+    // sigue funcionando normal (es el mismo checkbox de siempre).
+    const selectAllCb = panel.querySelector('.ms-select-all-cb');
+    if (selectAllCb) {
+      selectAllCb.addEventListener('change', () => {
+        const visible = visibleItems();
+        if (selectAllCb.checked) {
+          visible.forEach((it) => selected.add(Number(it.id)));
+        } else {
+          visible.forEach((it) => selected.delete(Number(it.id)));
+        }
+        panel.querySelectorAll('input[type=checkbox]:not(.ms-select-all-cb)').forEach((cb) => {
+          cb.checked = selected.has(Number(cb.value));
+        });
+        renderTags();
+        syncSelectAllCheckbox();
+      });
+    }
+    panel.querySelectorAll('.ms-role-shortcut').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const role = btn.dataset.role;
+        items.filter((it) => it.role === role).forEach((it) => selected.add(Number(it.id)));
+        activeRole = role;
+        searchText = '';
+        renderTags();
+        renderPanelBody();
       });
     });
     const roleSel = panel.querySelector('.ms-role-filter');
@@ -566,6 +636,22 @@ function renderMultiSelect(container, items, selectedIds, opts = {}) {
         panel.querySelector('.ms-search').focus();
       });
     }
+    syncSelectAllCheckbox();
+  }
+
+  // Estado del checkbox "Seleccionar todos": tildado si TODO lo visible
+  // está elegido, indeterminado (el guioncito de "algunos sí, algunos no")
+  // si hay una mezcla, vacío si no hay ninguno -- y el contador al lado se
+  // actualiza junto con eso, siempre en base a lo visible, no al total.
+  function syncSelectAllCheckbox() {
+    const selectAllCb = panel.querySelector('.ms-select-all-cb');
+    if (!selectAllCb) return;
+    const visible = visibleItems();
+    const selectedCount = visible.filter((it) => selected.has(Number(it.id))).length;
+    selectAllCb.checked = visible.length > 0 && selectedCount === visible.length;
+    selectAllCb.indeterminate = selectedCount > 0 && selectedCount < visible.length;
+    const countEl = panel.querySelector('.ms-select-all-count');
+    if (countEl) countEl.textContent = `${selectedCount} de ${visible.length} seleccionados`;
   }
 
   function renderPanelBody() {
@@ -622,6 +708,51 @@ function renderMultiSelect(container, items, selectedIds, opts = {}) {
   };
 }
 
+// Ronda 15, punto 6: "Seleccionar todos" para una lista simple de
+// checkboxes ya renderizada (p.ej. Áreas/Sucursales al crear o editar un
+// usuario en admin.html) — a diferencia de renderMultiSelect (que arma TODO
+// el panel desde cero), acá los checkboxes YA existen en el DOM, armados a
+// mano por cada pantalla con su propio innerHTML; esta función solo les
+// agrega la fila de control arriba, sin tocar cómo se dibuja cada opción.
+// Se llama DESPUÉS de poner el innerHTML con las opciones (y de nuevo cada
+// vez que esa lista se vuelve a dibujar, p.ej. al reabrir el modal).
+function attachSelectAllToCheckboxList(container) {
+  if (!container) return;
+  // :not(.ms-select-all-cb) es imprescindible: el propio checkbox de
+  // "Seleccionar todos" también es un input[type=checkbox] DENTRO del
+  // mismo container una vez insertado, así que sin excluirlo se contaría
+  // a sí mismo en el total (bug encontrado en la prueba visual: contaba
+  // 6 de 6 con solo 5 opciones reales).
+  const checkboxes = () => [...container.querySelectorAll('input[type=checkbox]:not(.ms-select-all-cb)')];
+  const boxes = checkboxes();
+  if (boxes.length === 0) return;
+  // Si ya se había llamado antes sobre este mismo container (p.ej. un
+  // segundo loadAreas()), se saca la fila vieja para no duplicarla.
+  const existing = container.querySelector('.ms-select-all');
+  if (existing) existing.remove();
+
+  const row = document.createElement('label');
+  row.className = 'ms-select-all';
+  row.innerHTML = `<input type="checkbox" class="ms-select-all-cb" /><span>Seleccionar todos</span><span class="ms-select-all-count"></span>`;
+  container.insertBefore(row, container.firstChild);
+  const selectAllCb = row.querySelector('.ms-select-all-cb');
+  const countEl = row.querySelector('.ms-select-all-count');
+
+  function sync() {
+    const boxesNow = checkboxes();
+    const checkedCount = boxesNow.filter((cb) => cb.checked).length;
+    selectAllCb.checked = boxesNow.length > 0 && checkedCount === boxesNow.length;
+    selectAllCb.indeterminate = checkedCount > 0 && checkedCount < boxesNow.length;
+    countEl.textContent = `${checkedCount} de ${boxesNow.length} seleccionados`;
+  }
+  boxes.forEach((cb) => cb.addEventListener('change', sync));
+  selectAllCb.addEventListener('change', () => {
+    checkboxes().forEach((cb) => { cb.checked = selectAllCb.checked; });
+    sync();
+  });
+  sync();
+}
+
 // ---------------------------------------------------------------------
 // Barra superior, común a todas las páginas. Incluye el logo (si el
 // gerente configuró uno) y la campanita de notificaciones.
@@ -651,10 +782,18 @@ function renderTopbar(user, activePage) {
     { href: '/mantenimiento.html', label: 'Mantenimiento', roles: MAINT_NAV_ROLES },
     { href: '/reportes.html', label: 'Reportes', roles: REPORTS_NAV_ROLES },
     { href: '/notificaciones.html', label: 'Notificaciones', roles: ROLES },
-    { href: '/admin.html', label: 'Administración', roles: ADMIN_ROLES },
+    { href: '/admin.html', label: 'Administración', roles: ADMIN_NAV_ROLES },
   ].filter((l) => l.roles.includes(user.role));
 
-  const nav = links.map((l) => `<a href="${l.href}" class="${activePage === l.href ? 'active' : ''}">${l.label}${l.href === '/notificaciones.html' ? '<span class="notif-badge" id="notifBadge" style="display:none"></span>' : ''}</a>`).join('');
+  // Ronda 15, punto 3: cada link guarda su propio <a> ya armado, para poder
+  // repartirlos después entre "visibles en la barra" y "adentro de Más ▾"
+  // sin tener que volver a generar el HTML.
+  const navItemsHtml = links.map((l) => `<a href="${l.href}" class="${activePage === l.href ? 'active' : ''}" data-href="${l.href}">${l.label}${l.href === '/notificaciones.html' ? '<span class="notif-badge" id="notifBadge" style="display:none"></span>' : ''}</a>`);
+
+  // Iniciales para el ícono del usuario (1 o 2 letras, de la primera y
+  // segunda palabra del nombre) — ej. "Rocío Nievas" -> "RN".
+  const initials = (user.name || '')
+    .trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
 
   // Logo: se cachea en localStorage para poder mostrarlo de entrada, sin
   // esperar el fetch de /api/settings. Así se evita que en cada navegación
@@ -665,12 +804,23 @@ function renderTopbar(user, activePage) {
   // texto, hasta que se sepa si hay logo o no.
   document.getElementById('topbar').innerHTML = `
     <div class="brand" id="brandLogo">${brandLogoInitialHtml()}</div>
-    <nav id="topbarNav">${nav}</nav>
-    <div class="who">
-      <button class="topbar-hamburger" id="topbarHamburgerBtn" title="Menú" aria-label="Abrir menú">☰</button>
-      <span>${escapeHtml(user.name)} · <span class="pill">${escapeHtml(ROLE_LABEL[user.role] || user.role)}</span></span>
-      <a href="/cambiar-password.html" style="font-size:12px;" title="Cambiar mi contraseña">Cambiar contraseña</a>
-      <button class="btn secondary small" id="logoutBtn">Salir</button>
+    <nav id="topbarNav">
+      ${navItemsHtml.join('')}
+      <div class="nav-more-wrap" id="navMoreWrap" style="display:none;">
+        <button class="nav-more-btn" id="navMoreBtn" type="button" aria-haspopup="true">Más <span aria-hidden="true">▾</span></button>
+        <div class="nav-more-menu" id="navMoreMenu"></div>
+      </div>
+    </nav>
+    <button class="topbar-hamburger" id="topbarHamburgerBtn" title="Menú" aria-label="Abrir menú">☰</button>
+    <div class="user-menu" id="userMenuWrap">
+      <button class="user-menu-btn" id="userMenuBtn" type="button" aria-haspopup="true" title="${escapeHtml(user.name)} · ${escapeHtml(ROLE_LABEL[user.role] || user.role)}">
+        <span class="user-avatar">${escapeHtml(initials)}</span>
+      </button>
+      <div class="user-menu-dropdown" id="userMenuDropdown">
+        <div class="user-menu-name">${escapeHtml(user.name)}</div>
+        <div class="pill">${escapeHtml(ROLE_LABEL[user.role] || user.role)}</div>
+        <button class="btn secondary small" id="logoutBtn" style="margin-top:8px; width:100%;">Salir</button>
+      </div>
     </div>
   `;
   document.getElementById('logoutBtn').addEventListener('click', async () => {
@@ -689,10 +839,86 @@ function renderTopbar(user, activePage) {
     topbarNav.classList.toggle('open');
   });
   topbarNav.addEventListener('click', (e) => e.stopPropagation());
-  document.addEventListener('click', () => topbarNav.classList.remove('open'));
+
+  // Menú "Más ▾" (desktop): los links que no entran en la fila se mueven
+  // acá — ver fitTopbarNav() más abajo.
+  const navMoreWrap = document.getElementById('navMoreWrap');
+  const navMoreBtn = document.getElementById('navMoreBtn');
+  navMoreBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    navMoreWrap.classList.toggle('open');
+  });
+
+  // Menú de usuario (nombre/rol/Salir), siempre como desplegable desde el
+  // ícono de iniciales — así la barra nunca necesita una segunda línea por
+  // un nombre largo, sin importar el ancho de pantalla.
+  const userMenuWrap = document.getElementById('userMenuWrap');
+  const userMenuBtn = document.getElementById('userMenuBtn');
+  userMenuBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    userMenuWrap.classList.toggle('open');
+  });
+
+  document.addEventListener('click', () => {
+    topbarNav.classList.remove('open');
+    navMoreWrap.classList.remove('open');
+    userMenuWrap.classList.remove('open');
+  });
+
+  fitTopbarNav();
+  // Ronda 15, punto 3: recalcular qué entra en la fila cada vez que cambia
+  // el ancho de la ventana (pasar de notebook a proyector, girar una
+  // tablet, etc.) — no solo una vez al cargar la página.
+  window.addEventListener('resize', debounce(fitTopbarNav, 150));
 
   applyBrandLogo();
   refreshNotifBadge();
+}
+
+// Sección reusable: evita disparar el recálculo en cada pixel durante un
+// resize (podría ser costoso si hay muchos links) — espera a que el ancho
+// se "asiente" un rato antes de recalcular.
+function debounce(fn, ms) {
+  let t;
+  return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
+}
+
+// Ronda 15, punto 3: la barra de navegación nunca pasa a una segunda línea
+// ni queda con scroll horizontal — si no entran todos los links en el
+// ancho disponible, los que sobran (de atrás para adelante) se mueven
+// adentro del menú "Más ▾". Por debajo de 900px esto no aplica: el CSS ya
+// oculta <nav> y lo reemplaza por el panel del menú hamburguesa (que
+// siempre muestra TODOS los links, sin recorte), así que ahí no hace falta
+// medir nada.
+function fitTopbarNav() {
+  const nav = document.getElementById('topbarNav');
+  const moreWrap = document.getElementById('navMoreWrap');
+  const moreMenu = document.getElementById('navMoreMenu');
+  if (!nav || !moreWrap) return;
+  if (window.innerWidth <= 900) {
+    // Modo hamburguesa: se devuelven todos los links "Más" a la barra (en
+    // ese panel entran todos, no hace falta recortar) y se esconde "Más".
+    while (moreMenu.firstChild) nav.insertBefore(moreMenu.firstChild, moreWrap);
+    moreWrap.style.display = 'none';
+    return;
+  }
+  // Se devuelven primero todos los links que estaban en "Más" a la barra
+  // principal, para volver a medir desde cero (si la ventana se agrandó,
+  // puede que ahora entren todos).
+  while (moreMenu.firstChild) nav.insertBefore(moreMenu.firstChild, moreWrap);
+  moreWrap.style.display = 'none';
+
+  // ":scope > a" (no descendientes): los <a> que ya están adentro de
+  // #navMoreMenu NO cuentan como "visibles en la barra".
+  const links = () => [...nav.querySelectorAll(':scope > a[data-href]')];
+  let guard = 0; // nunca debería hacer falta más vueltas que links hay, pero por si acaso no queda colgado
+  while (nav.scrollWidth > nav.clientWidth + 1 && links().length > 0 && guard < 50) {
+    guard++;
+    moreWrap.style.display = 'inline-flex';
+    const visible = links();
+    const last = visible[visible.length - 1];
+    moreMenu.insertBefore(last, moreMenu.firstChild);
+  }
 }
 
 const BRAND_LOGO_CACHE_KEY = 'cg_logo_cache_v1';

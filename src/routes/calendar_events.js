@@ -11,7 +11,7 @@ const EVENT_TYPES = [
 // "sin restricción" ven todo, el resto solo lo suyo (o eventos sin
 // sucursal, que son válidos para cualquiera, ej. un feriado nacional).
 async function canAccessSucursal(user, sucursalId) {
-  if (roles.isAdmin(user.role) || roles.isOpsUnrestricted(user.role)) return true;
+  if (roles.isSucursalUnrestricted(user.role)) return true;
   if (!sucursalId) return true;
   const rows = await db.all('SELECT sucursal_id FROM user_sucursales WHERE user_id = ?', [user.id]);
   return rows.map((r) => r.sucursal_id).includes(Number(sucursalId));
@@ -103,7 +103,7 @@ function register(router) {
 
     const clauses = ['e.event_date BETWEEN ? AND ?'];
     const params = [from, to];
-    if (!roles.isAdmin(user.role) && !roles.isOpsUnrestricted(user.role)) {
+    if (!roles.isSucursalUnrestricted(user.role)) {
       const rows = await db.all('SELECT sucursal_id FROM user_sucursales WHERE user_id = ?', [user.id]);
       const allowed = rows.map((r) => r.sucursal_id);
       if (allowed.length === 0) {

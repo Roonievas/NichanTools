@@ -29,25 +29,31 @@ const TOKEN_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 dias (límite absoluto de l
 // valor pedido (ronda 7, punto 12: 120 minutos = 2 horas) es el que se usa
 // siempre.
 const INACTIVITY_TTL_MS = Number(process.env.INACTIVITY_TTL_MS) > 0 ? Number(process.env.INACTIVITY_TTL_MS) : 1000 * 60 * 120;
-const activeSessions = new Map(); // sid -> timestamp de última actividad
+// Ronda 15, punto 2/5: cada sesión ahora guarda también de QUIÉN es
+// (userId), no solo cuándo fue su última actividad — antes el mapa era
+// sid -> timestamp y no había forma de encontrar "todas las sesiones de
+// este usuario" para cerrarlas de una (lo que pide el punto 2 al cambiar o
+// resetear una contraseña, y el punto 5 al desactivar una cuenta).
+const activeSessions = new Map(); // sid -> { userId, ts: última actividad }
 
-function createSession() {
+function createSession(userId) {
   const sid = crypto.randomBytes(16).toString('hex');
-  activeSessions.set(sid, Date.now());
+  activeSessions.set(sid, { userId, ts: Date.now() });
   return sid;
 }
 
 function touchSession(sid) {
-  if (!sid || !activeSessions.has(sid)) return false;
-  activeSessions.set(sid, Date.now());
+  const entry = sid && activeSessions.get(sid);
+  if (!entry) return false;
+  entry.ts = Date.now();
   return true;
 }
 
 function isSessionActive(sid) {
   if (!sid) return false;
-  const last = activeSessions.get(sid);
-  if (last === undefined) return false;
-  if (Date.now() - last > INACTIVITY_TTL_MS) {
+  const entry = activeSessions.get(sid);
+  if (entry === undefined) return false;
+  if (Date.now() - entry.ts > INACTIVITY_TTL_MS) {
     activeSessions.delete(sid);
     return false;
   }
@@ -56,6 +62,16 @@ function isSessionActive(sid) {
 
 function destroySession(sid) {
   if (sid) activeSessions.delete(sid);
+}
+
+// Cierra TODAS las sesiones activas de un usuario (cualquier dispositivo/
+// pestaña donde haya iniciado sesión) — se usa cuando se le cambia o
+// resetea la contraseña, o se lo desactiva, para que no quede ninguna
+// sesión vieja usable con la contraseña/estado anterior.
+function destroySessionsForUser(userId) {
+  for (const [sid, entry] of activeSessions) {
+    if (entry.userId === userId) activeSessions.delete(sid);
+  }
 }
 
 function hashPassword(password) {
@@ -103,7 +119,53 @@ function makeToken(user, sid) {
   });
 }
 
+// Ronda 15, punto 5: política de contraseñas reforzada (antes: mínimo 8 y
+// solo rechazaba "cambiar123" literal). Centralizada acá para que la use
+// tanto el cambio propio (routes/auth.js, PATCH /api/me/password) como el
+// que hace Administración/Gerencia por otra persona (routes/users.js,
+// POST/PATCH /api/users) — misma regla en los dos lugares, pedido
+// explícito ("mínimo 10 caracteres, no permitir claves obvias"). Devuelve
+// un mensaje de error en español si la contraseña NO es válida, o null si
+// está OK.
+const OBVIOUS_PASSWORDS = [
+  '123456', '12345678', '123456789', '1234567890', 'contraseña', 'contrasena',
+  'password', 'qwerty', 'abc123', 'cambiar123', '11111111', '00000000',
+  'administrador', 'admin123', 'cinedino', 'cine1234',
+];
+function validatePasswordStrength(password, username) {
+  if (!password || password.length < 10) {
+    return 'La contraseña tiene que tener al menos 10 caracteres';
+  }
+  const lower = password.toLowerCase();
+  if (OBVIOUS_PASSWORDS.includes(lower)) {
+    return 'Esa contraseña es demasiado obvia/común — elegí otra';
+  }
+  if (username && lower === String(username).toLowerCase()) {
+    return 'La contraseña no puede ser igual al nombre de usuario';
+  }
+  // Todos los caracteres iguales (ej. "aaaaaaaaaa") o puramente numérica Y
+  // secuencial (ej. "1234567890") -- ambos son "obvias" aunque no estén en
+  // la lista de arriba.
+  if (/^(.)\1+$/.test(password)) {
+    return 'La contraseña no puede ser el mismo carácter repetido';
+  }
+  const digitsOnly = /^\d+$/.test(password);
+  if (digitsOnly) {
+    let ascending = true;
+    let descending = true;
+    for (let i = 1; i < password.length; i++) {
+      if (Number(password[i]) !== (Number(password[i - 1]) + 1) % 10) ascending = false;
+      if (Number(password[i]) !== (Number(password[i - 1]) + 10 - 1) % 10) descending = false;
+    }
+    if (ascending || descending) {
+      return 'La contraseña no puede ser una secuencia de números (ej. 1234567890)';
+    }
+  }
+  return null;
+}
+
 module.exports = {
   hashPassword, verifyPassword, makeToken, verify,
-  createSession, touchSession, isSessionActive, destroySession, INACTIVITY_TTL_MS,
+  createSession, touchSession, isSessionActive, destroySession, destroySessionsForUser, INACTIVITY_TTL_MS,
+  validatePasswordStrength,
 };

@@ -3,9 +3,12 @@ const { requireAuth, requireRole } = require('../middleware/auth');
 const roles = require('../roles');
 
 function register(router) {
-  // Admin/Gerente de Operaciones/Gerente de Mantenimiento ven todas (los
-  // dos últimos son responsables generales de su área, no de una sola
-  // sucursal). Supervisor/Staff solo las suyas.
+  // Ronda 15, punto 1: admin_general/directora_operaciones y Gerente de
+  // Mantenimiento (responsable general de su área, no de una sola
+  // sucursal) ven todas. gerente_operaciones ya NO ve todas — ahora solo
+  // las que tiene asignadas, igual que Supervisor/Staff (antes entraba en
+  // este "ven todas" vía isOpsUnrestricted, que mezclaba alcance de área
+  // con alcance de sucursal; ver roles.js, isSucursalUnrestricted).
   router.get('/api/sucursales', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
@@ -13,7 +16,7 @@ function register(router) {
     // el sistema, vía la columna display_order (mecanismo centralizado, ver
     // migrateSucursalDisplayOrder en schema.js) — "name" queda solo como
     // desempate para sucursales nuevas que compartan el mismo orden 999.
-    if (roles.isAdmin(user.role) || roles.isOpsUnrestricted(user.role) || roles.MAINT_MANAGE_ROLES.includes(user.role)) {
+    if (roles.isSucursalUnrestricted(user.role) || roles.MAINT_MANAGE_ROLES.includes(user.role)) {
       const sucursales = await db.all('SELECT * FROM sucursales WHERE is_system = 0 ORDER BY display_order, name');
       res.json(sucursales);
       return;

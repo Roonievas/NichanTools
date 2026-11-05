@@ -1,6 +1,8 @@
 const db = require('../db');
-const { verifyPassword, hashPassword, makeToken, createSession, destroySession, verify } = require('../auth');
+const { verifyPassword, hashPassword, makeToken, createSession, destroySession, destroySessionsForUser, verify, validatePasswordStrength } = require('../auth');
 const { requireAuth } = require('../middleware/auth');
+const roles = require('../roles');
+const audit = require('../audit');
 
 const MAX_ATTEMPTS = 5;
 const LOCK_MINUTES = 15;
@@ -49,7 +51,7 @@ function register(router) {
 
     // sid = id de sesión en memoria, usado para el cierre real por
     // inactividad (ver src/auth.js: createSession/isSessionActive).
-    const sid = createSession();
+    const sid = createSession(user.id);
     const token = makeToken(user, sid);
     res.setCookie('session', token, { maxAge: 60 * 60 * 24 * 30 });
     // Ronda 9, punto 7: el frontend usa este flag para mandar a la persona
@@ -121,24 +123,39 @@ function register(router) {
   router.patch('/api/me/password', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
+    const row = await db.get('SELECT * FROM users WHERE id = ?', [user.id]);
+    if (!row) { res.json({ error: 'Usuario no encontrado' }, 404); return; }
+    // Ronda 15, punto 2: el cambio VOLUNTARIO de contraseña ahora es
+    // exclusivo de Admin/Directora/Gerente de Operaciones — Supervisor y
+    // Staff ya no pueden (si la olvidan, su Gerente/Supervisor se la
+    // resetea desde Administración). La ÚNICA excepción es el cambio
+    // OBLIGATORIO de primer ingreso (must_change_password=1): ese sigue
+    // funcionando para CUALQUIER rol, para que nadie quede trabado con la
+    // contraseña que le dieron.
+    if (!roles.PASSWORD_SELF_CHANGE_ROLES.includes(user.role) && !row.must_change_password) {
+      res.json({ error: 'No podés cambiar tu propia contraseña. Pedile a tu Gerente/Supervisor que te la resetee.' }, 403); return;
+    }
     const { current_password, new_password } = req.body || {};
     if (!current_password || !new_password) {
       res.json({ error: 'Completá tu contraseña actual y la nueva' }, 400); return;
     }
-    if (new_password.length < 8) {
-      res.json({ error: 'La nueva contraseña tiene que tener al menos 8 caracteres' }, 400); return;
+    const pwError = validatePasswordStrength(new_password, row.username);
+    if (pwError) {
+      res.json({ error: pwError }, 400); return;
     }
-    if (new_password === 'cambiar123') {
-      res.json({ error: 'Elegí una contraseña distinta de la de ejemplo' }, 400); return;
-    }
-    const row = await db.get('SELECT * FROM users WHERE id = ?', [user.id]);
-    if (!row || !verifyPassword(current_password, row.password_hash)) {
+    if (!verifyPassword(current_password, row.password_hash)) {
       res.json({ error: 'La contraseña actual no es correcta' }, 400); return;
     }
     await db.run(
       'UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?',
       [hashPassword(new_password), user.id]
     );
+    // Cierra TODAS las sesiones abiertas de esta persona, incluida esta
+    // misma (fuerza un login nuevo con la contraseña recién puesta) — así
+    // ninguna pestaña/dispositivo viejo queda usable con la contraseña
+    // anterior.
+    destroySessionsForUser(user.id);
+    await audit.log(req, { action: 'password_change_self', targetType: 'user', targetId: user.id, detail: `${row.username} cambió su propia contraseña` });
     res.json({ ok: true });
   });
 }

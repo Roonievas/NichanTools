@@ -3,6 +3,7 @@ const { requireAuth, requireRole } = require('../middleware/auth');
 const roles = require('../roles');
 const schema = require('../schema');
 const { buildXlsxBuffer } = require('../xlsx-writer');
+const audit = require('../audit');
 
 // =========================================================================
 // Ronda 10, punto 6: módulo "Devoluciones" — notas de desempeño del día a
@@ -59,8 +60,18 @@ function profileIsSupervisorLevel(profile) {
 
 // Regla central de acceso (lectura Y escritura comparten el mismo alcance
 // en este módulo: "ver la ficha" y "poder anotar en ella" son lo mismo).
+//
+// Ronda 15, punto 1: admin_general/directora_operaciones siguen sin
+// restricción (todas las sucursales). gerente_operaciones sigue siendo
+// "Gerencia" a los efectos de este módulo (ve fichas de Staff Y de
+// Supervisores, no solo de Staff como el Supervisor) pero ahora acotado a
+// SUS sucursales asignadas — antes veía las de cualquier sucursal.
 async function canAccessProfile(user, profile) {
-  if (isGerencia(user.role)) return true;
+  if (roles.isSucursalUnrestricted(user.role)) return true;
+  if (isGerencia(user.role)) { // gerente_operaciones (el resto de Gerencia ya retornó arriba)
+    const allowed = await userSucursalIds(user.id);
+    return allowed.includes(Number(profile.sucursal_id));
+  }
   if (user.role !== 'supervisor') return false; // Staff: nunca.
   if (profileIsSupervisorLevel(profile)) return false; // nunca la ficha de otro Supervisor (ni la propia).
   const allowed = await userSucursalIds(user.id);
@@ -105,7 +116,17 @@ function register(router) {
     if (!incluir_archivadas) clauses.push('pp.archived = 0');
     if (sucursal_id) { clauses.push('pp.sucursal_id = ?'); params.push(Number(sucursal_id)); }
     if (q && q.trim()) { clauses.push('LOWER(pp.name) LIKE ?'); params.push(`%${q.trim().toLocaleLowerCase()}%`); }
-    if (!isGerencia(user.role)) {
+    if (roles.isSucursalUnrestricted(user.role)) {
+      // admin_general / directora_operaciones: sin filtro, como antes.
+    } else if (isGerencia(user.role)) {
+      // Ronda 15, punto 1: gerente_operaciones sigue viendo fichas de
+      // Staff Y de Supervisores (a diferencia del Supervisor, abajo), pero
+      // ahora acotado a sus propias sucursales — antes veía TODAS.
+      const allowedSucursales = await userSucursalIds(user.id);
+      if (allowedSucursales.length === 0) { res.json([]); return; }
+      clauses.push(`pp.sucursal_id IN (${allowedSucursales.map(() => '?').join(',')})`);
+      params.push(...allowedSucursales);
+    } else {
       // Supervisor: solo Staff de Operaciones (o personas sin usuario,
       // tratadas igual) de SU sucursal — nunca otro Supervisor.
       const allowedSucursales = await userSucursalIds(user.id);
@@ -140,6 +161,12 @@ function register(router) {
     if (!sucursal_id) { res.json({ error: 'Elegí una sucursal' }, 400); return; }
     const suc = await db.get('SELECT id FROM sucursales WHERE id = ?', [sucursal_id]);
     if (!suc) { res.json({ error: 'La sucursal elegida no existe' }, 400); return; }
+    if (!roles.isSucursalUnrestricted(user.role)) {
+      const allowedSucursales = await userSucursalIds(user.id);
+      if (!allowedSucursales.includes(Number(sucursal_id))) {
+        res.json({ error: 'No tenés acceso a esa sucursal' }, 403); return;
+      }
+    }
     const result = await db.run(
       'INSERT INTO people_profiles (user_id, name, sucursal_id, created_by) VALUES (NULL, ?, ?, ?)',
       [name.trim(), Number(sucursal_id), user.id]
@@ -154,6 +181,7 @@ function register(router) {
     if (!user) return;
     const profile = await db.get('SELECT * FROM people_profiles WHERE id = ?', [req.params.id]);
     if (!profile) { res.json({ error: 'Ficha no encontrada' }, 404); return; }
+    if (!(await canAccessProfile(user, profile))) { res.json({ error: 'No tenés acceso a esta ficha' }, 403); return; }
     const { archived, user_id } = req.body || {};
     if (user_id !== undefined && user_id !== null) {
       if (profile.user_id) { res.json({ error: 'Esta ficha ya está vinculada a un usuario' }, 400); return; }
@@ -282,6 +310,8 @@ function register(router) {
     if (!user) return;
     const entry = await db.get('SELECT * FROM feedback_entries WHERE id = ?', [req.params.id]);
     if (!entry) { res.json({ error: 'Nota no encontrada' }, 404); return; }
+    const profile = await db.get('SELECT * FROM people_profiles WHERE id = ?', [entry.person_id]);
+    if (!profile || !(await canAccessProfile(user, profile))) { res.json({ error: 'No tenés acceso a esta ficha' }, 403); return; }
     const { motivo } = req.body || {};
     if (!motivo || !motivo.trim()) { res.json({ error: 'Indicá el motivo para ocultarla' }, 400); return; }
     await db.run(
@@ -296,6 +326,8 @@ function register(router) {
     if (!user) return;
     const entry = await db.get('SELECT * FROM feedback_entries WHERE id = ?', [req.params.id]);
     if (!entry) { res.json({ error: 'Nota no encontrada' }, 404); return; }
+    const profile = await db.get('SELECT * FROM people_profiles WHERE id = ?', [entry.person_id]);
+    if (!profile || !(await canAccessProfile(user, profile))) { res.json({ error: 'No tenés acceso a esta ficha' }, 403); return; }
     await db.run('UPDATE feedback_entries SET hidden_by = NULL, hidden_reason = NULL, hidden_at = NULL WHERE id = ?', [entry.id]);
     res.json({ ok: true });
   });
@@ -310,7 +342,19 @@ function register(router) {
     const { sucursal_id } = req.query;
     const clauses = [];
     const params = [];
-    if (sucursal_id) { clauses.push('pp.sucursal_id = ?'); params.push(Number(sucursal_id)); }
+    if (!roles.isSucursalUnrestricted(user.role)) {
+      // gerente_operaciones: forzar el filtro a sus propias sucursales,
+      // sin confiar en un sucursal_id arbitrario de la query.
+      const allowedSucursales = await userSucursalIds(user.id);
+      if (sucursal_id && !allowedSucursales.includes(Number(sucursal_id))) {
+        res.json({ error: 'No tenés acceso a esa sucursal' }, 403); return;
+      }
+      if (allowedSucursales.length === 0) { res.json({ error: 'No tenés sucursales asignadas' }, 403); return; }
+      clauses.push(`pp.sucursal_id IN (${allowedSucursales.map(() => '?').join(',')})`);
+      params.push(...allowedSucursales);
+    } else if (sucursal_id) {
+      clauses.push('pp.sucursal_id = ?'); params.push(Number(sucursal_id));
+    }
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
     const rows = await db.all(
       `SELECT fe.*, pp.name AS person_name, s.name AS sucursal_name, au.name AS author_name, hu.name AS hidden_by_name
@@ -333,6 +377,7 @@ function register(router) {
       r.author_name || '', r.created_at || '', r.hidden_by ? 'Sí' : 'No', r.hidden_by_name || '', r.hidden_reason || '',
     ]);
     const buf = buildXlsxBuffer([{ name: 'Devoluciones', rows: [header, ...body] }]);
+    await audit.log(req, { action: 'data_export', targetType: 'devoluciones', detail: `exportó Devoluciones a Excel (${rows.length} filas)` });
     res.writeHead(200, {
       'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       'Content-Disposition': `attachment; filename="devoluciones-${new Date().toISOString().slice(0, 10)}.xlsx"`,

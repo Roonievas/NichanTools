@@ -5,13 +5,23 @@
 // Roles:
 //   admin_general        - todo lo administrativo (usuarios, contraseñas,
 //                           áreas, sucursales, logo, respaldo) + ve/gestiona
-//                           todo lo demás sin restricción.
+//                           todo lo demás sin restricción, incluidas TODAS
+//                           las sucursales.
 //   gerente_mantenimiento - gestiona el módulo de Mantenimiento de punta a
 //                           punta (revisa, completa, asigna al Staff de
-//                           Mantenimiento).
-//   gerente_operaciones   - Operaciones sin restricción de área/sucursal +
-//                           puede cargar anomalías de mantenimiento (pero
-//                           no gestionarlas ni asignarlas).
+//                           Mantenimiento), sin restricción de sucursal.
+//   gerente_operaciones   - Ronda 15, punto 1: YA NO ve/gestiona todas las
+//                           sucursales — queda acotado a las sucursales que
+//                           tiene asignadas (user_sucursales), en TODOS los
+//                           módulos (antes era "sin restricción" junto con
+//                           Admin/Directora; ver isSucursalUnrestricted()
+//                           más abajo, que ahora solo incluye a esos dos).
+//                           Sigue SIN restricción de ÁREA (no se pidió
+//                           acotar eso) y sigue pudiendo cargar anomalías
+//                           de mantenimiento (pero no gestionarlas). Dentro
+//                           de Administración, puede gestionar usuarios
+//                           supervisor/staff_operaciones de SU sucursal
+//                           (ver USER_MANAGE_ROLES/GERENTE_MANAGEABLE_ROLES).
 //   supervisor            - Operaciones acotado a sus áreas/sucursales
 //                           asignadas (como ya funcionaba) + puede cargar
 //                           anomalías de mantenimiento de sus sucursales.
@@ -49,6 +59,15 @@ const ROLE_LABEL = {
 // directamente — no solo los que pasan por isAdmin() — también la incluya).
 const ADMIN_ROLES = ['admin_general', 'directora_operaciones'];
 
+// Ronda 15, punto 1: "sin restricción de SUCURSAL quedan SOLO admin_general
+// y directora_operaciones" — literalmente ADMIN_ROLES, pero se nombra
+// aparte (en vez de usar ADMIN_ROLES directo en cada archivo) para que quede
+// claro en cada call-site que el chequeo es específicamente sobre sucursal,
+// no sobre el resto de los permisos de administración. isOpsUnrestricted()
+// (más abajo) sigue existiendo con su alcance ORIGINAL — área — porque a
+// Gerente de Operaciones NO se le pidió restringir eso, solo sucursal.
+const SUCURSAL_UNRESTRICTED_ROLES = ADMIN_ROLES;
+
 // Quiénes ven Operaciones/Calendario/Objetivos en la navegación (espejo de
 // OPS_NAV_ROLES del frontend, para poder aplicar el mismo criterio acá,
 // ej. quién puede ver el Calendario).
@@ -56,9 +75,13 @@ const OPS_NAV_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operac
 
 // Pueden crear/editar tareas de Operaciones y ver sus tableros.
 const OPS_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor'];
-// De esos, quiénes ven TODAS las áreas/sucursales de Operaciones sin que
-// se las tengan que asignar (Admin, Directora de Operaciones y Gerente de
-// Operaciones, como responsables generales). Supervisor sigue acotado a lo suyo.
+// De esos, quiénes ven TODAS las ÁREAS de Operaciones sin que se las tengan
+// que asignar (Admin, Directora de Operaciones y Gerente de Operaciones,
+// como responsables generales de las áreas). Esto NO cambió en la Ronda 15
+// — lo que cambió es la SUCURSAL (ver SUCURSAL_UNRESTRICTED_ROLES arriba):
+// Gerente de Operaciones sigue sin necesitar que le asignen áreas, pero
+// ahora SÍ necesita que le asignen sucursales para verlas. Supervisor sigue
+// acotado a lo suyo en ambas.
 const OPS_UNRESTRICTED_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
 
 // Quién puede cargar una anomalía de mantenimiento.
@@ -115,6 +138,19 @@ const OBJ_ASSIGN_TO_STAFF_ROLES = ['admin_general', 'directora_operaciones', 'su
 const REPORTS_NAV_ROLES = ['admin_general', 'directora_operaciones', 'gerente_mantenimiento', 'gerente_operaciones', 'supervisor'];
 
 // ---------------------------------------------------------------------
+// Administración (Ronda 15, punto 1): antes, exclusivo de ADMIN_ROLES.
+// Ahora Gerente de Operaciones también entra, pero en un modo ACOTADO: ve
+// y gestiona usuarios SOLO de su(s) sucursal(es), y SOLO con rol
+// supervisor o staff_operaciones (nunca crea/edita/borra otro gerente,
+// admin o directora, ni asigna otra sucursal, ni toca Áreas/Sucursales/
+// Logo/Respaldo — eso sigue siendo exclusivo de ADMIN_ROLES).
+// ---------------------------------------------------------------------
+const ADMIN_NAV_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
+// Roles que un Gerente de Operaciones puede crear/editar/desactivar desde
+// Administración (nunca a sí mismo ni a nadie de rango igual o superior).
+const GERENTE_MANAGEABLE_ROLES = ['supervisor', 'staff_operaciones'];
+
+// ---------------------------------------------------------------------
 // Rutinas (Ronda 8, parte B): módulo nuevo, separado de Tareas/Tablero y
 // del Calendario — obligaciones fijas de limpieza/control medidas por
 // cumplimiento.
@@ -168,7 +204,20 @@ const NOTIF_DOWNWARD_TARGETS = {
   supervisor: ['staff_operaciones'],
 };
 
+// ---------------------------------------------------------------------
+// Ronda 15, punto 2: cambio de contraseña. Antes, PATCH /api/me/password
+// (cambio VOLUNTARIO de la propia clave) estaba abierto a cualquiera. Ahora
+// solo Gerencia/Administración/Dirección pueden cambiar la propia clave por
+// su cuenta; Supervisor y Staff (de Operaciones o Mantenimiento) dependen
+// de que alguien con permiso de Administración se la resetee. La EXCEPCIÓN
+// es el cambio OBLIGATORIO de primer ingreso (must_change_password=1): ese
+// sigue andando para cualquier rol, para que nadie quede con la clave que
+// le pusieron — se chequea aparte, leyendo la fila actual, no con este grupo.
+const PASSWORD_SELF_CHANGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
+
 function isAdmin(role) { return ADMIN_ROLES.includes(role); }
+// Ronda 15, punto 1: chequeo específico de sucursal — SOLO Admin/Directora.
+function isSucursalUnrestricted(role) { return SUCURSAL_UNRESTRICTED_ROLES.includes(role); }
 function isOpsUnrestricted(role) { return OPS_UNRESTRICTED_ROLES.includes(role); }
 function isMaintUnrestricted(role) { return MAINT_UNRESTRICTED_VIEW_ROLES.includes(role); }
 function isStaffRole(role) { return role === 'staff_operaciones' || role === 'staff_mantenimiento'; }
@@ -177,14 +226,14 @@ function isRutinasUnrestricted(role) { return RUTINAS_UNRESTRICTED_ROLES.include
 
 module.exports = {
   ROLES, ROLE_LABEL,
-  ADMIN_ROLES, OPS_MANAGE_ROLES, OPS_UNRESTRICTED_ROLES, OPS_SUPERVISOR_RESTRICTED_ROLES, OPS_NAV_ROLES,
+  ADMIN_ROLES, SUCURSAL_UNRESTRICTED_ROLES, OPS_MANAGE_ROLES, OPS_UNRESTRICTED_ROLES, OPS_SUPERVISOR_RESTRICTED_ROLES, OPS_NAV_ROLES,
   MAINT_CREATE_ROLES, MAINT_MANAGE_ROLES, MAINT_UNRESTRICTED_VIEW_ROLES, MAINT_SCOPED_VIEW_ROLES,
   CALENDAR_READONLY_ROLES, CALENDAR_VIEW_ROLES,
   NOTIF_CHAT_ROLES, NOTIF_REACT_ROLES, PERSONAL_TASK_ROLES,
-  NOTIF_PEER_ROLES, NOTIF_DOWNWARD_TARGETS,
+  NOTIF_PEER_ROLES, NOTIF_DOWNWARD_TARGETS, PASSWORD_SELF_CHANGE_ROLES,
   EVAL_SUPERVISOR_ROLES, EVAL_STAFF_ROLES, OBJ_ASSIGN_TO_SUPERVISOR_ROLES, OBJ_ASSIGN_TO_STAFF_ROLES,
-  REPORTS_NAV_ROLES,
+  REPORTS_NAV_ROLES, ADMIN_NAV_ROLES, GERENTE_MANAGEABLE_ROLES,
   RUTINAS_TEMPLATE_MANAGE_ROLES, RUTINAS_NAV_ROLES, RUTINAS_MANAGE_INSTANCE_ROLES, RUTINAS_UNRESTRICTED_ROLES,
   DEVOLUCIONES_GERENCIA_ROLES, DEVOLUCIONES_NAV_ROLES,
-  isAdmin, isOpsUnrestricted, isMaintUnrestricted, isStaffRole, canManageRutinaTemplates, isRutinasUnrestricted,
+  isAdmin, isSucursalUnrestricted, isOpsUnrestricted, isMaintUnrestricted, isStaffRole, canManageRutinaTemplates, isRutinasUnrestricted,
 };

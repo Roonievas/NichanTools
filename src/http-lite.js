@@ -6,6 +6,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { URL } = require('node:url');
+const { rateLimitMiddleware } = require('./middleware/rate-limit');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -173,6 +174,11 @@ function createApp({ staticDir }) {
 
     try {
       if (parsedUrl.pathname.startsWith('/api/')) {
+        // Ronda 15, punto 5: límite de pedidos por IP, antes que nada más
+        // (ni siquiera se busca la ruta) — así un pedido que supera el
+        // límite nunca llega a tocar la base de datos ni ninguna lógica.
+        if (!rateLimitMiddleware(req, res, parsedUrl.pathname)) return;
+
         const match = router.match(req.method, parsedUrl.pathname);
         if (!match) {
           res.json({ error: 'No encontrado' }, 404);

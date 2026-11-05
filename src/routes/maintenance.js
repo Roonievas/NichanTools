@@ -1,6 +1,7 @@
 const db = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const roles = require('../roles');
+const { validateImageDataUrl } = require('../image-validate');
 
 // Lista fija de "dónde" ocurrió el problema (distinta de las Áreas de la
 // empresa como Mantenimiento/Operaciones/Administración: acá es un lugar
@@ -39,8 +40,11 @@ function validatePhotos(photos, { required = true, label = 'La foto' } = {}) {
   }
   if (photos.length > MAX_PHOTOS_PER_REQUEST) return `Máximo ${MAX_PHOTOS_PER_REQUEST} fotos por vez`;
   for (const p of photos) {
-    if (typeof p !== 'string' || !p.startsWith('data:image/')) return 'Una de las fotos no es una imagen válida';
-    if (p.length > MAX_PHOTO_BYTES) return 'Una de las imágenes es muy pesada, probá con otra';
+    // Ronda 15, punto 5: valida tipo real (jpeg/png/webp por contenido, no
+    // solo por el prefijo que diga el cliente) y tamaño máximo en un solo
+    // lugar (src/image-validate.js), reusado por toda la app.
+    const err = validateImageDataUrl(p, { maxBytes: MAX_PHOTO_BYTES });
+    if (err) return err;
   }
   return null;
 }

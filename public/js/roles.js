@@ -30,6 +30,24 @@ const ROLE_LABEL = {
 const ADMIN_ROLES = ['admin_general', 'directora_operaciones'];
 // Ven y gestionan los tableros de Operaciones sin restricción de área/sucursal.
 const OPS_UNRESTRICTED_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
+// Ronda 15, punto 1: gerente_operaciones sigue SIN restricción de ÁREA
+// (OPS_UNRESTRICTED_ROLES, arriba, sin cambios) pero YA NO sin restricción
+// de SUCURSAL — eso ahora es exclusivo de Admin/Directora. Espejo de
+// SUCURSAL_UNRESTRICTED_ROLES/isSucursalUnrestricted en src/roles.js.
+const SUCURSAL_UNRESTRICTED_ROLES = ADMIN_ROLES;
+function isSucursalUnrestricted(role) { return SUCURSAL_UNRESTRICTED_ROLES.includes(role); }
+// Quiénes ven el link "Administración" en la barra: antes exclusivo de
+// ADMIN_ROLES, ahora también Gerente de Operaciones (acotado a su propia
+// sucursal dentro de esa pantalla — ver admin.html).
+const ADMIN_NAV_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
+// Roles que un Gerente de Operaciones puede crear/editar/dar de baja desde
+// Administración (nunca Gerentes/Admin/Directora).
+const GERENTE_MANAGEABLE_ROLES = ['supervisor', 'staff_operaciones'];
+// Ronda 15, punto 2: quién puede cambiar su PROPIA contraseña de forma
+// voluntaria (fuera del cambio obligatorio de primer ingreso, que sigue
+// abierto a cualquiera). Supervisor/Staff: si la olvidan, se la resetea su
+// Gerente/Supervisor desde Administración.
+const PASSWORD_SELF_CHANGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
 // Pueden crear tareas de Operaciones (Gerente de Mantenimiento NO).
 const OPS_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor'];
 // Quiénes tienen "Mi Tablero" (tareas personales).

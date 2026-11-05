@@ -113,6 +113,27 @@ function colLetter(index) {
   return letters;
 }
 
+// Ronda 15, punto 5: "sin inyección de fórmulas" (pedido explícito). Toda
+// celda de texto se escribe como t="inlineStr" (nunca como fórmula real,
+// t="str"/<f>), así que Excel moderno no la ejecuta -- pero varios textos
+// de la app vienen de datos cargados por usuarios (descripciones de
+// Mantenimiento, notas, nombres de personas en Devoluciones, etc.), y la
+// recomendación estándar (OWASP "CSV/Formula Injection") es neutralizar
+// igual cualquier valor que EMPIECE con =, +, -, @ (o tab/retorno de
+// carro), como defensa en profundidad: algunas planillas (versiones
+// viejas de Excel, o un archivo reabierto como CSV más adelante) sí
+// reinterpretan esos caracteres iniciales como el comienzo de una fórmula.
+// Se antepone un apóstrofe (es exactamente lo que hace "Formato de texto"
+// en Excel para forzar que algo se lea como texto plano) sin alterar el
+// resto del contenido.
+const FORMULA_LEAD_CHARS = ['=', '+', '-', '@', '\t', '\r'];
+function neutralizeFormulaLead(str) {
+  if (str.length > 0 && FORMULA_LEAD_CHARS.includes(str[0])) {
+    return `'${str}`;
+  }
+  return str;
+}
+
 function cellXml(value, rowIdx, colIdx) {
   const ref = `${colLetter(colIdx)}${rowIdx}`;
   if (value === null || value === undefined || value === '') {
@@ -121,7 +142,8 @@ function cellXml(value, rowIdx, colIdx) {
   if (typeof value === 'number' && Number.isFinite(value)) {
     return `<c r="${ref}"><v>${value}</v></c>`;
   }
-  return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${xmlEscape(value)}</t></is></c>`;
+  const safeText = neutralizeFormulaLead(String(value));
+  return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${xmlEscape(safeText)}</t></is></c>`;
 }
 
 function sheetXml(rows) {

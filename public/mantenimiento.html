@@ -80,6 +80,11 @@
           <tbody id="reportsBody"></tbody>
         </table>
       </div>
+      <!-- Ronda 15, punto 4: en mobile (≤768px) la tabla de 14 columnas no es
+           usable ni con scroll horizontal propio, así que ahí se oculta vía
+           CSS (@media) y se muestra esta vista de tarjetas en su lugar.
+           Misma fuente de datos (reports filtrados), mismo click → detalle. -->
+      <div class="maint-cards" id="reportsCards"></div>
       <div class="empty-state" id="reportsEmpty" style="display:none">No hay observaciones cargadas todavía.</div>
     </div>
 
@@ -154,10 +159,12 @@
 
     <div class="card-panel" id="areaSummaryPanel" style="display:none;">
       <h2>Resumen por áreas</h2>
-      <table class="list-table">
-        <thead><tr><th>Área</th><th>Cantidad de tareas</th><th>Promedio</th></tr></thead>
-        <tbody id="areaSummaryBody"></tbody>
-      </table>
+      <div class="table-scroll">
+        <table class="list-table">
+          <thead><tr><th>Área</th><th>Cantidad de tareas</th><th>Promedio</th></tr></thead>
+          <tbody id="areaSummaryBody"></tbody>
+        </table>
+      </div>
     </div>
   </div>
 </div>
@@ -617,6 +624,47 @@ function renderReportsTable() {
   `).join('');
   tbody.querySelectorAll('tr').forEach((row) => {
     row.addEventListener('click', () => openDetail(Number(row.dataset.id)));
+  });
+  renderReportsCards(filtered);
+}
+
+// Ronda 15, punto 4: tarjetas para mobile, mismos datos que la tabla.
+// Cada chip (Urg./Pelig./Visible/Impide) solo se muestra si aplica, para
+// no llenar la tarjeta de "No" repetidos que en la tabla al menos quedan
+// en columnas angostas.
+function renderReportsCards(filtered) {
+  const wrap = document.getElementById('reportsCards');
+  if (!wrap) return;
+  wrap.innerHTML = filtered.map((r) => {
+    const flags = [
+      r.urgent ? '<span class="pill maint-flag-urgent">Urgente</span>' : '',
+      r.dangerous ? '<span class="pill maint-flag-danger">Peligrosa</span>' : '',
+      r.visible_to_client ? '<span class="pill">Visible al público</span>' : '',
+      r.blocks_operation ? '<span class="pill maint-flag-danger">Impide operar</span>' : '',
+    ].filter(Boolean).join('');
+    return `
+    <div class="maint-card" data-id="${r.id}">
+      <div class="maint-card-top">
+        <span>${r.is_read ? '🟢' : '🔴'}</span>
+        <span class="priority-badge priority-${r.priority}">${MAINT_PRIORITY_LABEL[r.priority]}</span>
+        <span class="pill" style="margin-left:auto;">${MAINT_STATUS_LABEL[r.status]}</span>
+      </div>
+      <div class="maint-card-body">
+        ${r.photo_data_url ? `<img src="${r.photo_data_url}" class="maint-card-photo" />` : ''}
+        <div class="maint-card-text">
+          <p class="maint-card-desc">${escapeHtml(r.description)}</p>
+          <p class="maint-card-meta">${escapeHtml(r.sucursal_name || '—')} · ${escapeHtml(r.area)}</p>
+        </div>
+      </div>
+      ${flags ? `<div class="maint-card-flags">${flags}</div>` : ''}
+      <div class="maint-card-footer">
+        <span>${fmtDateTime(r.created_at)} · ${escapeHtml(r.created_by_name || '—')}</span>
+        <span>Asignado: ${escapeHtml(r.assigned_to_name || '—')}</span>
+      </div>
+    </div>`;
+  }).join('');
+  wrap.querySelectorAll('.maint-card').forEach((card) => {
+    card.addEventListener('click', () => openDetail(Number(card.dataset.id)));
   });
 }
 
@@ -1151,12 +1199,14 @@ function openEvalDetail(id) {
       <div class="field"><label>Fecha</label><div>${fmtDateTime(e.created_at)}</div></div>
       <div class="field"><label>Total</label><div>${e.total} / 90</div></div>
     </div>
-    <table class="list-table">
-      <thead><tr><th>Criterio</th><th>Puntaje</th></tr></thead>
-      <tbody>
-        ${MAINT_EVAL_CRITERIA.map((key) => `<tr><td>${MAINT_EVAL_CRITERIA_LABEL[key]}</td><td>${e[key]}</td></tr>`).join('')}
-      </tbody>
-    </table>
+    <div class="table-scroll">
+      <table class="list-table">
+        <thead><tr><th>Criterio</th><th>Puntaje</th></tr></thead>
+        <tbody>
+          ${MAINT_EVAL_CRITERIA.map((key) => `<tr><td>${MAINT_EVAL_CRITERIA_LABEL[key]}</td><td>${e[key]}</td></tr>`).join('')}
+        </tbody>
+      </table>
+    </div>
     ${e.notes ? `<div class="desc-readonly" style="margin-top:10px;">${escapeHtml(e.notes)}</div>` : ''}
   `;
   document.getElementById('evalDetailModalBackdrop').style.display = 'flex';

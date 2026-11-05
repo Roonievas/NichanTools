@@ -1,6 +1,7 @@
 const db = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const roles = require('../roles');
+const { validateImageDataUrl } = require('../image-validate');
 
 // ---------------------------------------------------------------------
 // Objetivos individuales — nueva lógica jerárquica (ronda 3), ADITIVA a la
@@ -15,6 +16,18 @@ const roles = require('../roles');
 async function userAreaIds(userId) {
   const rows = await db.all('SELECT area_id FROM user_areas WHERE user_id = ?', [userId]);
   return rows.map((r) => r.area_id);
+}
+async function userSucursalIds(userId) {
+  const rows = await db.all('SELECT sucursal_id FROM user_sucursales WHERE user_id = ?', [userId]);
+  return rows.map((r) => r.sucursal_id);
+}
+// Ronda 15, punto 1: ¿el usuario objetivo comparte alguna sucursal con
+// gerenteId? (gerente_operaciones ya no ve/asigna fuera de las suyas).
+async function sharesSucursalWithGerente(gerenteId, targetUserId) {
+  const gerenteSucursales = await userSucursalIds(gerenteId);
+  if (gerenteSucursales.length === 0) return false;
+  const targetSucursales = await userSucursalIds(targetUserId);
+  return targetSucursales.some((s) => gerenteSucursales.includes(s));
 }
 
 // Un Supervisor solo puede asignarle objetivos (o evaluar) a Staff de
@@ -59,7 +72,10 @@ async function setObjectiveAssignees(objectiveId, userIds) {
 async function canAssignObjectiveTo(assigner, targetUser) {
   if (roles.isAdmin(assigner.role)) return true;
   if (assigner.role === 'gerente_operaciones') {
-    return targetUser.role === 'supervisor' || targetUser.role === 'staff_operaciones';
+    // Ronda 15, punto 1: antes sin restricción de sucursal; ahora solo
+    // Supervisores/Staff de SUS sucursales.
+    if (targetUser.role !== 'supervisor' && targetUser.role !== 'staff_operaciones') return false;
+    return sharesSucursalWithGerente(assigner.id, targetUser.id);
   }
   if (assigner.role === 'supervisor') {
     return targetUser.role === 'staff_operaciones' && (await sharesAreaWithSupervisor(assigner.id, targetUser.id));
@@ -164,22 +180,33 @@ async function attachExtras(obj) {
   return obj;
 }
 
+// Ronda 15, punto 1: antes alcanzaba con que CUALQUIERA de los asignados
+// fuera Supervisor/Staff (sin mirar sucursal); ahora además tiene que
+// compartir sucursal con el gerente que pregunta.
+async function hasGerenteScopedAssignee(gerenteId, objId) {
+  const ids = await objectiveAssigneeIds(objId);
+  if (ids.length === 0) return false;
+  const gerenteSucursales = await userSucursalIds(gerenteId);
+  if (gerenteSucursales.length === 0) return false;
+  const rows = await db.all(
+    `SELECT 1 FROM users u
+     JOIN user_sucursales us ON us.user_id = u.id
+     WHERE u.id IN (${ids.map(() => '?').join(',')}) AND u.role IN ('supervisor', 'staff_operaciones')
+       AND us.sucursal_id IN (${gerenteSucursales.map(() => '?').join(',')}) LIMIT 1`,
+    [...ids, ...gerenteSucursales]
+  );
+  return rows.length > 0;
+}
+
 async function canAccessObjective(user, obj) {
   if (roles.isAdmin(user.role)) return true;
   if (obj.assigned_by === user.id) return true;
   if (await isObjectiveAssignee(obj.id, user.id)) return true;
-  // Un Gerente de Operaciones ve todos los objetivos de Supervisores Y de
-  // Staff de Operaciones (sección 16: ve todo dentro de su alcance, que es
-  // toda Operaciones, sin restricción de área/sucursal) — alcanza con que
-  // CUALQUIERA de los asignados sea de esos roles.
+  // Un Gerente de Operaciones ve los objetivos de Supervisores Y de Staff
+  // de Operaciones de SUS sucursales (antes: sin restricción de
+  // área/sucursal — ver hasGerenteScopedAssignee).
   if (user.role === 'gerente_operaciones') {
-    const ids = await objectiveAssigneeIds(obj.id);
-    if (ids.length === 0) return false;
-    const rows = await db.all(
-      `SELECT 1 FROM users WHERE id IN (${ids.map(() => '?').join(',')}) AND role IN ('supervisor', 'staff_operaciones') LIMIT 1`,
-      ids
-    );
-    return rows.length > 0;
+    return hasGerenteScopedAssignee(user.id, obj.id);
   }
   return false;
 }
@@ -192,13 +219,7 @@ async function canReviewObjective(user, obj) {
   if (roles.isAdmin(user.role)) return true;
   if (obj.assigned_by === user.id) return true;
   if (user.role === 'gerente_operaciones') {
-    const ids = await objectiveAssigneeIds(obj.id);
-    if (ids.length === 0) return false;
-    const rows = await db.all(
-      `SELECT 1 FROM users WHERE id IN (${ids.map(() => '?').join(',')}) AND role IN ('supervisor', 'staff_operaciones') LIMIT 1`,
-      ids
-    );
-    return rows.length > 0;
+    return hasGerenteScopedAssignee(user.id, obj.id);
   }
   return false;
 }
@@ -219,19 +240,26 @@ function register(router) {
     if (roles.isAdmin(user.role)) {
       rows = await db.all('SELECT * FROM personal_objectives ORDER BY id DESC');
     } else if (user.role === 'gerente_operaciones') {
-      // Sección 16: ve todos los objetivos dentro de su alcance (toda
-      // Operaciones: Supervisores Y Staff de Operaciones, sin restricción de
-      // área), más los que él mismo asignó. Sección 13: ahora "de quién es"
-      // se decide por CUALQUIERA de sus asignados (tabla puente), no solo
-      // por un único assigned_to.
-      rows = await db.all(
-        `SELECT DISTINCT po.* FROM personal_objectives po
-         LEFT JOIN personal_objective_assignees poa ON poa.objective_id = po.id
-         LEFT JOIN users u ON u.id = poa.user_id
-         WHERE u.role IN ('supervisor', 'staff_operaciones') OR po.assigned_by = ?
-         ORDER BY po.id DESC`,
-        [user.id]
-      );
+      // Sección 16: ve los objetivos dentro de su alcance (Supervisores Y
+      // Staff de Operaciones), más los que él mismo asignó. Ronda 15, punto
+      // 1: ahora acotado a SUS sucursales (antes sin restricción). Sección
+      // 13: "de quién es" se decide por CUALQUIERA de sus asignados (tabla
+      // puente), no solo por un único assigned_to.
+      const gerenteSucursales = await userSucursalIds(user.id);
+      if (gerenteSucursales.length === 0) {
+        rows = await db.all('SELECT * FROM personal_objectives WHERE assigned_by = ? ORDER BY id DESC', [user.id]);
+      } else {
+        rows = await db.all(
+          `SELECT DISTINCT po.* FROM personal_objectives po
+           LEFT JOIN personal_objective_assignees poa ON poa.objective_id = po.id
+           LEFT JOIN users u ON u.id = poa.user_id
+           LEFT JOIN user_sucursales us ON us.user_id = u.id
+           WHERE (u.role IN ('supervisor', 'staff_operaciones') AND us.sucursal_id IN (${gerenteSucursales.map(() => '?').join(',')}))
+              OR po.assigned_by = ?
+           ORDER BY po.id DESC`,
+          [...gerenteSucursales, user.id]
+        );
+      }
     } else if (user.role === 'supervisor' || user.role === 'staff_operaciones') {
       rows = await db.all(
         `SELECT DISTINCT po.* FROM personal_objectives po
@@ -314,7 +342,7 @@ function register(router) {
     const objId = result.lastInsertRowid;
     await setObjectiveAssignees(objId, ids);
     for (const dataUrl of (images || [])) {
-      if (typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) {
+      if (typeof dataUrl === 'string' && !validateImageDataUrl(dataUrl)) {
         await db.run('INSERT INTO personal_objective_images (objective_id, data_url) VALUES (?, ?)', [objId, dataUrl]);
       }
     }
@@ -452,8 +480,8 @@ function register(router) {
     if (!obj) { res.json({ error: 'Objetivo no encontrado' }, 404); return; }
     if (!roles.isAdmin(user.role) && obj.assigned_by !== user.id) { res.json({ error: 'No tenés permiso' }, 403); return; }
     const { data_url } = req.body || {};
-    if (!data_url || !data_url.startsWith('data:image/')) { res.json({ error: 'Imagen inválida' }, 400); return; }
-    if (data_url.length > 3_500_000) { res.json({ error: 'La imagen es muy pesada, probá con otra' }, 400); return; }
+    const imgErr = validateImageDataUrl(data_url, { maxBytes: 3_500_000 });
+    if (imgErr) { res.json({ error: imgErr }, 400); return; }
     const result = await db.run('INSERT INTO personal_objective_images (objective_id, data_url) VALUES (?, ?)', [obj.id, data_url]);
     res.json({ id: result.lastInsertRowid });
   });
@@ -489,11 +517,13 @@ function register(router) {
     // este seguimiento puntual (no un único "el asignado", ahora que puede
     // haber varios con roles distintos).
     const photoRequired = user.role !== 'staff_operaciones';
-    if (photoRequired && (!photo_data_url || !photo_data_url.startsWith('data:image/'))) {
+    if (photoRequired && !photo_data_url) {
       res.json({ error: 'La foto de evidencia es obligatoria' }, 400); return;
     }
-    if (photo_data_url && !photo_data_url.startsWith('data:image/')) { res.json({ error: 'Imagen inválida' }, 400); return; }
-    if (photo_data_url && photo_data_url.length > 3_500_000) { res.json({ error: 'La imagen es muy pesada, probá con otra' }, 400); return; }
+    if (photo_data_url) {
+      const imgErr = validateImageDataUrl(photo_data_url, { maxBytes: 3_500_000 });
+      if (imgErr) { res.json({ error: imgErr }, 400); return; }
+    }
     const result = await db.run(
       'INSERT INTO personal_objective_checkins (objective_id, note, photo_data_url, created_by) VALUES (?, ?, ?, ?)',
       [obj.id, note.trim(), photo_data_url || null, user.id]
@@ -577,14 +607,29 @@ function register(router) {
     const user = requireAuth(req, res);
     if (!user) return;
 
-    const supRows = (roles.isAdmin(user.role) || user.role === 'gerente_operaciones')
-      ? await db.all(`SELECT e.*, u.name AS user_name, cb.name AS evaluated_by_name FROM evaluations e
-                       JOIN users u ON u.id = e.supervisor_id LEFT JOIN users cb ON cb.id = e.created_by ORDER BY e.id DESC`)
-      : (user.role === 'supervisor'
-        ? await db.all(`SELECT e.*, u.name AS user_name, cb.name AS evaluated_by_name FROM evaluations e
+    // Ronda 15, punto 1: gerente_operaciones ya no ve evaluaciones de
+    // CUALQUIER supervisor — solo las de los suyos (admin/directora siguen
+    // sin restricción).
+    let supRows;
+    if (roles.isAdmin(user.role)) {
+      supRows = await db.all(`SELECT e.*, u.name AS user_name, cb.name AS evaluated_by_name FROM evaluations e
+                       JOIN users u ON u.id = e.supervisor_id LEFT JOIN users cb ON cb.id = e.created_by ORDER BY e.id DESC`);
+    } else if (user.role === 'gerente_operaciones') {
+      const allowed = await userSucursalIds(user.id);
+      supRows = allowed.length === 0 ? [] : await db.all(
+        `SELECT e.*, u.name AS user_name, cb.name AS evaluated_by_name FROM evaluations e
+         JOIN users u ON u.id = e.supervisor_id LEFT JOIN users cb ON cb.id = e.created_by
+         WHERE EXISTS (SELECT 1 FROM user_sucursales us WHERE us.user_id = e.supervisor_id AND us.sucursal_id IN (${allowed.map(() => '?').join(',')}))
+         ORDER BY e.id DESC`,
+        allowed
+      );
+    } else if (user.role === 'supervisor') {
+      supRows = await db.all(`SELECT e.*, u.name AS user_name, cb.name AS evaluated_by_name FROM evaluations e
                          JOIN users u ON u.id = e.supervisor_id LEFT JOIN users cb ON cb.id = e.created_by
-                         WHERE e.supervisor_id = ? ORDER BY e.id DESC`, [user.id])
-        : []);
+                         WHERE e.supervisor_id = ? ORDER BY e.id DESC`, [user.id]);
+    } else {
+      supRows = [];
+    }
     const staffRows = (roles.isAdmin(user.role) || user.role === 'supervisor' || user.role === 'staff_operaciones')
       ? await db.all(`SELECT se.*, u.name AS user_name, cb.name AS evaluated_by_name FROM staff_evaluations se
                        JOIN users u ON u.id = se.staff_id LEFT JOIN users cb ON cb.id = se.evaluated_by
@@ -620,6 +665,9 @@ function register(router) {
       if (!roles.EVAL_SUPERVISOR_ROLES.includes(user.role)) { res.json({ error: 'No tenés permiso para evaluar Supervisores' }, 403); return; }
       const target = await db.get('SELECT * FROM users WHERE id = ? AND active = 1', [user_id]);
       if (!target || target.role !== 'supervisor') { res.json({ error: 'Elegí un Supervisor válido' }, 400); return; }
+      if (user.role === 'gerente_operaciones' && !(await sharesSucursalWithGerente(user.id, target.id))) {
+        res.json({ error: 'Ese Supervisor no pertenece a tu sucursal' }, 403); return;
+      }
       const result = await db.run(
         `INSERT INTO evaluations (supervisor_id, period_label, score, notes, created_by) VALUES (?, ?, ?, ?, ?)`,
         [user_id, today, scoreNum, notes || null, user.id]

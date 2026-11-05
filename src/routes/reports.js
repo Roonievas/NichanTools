@@ -2,6 +2,7 @@ const db = require('../db');
 const { requireAuth } = require('../middleware/auth');
 const roles = require('../roles');
 const { buildXlsxBuffer } = require('../xlsx-writer');
+const audit = require('../audit');
 
 // ---------------------------------------------------------------------
 // Reportes: 4 paneles (Tablero de Operaciones, Mi Tablero, Tablero de
@@ -40,12 +41,19 @@ async function userSucursalIds(userId) {
 async function fetchOperacionesRows(user, { from, to, statuses }) {
   const clauses = ['t.is_personal = 0'];
   const params = [];
+  // Ronda 15, punto 1: alcance de área (isOpsUnrestricted, sin cambios) y
+  // alcance de sucursal (isSucursalUnrestricted, nuevo) son dos chequeos
+  // independientes — gerente_operaciones sigue sin restricción de área
+  // pero ahora SÍ queda acotado a sus sucursales.
   if (!roles.isAdmin(user.role) && !roles.isOpsUnrestricted(user.role)) {
     const allowedAreas = await userAreaIds(user.id);
-    const allowedSucursales = await userSucursalIds(user.id);
-    if (allowedAreas.length === 0 || allowedSucursales.length === 0) return [];
+    if (allowedAreas.length === 0) return [];
     clauses.push(`t.area_id IN (${allowedAreas.map(() => '?').join(',')})`);
     params.push(...allowedAreas);
+  }
+  if (!roles.isSucursalUnrestricted(user.role)) {
+    const allowedSucursales = await userSucursalIds(user.id);
+    if (allowedSucursales.length === 0) return [];
     clauses.push(`t.sucursal_id IN (${allowedSucursales.map(() => '?').join(',')})`);
     params.push(...allowedSucursales);
   }
@@ -177,7 +185,13 @@ function mantenimientoToSheetRows(rows) {
 // evaluaciones de Staff), cada uno en su propia hoja del Excel.
 // ---------------------------------------------------------------------
 async function fetchObjetivosSheets(user, { from, to, statuses }) {
-  const canSeeAll = roles.isAdmin(user.role) || user.role === 'gerente_operaciones';
+  const canSeeAll = roles.isAdmin(user.role) || user.role === 'gerente_operaciones'; // Gerencia-tier: sin cambios
+  // Ronda 15, punto 1: gerente_operaciones sigue siendo "Gerencia" para
+  // estas hojas (evalúa/ve evaluaciones de Supervisores y Staff), pero
+  // ahora acotado a sus sucursales — admin_general/directora_operaciones
+  // siguen sin restricción.
+  const isGerenteOps = user.role === 'gerente_operaciones';
+  const gerenteSucursales = isGerenteOps ? await userSucursalIds(user.id) : null;
 
   // Hoja 1: períodos (percap + sub-objetivos), visibles para todos (como en
   // la pantalla de Objetivos existente).
@@ -200,6 +214,14 @@ async function fetchObjetivosSheets(user, { from, to, statuses }) {
     const clauses = [];
     const params = [];
     if (user.role === 'supervisor') { clauses.push('e.supervisor_id = ?'); params.push(user.id); }
+    if (isGerenteOps) {
+      if (gerenteSucursales.length === 0) {
+        clauses.push('1 = 0');
+      } else {
+        clauses.push(`EXISTS (SELECT 1 FROM user_sucursales us WHERE us.user_id = e.supervisor_id AND us.sucursal_id IN (${gerenteSucursales.map(() => '?').join(',')}))`);
+        params.push(...gerenteSucursales);
+      }
+    }
     if (from) { clauses.push('e.created_at >= ?'); params.push(from); }
     if (to) { clauses.push('e.created_at <= ?'); params.push(`${to} 23:59:59`); }
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
@@ -219,11 +241,23 @@ async function fetchObjetivosSheets(user, { from, to, statuses }) {
   const objParams = [];
   if (!roles.isAdmin(user.role)) {
     if (user.role === 'gerente_operaciones') {
-      objClauses.push(`(EXISTS (
-        SELECT 1 FROM personal_objective_assignees poa JOIN users u ON u.id = poa.user_id
-        WHERE poa.objective_id = po.id AND u.role IN ('supervisor', 'staff_operaciones')
-      ) OR po.assigned_by = ?)`);
-      objParams.push(user.id);
+      // Ronda 15, punto 1: antes veía los objetivos de CUALQUIER
+      // supervisor/staff (sin restricción de sucursal); ahora solo los de
+      // sus propias sucursales — salvo los que él mismo asignó, que sigue
+      // viendo siempre (igual que antes).
+      if (gerenteSucursales.length === 0) {
+        objClauses.push('po.assigned_by = ?');
+        objParams.push(user.id);
+      } else {
+        objClauses.push(`(EXISTS (
+          SELECT 1 FROM personal_objective_assignees poa
+          JOIN users u ON u.id = poa.user_id
+          JOIN user_sucursales us ON us.user_id = u.id
+          WHERE poa.objective_id = po.id AND u.role IN ('supervisor', 'staff_operaciones')
+            AND us.sucursal_id IN (${gerenteSucursales.map(() => '?').join(',')})
+        ) OR po.assigned_by = ?)`);
+        objParams.push(...gerenteSucursales, user.id);
+      }
     } else {
       objClauses.push(`(EXISTS (
         SELECT 1 FROM personal_objective_assignees poa WHERE poa.objective_id = po.id AND poa.user_id = ?
@@ -295,6 +329,14 @@ async function fetchObjetivosSheets(user, { from, to, statuses }) {
     const params = [];
     if (user.role === 'supervisor') { clauses.push('se.evaluated_by = ?'); params.push(user.id); }
     if (user.role === 'staff_operaciones') { clauses.push('se.staff_id = ?'); params.push(user.id); }
+    if (isGerenteOps) {
+      if (gerenteSucursales.length === 0) {
+        clauses.push('1 = 0');
+      } else {
+        clauses.push(`EXISTS (SELECT 1 FROM user_sucursales us WHERE us.user_id = se.staff_id AND us.sucursal_id IN (${gerenteSucursales.map(() => '?').join(',')}))`);
+        params.push(...gerenteSucursales);
+      }
+    }
     if (from) { clauses.push('se.created_at >= ?'); params.push(from); }
     if (to) { clauses.push('se.created_at <= ?'); params.push(`${to} 23:59:59`); }
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
@@ -356,6 +398,7 @@ function register(router) {
       sheets = [{ name: mod.sheetName, rows: mod.toSheet(rows) }];
     }
     const buf = buildXlsxBuffer(sheets);
+    await audit.log(req, { action: 'data_export', targetType: 'reporte', detail: `exportó el reporte "${req.query.module}" a Excel` });
     res.writeHead(200, {
       'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       'Content-Disposition': `attachment; filename="reporte-${req.query.module}-${new Date().toISOString().slice(0, 10)}.xlsx"`,

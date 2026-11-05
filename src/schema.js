@@ -334,6 +334,14 @@ async function init() {
   await migrateRutinaSupervisorColumn(isPg);
   await migrateRutinaInstanceCommentsTable(isPg);
   await migrateRutinaInstanceReadsTable(isPg);
+
+  // ---------------------------------------------------------------------
+  // Ronda 15, punto 5: registro de auditoría — quién crea/edita/borra
+  // usuarios, cambia contraseñas y exporta datos, con fecha e IP, visible
+  // solo para admin_general (ver src/audit.js y routes/users.js/backup.js/
+  // reports.js/devoluciones.js).
+  // ---------------------------------------------------------------------
+  await migrateAuditLogTable(isPg);
 }
 
 // Agrega columnas nuevas a "tasks" si vienen de una versión anterior de la
@@ -1820,6 +1828,41 @@ async function migrateRonda10Indexes() {
     CREATE INDEX IF NOT EXISTS people_profiles_archived_idx ON people_profiles(archived);
     CREATE INDEX IF NOT EXISTS feedback_entries_person_id_idx ON feedback_entries(person_id);
     CREATE INDEX IF NOT EXISTS feedback_entries_fecha_idx ON feedback_entries(fecha);
+  `);
+}
+
+// Ronda 15, punto 5: tabla de auditoría. "actor_id" puede quedar NULL (por
+// ejemplo, un intento de login fallido contra un usuario inexistente no
+// tiene actor conocido) — se guarda igual "actor_name"/"actor_role" como
+// texto plano por las dudas de que el usuario actor se borre después (no
+// hay ON DELETE CASCADE a propósito: el registro de auditoría tiene que
+// sobrevivir aunque el usuario que hizo la acción, o el usuario afectado,
+// se borren más adelante). "target_id" es quién/qué fue afectado (otro
+// usuario, un backup, una exportación); "detail" es texto libre corto
+// (ej. "rol: supervisor -> staff_operaciones"), nunca datos sensibles
+// (nunca password_hash ni la contraseña en texto plano).
+async function migrateAuditLogTable(isPg) {
+  const idType = isPg ? 'SERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
+  const ts = isPg ? 'TIMESTAMP' : 'TEXT';
+  const now = isPg ? '(NOW())' : "(datetime('now'))";
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS audit_log (
+      id ${idType},
+      action TEXT NOT NULL,
+      actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      actor_name TEXT,
+      actor_role TEXT,
+      target_type TEXT,
+      target_id INTEGER,
+      detail TEXT,
+      ip TEXT,
+      created_at ${ts} DEFAULT ${now}
+    );
+  `);
+  await db.exec(`
+    CREATE INDEX IF NOT EXISTS audit_log_created_at_idx ON audit_log(created_at);
+    CREATE INDEX IF NOT EXISTS audit_log_actor_id_idx ON audit_log(actor_id);
+    CREATE INDEX IF NOT EXISTS audit_log_action_idx ON audit_log(action);
   `);
 }
 

@@ -63,6 +63,12 @@
     document.getElementById('errorMsg').textContent = 'Tu sesión se cerró automáticamente por 120 minutos de inactividad.';
   } else if (motivo === 'sesion') {
     document.getElementById('errorMsg').textContent = 'Tu sesión ya no es válida. Iniciá sesión de nuevo.';
+  } else if (motivo === 'password_cambiada') {
+    // Ronda 15, punto 2: cambiar la contraseña cierra todas las sesiones
+    // de esa cuenta (ver PATCH /api/me/password) — hay que iniciar sesión
+    // de nuevo con la contraseña nueva.
+    document.getElementById('errorMsg').classList.add('ok-msg');
+    document.getElementById('errorMsg').textContent = 'Contraseña actualizada. Iniciá sesión de nuevo con tu nueva contraseña.';
   }
   // Si ya hay sesión activa, saltar directo al tablero (salvo que esa
   // cuenta todavía tenga pendiente el cambio de contraseña obligatorio —

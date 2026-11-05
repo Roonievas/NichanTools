@@ -44,6 +44,8 @@ const db = require('../db');
 const { requireAuth } = require('../middleware/auth');
 const roles = require('../roles');
 const { buildXlsxBuffer } = require('../xlsx-writer');
+const audit = require('../audit');
+const { validateImageDataUrl } = require('../image-validate');
 const {
   RUTINA_SECTORS, RUTINA_RESPONSIBLE_TYPES, RUTINA_FREQUENCIES, RUTINA_MOMENTS, RUTINA_INSTANCE_STATUSES,
 } = require('../schema');
@@ -571,15 +573,37 @@ async function ensureRutinasUpToDate(toStrAtLeast) {
 // Permisos (punto B4).
 // ---------------------------------------------------------------------
 function isManager(role) { return roles.RUTINAS_MANAGE_INSTANCE_ROLES.includes(role); }
+// "Gerencia" a los efectos de Rutinas (puede crear plantillas, asignar
+// supervisor a cargo, etc.) — esto NO cambió en la Ronda 15: sigue siendo
+// admin_general/directora_operaciones/gerente_operaciones, los tres por
+// igual. Lo que cambió es que, de esos tres, ya no todos ven/actúan sobre
+// TODAS las sucursales — ver canManagerAccessSucursal y
+// sucursalAllowedForTemplates más abajo, que son los que ahora distinguen
+// "Gerencia sin restricción de sucursal" (solo Admin/Directora) de
+// "Gerencia acotada a sus sucursales" (Gerente de Operaciones).
 function isUnrestricted(role) { return roles.isRutinasUnrestricted(role); }
 
+// Ronda 15, punto 1: antes, CUALQUIER rol "unrestricted" (incluido Gerente
+// de Operaciones) pasaba siempre acá, sin mirar sus sucursales asignadas.
+// Ahora solo Admin/Directora (isSucursalUnrestricted) pasan sin chequeo;
+// Gerente de Operaciones queda en la MISMA rama que Supervisor, con el
+// mismo chequeo contra user_sucursales.
 async function canManagerAccessSucursal(user, sucursalId) {
-  if (isUnrestricted(user.role)) return true;
-  if (user.role === 'supervisor') {
+  if (roles.isSucursalUnrestricted(user.role)) return true;
+  if (user.role === 'supervisor' || user.role === 'gerente_operaciones') {
     const ids = await userSucursalIds(user.id);
     return ids.includes(sucursalId);
   }
   return false;
+}
+
+// Mismo criterio que canManagerAccessSucursal, para decidir si una
+// plantilla (rutina_templates, no una instancia puntual) es de una
+// sucursal que esta Gerencia puede gestionar.
+async function sucursalAllowedForTemplates(user, sucursalId) {
+  if (roles.isSucursalUnrestricted(user.role)) return true;
+  const ids = await userSucursalIds(user.id);
+  return ids.includes(Number(sucursalId));
 }
 
 // Quién puede hacer el trabajo DE LA RUTINA en sí (empezar/terminar/
@@ -873,12 +897,27 @@ function register(router) {
     if (!user) return;
     if (!roles.canManageRutinaTemplates(user.role)) { res.json({ error: 'No tenés acceso a las plantillas de Rutinas' }, 403); return; }
     const { sucursal_id } = req.query;
+    // Ronda 15, punto 1: si pide una sucursal puntual que no es suya, 403 en
+    // vez de devolverle igual la lista (antes no se chequeaba nada acá).
+    if (sucursal_id && !(await sucursalAllowedForTemplates(user, sucursal_id))) {
+      res.json({ error: 'No tenés acceso a esa sucursal' }, 403); return;
+    }
     // Ronda 9 (punto 4): las plantillas eliminadas (soft-delete) nunca
     // aparecen en el listado, aunque su historial de instancias pasadas siga
     // existiendo en la base para no perder el registro.
     const clauses = ['(deleted IS NULL OR deleted = 0)'];
     const params = [];
-    if (sucursal_id) { clauses.push('sucursal_id = ?'); params.push(Number(sucursal_id)); }
+    if (sucursal_id) {
+      clauses.push('sucursal_id = ?'); params.push(Number(sucursal_id));
+    } else if (!roles.isSucursalUnrestricted(user.role)) {
+      // Ronda 15, punto 1: sin filtro puntual, Gerente de Operaciones ve
+      // solo las plantillas de SUS sucursales (antes veía todas, de
+      // cualquier sucursal, igual que Admin/Directora).
+      const allowed = await userSucursalIds(user.id);
+      if (allowed.length === 0) { res.json([]); return; }
+      clauses.push(`sucursal_id IN (${allowed.map(() => '?').join(',')})`);
+      params.push(...allowed);
+    }
     const where = `WHERE ${clauses.join(' AND ')}`;
     const templates = await db.all(`SELECT * FROM rutina_templates ${where} ORDER BY active DESC, title`, params);
     if (templates.length > 0) {
@@ -920,6 +959,7 @@ function register(router) {
     if (!roles.canManageRutinaTemplates(user.role)) { res.json({ error: 'No tenés acceso a las plantillas de Rutinas' }, 403); return; }
     const tpl = await db.get('SELECT * FROM rutina_templates WHERE id = ?', [req.params.id]);
     if (!tpl) { res.json({ error: 'Plantilla no encontrada' }, 404); return; }
+    if (!(await sucursalAllowedForTemplates(user, tpl.sucursal_id))) { res.json({ error: 'No tenés acceso a esta plantilla' }, 403); return; }
     const allItems = await db.all('SELECT * FROM rutina_template_items WHERE template_id = ? ORDER BY position, id', [tpl.id]);
     tpl.items = allItems.filter((i) => i.version === 'A' || i.version == null).map((i) => ({ id: i.id, title: i.title }));
     tpl.items_b = allItems.filter((i) => i.version === 'B').map((i) => ({ id: i.id, title: i.title }));
@@ -960,6 +1000,9 @@ function register(router) {
     if (err) { res.json({ error: err }, 400); return; }
     const sucursal = await db.get('SELECT id FROM sucursales WHERE id = ?', [body.sucursal_id]);
     if (!sucursal) { res.json({ error: 'La sucursal elegida no existe' }, 400); return; }
+    // Ronda 15, punto 1: Gerente de Operaciones solo puede crear plantillas
+    // para SU sucursal (antes podía elegir cualquiera).
+    if (!(await sucursalAllowedForTemplates(user, body.sucursal_id))) { res.json({ error: 'No tenés acceso a esa sucursal' }, 403); return; }
     const result = await db.run(
       `INSERT INTO rutina_templates
         (title, description, sucursal_id, sector, responsible_type, frequency_type, weekdays, quincenal_week,
@@ -993,6 +1036,11 @@ function register(router) {
     if (!roles.canManageRutinaTemplates(user.role)) { res.json({ error: 'No tenés acceso a las plantillas de Rutinas' }, 403); return; }
     const tpl = await db.get('SELECT * FROM rutina_templates WHERE id = ?', [req.params.id]);
     if (!tpl) { res.json({ error: 'Plantilla no encontrada' }, 404); return; }
+    // Ronda 15, punto 1: no puede ni ver/editar una plantilla de una
+    // sucursal que no es la suya, aunque la haya creado él mismo (no
+    // debería poder pasar de ahora en más, pero cubre el caso de una
+    // plantilla vieja o de una sucursal que le sacaron después).
+    if (!(await sucursalAllowedForTemplates(user, tpl.sucursal_id))) { res.json({ error: 'No tenés acceso a esta plantilla' }, 403); return; }
     // Ronda 10, punto 2: ver canEditTemplate() — quien la creó, o
     // admin_general como respaldo, siempre puede. El resto, no.
     if (!canEditTemplate(tpl, user)) { res.json({ error: 'Solo quien creó esta rutina (o Administración General) puede modificarla' }, 403); return; }
@@ -1003,6 +1051,9 @@ function register(router) {
     if (err) { res.json({ error: err }, 400); return; }
     const sucursal = await db.get('SELECT id FROM sucursales WHERE id = ?', [merged.sucursal_id]);
     if (!sucursal) { res.json({ error: 'La sucursal elegida no existe' }, 400); return; }
+    // Ronda 15, punto 1: tampoco puede MOVER una plantilla a una sucursal
+    // ajena.
+    if (!(await sucursalAllowedForTemplates(user, merged.sucursal_id))) { res.json({ error: 'No tenés acceso a esa sucursal' }, 403); return; }
     // Ronda 9, punto 4 — CORRECCIÓN sobre el criterio de la ronda 8: antes,
     // editar la plantilla solo afectaba a las instancias que se generaran
     // de ahí en más; una instancia FUTURA que ya se había generado (porque
@@ -1186,6 +1237,7 @@ function register(router) {
     if (!roles.canManageRutinaTemplates(user.role)) { res.json({ error: 'No tenés acceso a las plantillas de Rutinas' }, 403); return; }
     const tpl = await db.get('SELECT * FROM rutina_templates WHERE id = ?', [req.params.id]);
     if (!tpl) { res.json({ error: 'Plantilla no encontrada' }, 404); return; }
+    if (!(await sucursalAllowedForTemplates(user, tpl.sucursal_id))) { res.json({ error: 'No tenés acceso a esta plantilla' }, 403); return; }
     const todayStr = toDateStr(new Date());
     const toRemove = await futureUnfinishedInstancesFor(tpl.id, todayStr);
     const ids = toRemove.map((r) => r.id);
@@ -1199,6 +1251,7 @@ function register(router) {
     if (!roles.canManageRutinaTemplates(user.role)) { res.json({ error: 'No tenés acceso a las plantillas de Rutinas' }, 403); return; }
     const tpl = await db.get('SELECT * FROM rutina_templates WHERE id = ?', [req.params.id]);
     if (!tpl) { res.json({ error: 'Plantilla no encontrada' }, 404); return; }
+    if (!(await sucursalAllowedForTemplates(user, tpl.sucursal_id))) { res.json({ error: 'No tenés acceso a esta plantilla' }, 403); return; }
     // Ronda 10, punto 2: mismo criterio que PATCH, más arriba.
     if (!canEditTemplate(tpl, user)) { res.json({ error: 'Solo quien creó esta rutina (o Administración General) puede eliminarla' }, 403); return; }
     const todayStr = toDateStr(new Date());
@@ -1251,7 +1304,11 @@ function register(router) {
       'template_id NOT IN (SELECT id FROM rutina_templates WHERE deleted = 1)',
     ];
     const params = [from, to];
-    if (!isUnrestricted(user.role)) {
+    // Ronda 15, punto 1: antes era isUnrestricted() (dejaba pasar a Gerente
+    // de Operaciones sin filtro). Ahora isSucursalUnrestricted() -- solo
+    // Admin/Directora ven todas las sucursales acá; Gerente de Operaciones
+    // cae en la misma rama acotada que Supervisor.
+    if (!roles.isSucursalUnrestricted(user.role)) {
       const allowed = await userSucursalIds(user.id);
       if (allowed.length === 0) { res.json([]); return; }
       clauses.push(`sucursal_id IN (${allowed.map(() => '?').join(',')})`);
@@ -1291,7 +1348,11 @@ function register(router) {
     // Ronda 11, punto 1: mismo filtro que GET /instances, ver comentario ahí.
     const clauses = ['scheduled_date = ?', 'template_id NOT IN (SELECT id FROM rutina_templates WHERE deleted = 1)'];
     const params = [todayStr];
-    if (!isUnrestricted(user.role)) {
+    // Ronda 15, punto 1: antes era isUnrestricted() (dejaba pasar a Gerente
+    // de Operaciones sin filtro). Ahora isSucursalUnrestricted() -- solo
+    // Admin/Directora ven todas las sucursales acá; Gerente de Operaciones
+    // cae en la misma rama acotada que Supervisor.
+    if (!roles.isSucursalUnrestricted(user.role)) {
       const allowed = await userSucursalIds(user.id);
       if (allowed.length === 0) { res.json([]); return; }
       clauses.push(`sucursal_id IN (${allowed.map(() => '?').join(',')})`);
@@ -1389,6 +1450,11 @@ function register(router) {
     if (!isUnrestricted(user.role)) { res.json({ error: 'Solo Gerencia puede asignar el supervisor a cargo' }, 403); return; }
     const inst = await db.get('SELECT * FROM rutina_instances WHERE id = ?', [req.params.id]);
     if (!inst) { res.json({ error: 'Instancia no encontrada' }, 404); return; }
+    // Ronda 15, punto 1: Gerente de Operaciones es "Gerencia" (pasó el
+    // chequeo de arriba) pero ahora solo sobre SU sucursal -- antes no
+    // había ningún chequeo acá, así que (en teoría) hasta podía reasignar
+    // el supervisor a cargo de una instancia de una sucursal ajena.
+    if (!(await canManagerAccessSucursal(user, inst.sucursal_id))) { res.json({ error: 'No tenés acceso a esta sucursal' }, 403); return; }
     const { supervisor_id } = req.body || {};
     if (supervisor_id) {
       const target = await db.get('SELECT * FROM users WHERE id = ? AND role = ? AND active = 1', [Number(supervisor_id), 'supervisor']);
@@ -1419,6 +1485,16 @@ function register(router) {
       if (!supervisorRow) { res.json({ error: 'Elegí un supervisor activo válido' }, 400); return; }
     }
     const instances = await db.all(`SELECT id, sucursal_id FROM rutina_instances WHERE id IN (${numericIds.map(() => '?').join(',')})`, numericIds);
+    // Ronda 15, punto 1: mismo chequeo que la versión individual de arriba
+    // -- Gerente de Operaciones no puede tocar instancias de una sucursal
+    // que no tiene asignada, ni siquiera en el bulk.
+    if (!roles.isSucursalUnrestricted(user.role)) {
+      const allowedSucursales = await userSucursalIds(user.id);
+      if (instances.some((i) => !allowedSucursales.includes(i.sucursal_id))) {
+        res.json({ error: 'No tenés acceso a alguna de las sucursales elegidas' }, 403);
+        return;
+      }
+    }
     if (supervisorRow) {
       const sucIds = await userSucursalIds(supervisorRow.id);
       if (instances.some((i) => !sucIds.includes(i.sucursal_id))) {
@@ -1497,8 +1573,8 @@ function register(router) {
       const photo = photo_data_url || inst.photo_data_url;
       if (!photo) { res.json({ error: 'Esta rutina necesita una foto para marcarse como realizada' }, 400); return; }
       if (photo_data_url) {
-        if (!photo_data_url.startsWith('data:image/')) { res.json({ error: 'Imagen inválida' }, 400); return; }
-        if (photo_data_url.length > 3_500_000) { res.json({ error: 'La imagen es muy pesada, probá con otra' }, 400); return; }
+        const imgErr = validateImageDataUrl(photo_data_url, { maxBytes: 3_500_000 });
+        if (imgErr) { res.json({ error: imgErr }, 400); return; }
       }
     }
     const now = new Date().toISOString();
@@ -1651,8 +1727,8 @@ function register(router) {
     const { body, image_data_url } = req.body || {};
     if (!body || !body.trim()) { res.json({ error: 'El comentario no puede estar vacío' }, 400); return; }
     if (image_data_url !== undefined && image_data_url !== null) {
-      if (!image_data_url.startsWith('data:image/')) { res.json({ error: 'Imagen inválida' }, 400); return; }
-      if (image_data_url.length > 3_500_000) { res.json({ error: 'La imagen es muy pesada, probá con otra' }, 400); return; }
+      const imgErr = validateImageDataUrl(image_data_url, { maxBytes: 3_500_000 });
+      if (imgErr) { res.json({ error: imgErr }, 400); return; }
     }
     // Ronda 14, punto 3: comentar NO cuenta como "notificación al panel" (el
     // pedido es explícito: "sin notificaciones de panel") -- solo queda
@@ -1677,7 +1753,9 @@ function register(router) {
     await ensureRutinasUpToDate(to);
     const clauses = ['scheduled_date >= ?', 'scheduled_date <= ?'];
     const params = [from, to];
-    if (!isUnrestricted(user.role)) {
+    // Ronda 15, punto 1: isSucursalUnrestricted() en vez de isUnrestricted()
+    // -- Gerente de Operaciones exporta solo sus sucursales.
+    if (!roles.isSucursalUnrestricted(user.role)) {
       const allowed = await userSucursalIds(user.id);
       if (allowed.length === 0) { res.json({ error: 'No tenés sucursales asignadas' }, 400); return; }
       clauses.push(`sucursal_id IN (${allowed.map(() => '?').join(',')})`);
@@ -1731,6 +1809,7 @@ function register(router) {
         entry.total > 0 ? Math.round((entry.validadas / entry.total) * 100) : 0,
       ])];
     const buf = buildXlsxBuffer([{ name: 'Rutinas', rows }, { name: 'Cumplimiento por supervisor', rows: complianceRows }]);
+    await audit.log(req, { action: 'data_export', targetType: 'rutinas', detail: `exportó Rutinas a Excel (${from} a ${to})` });
     res.writeHead(200, {
       'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       'Content-Disposition': `attachment; filename="rutinas-${from}-a-${to}.xlsx"`,
