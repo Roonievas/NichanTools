@@ -469,8 +469,8 @@ async function saveEditUser() {
   const name = document.getElementById('editUserName').value.trim();
   const role = document.getElementById('editUserRole').value;
   const birth_date = document.getElementById('editUserBirthDate').value || null;
-  const area_ids = [...document.querySelectorAll('#editUserAreas input:checked')].map((el) => Number(el.value));
-  const sucursal_ids = [...document.querySelectorAll('#editUserSucursales input:checked')].map((el) => Number(el.value));
+  const area_ids = [...document.querySelectorAll('#editUserAreas input:checked:not(.ms-select-all-cb)')].map((el) => Number(el.value));
+  const sucursal_ids = [...document.querySelectorAll('#editUserSucursales input:checked:not(.ms-select-all-cb)')].map((el) => Number(el.value));
   const errorMsg = document.getElementById('editUserError');
   if (!name) { errorMsg.textContent = 'El nombre es obligatorio'; return; }
   try {
@@ -506,8 +506,8 @@ async function createUser() {
   const password = document.getElementById('newUserPassword').value;
   const role = document.getElementById('newUserRole').value;
   const birth_date = document.getElementById('newUserBirthDate').value || null;
-  const area_ids = [...document.querySelectorAll('#newUserAreas input:checked')].map((el) => Number(el.value));
-  const sucursal_ids = [...document.querySelectorAll('#newUserSucursales input:checked')].map((el) => Number(el.value));
+  const area_ids = [...document.querySelectorAll('#newUserAreas input:checked:not(.ms-select-all-cb)')].map((el) => Number(el.value));
+  const sucursal_ids = [...document.querySelectorAll('#newUserSucursales input:checked:not(.ms-select-all-cb)')].map((el) => Number(el.value));
   const errorMsg = document.getElementById('newUserError');
   errorMsg.textContent = '';
   if (!name || !username || !password) { errorMsg.textContent = 'Completá nombre, usuario y contraseña'; return; }
