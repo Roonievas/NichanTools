@@ -9,11 +9,20 @@
 <body>
 <div class="topbar" id="topbar"></div>
 <div class="container">
+  <!-- Ronda 16, punto 5: se saca la pestaña "Evaluación" (evaluación
+       unificada Rol -> Usuario, GET/POST /api/objective-evaluations) de al
+       lado de "Objetivos" — el pedido solo dice que "deja de mostrarse en
+       ese lugar", sin indicar una nueva ubicación, así que se quita el
+       acceso desde esta pantalla (botón + pill + todo el JS que la
+       armaba) sin tocar el backend ni los datos ya guardados: quedan
+       disponibles por si una ronda futura le asigna una pantalla propia. -->
   <div class="board-toolbar">
     <h1 style="margin:0">Objetivos</h1>
     <div class="view-toggle" id="viewToggle">
       <button id="viewObjBtn" class="active" data-view="objetivos">Objetivos</button>
-      <button id="viewEvalBtn" data-view="evaluacion">Evaluación</button>
+      <!-- Ronda 16, punto 4: pantalla nueva, oculta por defecto — solo se
+           muestra para roles.OBJ_TENDENCIA_ROLES (Directora/Admin/Gerente). -->
+      <button id="viewTendenciaBtn" data-view="tendencia" style="display:none;">Tendencia</button>
       <button id="viewFiltersBtn">☰ Filtros</button>
     </div>
   </div>
@@ -26,6 +35,7 @@
       <label>Rol</label>
       <select id="fRole">
         <option value="">Todos</option>
+        <option value="gerente_operaciones">Gerente de Operaciones</option>
         <option value="supervisor">Supervisor</option>
         <option value="staff_operaciones">Staff de Operaciones</option>
       </select>
@@ -62,6 +72,9 @@
               <th>Título</th>
               <th>Rol asignado</th>
               <th>Usuario(s) asignado(s)</th>
+              <th>Tipo</th>
+              <th>Meta</th>
+              <th>Hoy</th>
               <th>Fecha de inicio</th>
               <th>Fecha de fin</th>
               <th>Estado</th>
@@ -81,6 +94,27 @@
         <div class="field"><label>Fecha de inicio</label><input id="poStart" type="date" /></div>
         <div class="field"><label>Fecha de fin</label><input id="poEnd" type="date" /></div>
       </div>
+      <!-- Ronda 16, punto 2/3: el tipo se elige al asignar y queda fijo
+           (no se puede cambiar después — ver PATCH en personal_objectives.js).
+           "Numérico diario" muestra Meta+Unidad (para el semáforo); "Lista
+           de ítems" muestra en cambio la lista editable de ítems. -->
+      <div class="grid-2">
+        <div class="field">
+          <label>Tipo de objetivo</label>
+          <select id="poType">
+            <option value="numeric">Numérico diario</option>
+            <option value="list">Lista de ítems</option>
+          </select>
+        </div>
+      </div>
+      <div class="grid-2" id="poNumericFields">
+        <div class="field"><label>Meta de referencia</label><input id="poTarget" type="number" min="0" step="any" placeholder="Ej: 5000" /></div>
+        <div class="field"><label>Unidad</label><input id="poTargetUnit" placeholder="Ej: $, butacas, cantidad" /></div>
+      </div>
+      <div class="field" id="poListFields" style="display:none">
+        <label>Ítems (uno por línea)</label>
+        <textarea id="poItems" placeholder="Butaca fila 4 asiento 12&#10;Butaca fila 7 asiento 3"></textarea>
+      </div>
       <div class="field"><label>Descripción</label><textarea id="poDesc"></textarea></div>
       <div class="field"><label>Visualizar en (link externo, opcional)</label><input id="poLink" placeholder="https://..." /></div>
       <div class="field">
@@ -95,39 +129,32 @@
     </div>
   </div>
 
-  <!-- ===================== Pill EVALUACIÓN ===================== -->
-  <div id="evalView" style="display:none">
-    <div class="card-panel" id="newEvalPanel" style="display:none">
-      <h2>Nueva evaluación</h2>
-      <div class="grid-2">
-        <div class="field"><label>Rol</label><select id="evRole"></select></div>
-        <div class="field"><label>Usuario</label><select id="evUser"></select></div>
-        <div class="field"><label>Puntaje (1-10)</label><input id="evScore" type="number" min="1" max="10" step="0.5" /></div>
-        <div class="field"><label>Notas</label><input id="evNotes" /></div>
+  <!-- ===================== Pill TENDENCIA (Ronda 16, punto 4) =====================
+       Evolución de los objetivos numéricos en el tiempo — acumulado real
+       contra meta progresiva (el ritmo necesario para llegar a la meta del
+       período), con los mismos tres colores del semáforo; más un desglose
+       por supervisor. Oculta por defecto, solo para
+       roles.OBJ_TENDENCIA_ROLES. -->
+  <div id="tendenciaView" style="display:none">
+    <div class="card-panel">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+        <h2 style="margin:0">Tendencia de objetivos numéricos</h2>
+        <div class="field" style="margin:0;">
+          <label>Período</label>
+          <input type="month" id="tendenciaMonth" />
+        </div>
       </div>
-      <div class="error-msg" id="evError"></div>
-      <button class="btn" id="saveEvalBtn">Guardar evaluación</button>
+      <div id="tendenciaObjList"></div>
+      <div class="empty-state" id="tendenciaObjEmpty" style="display:none">No hay objetivos numéricos con meta en este período.</div>
     </div>
 
     <div class="card-panel">
-      <div class="table-scroll">
-        <table class="list-table" id="evalTable">
-          <thead>
-            <tr>
-              <th>Persona</th>
-              <th>Rol</th>
-              <th>Evaluado por</th>
-              <th>Fecha</th>
-              <th>Puntaje</th>
-              <th>Notas</th>
-            </tr>
-          </thead>
-          <tbody id="evalTableBody"></tbody>
-        </table>
-      </div>
-      <div class="empty-state" id="evalEmpty" style="display:none">Sin evaluaciones todavía.</div>
+      <h2 style="margin-top:0">Desglose por supervisor</h2>
+      <div id="tendenciaSupList"></div>
+      <div class="empty-state" id="tendenciaSupEmpty" style="display:none">No hay objetivos asignados a supervisores en este período.</div>
     </div>
   </div>
+
 </div>
 
 <script src="/js/api.js"></script>
@@ -137,10 +164,6 @@
 let currentUser = null;
 let allUsers = [];
 let allObjectives = [];
-let allEvaluations = [];
-let currentView = 'objetivos';
-let canEvalSupervisor = false;
-let canEvalStaff = false;
 // Sección 14: para la mini-forma "+ Nueva tarea" dentro del detalle de un
 // objetivo, se cargan una sola vez (no todo el tiempo) — mismo patrón de
 // caché que ya usa task-detail.js.
@@ -165,9 +188,13 @@ async function loadTaskPickerData() {
 // en personal_objectives.js), para que el selector nunca muestre a alguien
 // que el servidor va a rechazar igual.
 function objectiveAssignableTargets() {
+  // Ronda 16, punto 1: nuevo escalón — Directora/Admin ahora también
+  // pueden asignarle un objetivo directamente a un Gerente de Operaciones.
+  const canAssignToGerente = OBJ_ASSIGN_TO_GERENTE_ROLES.includes(currentUser.role);
   const canAssignToSupervisor = OBJ_ASSIGN_TO_SUPERVISOR_ROLES.includes(currentUser.role);
   const canAssignToStaff = OBJ_ASSIGN_TO_STAFF_ROLES.includes(currentUser.role);
   let targets = [];
+  if (canAssignToGerente) targets = targets.concat(allUsers.filter((u) => u.role === 'gerente_operaciones' && u.active));
   if (canAssignToSupervisor) targets = targets.concat(allUsers.filter((u) => u.role === 'supervisor' && u.active));
   if (canAssignToStaff) {
     const staffTargets = currentUser.role === 'supervisor'
@@ -183,6 +210,28 @@ const STATUS_LABEL = { pendiente: 'Pendiente', en_proceso: 'En proceso', finaliz
 // objetivo — un vocabulario distinto del de arriba (que es el de los
 // objetivos en sí).
 const TASK_STATUS_LABEL = { pendiente: 'Pendiente', en_progreso: 'En progreso', completada: 'Completada' };
+// Ronda 16, punto 2: emoji del semáforo (🔴 <50%, 🟡 50-89%, 🟢 ≥90% —
+// mismo criterio que semaphoreColor() en personal_objectives.js).
+const ITEM_STATUS_LABEL = { pendiente: 'Pendiente', hecho: 'Hecho', volvio_a_pasar: 'Volvió a pasar' };
+function semaphoreEmoji(color) {
+  if (color === 'green') return '🟢';
+  if (color === 'yellow') return '🟡';
+  if (color === 'red') return '🔴';
+  return '';
+}
+// Mismo criterio que semaphoreColor() en personal_objectives.js — se
+// reimplementa acá SOLO para pintar el historial de check-ins pasados (el
+// backend ya manda el color de HOY listo en obj.semaphore, pero no el de
+// cada check-in viejo del historial).
+function semaphoreColorClient(value, target) {
+  if (value === null || value === undefined) return null;
+  const t = Number(target);
+  if (!Number.isFinite(t) || t <= 0) return null;
+  const pct = (Number(value) / t) * 100;
+  if (pct >= 90) return 'green';
+  if (pct >= 50) return 'yellow';
+  return 'red';
+}
 
 (async () => {
   currentUser = await requireSession();
@@ -193,8 +242,6 @@ const TASK_STATUS_LABEL = { pendiente: 'Pendiente', en_progreso: 'En progreso', 
 
   allUsers = await Api.users();
 
-  document.getElementById('viewObjBtn').addEventListener('click', () => switchView('objetivos'));
-  document.getElementById('viewEvalBtn').addEventListener('click', () => switchView('evaluacion'));
   document.getElementById('viewFiltersBtn').addEventListener('click', () => {
     const open = document.getElementById('filterBar').classList.toggle('open');
     document.getElementById('viewFiltersBtn').classList.toggle('active', open);
@@ -226,33 +273,34 @@ const TASK_STATUS_LABEL = { pendiente: 'Pendiente', en_progreso: 'En progreso', 
       document.getElementById('cancelPersonalObjBtn').addEventListener('click', closeNewObjPanel);
       poAssigneeMs = renderMultiSelect(document.getElementById('poAssigneeWrap'), namedTargets, [], { placeholder: 'Elegí una o más personas' });
       document.getElementById('createPersonalObjBtn').addEventListener('click', createPersonalObjective);
+      document.getElementById('poType').addEventListener('change', updatePoTypeFields);
+      updatePoTypeFields();
     }
   }
 
-  // ---------------- Evaluación: quién puede cargar ----------------
-  canEvalSupervisor = EVAL_SUPERVISOR_ROLES.includes(currentUser.role);
-  canEvalStaff = EVAL_STAFF_ROLES.includes(currentUser.role);
-  if (canEvalSupervisor || canEvalStaff) {
-    document.getElementById('newEvalPanel').style.display = 'block';
-    const roleOpts = [];
-    if (canEvalSupervisor) roleOpts.push('supervisor');
-    if (canEvalStaff) roleOpts.push('staff_operaciones');
-    document.getElementById('evRole').innerHTML = roleOpts.map((r) => `<option value="${r}">${ROLE_LABEL[r]}</option>`).join('');
-    document.getElementById('evRole').addEventListener('change', populateEvalUserSelect);
-    populateEvalUserSelect();
-    document.getElementById('saveEvalBtn').addEventListener('click', saveEvaluation);
+  // ---------------- Tendencia (Ronda 16, punto 4) ----------------
+  if (OBJ_TENDENCIA_ROLES.includes(currentUser.role)) {
+    document.getElementById('viewObjBtn').addEventListener('click', () => switchObjView('objetivos'));
+    document.getElementById('viewTendenciaBtn').style.display = '';
+    document.getElementById('viewTendenciaBtn').addEventListener('click', () => switchObjView('tendencia'));
+    const monthInput = document.getElementById('tendenciaMonth');
+    monthInput.value = new Date().toISOString().slice(0, 7);
+    monthInput.addEventListener('change', () => loadTendencia(monthInput.value));
   }
 
   populateUserFilter();
-  await Promise.all([loadObjectives(), loadEvaluations()]);
+  await loadObjectives();
 })();
 
-function switchView(view) {
-  currentView = view;
+// Ronda 16, punto 4: toggle simple entre el tablero de Objetivos y
+// Tendencia (solo existe si OBJ_TENDENCIA_ROLES vio el botón — para el
+// resto de los roles "objetivos" es la única vista, igual que antes).
+function switchObjView(view) {
   document.getElementById('viewObjBtn').classList.toggle('active', view === 'objetivos');
-  document.getElementById('viewEvalBtn').classList.toggle('active', view === 'evaluacion');
+  document.getElementById('viewTendenciaBtn').classList.toggle('active', view === 'tendencia');
   document.getElementById('objView').style.display = view === 'objetivos' ? 'block' : 'none';
-  document.getElementById('evalView').style.display = view === 'evaluacion' ? 'block' : 'none';
+  document.getElementById('tendenciaView').style.display = view === 'tendencia' ? 'block' : 'none';
+  if (view === 'tendencia') loadTendencia(document.getElementById('tendenciaMonth').value);
 }
 
 // Usuario del filtro depende del Rol elegido (cascada Rol -> Usuario).
@@ -270,23 +318,8 @@ function populateUserFilter() {
   sel.innerHTML = '<option value="">Todos</option>' + options.map((u) => `<option value="${u.id}">${escapeHtml(u.name)}</option>`).join('');
 }
 
-function populateEvalUserSelect() {
-  const role = document.getElementById('evRole').value;
-  const sel = document.getElementById('evUser');
-  let targets = [];
-  if (role === 'supervisor') {
-    targets = allUsers.filter((u) => u.role === 'supervisor' && u.active);
-  } else if (role === 'staff_operaciones') {
-    targets = currentUser.role === 'supervisor'
-      ? allUsers.filter((u) => u.role === 'staff_operaciones' && u.active && u.areas.some((a) => currentUser.areas && currentUser.areas.some((ca) => ca.id === a.id)))
-      : allUsers.filter((u) => u.role === 'staff_operaciones' && u.active);
-  }
-  sel.innerHTML = targets.map((u) => `<option value="${u.id}">${escapeHtml(u.name)}</option>`).join('') || '<option value="">Sin personas disponibles</option>';
-}
-
 function applyFilters() {
   renderObjTable();
-  renderEvalTable();
 }
 
 function matchesCommonFilters(role, userId, dateInRange) {
@@ -327,17 +360,23 @@ function renderObjTable() {
     const assignees = o.assignees && o.assignees.length ? o.assignees : [];
     const roleLabel = assignees.length ? [...new Set(assignees.map((a) => ROLE_LABEL[a.role] || a.role))].join(', ') : (ROLE_LABEL[o.assigned_to_role] || o.assigned_to_role || '—');
     const nameLabel = assignees.length ? assignees.map((a) => escapeHtml(a.name)).join(', ') : escapeHtml(o.assigned_to_name || '—');
+    const typeLabel = o.obj_type === 'list' ? 'Lista de ítems' : 'Numérico diario';
+    const metaLabel = o.obj_type === 'list' ? `${o.progress}%` : (o.target_value != null ? `${o.target_value}${o.target_unit ? ' ' + escapeHtml(o.target_unit) : ''}` : '—');
+    const hoyLabel = o.obj_type === 'list' ? '—' : (o.today_value != null ? `${semaphoreEmoji(o.semaphore)} ${o.today_value}` : '—');
     return `
     <tr data-id="${o.id}">
       <td>${escapeHtml(o.title)}</td>
       <td>${roleLabel}</td>
       <td>${nameLabel}</td>
+      <td>${typeLabel}</td>
+      <td>${metaLabel}</td>
+      <td>${hoyLabel}</td>
       <td>${fmtDate(o.start_date)}</td>
       <td>${fmtDate(o.end_date)}</td>
       <td><span class="status-badge status-${o.display_status}">${STATUS_LABEL[o.display_status] || o.display_status}</span></td>
     </tr>
   `;
-  }).join('') || (allObjectives.length ? '' : `<tr><td colspan="6" style="color:var(--muted)">Sin resultados</td></tr>`);
+  }).join('') || (allObjectives.length ? '' : `<tr><td colspan="9" style="color:var(--muted)">Sin resultados</td></tr>`);
   body.querySelectorAll('tr[data-id]').forEach((row) => {
     row.addEventListener('click', () => openObjectiveDetail(Number(row.dataset.id)));
   });
@@ -350,6 +389,14 @@ function closeNewObjPanel() {
   document.getElementById('poError').textContent = '';
 }
 
+// Ronda 16, punto 2/3: muestra Meta+Unidad para "numeric" o la lista de
+// ítems para "list" (nunca los dos juntos).
+function updatePoTypeFields() {
+  const type = document.getElementById('poType').value;
+  document.getElementById('poNumericFields').style.display = type === 'numeric' ? '' : 'none';
+  document.getElementById('poListFields').style.display = type === 'list' ? '' : 'none';
+}
+
 async function createPersonalObjective() {
   const errorMsg = document.getElementById('poError');
   const title = document.getElementById('poTitle').value.trim();
@@ -358,22 +405,35 @@ async function createPersonalObjective() {
   const end_date = document.getElementById('poEnd').value;
   const description = document.getElementById('poDesc').value.trim();
   const external_link = document.getElementById('poLink').value.trim();
+  const obj_type = document.getElementById('poType').value;
+  const target_value = document.getElementById('poTarget').value.trim();
+  const target_unit = document.getElementById('poTargetUnit').value.trim();
+  const items = document.getElementById('poItems').value.split('\n').map((t) => t.trim()).filter((t) => t.length > 0);
   if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
   if (assignee_ids.length === 0) { errorMsg.textContent = 'Elegí a quién se lo asignás'; return; }
   if (!start_date || !end_date) { errorMsg.textContent = 'Las fechas de inicio y fin son obligatorias'; return; }
+  if (obj_type === 'list' && items.length === 0) { errorMsg.textContent = 'Agregá al menos un ítem a la lista'; return; }
   const files = [...document.getElementById('poImages').files];
   const images = [];
   for (const file of files) {
     try { images.push(await compressImage(file)); } catch { /* se omite si falla una imagen */ }
   }
   try {
-    await Api.createPersonalObjective({ title, description, start_date, end_date, assignee_ids, external_link, images });
+    await Api.createPersonalObjective({
+      title, description, start_date, end_date, assignee_ids, external_link, images,
+      obj_type, target_value: target_value || null, target_unit, items,
+    });
     document.getElementById('poTitle').value = '';
     document.getElementById('poDesc').value = '';
     document.getElementById('poStart').value = '';
     document.getElementById('poEnd').value = '';
     document.getElementById('poLink').value = '';
     document.getElementById('poImages').value = '';
+    document.getElementById('poType').value = 'numeric';
+    document.getElementById('poTarget').value = '';
+    document.getElementById('poTargetUnit').value = '';
+    document.getElementById('poItems').value = '';
+    updatePoTypeFields();
     if (poAssigneeMs) poAssigneeMs.setSelected([]);
     closeNewObjPanel();
     await loadObjectives();
@@ -383,7 +443,15 @@ async function createPersonalObjective() {
 async function openObjectiveDetail(id) {
   let obj;
   try { obj = await Api.personalObjective(id); } catch (err) { alert(err.message); return; }
-  const isAssigner = obj.assigned_by === currentUser.id || isAdmin(currentUser.role);
+  // Ronda 16, punto 1: "lo edita/gestiona quien lo asignó, o un rol por
+  // encima de él en la cascada" — admin_general sin restricción; el resto
+  // se resuelve con el mismo criterio que ya aplica el backend
+  // (canManageObjective), mirando el ROL de quien asignó originalmente
+  // (obj.assigned_by_role). Esto es solo para mostrar/ocultar botones —
+  // el backend lo vuelve a validar siempre.
+  const isAssigner = currentUser.role === 'admin_general'
+    || obj.assigned_by === currentUser.id
+    || (obj.assigned_by_role && isAboveInObjectiveCascade(currentUser.role, obj.assigned_by_role));
   // Sección 13: ahora puede haber varios asignados — "soy el/la asignado/a"
   // es cierto si estoy en esa lista, sin importar el orden.
   const isAssignee = (obj.assignees || []).some((a) => a.id === currentUser.id);
@@ -424,7 +492,7 @@ async function openObjectiveDetail(id) {
           </div>
         ` : ''}
         <div class="task-progress"><div class="fill ${progressColor(obj.progress)}" style="width:${obj.progress}%"></div></div>
-        <div class="progress-label"><span>Progreso (días con observación / días del período)</span><span>${obj.progress}%</span></div>
+        <div class="progress-label"><span>${obj.obj_type === 'list' ? 'Progreso (ítems hechos / ítems totales)' : 'Progreso (días con observación / días del período)'}</span><span>${obj.progress}%</span></div>
 
         <div class="drawer-section">
           <h3>Detalles</h3>
@@ -436,6 +504,15 @@ async function openObjectiveDetail(id) {
             </div>
             <div class="field"><label>Descripción</label><textarea id="editObjDesc">${escapeHtml(obj.description || '')}</textarea></div>
             <div class="field"><label>Visualizar en (link externo, opcional)</label><input id="editObjLink" value="${escapeHtml(obj.external_link || '')}" placeholder="https://..." /></div>
+            ${obj.obj_type === 'numeric' ? `
+              <!-- Ronda 16, punto 2: la meta/unidad se puede corregir después
+                   de asignado; el TIPO en sí no se puede cambiar (ver nota
+                   en el backend, PATCH /api/personal-objectives/:id). -->
+              <div class="grid-2">
+                <div class="field"><label>Meta de referencia</label><input id="editObjTarget" type="number" min="0" step="any" value="${obj.target_value != null ? obj.target_value : ''}" /></div>
+                <div class="field"><label>Unidad</label><input id="editObjTargetUnit" value="${escapeHtml(obj.target_unit || '')}" /></div>
+              </div>
+            ` : ''}
             <div class="error-msg" id="editObjError"></div>
             <div class="modal-actions">
               <button class="btn secondary small" id="cancelEditObjBtn">Cancelar</button>
@@ -450,6 +527,12 @@ async function openObjectiveDetail(id) {
             <div class="field"><label>Asignado por</label><div>${escapeHtml(obj.assigned_by_name || '—')}</div></div>
             <div class="field"><label>Fecha de inicio</label><div>${fmtDate(obj.start_date)}</div></div>
             <div class="field"><label>Fecha de fin</label><div>${fmtDate(obj.end_date)}</div></div>
+            <div class="field"><label>Tipo</label><div>${obj.obj_type === 'list' ? 'Lista de ítems' : 'Numérico diario'}</div></div>
+            ${obj.obj_type === 'numeric' ? `
+              <div class="field"><label>Meta</label><div>${obj.target_value != null ? `${obj.target_value}${obj.target_unit ? ' ' + escapeHtml(obj.target_unit) : ''}` : '—'}</div></div>
+              <div class="field"><label>Hoy</label><div>${obj.today_value != null ? `${semaphoreEmoji(obj.semaphore)} ${obj.today_value}` : '—'}</div></div>
+              <div class="field"><label>Acumulado del período</label><div>${obj.accumulated_value != null ? obj.accumulated_value : '—'}</div></div>
+            ` : ''}
           </div>
           ${obj.description ? `<div class="desc-readonly" style="margin-top:8px;">${linkifyHtml(obj.description)}</div>` : ''}
           ${obj.external_link ? `<p style="margin-top:8px;"><a href="${escapeHtml(obj.external_link)}" target="_blank" rel="noopener">🔗 Visualizar en enlace externo</a></p>` : ''}
@@ -487,6 +570,24 @@ async function openObjectiveDetail(id) {
             </div>
           ` : ''}
         </div>
+
+        ${obj.obj_type === 'list' ? `
+        <!-- Ronda 16, punto 3: "Lista de ítems" — cada ítem se marca
+             pendiente/hecho/volvió a pasar (caso de una butaca que vuelve a
+             sonar después de tratada); distinto de "Subtareas" de arriba
+             (un checklist genérico que ya existía para todo tipo de
+             objetivo, sin tocar). -->
+        <div class="drawer-section">
+          <h3>Ítems de la lista</h3>
+          <div id="objItemList"></div>
+          ${isAssigner ? `
+            <div style="display:flex; gap:8px; margin-top:8px;">
+              <input type="text" id="newObjItemInput" placeholder="Nuevo ítem" style="flex:1" />
+              <button class="btn small" id="addObjItemBtn">Agregar</button>
+            </div>
+          ` : ''}
+        </div>
+        ` : ''}
 
         <div class="drawer-section">
           <h3>Imágenes de referencia</h3>
@@ -531,6 +632,11 @@ async function openObjectiveDetail(id) {
         <div class="drawer-section">
           <h3>Seguimiento diario</h3>
           ${isAssignee ? `
+            ${obj.obj_type === 'numeric' ? `
+              <!-- Ronda 16, punto 2: valor numérico del día, obligatorio
+                   además de la nota y la foto (ver POST .../checkins). -->
+              <div class="field"><label>Valor de hoy${obj.target_unit ? ` (${escapeHtml(obj.target_unit)})` : ''}</label><input type="number" step="any" id="checkinValue" /></div>
+            ` : ''}
             <div class="field"><label>Observación de hoy (mínimo 30 caracteres)</label><textarea id="checkinNote"></textarea></div>
             <div style="font-size:11px; color:var(--muted); margin:-6px 0 8px;" id="checkinCharCount">0 / 30</div>
             <div class="field">
@@ -567,6 +673,7 @@ async function openObjectiveDetail(id) {
     `;
     attachHandlers();
     renderSubtasks();
+    if (obj.obj_type === 'list') renderObjItems();
     renderImages();
     renderCheckins();
     renderObjTasks();
@@ -635,8 +742,15 @@ async function openObjectiveDetail(id) {
         if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
         if (!start_date || !end_date) { errorMsg.textContent = 'Las fechas de inicio y fin son obligatorias'; return; }
         if (end_date < start_date) { errorMsg.textContent = 'La fecha de fin no puede ser anterior a la de inicio'; return; }
+        const payload = { title, description, start_date, end_date, external_link };
+        if (obj.obj_type === 'numeric') {
+          const targetEl = backdrop.querySelector('#editObjTarget');
+          const targetUnitEl = backdrop.querySelector('#editObjTargetUnit');
+          if (targetEl) payload.target_value = targetEl.value.trim() || null;
+          if (targetUnitEl) payload.target_unit = targetUnitEl.value.trim();
+        }
         try {
-          await Api.updatePersonalObjective(obj.id, { title, description, start_date, end_date, external_link });
+          await Api.updatePersonalObjective(obj.id, payload);
           editObjMode = false;
           await refreshObj();
           loadObjectives();
@@ -704,6 +818,18 @@ async function openObjectiveDetail(id) {
         renderSubtasks();
         loadObjectives();
       });
+      if (obj.obj_type === 'list') {
+        backdrop.querySelector('#addObjItemBtn').addEventListener('click', async () => {
+          const input = backdrop.querySelector('#newObjItemInput');
+          const text = input.value.trim();
+          if (!text) return;
+          const { id: itemId } = await Api.addObjectiveItem(obj.id, text);
+          obj.items.push({ id: itemId, text, status: 'pendiente' });
+          input.value = '';
+          renderObjItems();
+          loadObjectives();
+        });
+      }
       backdrop.querySelector('#objImageInput').addEventListener('change', async (e) => {
         const files = [...e.target.files];
         for (const file of files) {
@@ -739,8 +865,18 @@ async function openObjectiveDetail(id) {
         // de "el" asignado único).
         const photoRequired = currentUser.role !== 'staff_operaciones';
         if (photoRequired && !checkinPhotoDataUrl) { errorMsg.textContent = 'La foto de evidencia es obligatoria'; return; }
+        // Ronda 16, punto 2: valor numérico del día, obligatorio solo para
+        // objetivos 'numeric' (el backend lo vuelve a validar igual).
+        let value;
+        if (obj.obj_type === 'numeric') {
+          const valueEl = backdrop.querySelector('#checkinValue');
+          const raw = valueEl ? valueEl.value.trim() : '';
+          if (!raw) { errorMsg.textContent = 'El valor de hoy es obligatorio'; return; }
+          value = Number(raw);
+          if (!Number.isFinite(value)) { errorMsg.textContent = 'El valor de hoy debe ser un número'; return; }
+        }
         try {
-          await Api.addObjectiveCheckin(obj.id, note, checkinPhotoDataUrl);
+          await Api.addObjectiveCheckin(obj.id, note, checkinPhotoDataUrl, value);
           obj = await Api.personalObjective(obj.id);
           errorMsg.textContent = '';
           render();
@@ -824,6 +960,51 @@ async function openObjectiveDetail(id) {
     });
   }
 
+  // Ronda 16, punto 3: ítems de la lista — a diferencia de las subtareas
+  // (un simple checkbox), tienen 3 estados posibles, así que usan un
+  // <select> en vez de un checkbox. Igual criterio que las subtareas: lo
+  // puede tocar quien gestiona el objetivo O cualquiera de los asignados
+  // (es su propio trabajo); borrar un ítem sigue siendo solo de quien
+  // gestiona (ver canManageObjective en el backend).
+  function renderObjItems() {
+    const el = backdrop.querySelector('#objItemList');
+    if (!el) return;
+    el.innerHTML = (obj.items || []).map((it) => `
+      <div class="subtask-row" data-id="${it.id}">
+        <select class="objItemStatusSelect" ${(isAssigner || isAssignee) ? '' : 'disabled'}>
+          <option value="pendiente" ${it.status === 'pendiente' ? 'selected' : ''}>Pendiente</option>
+          <option value="hecho" ${it.status === 'hecho' ? 'selected' : ''}>Hecho</option>
+          <option value="volvio_a_pasar" ${it.status === 'volvio_a_pasar' ? 'selected' : ''}>Volvió a pasar</option>
+        </select>
+        <span class="subtask-title">${escapeHtml(it.text)}</span>
+        ${isAssigner ? '<button class="delObjItemBtn" title="Borrar">🗑</button>' : ''}
+      </div>
+    `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin ítems todavía</div>';
+    el.querySelectorAll('.objItemStatusSelect').forEach((sel) => {
+      sel.addEventListener('change', async () => {
+        const id = Number(sel.closest('.subtask-row').dataset.id);
+        const status = sel.value;
+        try {
+          await Api.updateObjectiveItem(id, { status });
+          // El progreso ('hecho' / total) cambia con el estado — se vuelve
+          // a traer el objetivo completo en vez de recalcularlo a mano acá.
+          obj = await Api.personalObjective(obj.id);
+          render();
+          loadObjectives();
+        } catch (err) { alert(err.message); }
+      });
+    });
+    el.querySelectorAll('.delObjItemBtn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = Number(btn.closest('.subtask-row').dataset.id);
+        await Api.deleteObjectiveItem(id);
+        obj = await Api.personalObjective(obj.id);
+        render();
+        loadObjectives();
+      });
+    });
+  }
+
   function renderImages() {
     const grid = backdrop.querySelector('#objImageGrid');
     grid.innerHTML = obj.images.map((img) => `
@@ -858,7 +1039,7 @@ async function openObjectiveDetail(id) {
       <div class="comment" style="display:flex; gap:10px; align-items:flex-start;">
         ${c.photo_data_url ? `<img src="${c.photo_data_url}" style="width:52px; height:52px; object-fit:cover; border-radius:6px; border:1px solid var(--border); flex-shrink:0;" />` : ''}
         <div>
-          <div class="comment-meta">${escapeHtml(c.created_by_name || 'Usuario')} · ${fmtDateTime(c.created_at)}</div>
+          <div class="comment-meta">${escapeHtml(c.created_by_name || 'Usuario')} · ${fmtDateTime(c.created_at)}${c.value != null ? ` · ${semaphoreEmoji(semaphoreColorClient(c.value, obj.target_value))} ${c.value}${obj.target_unit ? ' ' + escapeHtml(obj.target_unit) : ''}` : ''}</div>
           <div>${escapeHtml(c.note)}</div>
         </div>
       </div>
@@ -869,48 +1050,61 @@ async function openObjectiveDetail(id) {
 }
 
 // ---------------------------------------------------------------------
-// Evaluación unificada Rol -> Usuario (secciones 13/14)
+// Ronda 16, punto 4: pantalla de Tendencia — GET /api/personal-objectives/
+// tendencia ya devuelve todo calculado (acumulado, meta progresiva,
+// semáforo, desglose por supervisor); esta pantalla solo lo dibuja.
 // ---------------------------------------------------------------------
-async function loadEvaluations() {
-  allEvaluations = await Api.objectiveEvaluations();
-  renderEvalTable();
+async function loadTendencia(month) {
+  let data;
+  try { data = await Api.objectivesTendencia(month); } catch (err) { alert(err.message); return; }
+  renderTendencia(data);
 }
 
-function renderEvalTable() {
-  const rows = allEvaluations.filter((e) => matchesCommonFilters(
-    e.role,
-    e.user_id,
-    (d) => String(e.date).slice(0, 10) === d
-  ));
-  const body = document.getElementById('evalTableBody');
-  const empty = document.getElementById('evalEmpty');
-  empty.style.display = rows.length === 0 ? 'block' : 'none';
-  body.innerHTML = rows.map((e) => `
-    <tr>
-      <td>${escapeHtml(e.user_name)}</td>
-      <td>${ROLE_LABEL[e.role] || e.role}</td>
-      <td>${escapeHtml(e.evaluated_by_name || '—')}</td>
-      <td>${fmtDate(e.date)}</td>
-      <td>${e.score}</td>
-      <td>${escapeHtml(e.notes || '')}</td>
-    </tr>
-  `).join('') || (allEvaluations.length ? '' : '<tr><td colspan="6" style="color:var(--muted)">Sin evaluaciones todavía</td></tr>');
-}
+function renderTendencia(data) {
+  const objList = document.getElementById('tendenciaObjList');
+  const objEmpty = document.getElementById('tendenciaObjEmpty');
+  objEmpty.style.display = data.objectives.length === 0 ? 'block' : 'none';
+  objList.innerHTML = data.objectives.map((o) => {
+    const pct = o.target_value ? Math.min(100, Math.round((o.accumulated_value / o.target_value) * 100)) : 0;
+    const progressivePct = o.target_value && o.progressive_target != null
+      ? Math.min(100, Math.round((o.progressive_target / o.target_value) * 100))
+      : null;
+    const assigneeLabel = (o.assignees || []).map((a) => `${escapeHtml(a.name)} (${escapeHtml(ROLE_LABEL[a.role] || a.role)})`).join(', ') || '—';
+    return `
+      <div style="padding:12px 0; border-bottom:1px solid var(--border);">
+        <div style="display:flex; justify-content:space-between; align-items:baseline; gap:10px; flex-wrap:wrap;">
+          <strong>${escapeHtml(o.title)}</strong>
+          <span style="font-size:12px; color:var(--muted);">${assigneeLabel}</span>
+        </div>
+        <div class="task-progress" style="position:relative; margin-top:8px;">
+          <div class="fill ${o.semaphore || 'red'}" style="width:${pct}%"></div>
+          ${progressivePct != null ? `<div title="Meta progresiva: lo que se esperaba acumular a hoy" style="position:absolute; top:-2px; bottom:-2px; left:${progressivePct}%; width:2px; background:var(--text);"></div>` : ''}
+        </div>
+        <div class="progress-label">
+          <span>${semaphoreEmoji(o.semaphore)} Acumulado: ${o.accumulated_value}${o.target_unit ? ' ' + escapeHtml(o.target_unit) : ''} / Meta: ${o.target_value}${o.target_unit ? ' ' + escapeHtml(o.target_unit) : ''}</span>
+          <span>Esperado a hoy: ${o.progressive_target != null ? o.progressive_target : '—'}</span>
+        </div>
+      </div>
+    `;
+  }).join('');
 
-async function saveEvaluation() {
-  const errorMsg = document.getElementById('evError');
-  const role = document.getElementById('evRole').value;
-  const user_id = document.getElementById('evUser').value;
-  const score = document.getElementById('evScore').value;
-  const notes = document.getElementById('evNotes').value.trim();
-  if (!role || !user_id || score === '') { errorMsg.textContent = 'Completá rol, persona y puntaje'; return; }
-  try {
-    await Api.createObjectiveEvaluation({ role, user_id, score: Number(score), notes });
-    document.getElementById('evScore').value = '';
-    document.getElementById('evNotes').value = '';
-    errorMsg.textContent = '';
-    await loadEvaluations();
-  } catch (err) { errorMsg.textContent = err.message; }
+  const supList = document.getElementById('tendenciaSupList');
+  const supEmpty = document.getElementById('tendenciaSupEmpty');
+  supEmpty.style.display = data.by_supervisor.length === 0 ? 'block' : 'none';
+  supList.innerHTML = data.by_supervisor.map((s) => `
+    <div style="padding:12px 0; border-bottom:1px solid var(--border);">
+      <div style="display:flex; justify-content:space-between; align-items:baseline;">
+        <strong>${escapeHtml(s.supervisor_name)}</strong>
+        <span style="font-size:12px; color:var(--muted);">Promedio: ${s.avg_progress}%</span>
+      </div>
+      ${s.objectives.map((ob) => `
+        <div style="margin-top:8px;">
+          <div class="progress-label"><span>${escapeHtml(ob.title)} (${ob.obj_type === 'list' ? 'Lista de ítems' : 'Numérico diario'})</span><span>${ob.progress}%</span></div>
+          <div class="task-progress"><div class="fill ${progressColor(ob.progress)}" style="width:${ob.progress}%"></div></div>
+        </div>
+      `).join('')}
+    </div>
+  `).join('');
 }
 </script>
 </body>

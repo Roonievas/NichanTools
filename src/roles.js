@@ -124,14 +124,51 @@ const OPS_SUPERVISOR_RESTRICTED_ROLES = ['admin_general', 'directora_operaciones
 // ---------------------------------------------------------------------
 const EVAL_SUPERVISOR_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
 const EVAL_STAFF_ROLES = ['admin_general', 'directora_operaciones', 'supervisor'];
-// Quién puede asignar un objetivo individual a un Supervisor.
+
+// ---------------------------------------------------------------------
+// Ronda 16, punto 1: quién puede ASIGNAR y EDITAR objetivos individuales.
+// El pedido original (PDF) describe una cascada estricta de un solo
+// escalón (Directora -> Gerente, Gerente -> Supervisor, Supervisor ->
+// Staff, sin saltear ninguno). Rocío aclaró EXPLÍCITAMENTE por chat, al
+// mandar el pedido, que esto no es así: Directora de Operaciones,
+// Administrador General y Gerente de Operaciones pueden asignar objetivos
+// a Staff Y a Supervisor directamente (sin restricción de "un solo
+// escalón") — la única regla dura es que nunca se puede asignar de abajo
+// para arriba. Esta aclaración de Rocío prevalece sobre el ejemplo
+// literal del PDF (que incluso decía explícitamente "la Directora no le
+// asigna directo a un Supervisor o a Staff, un Gerente no le asigna
+// directo a Staff" — eso es justo lo que Rocío corrigió). Documentado acá
+// y en el informe de la ronda.
+//
+// Administrador General: sin restricción (como ya tenía) — puede asignar
+// y editar CUALQUIER objetivo, de cualquier rol.
+// Directora de Operaciones: NO es "sin restricción" en este módulo en
+// particular (a diferencia del resto de la app, donde Directora = Admin).
+// Acá queda en la cascada, en la punta de arriba: puede asignar a
+// Gerente, Supervisor o Staff (cualquiera de los tres, sin restricción de
+// sucursal — eso no cambió en ningún lado para Directora).
+// Gerente de Operaciones: puede asignar a Supervisor o Staff (de SUS
+// sucursales — Ronda 15, punto 1), nunca a otro Gerente ni a Directora.
+// Supervisor: solo a Staff de Operaciones de sus áreas (como ya existía).
+// ---------------------------------------------------------------------
+const OBJ_ASSIGN_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor'];
+// Target = Gerente de Operaciones (nuevo en la Ronda 16: antes un objetivo
+// nunca se le podía asignar a un Gerente). Solo Directora/Admin.
+const OBJ_ASSIGN_TO_GERENTE_ROLES = ['admin_general', 'directora_operaciones'];
+// Target = Supervisor.
 const OBJ_ASSIGN_TO_SUPERVISOR_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
-// Quién puede asignar un objetivo individual a Staff de Operaciones. Ronda 4
-// (sección 15): el Gerente de Operaciones ahora también asigna objetivos
-// DIRECTAMENTE a Staff de Operaciones (antes solo lo hacía a través de un
-// Supervisor), sin restricción de área (es un rol "sin restricción" como en
-// el resto de Operaciones).
+// Target = Staff de Operaciones.
 const OBJ_ASSIGN_TO_STAFF_ROLES = ['admin_general', 'directora_operaciones', 'supervisor', 'gerente_operaciones'];
+// Rango de la cascada para la regla de edición ("lo edita quien lo
+// asignó, o un rol por encima de él en la cascada") — admin_general queda
+// afuera de este mapa a propósito porque es un caso aparte, sin
+// restricción, resuelto directo en el código con un chequeo de rol.
+const OBJ_CASCADE_RANK = { staff_operaciones: 0, supervisor: 1, gerente_operaciones: 2, directora_operaciones: 3 };
+// Ronda 16, punto 4: pantalla nueva de Tendencia (evolución de los
+// objetivos en el tiempo) — el pedido la da como "accesible para Directora
+// de Operaciones, Administrador General y Gerente [de Operaciones]",
+// nunca Supervisor ni Staff.
+const OBJ_TENDENCIA_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
 
 // Reportes: todos los roles "gerenciales", nunca Staff (ni de Operaciones
 // ni de Mantenimiento), que no tienen paneles de gestión para reportar.
@@ -224,6 +261,15 @@ function isStaffRole(role) { return role === 'staff_operaciones' || role === 'st
 function canManageRutinaTemplates(role) { return RUTINAS_TEMPLATE_MANAGE_ROLES.includes(role); }
 function isRutinasUnrestricted(role) { return RUTINAS_UNRESTRICTED_ROLES.includes(role); }
 
+// Ronda 16, punto 1: ¿userRole puede editar un objetivo que asignó
+// assignerRole (sin ser quien lo asignó, ni Admin)? "Por encima en la
+// cascada" se resuelve con OBJ_CASCADE_RANK; admin_general se resuelve
+// aparte (unrestricted) en cada call-site, nunca entra acá.
+function isAboveInObjectiveCascade(userRole, assignerRole) {
+  if (!(userRole in OBJ_CASCADE_RANK) || !(assignerRole in OBJ_CASCADE_RANK)) return false;
+  return OBJ_CASCADE_RANK[userRole] > OBJ_CASCADE_RANK[assignerRole];
+}
+
 module.exports = {
   ROLES, ROLE_LABEL,
   ADMIN_ROLES, SUCURSAL_UNRESTRICTED_ROLES, OPS_MANAGE_ROLES, OPS_UNRESTRICTED_ROLES, OPS_SUPERVISOR_RESTRICTED_ROLES, OPS_NAV_ROLES,
@@ -231,9 +277,11 @@ module.exports = {
   CALENDAR_READONLY_ROLES, CALENDAR_VIEW_ROLES,
   NOTIF_CHAT_ROLES, NOTIF_REACT_ROLES, PERSONAL_TASK_ROLES,
   NOTIF_PEER_ROLES, NOTIF_DOWNWARD_TARGETS, PASSWORD_SELF_CHANGE_ROLES,
-  EVAL_SUPERVISOR_ROLES, EVAL_STAFF_ROLES, OBJ_ASSIGN_TO_SUPERVISOR_ROLES, OBJ_ASSIGN_TO_STAFF_ROLES,
+  EVAL_SUPERVISOR_ROLES, EVAL_STAFF_ROLES,
+  OBJ_ASSIGN_ROLES, OBJ_ASSIGN_TO_GERENTE_ROLES, OBJ_ASSIGN_TO_SUPERVISOR_ROLES, OBJ_ASSIGN_TO_STAFF_ROLES, OBJ_CASCADE_RANK, OBJ_TENDENCIA_ROLES,
   REPORTS_NAV_ROLES, ADMIN_NAV_ROLES, GERENTE_MANAGEABLE_ROLES,
   RUTINAS_TEMPLATE_MANAGE_ROLES, RUTINAS_NAV_ROLES, RUTINAS_MANAGE_INSTANCE_ROLES, RUTINAS_UNRESTRICTED_ROLES,
   DEVOLUCIONES_GERENCIA_ROLES, DEVOLUCIONES_NAV_ROLES,
   isAdmin, isSucursalUnrestricted, isOpsUnrestricted, isMaintUnrestricted, isStaffRole, canManageRutinaTemplates, isRutinasUnrestricted,
+  isAboveInObjectiveCascade,
 };

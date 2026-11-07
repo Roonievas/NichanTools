@@ -98,9 +98,20 @@ const Api = {
   deleteObjectiveSubtask: (id) => api(`/api/personal-objective-subtasks/${id}`, { method: 'DELETE' }),
   addObjectiveImage: (objId, dataUrl) => api(`/api/personal-objectives/${objId}/images`, { method: 'POST', body: JSON.stringify({ data_url: dataUrl }) }),
   deleteObjectiveImage: (id) => api(`/api/personal-objective-images/${id}`, { method: 'DELETE' }),
-  addObjectiveCheckin: (objId, note, photoDataUrl) => api(`/api/personal-objectives/${objId}/checkins`, { method: 'POST', body: JSON.stringify({ note, photo_data_url: photoDataUrl }) }),
+  // Ronda 16, punto 2: "value" es el valor numérico del día (obligatorio
+  // solo para objetivos 'numeric'; el backend valida eso, acá se manda
+  // siempre que venga del formulario).
+  addObjectiveCheckin: (objId, note, photoDataUrl, value) => api(`/api/personal-objectives/${objId}/checkins`, { method: 'POST', body: JSON.stringify({ note, photo_data_url: photoDataUrl, value }) }),
   // Sección 16 (ronda 6): evaluar un objetivo ya existente (no una persona).
   addObjectiveReview: (objId, review) => api(`/api/personal-objectives/${objId}/reviews`, { method: 'POST', body: JSON.stringify(review) }),
+
+  // Ronda 16, punto 3: ítems de un objetivo tipo "Lista de ítems".
+  addObjectiveItem: (objId, text) => api(`/api/personal-objectives/${objId}/items`, { method: 'POST', body: JSON.stringify({ text }) }),
+  updateObjectiveItem: (id, i) => api(`/api/personal-objective-items/${id}`, { method: 'PATCH', body: JSON.stringify(i) }),
+  deleteObjectiveItem: (id) => api(`/api/personal-objective-items/${id}`, { method: 'DELETE' }),
+  // Ronda 16, punto 4: pantalla de Tendencia (acumulado vs meta progresiva +
+  // desglose por supervisor), filtrada por mes (YYYY-MM).
+  objectivesTendencia: (month) => api(`/api/personal-objectives/tendencia?month=${encodeURIComponent(month)}`),
 
   staffEvaluations: () => api('/api/staff-evaluations'),
   createStaffEvaluation: (e) => api('/api/staff-evaluations', { method: 'POST', body: JSON.stringify(e) }),

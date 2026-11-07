@@ -342,6 +342,14 @@ async function init() {
   // reports.js/devoluciones.js).
   // ---------------------------------------------------------------------
   await migrateAuditLogTable(isPg);
+
+  // ---------------------------------------------------------------------
+  // Ronda 16, puntos 2 y 3: tipo de objetivo (numérico diario / lista de
+  // ítems), meta + unidad, valor numérico diario en el check-in, y la
+  // tabla de ítems para el tipo "Lista".
+  // ---------------------------------------------------------------------
+  await migrateObjectiveTypeColumns(isPg);
+  await migrateObjectiveItemsTable(isPg);
 }
 
 // Agrega columnas nuevas a "tasks" si vienen de una versión anterior de la
@@ -1863,6 +1871,52 @@ async function migrateAuditLogTable(isPg) {
     CREATE INDEX IF NOT EXISTS audit_log_created_at_idx ON audit_log(created_at);
     CREATE INDEX IF NOT EXISTS audit_log_actor_id_idx ON audit_log(actor_id);
     CREATE INDEX IF NOT EXISTS audit_log_action_idx ON audit_log(action);
+  `);
+}
+
+// Ronda 16, punto 2/3: "obj_type" distingue el tipo de objetivo individual
+// — 'numeric' (valor numérico diario + meta, el comportamiento de siempre,
+// y el default para no romper los objetivos que ya existen) o 'list'
+// (lista de ítems, punto 3). "target_value"/"target_unit" son la meta de
+// referencia y su unidad ($ , cantidad, butacas, etc.), solo tienen
+// sentido para 'numeric' — para 'list' el avance sale de los ítems (ver
+// migrateObjectiveItemsTable), no de estos dos campos, que quedan NULL.
+// "value" en el check-in diario es el valor numérico del día (solo
+// 'numeric'; para 'list' el check-in diario de nota+foto se sigue
+// llenando igual que siempre, pero sin este campo).
+async function migrateObjectiveTypeColumns(isPg) {
+  if (!(await columnExists('personal_objectives', 'obj_type', isPg))) {
+    await db.exec("ALTER TABLE personal_objectives ADD COLUMN obj_type TEXT NOT NULL DEFAULT 'numeric'");
+  }
+  if (!(await columnExists('personal_objectives', 'target_value', isPg))) {
+    await db.exec('ALTER TABLE personal_objectives ADD COLUMN target_value REAL');
+  }
+  if (!(await columnExists('personal_objectives', 'target_unit', isPg))) {
+    await db.exec('ALTER TABLE personal_objectives ADD COLUMN target_unit TEXT');
+  }
+  if (!(await columnExists('personal_objective_checkins', 'value', isPg))) {
+    await db.exec('ALTER TABLE personal_objective_checkins ADD COLUMN value REAL');
+  }
+}
+
+// Ronda 16, punto 3: ítems de un objetivo tipo "Lista" (ej. cada butaca a
+// revisar). "volvio_a_pasar" es el caso explícito del pedido (una butaca
+// que vuelve a sonar después de tratada) — es un estado propio, no un
+// booleano "hecho/no hecho", para poder distinguirlo de "pendiente" (nunca
+// tratado) en la lista.
+async function migrateObjectiveItemsTable(isPg) {
+  const idType = isPg ? 'SERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
+  const ts = isPg ? 'TIMESTAMP' : 'TEXT';
+  const now = isPg ? '(NOW())' : "(datetime('now'))";
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS personal_objective_items (
+      id ${idType},
+      objective_id INTEGER NOT NULL REFERENCES personal_objectives(id) ON DELETE CASCADE,
+      text TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pendiente' CHECK (status IN ('pendiente','hecho','volvio_a_pasar')),
+      position INTEGER NOT NULL DEFAULT 0,
+      created_at ${ts} DEFAULT ${now}
+    );
   `);
 }
 

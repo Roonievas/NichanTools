@@ -78,8 +78,26 @@ const CALENDAR_VIEW_ROLES = [...OPS_NAV_ROLES, ...CALENDAR_READONLY_ROLES];
 // Objetivos individuales (jerarquía) — espejo de src/roles.js.
 const EVAL_SUPERVISOR_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
 const EVAL_STAFF_ROLES = ['admin_general', 'directora_operaciones', 'supervisor'];
+// Ronda 16, punto 1: cascada de asignación de objetivos. Directora/Admin
+// pueden asignar a Gerente, Supervisor O Staff (cualquiera, sin
+// restricción de "un solo escalón" — aclaración explícita de Rocío); el
+// Gerente a Supervisor o Staff (de sus sucursales); el Supervisor solo a
+// Staff de su área. Ver el comentario largo en src/roles.js.
+const OBJ_ASSIGN_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor'];
+const OBJ_ASSIGN_TO_GERENTE_ROLES = ['admin_general', 'directora_operaciones'];
 const OBJ_ASSIGN_TO_SUPERVISOR_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
 const OBJ_ASSIGN_TO_STAFF_ROLES = ['admin_general', 'directora_operaciones', 'supervisor', 'gerente_operaciones'];
+// Ronda 16, punto 4: quién ve la pantalla "Tendencia" dentro de Objetivos.
+const OBJ_TENDENCIA_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
+// Espejo de OBJ_CASCADE_RANK/isAboveInObjectiveCascade (src/roles.js) —
+// solo para mostrar/ocultar "Editar"/"Eliminar objetivo" en la pantalla;
+// el backend vuelve a validar esto en cada request, nunca es el único
+// control real de permisos.
+const OBJ_CASCADE_RANK = { staff_operaciones: 0, supervisor: 1, gerente_operaciones: 2, directora_operaciones: 3 };
+function isAboveInObjectiveCascade(userRole, assignerRole) {
+  if (!(userRole in OBJ_CASCADE_RANK) || !(assignerRole in OBJ_CASCADE_RANK)) return false;
+  return OBJ_CASCADE_RANK[userRole] > OBJ_CASCADE_RANK[assignerRole];
+}
 const REPORTS_NAV_ROLES = ['admin_general', 'directora_operaciones', 'gerente_mantenimiento', 'gerente_operaciones', 'supervisor'];
 
 // Rutinas (Ronda 8, parte B) — espejo de src/roles.js.
