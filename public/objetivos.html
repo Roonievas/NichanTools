@@ -337,7 +337,22 @@ function matchesCommonFilters(role, userId, dateInRange) {
 // Objetivos individuales — tabla (sección 10/11/12)
 // ---------------------------------------------------------------------
 async function loadObjectives() {
-  allObjectives = await Api.personalObjectives();
+  // Ronda 17: antes, si este pedido fallaba (ej. un error del servidor),
+  // la excepción quedaba sin capturar y la tabla se mostraba simplemente
+  // vacía, sin ningún aviso -- parecía "no hay objetivos" cuando en
+  // realidad el pedido nunca llegó a cargarlos. Ahora, si falla, se avisa
+  // explícitamente en el mismo lugar donde antes decía "sin objetivos".
+  try {
+    allObjectives = await Api.personalObjectives();
+  } catch (err) {
+    allObjectives = [];
+    const empty = document.getElementById('objEmpty');
+    empty.textContent = `No se pudieron cargar los objetivos (${err.message}). Probá recargar la página; si el error persiste, avisale a soporte.`;
+    empty.style.display = 'block';
+    document.getElementById('objTableBody').innerHTML = '';
+    document.getElementById('objTable').style.display = 'none';
+    return;
+  }
   renderObjTable();
 }
 

@@ -363,6 +363,15 @@ function register(router) {
   router.get('/api/personal-objectives', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
+    // Ronda 17: todo el cuerpo del endpoint queda envuelto en un try/catch
+    // -- antes, si algo fallaba ACÁ (antes de llegar al try/catch por
+    // objetivo de más abajo, que solo cubre el cálculo de progreso),
+    // el error genérico "Error interno del servidor" no decía nada útil
+    // ni a quien usa la pantalla ni a quien tiene que diagnosticarlo. Para
+    // un panel interno de uso del propio personal (no público), devolver
+    // el mensaje puntual del error es el trade-off correcto: ayuda a
+    // resolverlo rápido sin tener que ir a buscar los logs del servidor.
+    try {
     let rows;
     if (roles.isAdmin(user.role)) {
       rows = await db.all('SELECT * FROM personal_objectives ORDER BY id DESC');
@@ -425,34 +434,57 @@ function register(router) {
     const byByRows = await db.all('SELECT id, name FROM users');
     const byNameMap = new Map(byByRows.map((u) => [u.id, u.name]));
     const todayStr = new Date().toISOString().slice(0, 10);
+    // Ronda 17: cada objetivo se enriquece en su propio try/catch -- antes,
+    // si UN SOLO objetivo tenía un dato raro que hacía fallar alguno de
+    // estos cálculos, la excepción tiraba abajo TODA la respuesta (la
+    // pantalla terminaba mostrando la tabla completamente vacía, sin ningún
+    // aviso, aunque los demás objetivos estuvieran perfectamente bien). Si
+    // un objetivo puntual falla, ahora se lo sigue devolviendo con los
+    // campos nuevos en null (no desaparece de la lista) y se deja
+    // constancia en el log del servidor con su id, para poder diagnosticar
+    // ese caso puntual sin que le tape la pantalla a nadie más.
     for (const o of rows) {
       const assignees = assigneesByObj.get(o.id) || [];
       o.assignees = assignees;
       o.assigned_to_name = assignees[0] ? assignees[0].name : null;
       o.assigned_to_role = assignees[0] ? assignees[0].role : null;
       o.assigned_by_name = o.assigned_by ? (byNameMap.get(o.assigned_by) || null) : null;
-      o.progress = await computeObjectiveProgress(o);
-      o.display_status = computeDisplayStatus(o, todayStr);
-      // Ronda 16, punto 2: el listado también necesita tipo/meta/valor de
-      // hoy/semáforo para mostrar las nuevas columnas de la tabla, sin
-      // tener que abrir el detalle de cada objetivo.
-      const todayInfo = await computeTodayValue(o);
-      o.today_value = todayInfo.today_value;
-      o.semaphore = todayInfo.semaphore;
-      // Ronda 17, punto 3 ("Visualización de objetivos asignados"): el
-      // pedido pide mostrar "progreso actual" y "porcentaje de
-      // cumplimiento" directo en esta tabla, sin tener que abrir cada
-      // objetivo. Para "numérico diario" con meta cargada, el % real es
-      // acumulado/meta (no o.progress, que mide otra cosa: días con
-      // observación cargada) -- mismo acumulado que ya usa Tendencia.
-      if (o.obj_type === 'numeric' && o.target_value) {
-        o.accumulated_value = await computeAccumulatedValue(o);
-        o.completion_pct = Math.min(100, Math.round((o.accumulated_value / o.target_value) * 100));
-      } else {
-        o.completion_pct = o.progress;
+      try {
+        o.progress = await computeObjectiveProgress(o);
+        o.display_status = computeDisplayStatus(o, todayStr);
+        // Ronda 16, punto 2: el listado también necesita tipo/meta/valor de
+        // hoy/semáforo para mostrar las nuevas columnas de la tabla, sin
+        // tener que abrir el detalle de cada objetivo.
+        const todayInfo = await computeTodayValue(o);
+        o.today_value = todayInfo.today_value;
+        o.semaphore = todayInfo.semaphore;
+        // Ronda 17, punto 3 ("Visualización de objetivos asignados"): el
+        // pedido pide mostrar "progreso actual" y "porcentaje de
+        // cumplimiento" directo en esta tabla, sin tener que abrir cada
+        // objetivo. Para "numérico diario" con meta cargada, el % real es
+        // acumulado/meta (no o.progress, que mide otra cosa: días con
+        // observación cargada) -- mismo acumulado que ya usa Tendencia.
+        if (o.obj_type === 'numeric' && o.target_value) {
+          o.accumulated_value = await computeAccumulatedValue(o);
+          o.completion_pct = Math.min(100, Math.round((o.accumulated_value / o.target_value) * 100));
+        } else {
+          o.completion_pct = o.progress;
+        }
+      } catch (err) {
+        console.error(`GET /api/personal-objectives: falló el cálculo de progreso del objetivo #${o.id} ("${o.title}") -- se lo muestra igual, sin esos datos. Detalle:`, err);
+        o.progress = o.progress ?? null;
+        o.display_status = o.display_status ?? (o.status || 'pendiente');
+        o.today_value = null;
+        o.semaphore = null;
+        o.accumulated_value = null;
+        o.completion_pct = null;
       }
     }
     res.json(rows);
+    } catch (err) {
+      console.error('GET /api/personal-objectives: error inesperado al armar el listado. Detalle:', err);
+      res.json({ error: `No se pudo armar el listado de objetivos: ${err.message}` }, 500);
+    }
   });
 
   // Ronda 16, punto 4: pantalla "Tendencia" — evolución de los objetivos en
@@ -535,20 +567,27 @@ function register(router) {
     const numericObjectives = allInScope.filter((o) => o.obj_type === 'numeric' && o.target_value);
     const objectives = [];
     for (const o of numericObjectives) {
-      const accumulated = await computeAccumulatedValue(o);
-      const progressiveTarget = computeProgressiveTarget(o, todayStr);
-      objectives.push({
-        id: o.id,
-        title: o.title,
-        start_date: o.start_date,
-        end_date: o.end_date,
-        target_value: o.target_value,
-        target_unit: o.target_unit,
-        assignees: o.assignees,
-        accumulated_value: accumulated,
-        progressive_target: progressiveTarget != null ? Math.round(progressiveTarget * 100) / 100 : null,
-        semaphore: progressiveTarget != null ? semaphoreColor(accumulated, progressiveTarget) : null,
-      });
+      // Ronda 17: mismo criterio que en GET /api/personal-objectives -- un
+      // objetivo puntual que falle no tiene que tirar abajo toda la
+      // pantalla de Tendencia para el resto.
+      try {
+        const accumulated = await computeAccumulatedValue(o);
+        const progressiveTarget = computeProgressiveTarget(o, todayStr);
+        objectives.push({
+          id: o.id,
+          title: o.title,
+          start_date: o.start_date,
+          end_date: o.end_date,
+          target_value: o.target_value,
+          target_unit: o.target_unit,
+          assignees: o.assignees,
+          accumulated_value: accumulated,
+          progressive_target: progressiveTarget != null ? Math.round(progressiveTarget * 100) / 100 : null,
+          semaphore: progressiveTarget != null ? semaphoreColor(accumulated, progressiveTarget) : null,
+        });
+      } catch (err) {
+        console.error(`GET /api/personal-objectives/tendencia: falló el objetivo #${o.id} ("${o.title}") -- se lo omite de este gráfico. Detalle:`, err);
+      }
     }
 
     // Desglose por supervisor: el % de avance de cada uno de SUS objetivos
@@ -560,10 +599,14 @@ function register(router) {
     for (const o of allInScope) {
       const supervisorAssignees = (o.assignees || []).filter((a) => a.role === 'supervisor');
       if (supervisorAssignees.length === 0) continue;
-      const progress = await computeObjectiveProgress(o);
-      for (const sup of supervisorAssignees) {
-        if (!bySupervisorMap.has(sup.id)) bySupervisorMap.set(sup.id, { supervisor_id: sup.id, supervisor_name: sup.name, objectives: [] });
-        bySupervisorMap.get(sup.id).objectives.push({ id: o.id, title: o.title, obj_type: o.obj_type, progress });
+      try {
+        const progress = await computeObjectiveProgress(o);
+        for (const sup of supervisorAssignees) {
+          if (!bySupervisorMap.has(sup.id)) bySupervisorMap.set(sup.id, { supervisor_id: sup.id, supervisor_name: sup.name, objectives: [] });
+          bySupervisorMap.get(sup.id).objectives.push({ id: o.id, title: o.title, obj_type: o.obj_type, progress });
+        }
+      } catch (err) {
+        console.error(`GET /api/personal-objectives/tendencia: falló el desglose por supervisor del objetivo #${o.id} ("${o.title}") -- se lo omite. Detalle:`, err);
       }
     }
     const bySupervisor = [...bySupervisorMap.values()].map((s) => ({
