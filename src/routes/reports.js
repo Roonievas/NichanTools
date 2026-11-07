@@ -20,6 +20,17 @@ const STATUS_MAP = {
   maintenance: { completadas: 'finalizada', pendientes: 'pendiente', en_curso: 'asignada' },
 };
 
+// Ronda 17: mismo arreglo que en src/routes/personal_objectives.js --
+// substr(created_at, 1, 10) funciona en SQLite (created_at es TEXT ahí)
+// pero explota en Postgres (created_at es TIMESTAMP en producción, y
+// substr() no admite un TIMESTAMP sin convertirlo antes a texto). Se
+// saca el "día" en JS en vez de pedírselo a la base con una función de
+// texto, para que no dependa del motor.
+function toDayStr(createdAt) {
+  if (createdAt instanceof Date) return createdAt.toISOString().slice(0, 10);
+  return String(createdAt).slice(0, 10);
+}
+
 function parseStatusFilter(req) {
   const raw = req.query.status || '';
   return raw.split(',').map((s) => s.trim()).filter(Boolean);
@@ -298,8 +309,9 @@ async function fetchObjetivosSheets(user, { from, to, statuses }) {
       const a = new Date(`${o.start_date}T00:00:00Z`); const b = new Date(`${o.end_date}T00:00:00Z`);
       return isNaN(a) || isNaN(b) || b < a ? 0 : Math.round((b - a) / 86400000) + 1;
     })();
-    const distinctDays = await db.all('SELECT DISTINCT substr(created_at, 1, 10) AS d FROM personal_objective_checkins WHERE objective_id = ?', [o.id]);
-    const progress = totalDays > 0 ? Math.min(100, Math.round((distinctDays.length / totalDays) * 100)) : 0;
+    const checkinRows = await db.all('SELECT created_at FROM personal_objective_checkins WHERE objective_id = ?', [o.id]);
+    const distinctDays = new Set(checkinRows.map((r) => toDayStr(r.created_at)));
+    const progress = totalDays > 0 ? Math.min(100, Math.round((distinctDays.size / totalDays) * 100)) : 0;
     // Estado estimado (no hay un campo de estado guardado para objetivos
     // individuales): antes de la fecha de inicio = "pendiente"; después de
     // la fecha de fin = "completado" si llegó a 100%, si no "vencido"; en

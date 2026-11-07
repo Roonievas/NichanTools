@@ -146,6 +146,28 @@ function computeDisplayStatus(obj, todayStr) {
   return obj.status || 'pendiente';
 }
 
+// Ronda 17: causa real encontrada en vivo del bug "los objetivos no
+// aparecen en Objetivos asignados" (pedido punto 3b) -- esta app corre
+// contra SQLite en local y contra Postgres en producción (Render), y las
+// consultas de este archivo venían usando substr(created_at, 1, 10) para
+// sacar el "día" de una fecha guardada en la columna created_at. En SQLite
+// esa columna es TEXT y substr() funciona sobre cualquier string sin
+// problema -- pero en Postgres esa misma columna es TIMESTAMP, y
+// substr() no admite un TIMESTAMP sin convertirlo antes a texto: la
+// consulta tira un error de SQL ("function substr(timestamp...) does not
+// exist"), lo que hacía explotar TODO el cálculo de progreso de CADA
+// objetivo numérico -- nunca se veía en las pruebas locales (SQLite) y
+// explotaba siempre en producción (Postgres). Esta función evita el
+// problema de raíz: nunca le pide a la base que le saque el "día" de una
+// fecha con una función de texto -- lee la fecha tal cual venga (string en
+// SQLite, objeto Date en Postgres) y la normaliza acá mismo, en JS, donde
+// ambos casos se manejan sin depender de ninguna función específica de un
+// motor de base de datos en particular.
+function toDayStr(createdAt) {
+  if (createdAt instanceof Date) return createdAt.toISOString().slice(0, 10);
+  return String(createdAt).slice(0, 10);
+}
+
 function daysBetweenInclusive(from, to) {
   const a = new Date(`${from}T00:00:00Z`);
   const b = new Date(`${to}T00:00:00Z`);
@@ -179,7 +201,7 @@ async function computeObjectiveProgress(objective) {
     'SELECT created_at FROM personal_objective_checkins WHERE objective_id = ?',
     [objective.id]
   );
-  const distinctDays = new Set(checkins.map((c) => String(c.created_at).slice(0, 10)));
+  const distinctDays = new Set(checkins.map((c) => toDayStr(c.created_at)));
   return Math.min(100, Math.round((distinctDays.size / totalDays) * 100));
 }
 
@@ -189,12 +211,15 @@ async function computeObjectiveProgress(objective) {
 async function computeTodayValue(objective) {
   if (objective.obj_type !== 'numeric') return { today_value: null, semaphore: null };
   const todayStr = new Date().toISOString().slice(0, 10);
-  const row = await db.get(
-    `SELECT value FROM personal_objective_checkins
-     WHERE objective_id = ? AND substr(created_at, 1, 10) = ? AND value IS NOT NULL
-     ORDER BY id DESC LIMIT 1`,
-    [objective.id, todayStr]
+  // Ronda 17: se trae todo (nunca son muchas filas por objetivo) y se
+  // filtra el día en JS con toDayStr -- ver el comentario largo ahí sobre
+  // por qué ya no se usa substr(created_at, ...) en el SQL.
+  const rows = await db.all(
+    `SELECT value, created_at FROM personal_objective_checkins
+     WHERE objective_id = ? AND value IS NOT NULL ORDER BY id DESC`,
+    [objective.id]
   );
+  const row = rows.find((r) => toDayStr(r.created_at) === todayStr);
   const todayValue = row ? row.value : null;
   return { today_value: todayValue, semaphore: semaphoreColor(todayValue, objective.target_value) };
 }
@@ -623,8 +648,13 @@ function register(router) {
     const obj = await db.get('SELECT * FROM personal_objectives WHERE id = ?', [req.params.id]);
     if (!obj) { res.json({ error: 'Objetivo no encontrado' }, 404); return; }
     if (!(await canAccessObjective(user, obj))) { res.json({ error: 'No tenés acceso a este objetivo' }, 403); return; }
-    await attachExtras(obj);
-    res.json(obj);
+    try {
+      await attachExtras(obj);
+      res.json(obj);
+    } catch (err) {
+      console.error(`GET /api/personal-objectives/${obj.id}: error inesperado al armar el detalle. Detalle:`, err);
+      res.json({ error: `No se pudo abrir el detalle del objetivo: ${err.message}` }, 500);
+    }
   });
 
   router.post('/api/personal-objectives', async (req, res) => {
