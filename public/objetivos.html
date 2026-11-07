@@ -1126,21 +1126,19 @@
       </div>
     `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin observaciones cargadas todavía</div>';
 
-    list.querySelectorAll('.checkin-photo').forEach((imgEl) => {
-    imgEl.addEventListener('click', () => {
-      const lb = document.createElement('div');
-      lb.className = 'lightbox-backdrop';
-      lb.innerHTML = `<img src="${imgEl.src}" />`;
-      lb.addEventListener('click', () => lb.remove());
-      document.body.appendChild(lb);
-    });
-  });
-}
-
+        list.querySelectorAll('.checkin-photo').forEach((imgEl) => {
+          imgEl.addEventListener('click', () => {
+            const lb = document.createElement('div');
+            lb.className = 'lightbox-backdrop';
+            lb.innerHTML = `<img src="${imgEl.src}" />`;
+            lb.addEventListener('click', () => lb.remove());
+            document.body.appendChild(lb);
+          });
+        });
       }
 
-      render();
-    
+    }
+
 
     // ---------------------------------------------------------------------
     // Ronda 16, punto 4: pantalla de Tendencia — GET /api/personal-objectives/
