@@ -1114,17 +1114,9 @@
         });
       }
 
-      function renderCheckins() {
+            function renderCheckins() {
         const list = backdrop.querySelector('#checkinList');
-        list.innerHTML = obj.checkins.map((c) => `
-      <div class="comment" style="display:flex; gap:10px; align-items:flex-start;">
-           ${c.photo_data_url ? `<img src="${c.photo_data_url}" class="checkin-photo" style="width:52px; height:52px; object-fit:cover; border-radius:6px; border:1px solid var(--border); flex-shrink:0; cursor:zoom-in;" />` : ''}
-        <div>
-          <div class="comment-meta">${escapeHtml(c.created_by_name || 'Usuario')} · ${fmtDateTime(c.created_at)}${c.value != null ? ` · ${semaphoreEmoji(semaphoreColorClient(c.value, obj.target_value))} ${c.value}${obj.target_unit ? ' ' + escapeHtml(obj.target_unit) : ''}` : ''}</div>
-          <div>${escapeHtml(c.note)}</div>
-        </div>
-      </div>
-    `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin observaciones cargadas todavía</div>';
+        list.innerHTML = obj.checkins.map((c) => `...`).join('') || '...';
 
         list.querySelectorAll('.checkin-photo').forEach((imgEl) => {
           imgEl.addEventListener('click', () => {
@@ -1137,6 +1129,8 @@
         });
       }
 
+      render();
+    
     }
 
 
