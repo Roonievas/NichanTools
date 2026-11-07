@@ -23,7 +23,7 @@ async function sendableUserIds(user) {
   const roleTargets = new Set();
   if (roles.NOTIF_PEER_ROLES.includes(user.role)) {
     for (const r of roles.NOTIF_PEER_ROLES) {
-      if (r !== user.role) roleTargets.add(r);
+       roleTargets.add(r);
     }
   }
   for (const r of roles.NOTIF_DOWNWARD_TARGETS[user.role] || []) {

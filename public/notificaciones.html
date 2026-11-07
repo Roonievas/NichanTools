@@ -60,7 +60,7 @@ let recipientsMs = null;
     document.getElementById('tabEnviarBtn').style.display = 'inline-block';
     document.getElementById('tabEnviadasBtn').style.display = 'inline-block';
     const options = await Api.notificationRecipientOptions();
-    recipientsMs = renderMultiSelect(document.getElementById('recipientsWrap'), options.map((o) => ({ id: o.id, name: `${o.name} (${ROLE_LABEL[o.role] || o.role})` })), [], { placeholder: 'Elegí destinatarios' });
+    recipientsMs = renderMultiSelect(document.getElementById('recipientsWrap'), options.map((o) => ({ id: o.id, name: o.name, role: o.role })), [], { placeholder: 'Elegí destinatarios', groupByRole: true });
     document.getElementById('sendNotifBtn').addEventListener('click', sendNotif);
   }
 
