@@ -1,390 +1,404 @@
 <!doctype html>
 <html lang="es">
+
 <head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Objetivos · Cine Gestión</title>
-<link rel="stylesheet" href="/css/style.css" />
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Objetivos · Cine Gestión</title>
+  <link rel="stylesheet" href="/css/style.css" />
 </head>
+
 <body>
-<div class="topbar" id="topbar"></div>
-<div class="container">
-  <!-- Ronda 16, punto 5: se saca la pestaña "Evaluación" (evaluación
+  <div class="topbar" id="topbar"></div>
+  <div class="container">
+    <!-- Ronda 16, punto 5: se saca la pestaña "Evaluación" (evaluación
        unificada Rol -> Usuario, GET/POST /api/objective-evaluations) de al
        lado de "Objetivos" — el pedido solo dice que "deja de mostrarse en
        ese lugar", sin indicar una nueva ubicación, así que se quita el
        acceso desde esta pantalla (botón + pill + todo el JS que la
        armaba) sin tocar el backend ni los datos ya guardados: quedan
        disponibles por si una ronda futura le asigna una pantalla propia. -->
-  <div class="board-toolbar">
-    <h1 style="margin:0">Objetivos</h1>
-    <div class="view-toggle" id="viewToggle">
-      <button id="viewObjBtn" class="active" data-view="objetivos">Objetivos</button>
-      <!-- Ronda 16, punto 4: pantalla nueva, oculta por defecto — solo se
+    <div class="board-toolbar">
+      <h1 style="margin:0">Objetivos</h1>
+      <div class="view-toggle" id="viewToggle">
+        <button id="viewObjBtn" class="active" data-view="objetivos">Objetivos</button>
+        <!-- Ronda 16, punto 4: pantalla nueva, oculta por defecto — solo se
            muestra para roles.OBJ_TENDENCIA_ROLES (Directora/Admin/Gerente). -->
-      <button id="viewTendenciaBtn" data-view="tendencia" style="display:none;">Tendencia</button>
-      <button id="viewFiltersBtn">☰ Filtros</button>
+        <button id="viewTendenciaBtn" data-view="tendencia" style="display:none;">Tendencia</button>
+        <button id="viewFiltersBtn">☰ Filtros</button>
+      </div>
     </div>
-  </div>
 
-  <!-- Sección 11.1 / 14: filtros Rol → Usuario (en cascada) + Fecha,
+    <!-- Sección 11.1 / 14: filtros Rol → Usuario (en cascada) + Fecha,
        compartidos por las dos pills (controlados por la pill "Filtros",
        igual patrón que Operaciones). -->
-  <div class="filter-bar pill-controlled" id="filterBar">
-    <div class="field">
-      <label>Rol</label>
-      <select id="fRole">
-        <option value="">Todos</option>
-        <option value="gerente_operaciones">Gerente de Operaciones</option>
-        <option value="supervisor">Supervisor</option>
-        <option value="staff_operaciones">Staff de Operaciones</option>
-      </select>
+    <div class="filter-bar pill-controlled" id="filterBar">
+      <div class="field">
+        <label>Rol</label>
+        <select id="fRole">
+          <option value="">Todos</option>
+          <option value="gerente_operaciones">Gerente de Operaciones</option>
+          <option value="supervisor">Supervisor</option>
+          <option value="staff_operaciones">Staff de Operaciones</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Usuario</label>
+        <select id="fUser">
+          <option value="">Todos</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Fecha</label>
+        <input type="date" id="fDate" />
+      </div>
+      <div class="field">
+        <label>&nbsp;</label>
+        <button class="btn secondary small" id="clearFiltersBtn">Limpiar filtros</button>
+      </div>
     </div>
-    <div class="field">
-      <label>Usuario</label>
-      <select id="fUser"><option value="">Todos</option></select>
-    </div>
-    <div class="field">
-      <label>Fecha</label>
-      <input type="date" id="fDate" />
-    </div>
-    <div class="field">
-      <label>&nbsp;</label>
-      <button class="btn secondary small" id="clearFiltersBtn">Limpiar filtros</button>
-    </div>
-  </div>
 
-  <!-- ===================== Pill OBJETIVOS ===================== -->
-  <!-- Sección 15 (ronda 6): el tablero de objetivos YA ASIGNADOS se muestra
+    <!-- ===================== Pill OBJETIVOS ===================== -->
+    <!-- Sección 15 (ronda 6): el tablero de objetivos YA ASIGNADOS se muestra
        primero; el formulario de creación ahora vive detrás del botón
        "+ Asignar objetivo" (oculto por defecto) y se vuelve a ocultar al
        guardar/cancelar, devolviendo la vista al tablero. -->
-  <div id="objView">
-    <div class="card-panel">
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
-        <h2 style="margin:0">Objetivos asignados</h2>
-        <button class="btn small" id="newObjBtn" style="display:none;">+ Asignar objetivo</button>
+    <div id="objView">
+      <div class="card-panel">
+        <div
+          style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+          <h2 style="margin:0">Objetivos asignados</h2>
+          <button class="btn small" id="newObjBtn" style="display:none;">+ Asignar objetivo</button>
+        </div>
+        <div class="table-scroll">
+          <table class="list-table" id="objTable">
+            <thead>
+              <tr>
+                <th>Título</th>
+                <th>Rol asignado</th>
+                <th>Usuario(s) asignado(s)</th>
+                <th>Tipo</th>
+                <th>Meta</th>
+                <th>Hoy</th>
+                <th>Progreso</th>
+                <th>Fecha de inicio</th>
+                <th>Fecha de fin</th>
+                <th>Estado</th>
+              </tr>
+            </thead>
+            <tbody id="objTableBody"></tbody>
+          </table>
+        </div>
+        <div class="empty-state" id="objEmpty" style="display:none">Todavía no hay objetivos individuales asignados.
+        </div>
       </div>
-      <div class="table-scroll">
-        <table class="list-table" id="objTable">
-          <thead>
-            <tr>
-              <th>Título</th>
-              <th>Rol asignado</th>
-              <th>Usuario(s) asignado(s)</th>
-              <th>Tipo</th>
-              <th>Meta</th>
-              <th>Hoy</th>
-              <th>Progreso</th>
-              <th>Fecha de inicio</th>
-              <th>Fecha de fin</th>
-              <th>Estado</th>
-            </tr>
-          </thead>
-          <tbody id="objTableBody"></tbody>
-        </table>
-      </div>
-      <div class="empty-state" id="objEmpty" style="display:none">Todavía no hay objetivos individuales asignados.</div>
-    </div>
 
-    <div class="card-panel" id="newPersonalObjPanel" style="display:none">
-      <h2>Asignar objetivo</h2>
-      <div class="grid-2">
-        <div class="field"><label>Título</label><input id="poTitle" /></div>
-        <div class="field"><label>Personas asignadas</label><div id="poAssigneeWrap"></div></div>
-        <div class="field"><label>Fecha de inicio</label><input id="poStart" type="date" /></div>
-        <div class="field"><label>Fecha de fin</label><input id="poEnd" type="date" /></div>
-      </div>
-      <!-- Ronda 16, punto 2/3: el tipo se elige al asignar y queda fijo
+      <div class="card-panel" id="newPersonalObjPanel" style="display:none">
+        <h2>Asignar objetivo</h2>
+        <div class="grid-2">
+          <div class="field"><label>Título</label><input id="poTitle" /></div>
+          <div class="field"><label>Personas asignadas</label>
+            <div id="poAssigneeWrap"></div>
+          </div>
+          <div class="field"><label>Fecha de inicio</label><input id="poStart" type="date" /></div>
+          <div class="field"><label>Fecha de fin</label><input id="poEnd" type="date" /></div>
+        </div>
+        <!-- Ronda 16, punto 2/3: el tipo se elige al asignar y queda fijo
            (no se puede cambiar después — ver PATCH en personal_objectives.js).
            "Numérico diario" muestra Meta+Unidad (para el semáforo); "Lista
            de ítems" muestra en cambio la lista editable de ítems. -->
-      <div class="grid-2">
+        <div class="grid-2">
+          <div class="field">
+            <label>Tipo de objetivo</label>
+            <select id="poType">
+              <option value="numeric">Numérico diario</option>
+              <option value="list">Lista de ítems</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid-2" id="poNumericFields">
+          <div class="field"><label>Meta de referencia</label><input id="poTarget" type="number" min="0" step="any"
+              placeholder="Ej: 5000" /></div>
+          <div class="field"><label>Unidad</label><input id="poTargetUnit" placeholder="Ej: $, butacas, cantidad" />
+          </div>
+        </div>
+        <div class="field" id="poListFields" style="display:none">
+          <label>Ítems (uno por línea)</label>
+          <textarea id="poItems" placeholder="Butaca fila 4 asiento 12&#10;Butaca fila 7 asiento 3"></textarea>
+        </div>
+        <div class="field"><label>Descripción</label><textarea id="poDesc"></textarea></div>
+        <div class="field"><label>Visualizar en (link externo, opcional)</label><input id="poLink"
+            placeholder="https://..." /></div>
         <div class="field">
-          <label>Tipo de objetivo</label>
-          <select id="poType">
-            <option value="numeric">Numérico diario</option>
-            <option value="list">Lista de ítems</option>
-          </select>
+          <label>Imágenes adjuntas (opcional, podés elegir varias)</label>
+          <input type="file" accept="image/*" id="poImages" multiple />
+        </div>
+        <div class="error-msg" id="poError"></div>
+        <div class="modal-actions">
+          <button class="btn secondary" id="cancelPersonalObjBtn">Cancelar</button>
+          <button class="btn" id="createPersonalObjBtn">Asignar objetivo</button>
         </div>
       </div>
-      <div class="grid-2" id="poNumericFields">
-        <div class="field"><label>Meta de referencia</label><input id="poTarget" type="number" min="0" step="any" placeholder="Ej: 5000" /></div>
-        <div class="field"><label>Unidad</label><input id="poTargetUnit" placeholder="Ej: $, butacas, cantidad" /></div>
-      </div>
-      <div class="field" id="poListFields" style="display:none">
-        <label>Ítems (uno por línea)</label>
-        <textarea id="poItems" placeholder="Butaca fila 4 asiento 12&#10;Butaca fila 7 asiento 3"></textarea>
-      </div>
-      <div class="field"><label>Descripción</label><textarea id="poDesc"></textarea></div>
-      <div class="field"><label>Visualizar en (link externo, opcional)</label><input id="poLink" placeholder="https://..." /></div>
-      <div class="field">
-        <label>Imágenes adjuntas (opcional, podés elegir varias)</label>
-        <input type="file" accept="image/*" id="poImages" multiple />
-      </div>
-      <div class="error-msg" id="poError"></div>
-      <div class="modal-actions">
-        <button class="btn secondary" id="cancelPersonalObjBtn">Cancelar</button>
-        <button class="btn" id="createPersonalObjBtn">Asignar objetivo</button>
-      </div>
     </div>
-  </div>
 
-  <!-- ===================== Pill TENDENCIA (Ronda 16, punto 4) =====================
+    <!-- ===================== Pill TENDENCIA (Ronda 16, punto 4) =====================
        Evolución de los objetivos numéricos en el tiempo — acumulado real
        contra meta progresiva (el ritmo necesario para llegar a la meta del
        período), con los mismos tres colores del semáforo; más un desglose
        por supervisor. Oculta por defecto, solo para
        roles.OBJ_TENDENCIA_ROLES. -->
-  <div id="tendenciaView" style="display:none">
-    <div class="card-panel">
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
-        <h2 style="margin:0">Tendencia de objetivos numéricos</h2>
-        <div class="field" style="margin:0;">
-          <label>Período</label>
-          <input type="month" id="tendenciaMonth" />
+    <div id="tendenciaView" style="display:none">
+      <div class="card-panel">
+        <div
+          style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+          <h2 style="margin:0">Tendencia de objetivos numéricos</h2>
+          <div class="field" style="margin:0;">
+            <label>Período</label>
+            <input type="month" id="tendenciaMonth" />
+          </div>
         </div>
+        <div id="tendenciaObjList"></div>
+        <div class="empty-state" id="tendenciaObjEmpty" style="display:none">No hay objetivos numéricos con meta en este
+          período.</div>
       </div>
-      <div id="tendenciaObjList"></div>
-      <div class="empty-state" id="tendenciaObjEmpty" style="display:none">No hay objetivos numéricos con meta en este período.</div>
+
+      <div class="card-panel">
+        <h2 style="margin-top:0">Desglose por supervisor</h2>
+        <div id="tendenciaSupList"></div>
+        <div class="empty-state" id="tendenciaSupEmpty" style="display:none">No hay objetivos asignados a supervisores
+          en este período.</div>
+      </div>
     </div>
 
-    <div class="card-panel">
-      <h2 style="margin-top:0">Desglose por supervisor</h2>
-      <div id="tendenciaSupList"></div>
-      <div class="empty-state" id="tendenciaSupEmpty" style="display:none">No hay objetivos asignados a supervisores en este período.</div>
-    </div>
   </div>
 
-</div>
-
-<script src="/js/api.js"></script>
-<script src="/js/roles.js"></script>
-<script src="/js/task-detail.js"></script>
-<script>
-let currentUser = null;
-let allUsers = [];
-let allObjectives = [];
-// Sección 14: para la mini-forma "+ Nueva tarea" dentro del detalle de un
-// objetivo, se cargan una sola vez (no todo el tiempo) — mismo patrón de
-// caché que ya usa task-detail.js.
-let areasCacheObj = null;
-let sucursalesCacheObj = null;
-// Ronda 7, sección 5: esta variable tiene que ser accesible tanto desde el
-// bloque que arma el formulario como desde createPersonalObjective() (una
-// función aparte, fuera de ese bloque) — si se declara con "let" ADENTRO del
-// IIFE de más abajo queda fuera de alcance para createPersonalObjective y
-// tirá "poAssigneeMs is not defined" al tocar "Asignar objetivo" (el click
-// no hacía nada visible porque el error ocurre antes del try/catch). Se
-// declara acá arriba, al nivel del resto del estado del módulo, y más abajo
-// solo se le asigna un valor (sin volver a declararla).
-let poAssigneeMs = null;
-async function loadTaskPickerData() {
-  if (!areasCacheObj) areasCacheObj = await Api.areas();
-  if (!sucursalesCacheObj) sucursalesCacheObj = await Api.sucursales();
-}
-
-// A quién puede asignarle (o reasignarle) un objetivo quien está mirando
-// esta pantalla — mismo criterio que valida el backend (canAssignObjectiveTo
-// en personal_objectives.js), para que el selector nunca muestre a alguien
-// que el servidor va a rechazar igual.
-function objectiveAssignableTargets() {
-  // Ronda 16, punto 1: nuevo escalón — Directora/Admin ahora también
-  // pueden asignarle un objetivo directamente a un Gerente de Operaciones.
-  const canAssignToGerente = OBJ_ASSIGN_TO_GERENTE_ROLES.includes(currentUser.role);
-  const canAssignToSupervisor = OBJ_ASSIGN_TO_SUPERVISOR_ROLES.includes(currentUser.role);
-  const canAssignToStaff = OBJ_ASSIGN_TO_STAFF_ROLES.includes(currentUser.role);
-  let targets = [];
-  if (canAssignToGerente) targets = targets.concat(allUsers.filter((u) => u.role === 'gerente_operaciones' && u.active));
-  if (canAssignToSupervisor) targets = targets.concat(allUsers.filter((u) => u.role === 'supervisor' && u.active));
-  if (canAssignToStaff) {
-    const staffTargets = currentUser.role === 'supervisor'
-      ? allUsers.filter((u) => u.role === 'staff_operaciones' && u.active && u.areas.some((a) => currentUser.areas && currentUser.areas.some((ca) => ca.id === a.id)))
-      : allUsers.filter((u) => u.role === 'staff_operaciones' && u.active);
-    targets = targets.concat(staffTargets);
-  }
-  return targets;
-}
-
-const STATUS_LABEL = { pendiente: 'Pendiente', en_proceso: 'En proceso', finalizado: 'Finalizado', sin_cumplir: 'Sin cumplir' };
-// Sección 14: estados de las TAREAS (de Operaciones) vinculadas a un
-// objetivo — un vocabulario distinto del de arriba (que es el de los
-// objetivos en sí).
-const TASK_STATUS_LABEL = { pendiente: 'Pendiente', en_progreso: 'En progreso', completada: 'Completada' };
-// Ronda 16, punto 2: emoji del semáforo (🔴 <50%, 🟡 50-89%, 🟢 ≥90% —
-// mismo criterio que semaphoreColor() en personal_objectives.js).
-const ITEM_STATUS_LABEL = { pendiente: 'Pendiente', hecho: 'Hecho', volvio_a_pasar: 'Volvió a pasar' };
-function semaphoreEmoji(color) {
-  if (color === 'green') return '🟢';
-  if (color === 'yellow') return '🟡';
-  if (color === 'red') return '🔴';
-  return '';
-}
-// Mismo criterio que semaphoreColor() en personal_objectives.js — se
-// reimplementa acá SOLO para pintar el historial de check-ins pasados (el
-// backend ya manda el color de HOY listo en obj.semaphore, pero no el de
-// cada check-in viejo del historial).
-function semaphoreColorClient(value, target) {
-  if (value === null || value === undefined) return null;
-  const t = Number(target);
-  if (!Number.isFinite(t) || t <= 0) return null;
-  const pct = (Number(value) / t) * 100;
-  if (pct >= 90) return 'green';
-  if (pct >= 50) return 'yellow';
-  return 'red';
-}
-
-(async () => {
-  currentUser = await requireSession();
-  if (!currentUser) return;
-  if (!OPS_NAV_ROLES.includes(currentUser.role)) { window.location.href = roleHome(currentUser.role); return; }
-  document.body.classList.add('ready');
-  renderTopbar(currentUser, '/objetivos.html');
-
-  allUsers = await Api.users();
-
-  document.getElementById('viewFiltersBtn').addEventListener('click', () => {
-    const open = document.getElementById('filterBar').classList.toggle('open');
-    document.getElementById('viewFiltersBtn').classList.toggle('active', open);
-  });
-  document.getElementById('fRole').addEventListener('change', () => { populateUserFilter(); applyFilters(); });
-  document.getElementById('fUser').addEventListener('change', applyFilters);
-  document.getElementById('fDate').addEventListener('change', applyFilters);
-  document.getElementById('clearFiltersBtn').addEventListener('click', () => {
-    document.getElementById('fRole').value = '';
-    document.getElementById('fDate').value = '';
-    populateUserFilter();
-    applyFilters();
-  });
-
-  // ---------------- Objetivos: quién puede asignar ----------------
-  {
-    const assignableTargets = objectiveAssignableTargets();
-    if (assignableTargets.length > 0) {
-      // Sección 15: el formulario queda detrás del botón "+ Asignar
-      // objetivo" — el tablero de objetivos ya asignados es lo primero que
-      // se ve. Sección 13: ahora se puede elegir más de una persona (mismo
-      // componente de multiselección que ya usa Operaciones).
-      const namedTargets = assignableTargets.map((u) => ({ id: u.id, name: `${u.name} (${ROLE_LABEL[u.role] || u.role})` }));
-      document.getElementById('newObjBtn').style.display = 'inline-block';
-      document.getElementById('newObjBtn').addEventListener('click', () => {
-        document.getElementById('newPersonalObjPanel').style.display = 'block';
-        document.getElementById('newPersonalObjPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
-      });
-      document.getElementById('cancelPersonalObjBtn').addEventListener('click', closeNewObjPanel);
-      poAssigneeMs = renderMultiSelect(document.getElementById('poAssigneeWrap'), namedTargets, [], { placeholder: 'Elegí una o más personas' });
-      document.getElementById('createPersonalObjBtn').addEventListener('click', createPersonalObjective);
-      document.getElementById('poType').addEventListener('change', updatePoTypeFields);
-      updatePoTypeFields();
+  <script src="/js/api.js"></script>
+  <script src="/js/roles.js"></script>
+  <script src="/js/task-detail.js"></script>
+  <script>
+    let currentUser = null;
+    let allUsers = [];
+    let allObjectives = [];
+    // Sección 14: para la mini-forma "+ Nueva tarea" dentro del detalle de un
+    // objetivo, se cargan una sola vez (no todo el tiempo) — mismo patrón de
+    // caché que ya usa task-detail.js.
+    let areasCacheObj = null;
+    let sucursalesCacheObj = null;
+    // Ronda 7, sección 5: esta variable tiene que ser accesible tanto desde el
+    // bloque que arma el formulario como desde createPersonalObjective() (una
+    // función aparte, fuera de ese bloque) — si se declara con "let" ADENTRO del
+    // IIFE de más abajo queda fuera de alcance para createPersonalObjective y
+    // tirá "poAssigneeMs is not defined" al tocar "Asignar objetivo" (el click
+    // no hacía nada visible porque el error ocurre antes del try/catch). Se
+    // declara acá arriba, al nivel del resto del estado del módulo, y más abajo
+    // solo se le asigna un valor (sin volver a declararla).
+    let poAssigneeMs = null;
+    async function loadTaskPickerData() {
+      if (!areasCacheObj) areasCacheObj = await Api.areas();
+      if (!sucursalesCacheObj) sucursalesCacheObj = await Api.sucursales();
     }
-  }
 
-  // ---------------- Tendencia (Ronda 16, punto 4) ----------------
-  if (OBJ_TENDENCIA_ROLES.includes(currentUser.role)) {
-    document.getElementById('viewObjBtn').addEventListener('click', () => switchObjView('objetivos'));
-    document.getElementById('viewTendenciaBtn').style.display = '';
-    document.getElementById('viewTendenciaBtn').addEventListener('click', () => switchObjView('tendencia'));
-    const monthInput = document.getElementById('tendenciaMonth');
-    monthInput.value = new Date().toISOString().slice(0, 7);
-    monthInput.addEventListener('change', () => loadTendencia(monthInput.value));
-  }
+    // A quién puede asignarle (o reasignarle) un objetivo quien está mirando
+    // esta pantalla — mismo criterio que valida el backend (canAssignObjectiveTo
+    // en personal_objectives.js), para que el selector nunca muestre a alguien
+    // que el servidor va a rechazar igual.
+    function objectiveAssignableTargets() {
+      // Ronda 16, punto 1: nuevo escalón — Directora/Admin ahora también
+      // pueden asignarle un objetivo directamente a un Gerente de Operaciones.
+      const canAssignToGerente = OBJ_ASSIGN_TO_GERENTE_ROLES.includes(currentUser.role);
+      const canAssignToSupervisor = OBJ_ASSIGN_TO_SUPERVISOR_ROLES.includes(currentUser.role);
+      const canAssignToStaff = OBJ_ASSIGN_TO_STAFF_ROLES.includes(currentUser.role);
+      let targets = [];
+      if (canAssignToGerente) targets = targets.concat(allUsers.filter((u) => u.role === 'gerente_operaciones' && u.active));
+      if (canAssignToSupervisor) targets = targets.concat(allUsers.filter((u) => u.role === 'supervisor' && u.active));
+      if (canAssignToStaff) {
+        const staffTargets = currentUser.role === 'supervisor'
+          ? allUsers.filter((u) => u.role === 'staff_operaciones' && u.active && u.areas.some((a) => currentUser.areas && currentUser.areas.some((ca) => ca.id === a.id)))
+          : allUsers.filter((u) => u.role === 'staff_operaciones' && u.active);
+        targets = targets.concat(staffTargets);
+      }
+      return targets;
+    }
 
-  populateUserFilter();
-  await loadObjectives();
-})();
+    const STATUS_LABEL = { pendiente: 'Pendiente', en_proceso: 'En proceso', finalizado: 'Finalizado', sin_cumplir: 'Sin cumplir' };
+    // Sección 14: estados de las TAREAS (de Operaciones) vinculadas a un
+    // objetivo — un vocabulario distinto del de arriba (que es el de los
+    // objetivos en sí).
+    const TASK_STATUS_LABEL = { pendiente: 'Pendiente', en_progreso: 'En progreso', completada: 'Completada' };
+    // Ronda 16, punto 2: emoji del semáforo (🔴 <50%, 🟡 50-89%, 🟢 ≥90% —
+    // mismo criterio que semaphoreColor() en personal_objectives.js).
+    const ITEM_STATUS_LABEL = { pendiente: 'Pendiente', hecho: 'Hecho', volvio_a_pasar: 'Volvió a pasar' };
+    function semaphoreEmoji(color) {
+      if (color === 'green') return '🟢';
+      if (color === 'yellow') return '🟡';
+      if (color === 'red') return '🔴';
+      return '';
+    }
+    // Mismo criterio que semaphoreColor() en personal_objectives.js — se
+    // reimplementa acá SOLO para pintar el historial de check-ins pasados (el
+    // backend ya manda el color de HOY listo en obj.semaphore, pero no el de
+    // cada check-in viejo del historial).
+    function semaphoreColorClient(value, target) {
+      if (value === null || value === undefined) return null;
+      const t = Number(target);
+      if (!Number.isFinite(t) || t <= 0) return null;
+      const pct = (Number(value) / t) * 100;
+      if (pct >= 90) return 'green';
+      if (pct >= 50) return 'yellow';
+      return 'red';
+    }
 
-// Ronda 16, punto 4: toggle simple entre el tablero de Objetivos y
-// Tendencia (solo existe si OBJ_TENDENCIA_ROLES vio el botón — para el
-// resto de los roles "objetivos" es la única vista, igual que antes).
-function switchObjView(view) {
-  document.getElementById('viewObjBtn').classList.toggle('active', view === 'objetivos');
-  document.getElementById('viewTendenciaBtn').classList.toggle('active', view === 'tendencia');
-  document.getElementById('objView').style.display = view === 'objetivos' ? 'block' : 'none';
-  document.getElementById('tendenciaView').style.display = view === 'tendencia' ? 'block' : 'none';
-  if (view === 'tendencia') loadTendencia(document.getElementById('tendenciaMonth').value);
-}
+    (async () => {
+      currentUser = await requireSession();
+      if (!currentUser) return;
+      if (!OPS_NAV_ROLES.includes(currentUser.role)) { window.location.href = roleHome(currentUser.role); return; }
+      document.body.classList.add('ready');
+      renderTopbar(currentUser, '/objetivos.html');
 
-// Usuario del filtro depende del Rol elegido (cascada Rol -> Usuario).
-function populateUserFilter() {
-  const role = document.getElementById('fRole').value;
-  const sel = document.getElementById('fUser');
-  if (!role) {
-    sel.innerHTML = '<option value="">Todos</option>';
-    sel.value = '';
-    sel.disabled = true;
-    return;
-  }
-  sel.disabled = false;
-  const options = allUsers.filter((u) => u.role === role);
-  sel.innerHTML = '<option value="">Todos</option>' + options.map((u) => `<option value="${u.id}">${escapeHtml(u.name)}</option>`).join('');
-}
+      allUsers = await Api.users();
 
-function applyFilters() {
-  renderObjTable();
-}
+      document.getElementById('viewFiltersBtn').addEventListener('click', () => {
+        const open = document.getElementById('filterBar').classList.toggle('open');
+        document.getElementById('viewFiltersBtn').classList.toggle('active', open);
+      });
+      document.getElementById('fRole').addEventListener('change', () => { populateUserFilter(); applyFilters(); });
+      document.getElementById('fUser').addEventListener('change', applyFilters);
+      document.getElementById('fDate').addEventListener('change', applyFilters);
+      document.getElementById('clearFiltersBtn').addEventListener('click', () => {
+        document.getElementById('fRole').value = '';
+        document.getElementById('fDate').value = '';
+        populateUserFilter();
+        applyFilters();
+      });
 
-function matchesCommonFilters(role, userId, dateInRange) {
-  const fRole = document.getElementById('fRole').value;
-  const fUser = document.getElementById('fUser').value;
-  const fDate = document.getElementById('fDate').value;
-  if (fRole && role !== fRole) return false;
-  if (fUser && String(userId) !== fUser) return false;
-  if (fDate && !dateInRange(fDate)) return false;
-  return true;
-}
+      // ---------------- Objetivos: quién puede asignar ----------------
+      {
+        const assignableTargets = objectiveAssignableTargets();
+        if (assignableTargets.length > 0) {
+          // Sección 15: el formulario queda detrás del botón "+ Asignar
+          // objetivo" — el tablero de objetivos ya asignados es lo primero que
+          // se ve. Sección 13: ahora se puede elegir más de una persona (mismo
+          // componente de multiselección que ya usa Operaciones).
+          const namedTargets = assignableTargets.map((u) => ({ id: u.id, name: `${u.name} (${ROLE_LABEL[u.role] || u.role})` }));
+          document.getElementById('newObjBtn').style.display = 'inline-block';
+          document.getElementById('newObjBtn').addEventListener('click', () => {
+            document.getElementById('newPersonalObjPanel').style.display = 'block';
+            document.getElementById('newPersonalObjPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+          });
+          document.getElementById('cancelPersonalObjBtn').addEventListener('click', closeNewObjPanel);
+          poAssigneeMs = renderMultiSelect(document.getElementById('poAssigneeWrap'), namedTargets, [], { placeholder: 'Elegí una o más personas' });
+          document.getElementById('createPersonalObjBtn').addEventListener('click', createPersonalObjective);
+          document.getElementById('poType').addEventListener('change', updatePoTypeFields);
+          updatePoTypeFields();
+        }
+      }
 
-// ---------------------------------------------------------------------
-// Objetivos individuales — tabla (sección 10/11/12)
-// ---------------------------------------------------------------------
-async function loadObjectives() {
-  // Ronda 17: antes, si este pedido fallaba (ej. un error del servidor),
-  // la excepción quedaba sin capturar y la tabla se mostraba simplemente
-  // vacía, sin ningún aviso -- parecía "no hay objetivos" cuando en
-  // realidad el pedido nunca llegó a cargarlos. Ahora, si falla, se avisa
-  // explícitamente en el mismo lugar donde antes decía "sin objetivos".
-  try {
-    allObjectives = await Api.personalObjectives();
-  } catch (err) {
-    allObjectives = [];
-    const empty = document.getElementById('objEmpty');
-    empty.textContent = `No se pudieron cargar los objetivos (${err.message}). Probá recargar la página; si el error persiste, avisale a soporte.`;
-    empty.style.display = 'block';
-    document.getElementById('objTableBody').innerHTML = '';
-    document.getElementById('objTable').style.display = 'none';
-    return;
-  }
-  renderObjTable();
-}
+      // ---------------- Tendencia (Ronda 16, punto 4) ----------------
+      if (OBJ_TENDENCIA_ROLES.includes(currentUser.role)) {
+        document.getElementById('viewObjBtn').addEventListener('click', () => switchObjView('objetivos'));
+        document.getElementById('viewTendenciaBtn').style.display = '';
+        document.getElementById('viewTendenciaBtn').addEventListener('click', () => switchObjView('tendencia'));
+        const monthInput = document.getElementById('tendenciaMonth');
+        monthInput.value = new Date().toISOString().slice(0, 7);
+        monthInput.addEventListener('change', () => loadTendencia(monthInput.value));
+      }
 
-function renderObjTable() {
-  // Sección 13: un objetivo puede tener varios asignados — el filtro
-  // Rol/Usuario matchea si CUALQUIERA de ellos calza (antes era uno solo).
-  const rows = allObjectives.filter((o) => {
-    const assignees = o.assignees && o.assignees.length ? o.assignees : (o.assigned_to ? [{ id: o.assigned_to, role: o.assigned_to_role }] : []);
-    if (assignees.length === 0) return matchesCommonFilters(null, null, (d) => o.start_date && o.end_date && o.start_date <= d && d <= o.end_date);
-    return assignees.some((a) => matchesCommonFilters(
-      a.role,
-      a.id,
-      (d) => o.start_date && o.end_date && o.start_date <= d && d <= o.end_date
-    ));
-  });
-  const body = document.getElementById('objTableBody');
-  const empty = document.getElementById('objEmpty');
-  empty.style.display = rows.length === 0 ? 'block' : 'none';
-  document.getElementById('objTable').style.display = rows.length === 0 && allObjectives.length === 0 ? 'none' : '';
-  body.innerHTML = rows.map((o) => {
-    const assignees = o.assignees && o.assignees.length ? o.assignees : [];
-    const roleLabel = assignees.length ? [...new Set(assignees.map((a) => ROLE_LABEL[a.role] || a.role))].join(', ') : (ROLE_LABEL[o.assigned_to_role] || o.assigned_to_role || '—');
-    const nameLabel = assignees.length ? assignees.map((a) => escapeHtml(a.name)).join(', ') : escapeHtml(o.assigned_to_name || '—');
-    const typeLabel = o.obj_type === 'list' ? 'Lista de ítems' : 'Numérico diario';
-    const metaLabel = o.obj_type === 'list' ? '—' : (o.target_value != null ? `${o.target_value}${o.target_unit ? ' ' + escapeHtml(o.target_unit) : ''}` : '—');
-    const hoyLabel = o.obj_type === 'list' ? '—' : (o.today_value != null ? `${semaphoreEmoji(o.semaphore)} ${o.today_value}` : '—');
-    // Ronda 17, punto 3: columna de progreso/% de cumplimiento, pedida
-    // explícitamente para no tener que abrir cada objetivo para verla.
-    // completion_pct ya viene calculado del backend (acumulado/meta para
-    // numérico con meta, ítems hecho/total para lista).
-    const progresoLabel = o.completion_pct != null ? `${semaphoreEmoji(semaphoreColorClient(o.completion_pct, 100))} ${o.completion_pct}%` : '—';
-    return `
+      populateUserFilter();
+      await loadObjectives();
+    })();
+
+    // Ronda 16, punto 4: toggle simple entre el tablero de Objetivos y
+    // Tendencia (solo existe si OBJ_TENDENCIA_ROLES vio el botón — para el
+    // resto de los roles "objetivos" es la única vista, igual que antes).
+    function switchObjView(view) {
+      document.getElementById('viewObjBtn').classList.toggle('active', view === 'objetivos');
+      document.getElementById('viewTendenciaBtn').classList.toggle('active', view === 'tendencia');
+      document.getElementById('objView').style.display = view === 'objetivos' ? 'block' : 'none';
+      document.getElementById('tendenciaView').style.display = view === 'tendencia' ? 'block' : 'none';
+      if (view === 'tendencia') loadTendencia(document.getElementById('tendenciaMonth').value);
+    }
+
+    // Usuario del filtro depende del Rol elegido (cascada Rol -> Usuario).
+    function populateUserFilter() {
+      const role = document.getElementById('fRole').value;
+      const sel = document.getElementById('fUser');
+      if (!role) {
+        sel.innerHTML = '<option value="">Todos</option>';
+        sel.value = '';
+        sel.disabled = true;
+        return;
+      }
+      sel.disabled = false;
+      const options = allUsers.filter((u) => u.role === role);
+      sel.innerHTML = '<option value="">Todos</option>' + options.map((u) => `<option value="${u.id}">${escapeHtml(u.name)}</option>`).join('');
+    }
+
+    function applyFilters() {
+      renderObjTable();
+    }
+
+    function matchesCommonFilters(role, userId, dateInRange) {
+      const fRole = document.getElementById('fRole').value;
+      const fUser = document.getElementById('fUser').value;
+      const fDate = document.getElementById('fDate').value;
+      if (fRole && role !== fRole) return false;
+      if (fUser && String(userId) !== fUser) return false;
+      if (fDate && !dateInRange(fDate)) return false;
+      return true;
+    }
+
+    // ---------------------------------------------------------------------
+    // Objetivos individuales — tabla (sección 10/11/12)
+    // ---------------------------------------------------------------------
+    async function loadObjectives() {
+      // Ronda 17: antes, si este pedido fallaba (ej. un error del servidor),
+      // la excepción quedaba sin capturar y la tabla se mostraba simplemente
+      // vacía, sin ningún aviso -- parecía "no hay objetivos" cuando en
+      // realidad el pedido nunca llegó a cargarlos. Ahora, si falla, se avisa
+      // explícitamente en el mismo lugar donde antes decía "sin objetivos".
+      try {
+        allObjectives = await Api.personalObjectives();
+      } catch (err) {
+        allObjectives = [];
+        const empty = document.getElementById('objEmpty');
+        empty.textContent = `No se pudieron cargar los objetivos (${err.message}). Probá recargar la página; si el error persiste, avisale a soporte.`;
+        empty.style.display = 'block';
+        document.getElementById('objTableBody').innerHTML = '';
+        document.getElementById('objTable').style.display = 'none';
+        return;
+      }
+      renderObjTable();
+    }
+
+    function renderObjTable() {
+      // Sección 13: un objetivo puede tener varios asignados — el filtro
+      // Rol/Usuario matchea si CUALQUIERA de ellos calza (antes era uno solo).
+      const rows = allObjectives.filter((o) => {
+        const assignees = o.assignees && o.assignees.length ? o.assignees : (o.assigned_to ? [{ id: o.assigned_to, role: o.assigned_to_role }] : []);
+        if (assignees.length === 0) return matchesCommonFilters(null, null, (d) => o.start_date && o.end_date && o.start_date <= d && d <= o.end_date);
+        return assignees.some((a) => matchesCommonFilters(
+          a.role,
+          a.id,
+          (d) => o.start_date && o.end_date && o.start_date <= d && d <= o.end_date
+        ));
+      });
+      const body = document.getElementById('objTableBody');
+      const empty = document.getElementById('objEmpty');
+      empty.style.display = rows.length === 0 ? 'block' : 'none';
+      document.getElementById('objTable').style.display = rows.length === 0 && allObjectives.length === 0 ? 'none' : '';
+      body.innerHTML = rows.map((o) => {
+        const assignees = o.assignees && o.assignees.length ? o.assignees : [];
+        const roleLabel = assignees.length ? [...new Set(assignees.map((a) => ROLE_LABEL[a.role] || a.role))].join(', ') : (ROLE_LABEL[o.assigned_to_role] || o.assigned_to_role || '—');
+        const nameLabel = assignees.length ? assignees.map((a) => escapeHtml(a.name)).join(', ') : escapeHtml(o.assigned_to_name || '—');
+        const typeLabel = o.obj_type === 'list' ? 'Lista de ítems' : 'Numérico diario';
+        const metaLabel = o.obj_type === 'list' ? '—' : (o.target_value != null ? `${o.target_value}${o.target_unit ? ' ' + escapeHtml(o.target_unit) : ''}` : '—');
+        const hoyLabel = o.obj_type === 'list' ? '—' : (o.today_value != null ? `${semaphoreEmoji(o.semaphore)} ${o.today_value}` : '—');
+        // Ronda 17, punto 3: columna de progreso/% de cumplimiento, pedida
+        // explícitamente para no tener que abrir cada objetivo para verla.
+        // completion_pct ya viene calculado del backend (acumulado/meta para
+        // numérico con meta, ítems hecho/total para lista).
+        const progresoLabel = o.completion_pct != null ? `${semaphoreEmoji(semaphoreColorClient(o.completion_pct, 100))} ${o.completion_pct}%` : '—';
+        return `
     <tr data-id="${o.id}">
       <td>${escapeHtml(o.title)}</td>
       <td>${roleLabel}</td>
@@ -398,117 +412,117 @@ function renderObjTable() {
       <td><span class="status-badge status-${o.display_status}">${STATUS_LABEL[o.display_status] || o.display_status}</span></td>
     </tr>
   `;
-  }).join('') || (allObjectives.length ? '' : `<tr><td colspan="10" style="color:var(--muted)">Sin resultados</td></tr>`);
-  body.querySelectorAll('tr[data-id]').forEach((row) => {
-    row.addEventListener('click', () => openObjectiveDetail(Number(row.dataset.id)));
-  });
-}
+      }).join('') || (allObjectives.length ? '' : `<tr><td colspan="10" style="color:var(--muted)">Sin resultados</td></tr>`);
+      body.querySelectorAll('tr[data-id]').forEach((row) => {
+        row.addEventListener('click', () => openObjectiveDetail(Number(row.dataset.id)));
+      });
+    }
 
-// Sección 15: vuelve a ocultar el formulario y a mostrar el tablero,
-// tanto al cancelar como después de guardar con éxito.
-function closeNewObjPanel() {
-  document.getElementById('newPersonalObjPanel').style.display = 'none';
-  document.getElementById('poError').textContent = '';
-}
+    // Sección 15: vuelve a ocultar el formulario y a mostrar el tablero,
+    // tanto al cancelar como después de guardar con éxito.
+    function closeNewObjPanel() {
+      document.getElementById('newPersonalObjPanel').style.display = 'none';
+      document.getElementById('poError').textContent = '';
+    }
 
-// Ronda 16, punto 2/3: muestra Meta+Unidad para "numeric" o la lista de
-// ítems para "list" (nunca los dos juntos).
-function updatePoTypeFields() {
-  const type = document.getElementById('poType').value;
-  document.getElementById('poNumericFields').style.display = type === 'numeric' ? '' : 'none';
-  document.getElementById('poListFields').style.display = type === 'list' ? '' : 'none';
-}
+    // Ronda 16, punto 2/3: muestra Meta+Unidad para "numeric" o la lista de
+    // ítems para "list" (nunca los dos juntos).
+    function updatePoTypeFields() {
+      const type = document.getElementById('poType').value;
+      document.getElementById('poNumericFields').style.display = type === 'numeric' ? '' : 'none';
+      document.getElementById('poListFields').style.display = type === 'list' ? '' : 'none';
+    }
 
-async function createPersonalObjective() {
-  const errorMsg = document.getElementById('poError');
-  const title = document.getElementById('poTitle').value.trim();
-  const assignee_ids = poAssigneeMs ? poAssigneeMs.getSelected() : [];
-  const start_date = document.getElementById('poStart').value;
-  const end_date = document.getElementById('poEnd').value;
-  const description = document.getElementById('poDesc').value.trim();
-  const external_link = document.getElementById('poLink').value.trim();
-  const obj_type = document.getElementById('poType').value;
-  const target_value = document.getElementById('poTarget').value.trim();
-  const target_unit = document.getElementById('poTargetUnit').value.trim();
-  const items = document.getElementById('poItems').value.split('\n').map((t) => t.trim()).filter((t) => t.length > 0);
-  if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
-  if (assignee_ids.length === 0) { errorMsg.textContent = 'Elegí a quién se lo asignás'; return; }
-  if (!start_date || !end_date) { errorMsg.textContent = 'Las fechas de inicio y fin son obligatorias'; return; }
-  if (obj_type === 'list' && items.length === 0) { errorMsg.textContent = 'Agregá al menos un ítem a la lista'; return; }
-  const files = [...document.getElementById('poImages').files];
-  const images = [];
-  for (const file of files) {
-    try { images.push(await compressImage(file)); } catch { /* se omite si falla una imagen */ }
-  }
-  try {
-    await Api.createPersonalObjective({
-      title, description, start_date, end_date, assignee_ids, external_link, images,
-      obj_type, target_value: target_value || null, target_unit, items,
-    });
-    document.getElementById('poTitle').value = '';
-    document.getElementById('poDesc').value = '';
-    document.getElementById('poStart').value = '';
-    document.getElementById('poEnd').value = '';
-    document.getElementById('poLink').value = '';
-    document.getElementById('poImages').value = '';
-    document.getElementById('poType').value = 'numeric';
-    document.getElementById('poTarget').value = '';
-    document.getElementById('poTargetUnit').value = '';
-    document.getElementById('poItems').value = '';
-    updatePoTypeFields();
-    if (poAssigneeMs) poAssigneeMs.setSelected([]);
-    closeNewObjPanel();
-    await loadObjectives();
-  } catch (err) { errorMsg.textContent = err.message; }
-}
+    async function createPersonalObjective() {
+      const errorMsg = document.getElementById('poError');
+      const title = document.getElementById('poTitle').value.trim();
+      const assignee_ids = poAssigneeMs ? poAssigneeMs.getSelected() : [];
+      const start_date = document.getElementById('poStart').value;
+      const end_date = document.getElementById('poEnd').value;
+      const description = document.getElementById('poDesc').value.trim();
+      const external_link = document.getElementById('poLink').value.trim();
+      const obj_type = document.getElementById('poType').value;
+      const target_value = document.getElementById('poTarget').value.trim();
+      const target_unit = document.getElementById('poTargetUnit').value.trim();
+      const items = document.getElementById('poItems').value.split('\n').map((t) => t.trim()).filter((t) => t.length > 0);
+      if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
+      if (assignee_ids.length === 0) { errorMsg.textContent = 'Elegí a quién se lo asignás'; return; }
+      if (!start_date || !end_date) { errorMsg.textContent = 'Las fechas de inicio y fin son obligatorias'; return; }
+      if (obj_type === 'list' && items.length === 0) { errorMsg.textContent = 'Agregá al menos un ítem a la lista'; return; }
+      const files = [...document.getElementById('poImages').files];
+      const images = [];
+      for (const file of files) {
+        try { images.push(await compressImage(file)); } catch { /* se omite si falla una imagen */ }
+      }
+      try {
+        await Api.createPersonalObjective({
+          title, description, start_date, end_date, assignee_ids, external_link, images,
+          obj_type, target_value: target_value || null, target_unit, items,
+        });
+        document.getElementById('poTitle').value = '';
+        document.getElementById('poDesc').value = '';
+        document.getElementById('poStart').value = '';
+        document.getElementById('poEnd').value = '';
+        document.getElementById('poLink').value = '';
+        document.getElementById('poImages').value = '';
+        document.getElementById('poType').value = 'numeric';
+        document.getElementById('poTarget').value = '';
+        document.getElementById('poTargetUnit').value = '';
+        document.getElementById('poItems').value = '';
+        updatePoTypeFields();
+        if (poAssigneeMs) poAssigneeMs.setSelected([]);
+        closeNewObjPanel();
+        await loadObjectives();
+      } catch (err) { errorMsg.textContent = err.message; }
+    }
 
-async function openObjectiveDetail(id) {
-  let obj;
-  try { obj = await Api.personalObjective(id); } catch (err) { alert(err.message); return; }
-  // Ronda 16, punto 1: "lo edita/gestiona quien lo asignó, o un rol por
-  // encima de él en la cascada" — admin_general sin restricción; el resto
-  // se resuelve con el mismo criterio que ya aplica el backend
-  // (canManageObjective), mirando el ROL de quien asignó originalmente
-  // (obj.assigned_by_role). Esto es solo para mostrar/ocultar botones —
-  // el backend lo vuelve a validar siempre.
-  const isAssigner = currentUser.role === 'admin_general'
-    || obj.assigned_by === currentUser.id
-    || (obj.assigned_by_role && isAboveInObjectiveCascade(currentUser.role, obj.assigned_by_role));
-  // Ronda 17, punto 3: "Editar objetivo"/"Eliminar objetivo" ahora son
-  // exclusivos de quien lo creó (o Admin General) -- un escalón más angosto
-  // que "isAssigner" de arriba, que sigue siendo cascada completa y sigue
-  // controlando todo lo demás (subtareas, imágenes, ítems, quiénes están
-  // asignados) sin cambios, tal cual pidió Rocío ("mantener los permisos
-  // actuales para el resto de las funcionalidades").
-  const canEditDeleteObjective = currentUser.role === 'admin_general' || obj.assigned_by === currentUser.id;
-  // Sección 13: ahora puede haber varios asignados — "soy el/la asignado/a"
-  // es cierto si estoy en esa lista, sin importar el orden.
-  const isAssignee = (obj.assignees || []).some((a) => a.id === currentUser.id);
-  const canChangeStatus = isAssigner || isAssignee;
-  const todayStr = new Date().toISOString().slice(0, 10);
-  // Sección 16: mismo criterio de "quién gestiona este objetivo" que ya usa
-  // el backend (canReviewObjective) — nunca la propia persona asignada.
-  const canReview = isAssigner || (currentUser.role === 'gerente_operaciones'
-    && (obj.assignees || []).some((a) => a.role === 'supervisor' || a.role === 'staff_operaciones'));
-  const isEvaluable = obj.status === 'finalizado' || (!!obj.end_date && obj.end_date < todayStr);
-  let assigneesMs = null;
-  let newTaskAssigneesMs = null;
-  // Ronda 7, punto 4: editar (título/descripción/fechas/link) y eliminar el
-  // objetivo en sí — el backend YA restringía esto a quien lo creó (o
-  // Admin) desde antes (ver PATCH/DELETE /api/personal-objectives/:id); lo
-  // único que faltaba era el botón. Reutiliza "isAssigner", el mismo
-  // criterio que ya usan "Editar personas asignadas" y el resto de las
-  // acciones de gestión de este objetivo, así que no es un permiso nuevo.
-  let editObjMode = false;
+    async function openObjectiveDetail(id) {
+      let obj;
+      try { obj = await Api.personalObjective(id); } catch (err) { alert(err.message); return; }
+      // Ronda 16, punto 1: "lo edita/gestiona quien lo asignó, o un rol por
+      // encima de él en la cascada" — admin_general sin restricción; el resto
+      // se resuelve con el mismo criterio que ya aplica el backend
+      // (canManageObjective), mirando el ROL de quien asignó originalmente
+      // (obj.assigned_by_role). Esto es solo para mostrar/ocultar botones —
+      // el backend lo vuelve a validar siempre.
+      const isAssigner = currentUser.role === 'admin_general'
+        || obj.assigned_by === currentUser.id
+        || (obj.assigned_by_role && isAboveInObjectiveCascade(currentUser.role, obj.assigned_by_role));
+      // Ronda 17, punto 3: "Editar objetivo"/"Eliminar objetivo" ahora son
+      // exclusivos de quien lo creó (o Admin General) -- un escalón más angosto
+      // que "isAssigner" de arriba, que sigue siendo cascada completa y sigue
+      // controlando todo lo demás (subtareas, imágenes, ítems, quiénes están
+      // asignados) sin cambios, tal cual pidió Rocío ("mantener los permisos
+      // actuales para el resto de las funcionalidades").
+      const canEditDeleteObjective = currentUser.role === 'admin_general' || obj.assigned_by === currentUser.id;
+      // Sección 13: ahora puede haber varios asignados — "soy el/la asignado/a"
+      // es cierto si estoy en esa lista, sin importar el orden.
+      const isAssignee = (obj.assignees || []).some((a) => a.id === currentUser.id);
+      const canChangeStatus = isAssigner || isAssignee;
+      const todayStr = new Date().toISOString().slice(0, 10);
+      // Sección 16: mismo criterio de "quién gestiona este objetivo" que ya usa
+      // el backend (canReviewObjective) — nunca la propia persona asignada.
+      const canReview = isAssigner || (currentUser.role === 'gerente_operaciones'
+        && (obj.assignees || []).some((a) => a.role === 'supervisor' || a.role === 'staff_operaciones'));
+      const isEvaluable = obj.status === 'finalizado' || (!!obj.end_date && obj.end_date < todayStr);
+      let assigneesMs = null;
+      let newTaskAssigneesMs = null;
+      // Ronda 7, punto 4: editar (título/descripción/fechas/link) y eliminar el
+      // objetivo en sí — el backend YA restringía esto a quien lo creó (o
+      // Admin) desde antes (ver PATCH/DELETE /api/personal-objectives/:id); lo
+      // único que faltaba era el botón. Reutiliza "isAssigner", el mismo
+      // criterio que ya usan "Editar personas asignadas" y el resto de las
+      // acciones de gestión de este objetivo, así que no es un permiso nuevo.
+      let editObjMode = false;
 
-  const backdrop = document.createElement('div');
-  backdrop.className = 'drawer-backdrop';
-  document.body.appendChild(backdrop);
-  function close() { backdrop.remove(); }
-  async function refreshObj() { obj = await Api.personalObjective(obj.id); render(); }
+      const backdrop = document.createElement('div');
+      backdrop.className = 'drawer-backdrop';
+      document.body.appendChild(backdrop);
+      function close() { backdrop.remove(); }
+      async function refreshObj() { obj = await Api.personalObjective(obj.id); render(); }
 
-  function render() {
-    backdrop.innerHTML = `
+      function render() {
+        backdrop.innerHTML = `
       <div class="drawer">
         <div class="drawer-header">
           <h2>${escapeHtml(obj.title)} ${obj.display_status === 'sin_cumplir' ? '<span class="status-badge status-sin_cumplir">Sin cumplir</span>' : ''}</h2>
@@ -521,21 +535,21 @@ async function openObjectiveDetail(id) {
           </div>
         ` : ''}
         ${(() => {
-          // Ronda 17, punto 3: con meta cargada, el indicador principal de
-          // progreso tiene que ser acumulado/meta (lo que de verdad importa
-          // para cumplir el objetivo) -- no el viejo "días con observación
-          // cargada", que ya quedó solo como métrica secundaria (se puede
-          // seguir viendo en "Acumulado del período" / "Falta para la
-          // meta" más abajo). Sin meta cargada (objetivos viejos, de antes
-          // de la Ronda 16) se mantiene el criterio anterior, tal cual.
-          const hasTarget = obj.obj_type === 'numeric' && obj.target_value;
-          const pct = hasTarget ? Math.min(100, Math.round((obj.accumulated_value / obj.target_value) * 100)) : obj.progress;
-          const label = obj.obj_type === 'list' ? 'Progreso (ítems hechos / ítems totales)' : (hasTarget ? 'Progreso (acumulado / meta)' : 'Progreso (días con observación / días del período)');
-          return `
+            // Ronda 17, punto 3: con meta cargada, el indicador principal de
+            // progreso tiene que ser acumulado/meta (lo que de verdad importa
+            // para cumplir el objetivo) -- no el viejo "días con observación
+            // cargada", que ya quedó solo como métrica secundaria (se puede
+            // seguir viendo en "Acumulado del período" / "Falta para la
+            // meta" más abajo). Sin meta cargada (objetivos viejos, de antes
+            // de la Ronda 16) se mantiene el criterio anterior, tal cual.
+            const hasTarget = obj.obj_type === 'numeric' && obj.target_value;
+            const pct = hasTarget ? Math.min(100, Math.round((obj.accumulated_value / obj.target_value) * 100)) : obj.progress;
+            const label = obj.obj_type === 'list' ? 'Progreso (ítems hechos / ítems totales)' : (hasTarget ? 'Progreso (acumulado / meta)' : 'Progreso (días con observación / días del período)');
+            return `
             <div class="task-progress"><div class="fill ${progressColor(pct)}" style="width:${pct}%"></div></div>
             <div class="progress-label"><span>${label}</span><span>${pct}%</span></div>
           `;
-        })()}
+          })()}
 
         <div class="drawer-section">
           <h3>Detalles</h3>
@@ -586,10 +600,16 @@ async function openObjectiveDetail(id) {
                   <label>Aporte de cada asignado (objetivo compartido)</label>
                   <div style="font-size:13px;">
                     ${obj.assignees.map((a) => {
-                      const aportado = (obj.checkins || []).filter((c) => c.created_by === a.id && c.value != null)
-                        .reduce((sum, c) => sum + Number(c.value), 0);
-                      return `${escapeHtml(a.name)}: ${aportado}${obj.target_unit ? ' ' + escapeHtml(obj.target_unit) : ''}`;
-                    }).join(' · ')}
+            const porDia = new Map();
+            (obj.checkins || [])
+              .filter((c) => c.created_by === a.id && c.value != null)
+              .forEach((c) => {
+                const dia = String(c.created_at).slice(0, 10);
+                if (!porDia.has(dia)) porDia.set(dia, Number(c.value));
+              });
+            const aportado = [...porDia.values()].reduce((sum, v) => sum + v, 0);
+            return `${escapeHtml(a.name)}: ${aportado}${obj.target_unit ? ' ' + escapeHtml(obj.target_unit) : ''}`;
+          }).join(' · ')}
                   </div>
                 </div>
               ` : ''}
@@ -732,241 +752,241 @@ async function openObjectiveDetail(id) {
         ` : ''}
       </div>
     `;
-    attachHandlers();
-    renderSubtasks();
-    if (obj.obj_type === 'list') renderObjItems();
-    renderImages();
-    renderCheckins();
-    renderObjTasks();
-    renderObjReviews();
-    if (isAssigner) {
-      // Mismo universo de gente que ya puede elegir al crear un objetivo
-      // nuevo (objectiveAssignableTargets) — más quien ya estaba asignado
-      // (por si el asignador cambió de área/alcance desde que se creó, no
-      // desaparece de la lista a mitad de edición).
-      const already = obj.assignees || [];
-      const targets = objectiveAssignableTargets();
-      const merged = [...targets];
-      for (const a of already) { if (!merged.some((t) => t.id === a.id)) merged.push(a); }
-      assigneesMs = renderMultiSelect(
-        backdrop.querySelector('#objAssigneesWrap'),
-        merged.map((u) => ({ id: u.id, name: `${u.name} (${ROLE_LABEL[u.role] || u.role})` })),
-        already.map((a) => a.id),
-        { placeholder: 'Elegí una o más personas' }
-      );
-    }
-  }
-
-  function attachHandlers() {
-    backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
-    backdrop.querySelector('.drawer-close').addEventListener('click', close);
-
-    if (canChangeStatus) {
-      backdrop.querySelector('#objStatusSelect').addEventListener('change', async (e) => {
-        const status = e.target.value;
-        try {
-          await Api.updatePersonalObjective(obj.id, { status });
-          obj.status = status;
-          obj.display_status = status === 'finalizado' ? status : (obj.end_date && obj.end_date < new Date().toISOString().slice(0, 10) ? 'sin_cumplir' : status);
-          render();
-          loadObjectives();
-        } catch (err) { alert(err.message); }
-      });
-    }
-
-    if (canEditDeleteObjective && !editObjMode) {
-      backdrop.querySelector('#editObjBtn').addEventListener('click', () => {
-        editObjMode = true;
-        render();
-      });
-      backdrop.querySelector('#deleteObjBtn').addEventListener('click', async () => {
-        if (!confirm(`¿Eliminar el objetivo "${obj.title}"? Esta acción no se puede deshacer.`)) return;
-        try {
-          await Api.deletePersonalObjective(obj.id);
-          close();
-          await loadObjectives();
-        } catch (err) { alert(err.message); }
-      });
-    }
-    if (canEditDeleteObjective && editObjMode) {
-      backdrop.querySelector('#cancelEditObjBtn').addEventListener('click', () => {
-        editObjMode = false;
-        render();
-      });
-      backdrop.querySelector('#saveEditObjBtn').addEventListener('click', async () => {
-        const errorMsg = backdrop.querySelector('#editObjError');
-        const title = backdrop.querySelector('#editObjTitle').value.trim();
-        const start_date = backdrop.querySelector('#editObjStart').value;
-        const end_date = backdrop.querySelector('#editObjEnd').value;
-        const description = backdrop.querySelector('#editObjDesc').value.trim();
-        const external_link = backdrop.querySelector('#editObjLink').value.trim();
-        if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
-        if (!start_date || !end_date) { errorMsg.textContent = 'Las fechas de inicio y fin son obligatorias'; return; }
-        if (end_date < start_date) { errorMsg.textContent = 'La fecha de fin no puede ser anterior a la de inicio'; return; }
-        const payload = { title, description, start_date, end_date, external_link };
-        if (obj.obj_type === 'numeric') {
-          const targetEl = backdrop.querySelector('#editObjTarget');
-          const targetUnitEl = backdrop.querySelector('#editObjTargetUnit');
-          if (targetEl) payload.target_value = targetEl.value.trim() || null;
-          if (targetUnitEl) payload.target_unit = targetUnitEl.value.trim();
-        }
-        try {
-          await Api.updatePersonalObjective(obj.id, payload);
-          editObjMode = false;
-          await refreshObj();
-          loadObjectives();
-        } catch (err) { errorMsg.textContent = err.message; }
-      });
-    }
-
-    if (isAssigner) {
-      backdrop.querySelector('#saveObjAssigneesBtn').addEventListener('click', async () => {
-        const errorMsg = backdrop.querySelector('#objAssigneesError');
-        const ids = assigneesMs ? assigneesMs.getSelected() : [];
-        if (ids.length === 0) { errorMsg.textContent = 'El objetivo necesita al menos una persona asignada'; return; }
-        try {
-          await Api.updatePersonalObjective(obj.id, { assignee_ids: ids });
-          errorMsg.textContent = '';
-          await refreshObj();
-          loadObjectives();
-        } catch (err) { errorMsg.textContent = err.message; }
-      });
-      backdrop.querySelector('#newObjTaskBtn').addEventListener('click', async () => {
-        await loadTaskPickerData();
-        const panel = backdrop.querySelector('#newObjTaskPanel');
-        panel.style.display = 'block';
-        backdrop.querySelector('#otArea').innerHTML = areasCacheObj.map((a) => `<option value="${a.id}">${escapeHtml(a.name)}</option>`).join('');
-        backdrop.querySelector('#otSucursal').innerHTML = sucursalesCacheObj.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
-        // Sección 14: solo se puede elegir entre quienes YA están asignados
-        // al objetivo — así la tarea nunca se "escapa" de su alcance.
-        newTaskAssigneesMs = renderMultiSelect(
-          backdrop.querySelector('#otAssigneesWrap'),
-          (obj.assignees || []).map((a) => ({ id: a.id, name: a.name })),
-          [],
-          { placeholder: 'Elegí quién la va a hacer' }
-        );
-      });
-      backdrop.querySelector('#cancelObjTaskBtn').addEventListener('click', () => {
-        backdrop.querySelector('#newObjTaskPanel').style.display = 'none';
-      });
-      backdrop.querySelector('#saveObjTaskBtn').addEventListener('click', async () => {
-        const errorMsg = backdrop.querySelector('#otError');
-        const title = backdrop.querySelector('#otTitle').value.trim();
-        if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
-        const assignee_ids = newTaskAssigneesMs ? newTaskAssigneesMs.getSelected() : [];
-        try {
-          await Api.createTask({
-            title,
-            due_date: backdrop.querySelector('#otDue').value || null,
-            area_id: Number(backdrop.querySelector('#otArea').value),
-            sucursal_id: Number(backdrop.querySelector('#otSucursal').value),
-            priority: backdrop.querySelector('#otPriority').value,
-            assignee_ids,
-            objective_id: obj.id,
-          });
-          backdrop.querySelector('#newObjTaskPanel').style.display = 'none';
-          errorMsg.textContent = '';
-          await refreshObj();
-        } catch (err) { errorMsg.textContent = err.message; }
-      });
-      backdrop.querySelector('#addObjSubtaskBtn').addEventListener('click', async () => {
-        const input = backdrop.querySelector('#newObjSubtaskInput');
-        const title = input.value.trim();
-        if (!title) return;
-        const { id: subId } = await Api.addObjectiveSubtask(obj.id, title);
-        obj.subtasks.push({ id: subId, title, completed: 0 });
-        input.value = '';
+        attachHandlers();
         renderSubtasks();
-        loadObjectives();
-      });
-      if (obj.obj_type === 'list') {
-        backdrop.querySelector('#addObjItemBtn').addEventListener('click', async () => {
-          const input = backdrop.querySelector('#newObjItemInput');
-          const text = input.value.trim();
-          if (!text) return;
-          const { id: itemId } = await Api.addObjectiveItem(obj.id, text);
-          obj.items.push({ id: itemId, text, status: 'pendiente' });
-          input.value = '';
-          renderObjItems();
-          loadObjectives();
-        });
+        if (obj.obj_type === 'list') renderObjItems();
+        renderImages();
+        renderCheckins();
+        renderObjTasks();
+        renderObjReviews();
+        if (isAssigner) {
+          // Mismo universo de gente que ya puede elegir al crear un objetivo
+          // nuevo (objectiveAssignableTargets) — más quien ya estaba asignado
+          // (por si el asignador cambió de área/alcance desde que se creó, no
+          // desaparece de la lista a mitad de edición).
+          const already = obj.assignees || [];
+          const targets = objectiveAssignableTargets();
+          const merged = [...targets];
+          for (const a of already) { if (!merged.some((t) => t.id === a.id)) merged.push(a); }
+          assigneesMs = renderMultiSelect(
+            backdrop.querySelector('#objAssigneesWrap'),
+            merged.map((u) => ({ id: u.id, name: `${u.name} (${ROLE_LABEL[u.role] || u.role})` })),
+            already.map((a) => a.id),
+            { placeholder: 'Elegí una o más personas' }
+          );
+        }
       }
-      backdrop.querySelector('#objImageInput').addEventListener('change', async (e) => {
-        const files = [...e.target.files];
-        for (const file of files) {
-          try {
-            const dataUrl = await compressImage(file);
-            const { id: imgId } = await Api.addObjectiveImage(obj.id, dataUrl);
-            obj.images.push({ id: imgId, data_url: dataUrl });
-            renderImages();
-          } catch (err) { alert(err.message); }
+
+      function attachHandlers() {
+        backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
+        backdrop.querySelector('.drawer-close').addEventListener('click', close);
+
+        if (canChangeStatus) {
+          backdrop.querySelector('#objStatusSelect').addEventListener('change', async (e) => {
+            const status = e.target.value;
+            try {
+              await Api.updatePersonalObjective(obj.id, { status });
+              obj.status = status;
+              obj.display_status = status === 'finalizado' ? status : (obj.end_date && obj.end_date < new Date().toISOString().slice(0, 10) ? 'sin_cumplir' : status);
+              render();
+              loadObjectives();
+            } catch (err) { alert(err.message); }
+          });
         }
-        e.target.value = '';
-      });
-    }
 
-    if (isAssignee) {
-      const noteEl = backdrop.querySelector('#checkinNote');
-      const countEl = backdrop.querySelector('#checkinCharCount');
-      noteEl.addEventListener('input', () => { countEl.textContent = `${noteEl.value.trim().length} / 30`; });
-      let checkinPhotoDataUrl = null;
-      backdrop.querySelector('#checkinPhoto').addEventListener('change', async (e) => {
-        const file = e.target.files[0];
-        if (!file) return;
-        checkinPhotoDataUrl = await compressImage(file);
-        backdrop.querySelector('#checkinPhotoName').textContent = file.name;
-      });
-      backdrop.querySelector('#addCheckinBtn').addEventListener('click', async () => {
-        const errorMsg = backdrop.querySelector('#checkinError');
-        const note = noteEl.value.trim();
-        if (note.length < 30) { errorMsg.textContent = 'La observación debe tener al menos 30 caracteres'; return; }
-        // Sección 17: la foto es obligatoria salvo que QUIEN CARGA este
-        // seguimiento puntual sea Staff de Operaciones (puede haber varios
-        // asignados con roles distintos, así que depende de quién sos, no
-        // de "el" asignado único).
-        const photoRequired = currentUser.role !== 'staff_operaciones';
-        if (photoRequired && !checkinPhotoDataUrl) { errorMsg.textContent = 'La foto de evidencia es obligatoria'; return; }
-        // Ronda 16, punto 2: valor numérico del día, obligatorio solo para
-        // objetivos 'numeric' (el backend lo vuelve a validar igual).
-        let value;
-        if (obj.obj_type === 'numeric') {
-          const valueEl = backdrop.querySelector('#checkinValue');
-          const raw = valueEl ? valueEl.value.trim() : '';
-          if (!raw) { errorMsg.textContent = 'El valor de hoy es obligatorio'; return; }
-          value = Number(raw);
-          if (!Number.isFinite(value)) { errorMsg.textContent = 'El valor de hoy debe ser un número'; return; }
+        if (canEditDeleteObjective && !editObjMode) {
+          backdrop.querySelector('#editObjBtn').addEventListener('click', () => {
+            editObjMode = true;
+            render();
+          });
+          backdrop.querySelector('#deleteObjBtn').addEventListener('click', async () => {
+            if (!confirm(`¿Eliminar el objetivo "${obj.title}"? Esta acción no se puede deshacer.`)) return;
+            try {
+              await Api.deletePersonalObjective(obj.id);
+              close();
+              await loadObjectives();
+            } catch (err) { alert(err.message); }
+          });
         }
-        try {
-          await Api.addObjectiveCheckin(obj.id, note, checkinPhotoDataUrl, value);
-          obj = await Api.personalObjective(obj.id);
-          errorMsg.textContent = '';
-          render();
-          loadObjectives();
-        } catch (err) { errorMsg.textContent = err.message; }
-      });
-    }
+        if (canEditDeleteObjective && editObjMode) {
+          backdrop.querySelector('#cancelEditObjBtn').addEventListener('click', () => {
+            editObjMode = false;
+            render();
+          });
+          backdrop.querySelector('#saveEditObjBtn').addEventListener('click', async () => {
+            const errorMsg = backdrop.querySelector('#editObjError');
+            const title = backdrop.querySelector('#editObjTitle').value.trim();
+            const start_date = backdrop.querySelector('#editObjStart').value;
+            const end_date = backdrop.querySelector('#editObjEnd').value;
+            const description = backdrop.querySelector('#editObjDesc').value.trim();
+            const external_link = backdrop.querySelector('#editObjLink').value.trim();
+            if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
+            if (!start_date || !end_date) { errorMsg.textContent = 'Las fechas de inicio y fin son obligatorias'; return; }
+            if (end_date < start_date) { errorMsg.textContent = 'La fecha de fin no puede ser anterior a la de inicio'; return; }
+            const payload = { title, description, start_date, end_date, external_link };
+            if (obj.obj_type === 'numeric') {
+              const targetEl = backdrop.querySelector('#editObjTarget');
+              const targetUnitEl = backdrop.querySelector('#editObjTargetUnit');
+              if (targetEl) payload.target_value = targetEl.value.trim() || null;
+              if (targetUnitEl) payload.target_unit = targetUnitEl.value.trim();
+            }
+            try {
+              await Api.updatePersonalObjective(obj.id, payload);
+              editObjMode = false;
+              await refreshObj();
+              loadObjectives();
+            } catch (err) { errorMsg.textContent = err.message; }
+          });
+        }
 
-    if (canReview && isEvaluable) {
-      backdrop.querySelector('#saveObjReviewBtn').addEventListener('click', async () => {
-        const errorMsg = backdrop.querySelector('#orError');
-        const score = backdrop.querySelector('#orScore').value;
-        const notes = backdrop.querySelector('#orNotes').value.trim();
-        if (score === '') { errorMsg.textContent = 'Completá el puntaje'; return; }
-        try {
-          await Api.addObjectiveReview(obj.id, { score: Number(score), notes });
-          backdrop.querySelector('#orScore').value = '';
-          backdrop.querySelector('#orNotes').value = '';
-          errorMsg.textContent = '';
-          await refreshObj();
-        } catch (err) { errorMsg.textContent = err.message; }
-      });
-    }
-  }
+        if (isAssigner) {
+          backdrop.querySelector('#saveObjAssigneesBtn').addEventListener('click', async () => {
+            const errorMsg = backdrop.querySelector('#objAssigneesError');
+            const ids = assigneesMs ? assigneesMs.getSelected() : [];
+            if (ids.length === 0) { errorMsg.textContent = 'El objetivo necesita al menos una persona asignada'; return; }
+            try {
+              await Api.updatePersonalObjective(obj.id, { assignee_ids: ids });
+              errorMsg.textContent = '';
+              await refreshObj();
+              loadObjectives();
+            } catch (err) { errorMsg.textContent = err.message; }
+          });
+          backdrop.querySelector('#newObjTaskBtn').addEventListener('click', async () => {
+            await loadTaskPickerData();
+            const panel = backdrop.querySelector('#newObjTaskPanel');
+            panel.style.display = 'block';
+            backdrop.querySelector('#otArea').innerHTML = areasCacheObj.map((a) => `<option value="${a.id}">${escapeHtml(a.name)}</option>`).join('');
+            backdrop.querySelector('#otSucursal').innerHTML = sucursalesCacheObj.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
+            // Sección 14: solo se puede elegir entre quienes YA están asignados
+            // al objetivo — así la tarea nunca se "escapa" de su alcance.
+            newTaskAssigneesMs = renderMultiSelect(
+              backdrop.querySelector('#otAssigneesWrap'),
+              (obj.assignees || []).map((a) => ({ id: a.id, name: a.name })),
+              [],
+              { placeholder: 'Elegí quién la va a hacer' }
+            );
+          });
+          backdrop.querySelector('#cancelObjTaskBtn').addEventListener('click', () => {
+            backdrop.querySelector('#newObjTaskPanel').style.display = 'none';
+          });
+          backdrop.querySelector('#saveObjTaskBtn').addEventListener('click', async () => {
+            const errorMsg = backdrop.querySelector('#otError');
+            const title = backdrop.querySelector('#otTitle').value.trim();
+            if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
+            const assignee_ids = newTaskAssigneesMs ? newTaskAssigneesMs.getSelected() : [];
+            try {
+              await Api.createTask({
+                title,
+                due_date: backdrop.querySelector('#otDue').value || null,
+                area_id: Number(backdrop.querySelector('#otArea').value),
+                sucursal_id: Number(backdrop.querySelector('#otSucursal').value),
+                priority: backdrop.querySelector('#otPriority').value,
+                assignee_ids,
+                objective_id: obj.id,
+              });
+              backdrop.querySelector('#newObjTaskPanel').style.display = 'none';
+              errorMsg.textContent = '';
+              await refreshObj();
+            } catch (err) { errorMsg.textContent = err.message; }
+          });
+          backdrop.querySelector('#addObjSubtaskBtn').addEventListener('click', async () => {
+            const input = backdrop.querySelector('#newObjSubtaskInput');
+            const title = input.value.trim();
+            if (!title) return;
+            const { id: subId } = await Api.addObjectiveSubtask(obj.id, title);
+            obj.subtasks.push({ id: subId, title, completed: 0 });
+            input.value = '';
+            renderSubtasks();
+            loadObjectives();
+          });
+          if (obj.obj_type === 'list') {
+            backdrop.querySelector('#addObjItemBtn').addEventListener('click', async () => {
+              const input = backdrop.querySelector('#newObjItemInput');
+              const text = input.value.trim();
+              if (!text) return;
+              const { id: itemId } = await Api.addObjectiveItem(obj.id, text);
+              obj.items.push({ id: itemId, text, status: 'pendiente' });
+              input.value = '';
+              renderObjItems();
+              loadObjectives();
+            });
+          }
+          backdrop.querySelector('#objImageInput').addEventListener('change', async (e) => {
+            const files = [...e.target.files];
+            for (const file of files) {
+              try {
+                const dataUrl = await compressImage(file);
+                const { id: imgId } = await Api.addObjectiveImage(obj.id, dataUrl);
+                obj.images.push({ id: imgId, data_url: dataUrl });
+                renderImages();
+              } catch (err) { alert(err.message); }
+            }
+            e.target.value = '';
+          });
+        }
 
-  function renderObjTasks() {
-    const el = backdrop.querySelector('#objTaskList');
-    if (!el) return;
-    el.innerHTML = (obj.tasks || []).map((t) => `
+        if (isAssignee) {
+          const noteEl = backdrop.querySelector('#checkinNote');
+          const countEl = backdrop.querySelector('#checkinCharCount');
+          noteEl.addEventListener('input', () => { countEl.textContent = `${noteEl.value.trim().length} / 30`; });
+          let checkinPhotoDataUrl = null;
+          backdrop.querySelector('#checkinPhoto').addEventListener('change', async (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            checkinPhotoDataUrl = await compressImage(file);
+            backdrop.querySelector('#checkinPhotoName').textContent = file.name;
+          });
+          backdrop.querySelector('#addCheckinBtn').addEventListener('click', async () => {
+            const errorMsg = backdrop.querySelector('#checkinError');
+            const note = noteEl.value.trim();
+            if (note.length < 30) { errorMsg.textContent = 'La observación debe tener al menos 30 caracteres'; return; }
+            // Sección 17: la foto es obligatoria salvo que QUIEN CARGA este
+            // seguimiento puntual sea Staff de Operaciones (puede haber varios
+            // asignados con roles distintos, así que depende de quién sos, no
+            // de "el" asignado único).
+            const photoRequired = currentUser.role !== 'staff_operaciones';
+            if (photoRequired && !checkinPhotoDataUrl) { errorMsg.textContent = 'La foto de evidencia es obligatoria'; return; }
+            // Ronda 16, punto 2: valor numérico del día, obligatorio solo para
+            // objetivos 'numeric' (el backend lo vuelve a validar igual).
+            let value;
+            if (obj.obj_type === 'numeric') {
+              const valueEl = backdrop.querySelector('#checkinValue');
+              const raw = valueEl ? valueEl.value.trim() : '';
+              if (!raw) { errorMsg.textContent = 'El valor de hoy es obligatorio'; return; }
+              value = Number(raw);
+              if (!Number.isFinite(value)) { errorMsg.textContent = 'El valor de hoy debe ser un número'; return; }
+            }
+            try {
+              await Api.addObjectiveCheckin(obj.id, note, checkinPhotoDataUrl, value);
+              obj = await Api.personalObjective(obj.id);
+              errorMsg.textContent = '';
+              render();
+              loadObjectives();
+            } catch (err) { errorMsg.textContent = err.message; }
+          });
+        }
+
+        if (canReview && isEvaluable) {
+          backdrop.querySelector('#saveObjReviewBtn').addEventListener('click', async () => {
+            const errorMsg = backdrop.querySelector('#orError');
+            const score = backdrop.querySelector('#orScore').value;
+            const notes = backdrop.querySelector('#orNotes').value.trim();
+            if (score === '') { errorMsg.textContent = 'Completá el puntaje'; return; }
+            try {
+              await Api.addObjectiveReview(obj.id, { score: Number(score), notes });
+              backdrop.querySelector('#orScore').value = '';
+              backdrop.querySelector('#orNotes').value = '';
+              errorMsg.textContent = '';
+              await refreshObj();
+            } catch (err) { errorMsg.textContent = err.message; }
+          });
+        }
+      }
+
+      function renderObjTasks() {
+        const el = backdrop.querySelector('#objTaskList');
+        if (!el) return;
+        el.innerHTML = (obj.tasks || []).map((t) => `
       <div class="subtask-row" data-id="${t.id}" style="cursor:pointer;">
         <span class="subtask-title">${escapeHtml(t.title)}</span>
         <span class="pill">${TASK_STATUS_LABEL[t.status] || t.status}</span>
@@ -975,62 +995,62 @@ async function openObjectiveDetail(id) {
         <span style="font-size:12px; color:var(--muted);">${(t.assignee_names || []).map(escapeHtml).join(', ') || 'Sin asignar'}</span>
       </div>
     `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin tareas vinculadas todavía</div>';
-    el.querySelectorAll('.subtask-row[data-id]').forEach((row) => {
-      row.addEventListener('click', () => {
-        TaskDetail.open(Number(row.dataset.id), currentUser, { onChange: refreshObj });
-      });
-    });
-  }
+        el.querySelectorAll('.subtask-row[data-id]').forEach((row) => {
+          row.addEventListener('click', () => {
+            TaskDetail.open(Number(row.dataset.id), currentUser, { onChange: refreshObj });
+          });
+        });
+      }
 
-  function renderObjReviews() {
-    const el = backdrop.querySelector('#objReviewList');
-    if (!el) return;
-    el.innerHTML = (obj.reviews || []).map((r) => `
+      function renderObjReviews() {
+        const el = backdrop.querySelector('#objReviewList');
+        if (!el) return;
+        el.innerHTML = (obj.reviews || []).map((r) => `
       <div class="comment">
         <div class="comment-meta">${escapeHtml(r.reviewed_by_name || 'Usuario')} · ${fmtDateTime(r.created_at)} · ${r.score} / 10</div>
         ${r.notes ? `<div>${escapeHtml(r.notes)}</div>` : ''}
       </div>
     `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin evaluaciones de este objetivo todavía</div>';
-  }
+      }
 
-  function renderSubtasks() {
-    const el = backdrop.querySelector('#objSubtaskList');
-    el.innerHTML = obj.subtasks.map((s) => `
+      function renderSubtasks() {
+        const el = backdrop.querySelector('#objSubtaskList');
+        el.innerHTML = obj.subtasks.map((s) => `
       <div class="subtask-row ${s.completed ? 'completed' : ''}" data-id="${s.id}">
         <input type="checkbox" ${s.completed ? 'checked' : ''} ${(isAssigner || isAssignee) ? '' : 'disabled'} />
         <span class="subtask-title">${escapeHtml(s.title)}</span>
         ${isAssigner ? '<button class="delObjSubBtn" title="Borrar">🗑</button>' : ''}
       </div>
     `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin subtareas todavía</div>';
-    el.querySelectorAll('input[type=checkbox]').forEach((cb) => {
-      cb.addEventListener('change', async () => {
-        const id = Number(cb.closest('.subtask-row').dataset.id);
-        await Api.updateObjectiveSubtask(id, { completed: cb.checked });
-        const sub = obj.subtasks.find((s) => s.id === id);
-        sub.completed = cb.checked;
-        renderSubtasks();
-      });
-    });
-    el.querySelectorAll('.delObjSubBtn').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const id = Number(btn.closest('.subtask-row').dataset.id);
-        await Api.deleteObjectiveSubtask(id);
-        obj.subtasks = obj.subtasks.filter((s) => s.id !== id);
-        renderSubtasks();
-      });
-    });
-  }
+        el.querySelectorAll('input[type=checkbox]').forEach((cb) => {
+          cb.addEventListener('change', async () => {
+            const id = Number(cb.closest('.subtask-row').dataset.id);
+            await Api.updateObjectiveSubtask(id, { completed: cb.checked });
+            const sub = obj.subtasks.find((s) => s.id === id);
+            sub.completed = cb.checked;
+            renderSubtasks();
+          });
+        });
+        el.querySelectorAll('.delObjSubBtn').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const id = Number(btn.closest('.subtask-row').dataset.id);
+            await Api.deleteObjectiveSubtask(id);
+            obj.subtasks = obj.subtasks.filter((s) => s.id !== id);
+            renderSubtasks();
+          });
+        });
+      }
 
-  // Ronda 16, punto 3: ítems de la lista — a diferencia de las subtareas
-  // (un simple checkbox), tienen 3 estados posibles, así que usan un
-  // <select> en vez de un checkbox. Igual criterio que las subtareas: lo
-  // puede tocar quien gestiona el objetivo O cualquiera de los asignados
-  // (es su propio trabajo); borrar un ítem sigue siendo solo de quien
-  // gestiona (ver canManageObjective en el backend).
-  function renderObjItems() {
-    const el = backdrop.querySelector('#objItemList');
-    if (!el) return;
-    el.innerHTML = (obj.items || []).map((it) => `
+      // Ronda 16, punto 3: ítems de la lista — a diferencia de las subtareas
+      // (un simple checkbox), tienen 3 estados posibles, así que usan un
+      // <select> en vez de un checkbox. Igual criterio que las subtareas: lo
+      // puede tocar quien gestiona el objetivo O cualquiera de los asignados
+      // (es su propio trabajo); borrar un ítem sigue siendo solo de quien
+      // gestiona (ver canManageObjective en el backend).
+      function renderObjItems() {
+        const el = backdrop.querySelector('#objItemList');
+        if (!el) return;
+        el.innerHTML = (obj.items || []).map((it) => `
       <div class="subtask-row" data-id="${it.id}">
         <select class="objItemStatusSelect" ${(isAssigner || isAssignee) ? '' : 'disabled'}>
           <option value="pendiente" ${it.status === 'pendiente' ? 'selected' : ''}>Pendiente</option>
@@ -1041,97 +1061,98 @@ async function openObjectiveDetail(id) {
         ${isAssigner ? '<button class="delObjItemBtn" title="Borrar">🗑</button>' : ''}
       </div>
     `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin ítems todavía</div>';
-    el.querySelectorAll('.objItemStatusSelect').forEach((sel) => {
-      sel.addEventListener('change', async () => {
-        const id = Number(sel.closest('.subtask-row').dataset.id);
-        const status = sel.value;
-        try {
-          await Api.updateObjectiveItem(id, { status });
-          // El progreso ('hecho' / total) cambia con el estado — se vuelve
-          // a traer el objetivo completo en vez de recalcularlo a mano acá.
-          obj = await Api.personalObjective(obj.id);
-          render();
-          loadObjectives();
-        } catch (err) { alert(err.message); }
-      });
-    });
-    el.querySelectorAll('.delObjItemBtn').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const id = Number(btn.closest('.subtask-row').dataset.id);
-        await Api.deleteObjectiveItem(id);
-        obj = await Api.personalObjective(obj.id);
-        render();
-        loadObjectives();
-      });
-    });
-  }
+        el.querySelectorAll('.objItemStatusSelect').forEach((sel) => {
+          sel.addEventListener('change', async () => {
+            const id = Number(sel.closest('.subtask-row').dataset.id);
+            const status = sel.value;
+            try {
+              await Api.updateObjectiveItem(id, { status });
+              // El progreso ('hecho' / total) cambia con el estado — se vuelve
+              // a traer el objetivo completo en vez de recalcularlo a mano acá.
+              obj = await Api.personalObjective(obj.id);
+              render();
+              loadObjectives();
+            } catch (err) { alert(err.message); }
+          });
+        });
+        el.querySelectorAll('.delObjItemBtn').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const id = Number(btn.closest('.subtask-row').dataset.id);
+            await Api.deleteObjectiveItem(id);
+            obj = await Api.personalObjective(obj.id);
+            render();
+            loadObjectives();
+          });
+        });
+      }
 
-  function renderImages() {
-    const grid = backdrop.querySelector('#objImageGrid');
-    grid.innerHTML = obj.images.map((img) => `
+      function renderImages() {
+        const grid = backdrop.querySelector('#objImageGrid');
+        grid.innerHTML = obj.images.map((img) => `
       <div class="thumb" data-id="${img.id}">
         <img src="${img.data_url}" />
         ${isAssigner ? '<button class="remove-img">&times;</button>' : ''}
       </div>
     `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin imágenes todavía</div>';
-    grid.querySelectorAll('.thumb img').forEach((imgEl) => {
-      imgEl.addEventListener('click', () => {
-        const lb = document.createElement('div');
-        lb.className = 'lightbox-backdrop';
-        lb.innerHTML = `<img src="${imgEl.src}" />`;
-        lb.addEventListener('click', () => lb.remove());
-        document.body.appendChild(lb);
-      });
-    });
-    grid.querySelectorAll('.remove-img').forEach((btn) => {
-      btn.addEventListener('click', async (e) => {
-        e.stopPropagation();
-        const id = Number(btn.closest('.thumb').dataset.id);
-        await Api.deleteObjectiveImage(id);
-        obj.images = obj.images.filter((i) => i.id !== id);
-        renderImages();
-      });
-    });
-  }
+        grid.querySelectorAll('.thumb img').forEach((imgEl) => {
+          imgEl.addEventListener('click', () => {
+            const lb = document.createElement('div');
+            lb.className = 'lightbox-backdrop';
+            lb.innerHTML = `<img src="${imgEl.src}" />`;
+            lb.addEventListener('click', () => lb.remove());
+            document.body.appendChild(lb);
+          });
+        });
+        grid.querySelectorAll('.remove-img').forEach((btn) => {
+          btn.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            const id = Number(btn.closest('.thumb').dataset.id);
+            await Api.deleteObjectiveImage(id);
+            obj.images = obj.images.filter((i) => i.id !== id);
+            renderImages();
+          });
+        });
+      }
 
-  function renderCheckins() {
-    const list = backdrop.querySelector('#checkinList');
-    list.innerHTML = obj.checkins.map((c) => `
+      function renderCheckins() {
+        const list = backdrop.querySelector('#checkinList');
+        list.innerHTML = obj.checkins.map((c) => `
       <div class="comment" style="display:flex; gap:10px; align-items:flex-start;">
-        ${c.photo_data_url ? `<img src="${c.photo_data_url}" style="width:52px; height:52px; object-fit:cover; border-radius:6px; border:1px solid var(--border); flex-shrink:0;" />` : ''}
+           ${c.photo_data_url ? `<img src="${c.photo_data_url}" class="checkin-photo" style="width:52px; height:52px; object-fit:cover; border-radius:6px; border:1px solid var(--border); flex-shrink:0; cursor:zoom-in;" />` : ''}
         <div>
           <div class="comment-meta">${escapeHtml(c.created_by_name || 'Usuario')} · ${fmtDateTime(c.created_at)}${c.value != null ? ` · ${semaphoreEmoji(semaphoreColorClient(c.value, obj.target_value))} ${c.value}${obj.target_unit ? ' ' + escapeHtml(obj.target_unit) : ''}` : ''}</div>
           <div>${escapeHtml(c.note)}</div>
         </div>
       </div>
     `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin observaciones cargadas todavía</div>';
-  }
 
-  render();
-}
+      }
 
-// ---------------------------------------------------------------------
-// Ronda 16, punto 4: pantalla de Tendencia — GET /api/personal-objectives/
-// tendencia ya devuelve todo calculado (acumulado, meta progresiva,
-// semáforo, desglose por supervisor); esta pantalla solo lo dibuja.
-// ---------------------------------------------------------------------
-async function loadTendencia(month) {
-  let data;
-  try { data = await Api.objectivesTendencia(month); } catch (err) { alert(err.message); return; }
-  renderTendencia(data);
-}
+      render();
+    }
 
-function renderTendencia(data) {
-  const objList = document.getElementById('tendenciaObjList');
-  const objEmpty = document.getElementById('tendenciaObjEmpty');
-  objEmpty.style.display = data.objectives.length === 0 ? 'block' : 'none';
-  objList.innerHTML = data.objectives.map((o) => {
-    const pct = o.target_value ? Math.min(100, Math.round((o.accumulated_value / o.target_value) * 100)) : 0;
-    const progressivePct = o.target_value && o.progressive_target != null
-      ? Math.min(100, Math.round((o.progressive_target / o.target_value) * 100))
-      : null;
-    const assigneeLabel = (o.assignees || []).map((a) => `${escapeHtml(a.name)} (${escapeHtml(ROLE_LABEL[a.role] || a.role)})`).join(', ') || '—';
-    return `
+    // ---------------------------------------------------------------------
+    // Ronda 16, punto 4: pantalla de Tendencia — GET /api/personal-objectives/
+    // tendencia ya devuelve todo calculado (acumulado, meta progresiva,
+    // semáforo, desglose por supervisor); esta pantalla solo lo dibuja.
+    // ---------------------------------------------------------------------
+    async function loadTendencia(month) {
+      let data;
+      try { data = await Api.objectivesTendencia(month); } catch (err) { alert(err.message); return; }
+      renderTendencia(data);
+    }
+
+    function renderTendencia(data) {
+      const objList = document.getElementById('tendenciaObjList');
+      const objEmpty = document.getElementById('tendenciaObjEmpty');
+      objEmpty.style.display = data.objectives.length === 0 ? 'block' : 'none';
+      objList.innerHTML = data.objectives.map((o) => {
+        const pct = o.target_value ? Math.min(100, Math.round((o.accumulated_value / o.target_value) * 100)) : 0;
+        const progressivePct = o.target_value && o.progressive_target != null
+          ? Math.min(100, Math.round((o.progressive_target / o.target_value) * 100))
+          : null;
+        const assigneeLabel = (o.assignees || []).map((a) => `${escapeHtml(a.name)} (${escapeHtml(ROLE_LABEL[a.role] || a.role)})`).join(', ') || '—';
+        return `
       <div style="padding:12px 0; border-bottom:1px solid var(--border);">
         <div style="display:flex; justify-content:space-between; align-items:baseline; gap:10px; flex-wrap:wrap;">
           <strong>${escapeHtml(o.title)}</strong>
@@ -1147,12 +1168,12 @@ function renderTendencia(data) {
         </div>
       </div>
     `;
-  }).join('');
+      }).join('');
 
-  const supList = document.getElementById('tendenciaSupList');
-  const supEmpty = document.getElementById('tendenciaSupEmpty');
-  supEmpty.style.display = data.by_supervisor.length === 0 ? 'block' : 'none';
-  supList.innerHTML = data.by_supervisor.map((s) => `
+      const supList = document.getElementById('tendenciaSupList');
+      const supEmpty = document.getElementById('tendenciaSupEmpty');
+      supEmpty.style.display = data.by_supervisor.length === 0 ? 'block' : 'none';
+      supList.innerHTML = data.by_supervisor.map((s) => `
     <div style="padding:12px 0; border-bottom:1px solid var(--border);">
       <div style="display:flex; justify-content:space-between; align-items:baseline;">
         <strong>${escapeHtml(s.supervisor_name)}</strong>
@@ -1166,7 +1187,8 @@ function renderTendencia(data) {
       `).join('')}
     </div>
   `).join('');
-}
-</script>
+    }
+  </script>
 </body>
+
 </html>

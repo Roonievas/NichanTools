@@ -229,11 +229,18 @@ async function computeTodayValue(objective) {
 // de check-ins de este objetivo (usado también en la Tendencia, punto 4).
 async function computeAccumulatedValue(objective) {
   if (objective.obj_type !== 'numeric') return null;
-  const row = await db.get(
-    'SELECT SUM(value) AS total FROM personal_objective_checkins WHERE objective_id = ? AND value IS NOT NULL',
+  const rows = await db.all(
+    'SELECT value, created_at FROM personal_objective_checkins WHERE objective_id = ? AND value IS NOT NULL ORDER BY id DESC',
     [objective.id]
   );
-  return row && row.total !== null ? Number(row.total) : 0;
+  const latestPerDay = new Map();
+  for (const r of rows) {
+    const day = toDayStr(r.created_at);
+    if (!latestPerDay.has(day)) latestPerDay.set(day, Number(r.value));
+  }
+  let total = 0;
+  for (const v of latestPerDay.values()) total += v;
+  return total;
 }
 
 // Ronda 16, punto 4: "meta progresiva" = el ritmo necesario para llegar a
