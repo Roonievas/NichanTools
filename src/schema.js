@@ -350,6 +350,11 @@ async function init() {
   // ---------------------------------------------------------------------
   await migrateObjectiveTypeColumns(isPg);
   await migrateObjectiveItemsTable(isPg);
+
+  // ---------------------------------------------------------------------
+  // Ronda 17, punto 1: Ranking Mensual — Empleado del Mes.
+  // ---------------------------------------------------------------------
+  await migrateRankingTables(isPg);
 }
 
 // Agrega columnas nuevas a "tasks" si vienen de una versión anterior de la
@@ -1918,6 +1923,56 @@ async function migrateObjectiveItemsTable(isPg) {
       created_at ${ts} DEFAULT ${now}
     );
   `);
+}
+
+// Ronda 17, punto 1: Ranking Mensual — Empleado del Mes.
+async function migrateRankingTables(isPg) {
+  const idType = isPg ? 'SERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
+  const ts = isPg ? 'TIMESTAMP' : 'TEXT';
+  const now = isPg ? '(NOW())' : "(datetime('now'))";
+  // "El ranking debe reiniciarse automáticamente al comenzar cada mes... no
+  // perder ni sobrescribir información de meses anteriores": en vez de
+  // resetear nada, cada usuario tiene una fila de puntos POR MES (month =
+  // 'YYYY-MM'). Un mes nuevo simplemente no tiene fila todavía -- se crea
+  // sola, con el valor inicial configurado, la primera vez que hace falta
+  // (ver ensureRankingRow en routes/ranking.js). Así el "reinicio" es
+  // automático y ningún mes anterior se toca ni se borra jamás.
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS ranking_points (
+      id ${idType},
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      month TEXT NOT NULL,
+      points INTEGER NOT NULL DEFAULT 0,
+      updated_at ${ts} DEFAULT ${now}
+    );
+  `);
+  await db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS ranking_points_uidx ON ranking_points(user_id, month)
+  `);
+  // Historial de movimientos: registra cada suma/resta por separado (nunca
+  // se edita ni se borra) -- de acá sale "quién lo hizo", "cuándo" y "por
+  // qué", visible solo para Gerencia (nunca para Staff, ver ranking.js).
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS ranking_point_movements (
+      id ${idType},
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      month TEXT NOT NULL,
+      delta INTEGER NOT NULL,
+      reason TEXT,
+      created_by INTEGER REFERENCES users(id),
+      created_at ${ts} DEFAULT ${now}
+    );
+  `);
+  await db.exec(`
+    CREATE INDEX IF NOT EXISTS ranking_point_movements_user_month_idx ON ranking_point_movements(user_id, month)
+  `);
+  // "Cada empleado comienza el mes con una cantidad inicial de puntos
+  // establecida por el gerente o supervisor (por ejemplo, 100)": un único
+  // valor configurable (no por empleado) -- se guarda junto con el resto de
+  // la configuración general de la app.
+  if (!(await columnExists('app_settings', 'ranking_initial_points', isPg))) {
+    await db.exec('ALTER TABLE app_settings ADD COLUMN ranking_initial_points INTEGER NOT NULL DEFAULT 100');
+  }
 }
 
 module.exports = {

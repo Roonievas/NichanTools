@@ -1357,7 +1357,39 @@ function register(router) {
     if (assigned_to && assigned_to !== sub.assigned_to) {
       await ensureAssignee(task.id, assigned_to);
     }
-    res.json({ ok: true });
+
+    // Ronda 17, punto 2 ("Finalización automática"): si el checklist de la
+    // tarea queda 100% tildado, no hace falta un clic aparte en el botón de
+    // estado -- se completa sola. Mismo criterio para una tarea vinculada a
+    // una rutina: se valida igual que el completado manual (checklist +
+    // foto si corresponde, ver validateRutinaLinkedCompletion) para no
+    // saltarse esa regla por la puerta de atrás; si falta la foto, no se
+    // autocompleta y queda esperando a que la persona la suba (igual que
+    // siempre). Si en cambio queda algo sin tildar y la tarea todavía no
+    // había arrancado, pasa a "en progreso" -- nunca al revés: destildar un
+    // ítem de una tarea ya completada no la reabre sola.
+    let newTaskStatus = task.status;
+    let newCompletedAt = task.completed_at;
+    if (completed !== undefined) {
+      const siblings = await db.all('SELECT completed FROM subtasks WHERE task_id = ?', [task.id]);
+      if (siblings.length > 0) {
+        const allDone = siblings.every((s) => s.completed);
+        if (allDone && task.status !== 'completada') {
+          const rutinaErr = task.rutina_instance_id ? await validateRutinaLinkedCompletion(task, 'completada') : null;
+          if (!rutinaErr) {
+            newTaskStatus = 'completada';
+            newCompletedAt = new Date().toISOString();
+            await db.run('UPDATE tasks SET status = ?, completed_at = ? WHERE id = ?', [newTaskStatus, newCompletedAt, task.id]);
+            if (task.rutina_instance_id) await syncRutinaInstanceFromTask(task, 'completada', user);
+          }
+        } else if (!allDone && task.status === 'pendiente' && siblings.some((s) => s.completed)) {
+          newTaskStatus = 'en_progreso';
+          await db.run('UPDATE tasks SET status = ? WHERE id = ?', [newTaskStatus, task.id]);
+          if (task.rutina_instance_id) await syncRutinaInstanceFromTask(task, 'en_progreso', user);
+        }
+      }
+    }
+    res.json({ ok: true, task_status: newTaskStatus, task_completed_at: newCompletedAt });
   });
 
   router.delete('/api/subtasks/:id', async (req, res) => {

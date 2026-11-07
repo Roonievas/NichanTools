@@ -75,6 +75,7 @@
               <th>Tipo</th>
               <th>Meta</th>
               <th>Hoy</th>
+              <th>Progreso</th>
               <th>Fecha de inicio</th>
               <th>Fecha de fin</th>
               <th>Estado</th>
@@ -361,8 +362,13 @@ function renderObjTable() {
     const roleLabel = assignees.length ? [...new Set(assignees.map((a) => ROLE_LABEL[a.role] || a.role))].join(', ') : (ROLE_LABEL[o.assigned_to_role] || o.assigned_to_role || '—');
     const nameLabel = assignees.length ? assignees.map((a) => escapeHtml(a.name)).join(', ') : escapeHtml(o.assigned_to_name || '—');
     const typeLabel = o.obj_type === 'list' ? 'Lista de ítems' : 'Numérico diario';
-    const metaLabel = o.obj_type === 'list' ? `${o.progress}%` : (o.target_value != null ? `${o.target_value}${o.target_unit ? ' ' + escapeHtml(o.target_unit) : ''}` : '—');
+    const metaLabel = o.obj_type === 'list' ? '—' : (o.target_value != null ? `${o.target_value}${o.target_unit ? ' ' + escapeHtml(o.target_unit) : ''}` : '—');
     const hoyLabel = o.obj_type === 'list' ? '—' : (o.today_value != null ? `${semaphoreEmoji(o.semaphore)} ${o.today_value}` : '—');
+    // Ronda 17, punto 3: columna de progreso/% de cumplimiento, pedida
+    // explícitamente para no tener que abrir cada objetivo para verla.
+    // completion_pct ya viene calculado del backend (acumulado/meta para
+    // numérico con meta, ítems hecho/total para lista).
+    const progresoLabel = o.completion_pct != null ? `${semaphoreEmoji(semaphoreColorClient(o.completion_pct, 100))} ${o.completion_pct}%` : '—';
     return `
     <tr data-id="${o.id}">
       <td>${escapeHtml(o.title)}</td>
@@ -371,12 +377,13 @@ function renderObjTable() {
       <td>${typeLabel}</td>
       <td>${metaLabel}</td>
       <td>${hoyLabel}</td>
+      <td>${progresoLabel}</td>
       <td>${fmtDate(o.start_date)}</td>
       <td>${fmtDate(o.end_date)}</td>
       <td><span class="status-badge status-${o.display_status}">${STATUS_LABEL[o.display_status] || o.display_status}</span></td>
     </tr>
   `;
-  }).join('') || (allObjectives.length ? '' : `<tr><td colspan="9" style="color:var(--muted)">Sin resultados</td></tr>`);
+  }).join('') || (allObjectives.length ? '' : `<tr><td colspan="10" style="color:var(--muted)">Sin resultados</td></tr>`);
   body.querySelectorAll('tr[data-id]').forEach((row) => {
     row.addEventListener('click', () => openObjectiveDetail(Number(row.dataset.id)));
   });
@@ -452,6 +459,13 @@ async function openObjectiveDetail(id) {
   const isAssigner = currentUser.role === 'admin_general'
     || obj.assigned_by === currentUser.id
     || (obj.assigned_by_role && isAboveInObjectiveCascade(currentUser.role, obj.assigned_by_role));
+  // Ronda 17, punto 3: "Editar objetivo"/"Eliminar objetivo" ahora son
+  // exclusivos de quien lo creó (o Admin General) -- un escalón más angosto
+  // que "isAssigner" de arriba, que sigue siendo cascada completa y sigue
+  // controlando todo lo demás (subtareas, imágenes, ítems, quiénes están
+  // asignados) sin cambios, tal cual pidió Rocío ("mantener los permisos
+  // actuales para el resto de las funcionalidades").
+  const canEditDeleteObjective = currentUser.role === 'admin_general' || obj.assigned_by === currentUser.id;
   // Sección 13: ahora puede haber varios asignados — "soy el/la asignado/a"
   // es cierto si estoy en esa lista, sin importar el orden.
   const isAssignee = (obj.assignees || []).some((a) => a.id === currentUser.id);
@@ -485,18 +499,32 @@ async function openObjectiveDetail(id) {
           <h2>${escapeHtml(obj.title)} ${obj.display_status === 'sin_cumplir' ? '<span class="status-badge status-sin_cumplir">Sin cumplir</span>' : ''}</h2>
           <button class="drawer-close">&times;</button>
         </div>
-        ${isAssigner && !editObjMode ? `
+        ${canEditDeleteObjective && !editObjMode ? `
           <div style="display:flex; gap:8px; margin:-6px 0 10px;">
             <button class="btn secondary small" id="editObjBtn">Editar objetivo</button>
             <button class="btn danger small" id="deleteObjBtn">Eliminar objetivo</button>
           </div>
         ` : ''}
-        <div class="task-progress"><div class="fill ${progressColor(obj.progress)}" style="width:${obj.progress}%"></div></div>
-        <div class="progress-label"><span>${obj.obj_type === 'list' ? 'Progreso (ítems hechos / ítems totales)' : 'Progreso (días con observación / días del período)'}</span><span>${obj.progress}%</span></div>
+        ${(() => {
+          // Ronda 17, punto 3: con meta cargada, el indicador principal de
+          // progreso tiene que ser acumulado/meta (lo que de verdad importa
+          // para cumplir el objetivo) -- no el viejo "días con observación
+          // cargada", que ya quedó solo como métrica secundaria (se puede
+          // seguir viendo en "Acumulado del período" / "Falta para la
+          // meta" más abajo). Sin meta cargada (objetivos viejos, de antes
+          // de la Ronda 16) se mantiene el criterio anterior, tal cual.
+          const hasTarget = obj.obj_type === 'numeric' && obj.target_value;
+          const pct = hasTarget ? Math.min(100, Math.round((obj.accumulated_value / obj.target_value) * 100)) : obj.progress;
+          const label = obj.obj_type === 'list' ? 'Progreso (ítems hechos / ítems totales)' : (hasTarget ? 'Progreso (acumulado / meta)' : 'Progreso (días con observación / días del período)');
+          return `
+            <div class="task-progress"><div class="fill ${progressColor(pct)}" style="width:${pct}%"></div></div>
+            <div class="progress-label"><span>${label}</span><span>${pct}%</span></div>
+          `;
+        })()}
 
         <div class="drawer-section">
           <h3>Detalles</h3>
-          ${isAssigner && editObjMode ? `
+          ${canEditDeleteObjective && editObjMode ? `
             <div class="grid-2">
               <div class="field"><label>Título</label><input id="editObjTitle" value="${escapeHtml(obj.title)}" /></div>
               <div class="field"><label>Fecha de inicio</label><input type="date" id="editObjStart" value="${escapeHtml(obj.start_date || '')}" /></div>
@@ -532,6 +560,24 @@ async function openObjectiveDetail(id) {
               <div class="field"><label>Meta</label><div>${obj.target_value != null ? `${obj.target_value}${obj.target_unit ? ' ' + escapeHtml(obj.target_unit) : ''}` : '—'}</div></div>
               <div class="field"><label>Hoy</label><div>${obj.today_value != null ? `${semaphoreEmoji(obj.semaphore)} ${obj.today_value}` : '—'}</div></div>
               <div class="field"><label>Acumulado del período</label><div>${obj.accumulated_value != null ? obj.accumulated_value : '—'}</div></div>
+              ${obj.target_value != null && obj.accumulated_value != null ? `
+                <div class="field">
+                  <label>Falta para la meta</label>
+                  <div>${Math.max(0, obj.target_value - obj.accumulated_value)}${obj.target_unit ? ' ' + escapeHtml(obj.target_unit) : ''}${obj.accumulated_value >= obj.target_value ? ' — ¡meta alcanzada! 🎉' : ''}</div>
+                </div>
+              ` : ''}
+              ${(obj.assignees || []).length > 1 ? `
+                <div class="field" style="grid-column: 1 / -1;">
+                  <label>Aporte de cada asignado (objetivo compartido)</label>
+                  <div style="font-size:13px;">
+                    ${obj.assignees.map((a) => {
+                      const aportado = (obj.checkins || []).filter((c) => c.created_by === a.id && c.value != null)
+                        .reduce((sum, c) => sum + Number(c.value), 0);
+                      return `${escapeHtml(a.name)}: ${aportado}${obj.target_unit ? ' ' + escapeHtml(obj.target_unit) : ''}`;
+                    }).join(' · ')}
+                  </div>
+                </div>
+              ` : ''}
             ` : ''}
           </div>
           ${obj.description ? `<div class="desc-readonly" style="margin-top:8px;">${linkifyHtml(obj.description)}</div>` : ''}
@@ -713,7 +759,7 @@ async function openObjectiveDetail(id) {
       });
     }
 
-    if (isAssigner && !editObjMode) {
+    if (canEditDeleteObjective && !editObjMode) {
       backdrop.querySelector('#editObjBtn').addEventListener('click', () => {
         editObjMode = true;
         render();
@@ -727,7 +773,7 @@ async function openObjectiveDetail(id) {
         } catch (err) { alert(err.message); }
       });
     }
-    if (isAssigner && editObjMode) {
+    if (canEditDeleteObjective && editObjMode) {
       backdrop.querySelector('#cancelEditObjBtn').addEventListener('click', () => {
         editObjMode = false;
         render();

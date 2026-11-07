@@ -1555,33 +1555,33 @@ function register(router) {
   // realizada (antes sí) -- pero si queda algo sin tildar, pide un
   // comentario contando qué faltó (obligatorio solo en ese caso; si el
   // checklist está completo, el comentario sigue siendo opcional).
-  router.patch('/api/rutinas/instances/:id/terminar', async (req, res) => {
-    const user = requireAuth(req, res);
-    if (!user) return;
-    const inst = await db.get('SELECT * FROM rutina_instances WHERE id = ?', [req.params.id]);
-    if (!inst) { res.json({ error: 'Instancia no encontrada' }, 404); return; }
-    if (!(await canDoFieldWork(user, inst))) { res.json({ error: 'No tenés acceso a esta rutina' }, 403); return; }
-    if (!['asignada', 'en_curso', 'rehacer', 'pendiente'].includes(inst.status)) { res.json({ error: 'Esta rutina no se puede marcar como realizada en su estado actual' }, 400); return; }
+  // Hace lo que antes era el cuerpo entero de PATCH .../terminar -- se
+  // separó en Ronda 17 para poder llamarlo también sola, sin que la
+  // persona tenga que apretar el botón "Marcar como realizada": cuando se
+  // tilda el último ítem del checklist, se llama acá mismo con
+  // hasIncompleteItems ya en false (ver PATCH /instance-items/:id, más
+  // abajo). Misma validación, mismo UPDATE, mismo historial, misma
+  // sincronización con la tarea vinculada -- cero comportamiento nuevo,
+  // solo que ahora tiene dos puertas de entrada.
+  async function marcarInstanciaRealizada(inst, user, { photoDataUrl, comment } = {}) {
     const items = await db.all('SELECT * FROM rutina_instance_items WHERE instance_id = ?', [inst.id]);
     const hasIncompleteItems = items.length > 0 && items.some((i) => !i.completed);
-    const { photo_data_url, comment } = req.body || {};
     if (hasIncompleteItems && (!comment || !comment.trim())) {
-      res.json({ error: 'El checklist quedó incompleto -- contá qué faltó en un comentario para poder marcarla como realizada' }, 400);
-      return;
+      return { error: 'El checklist quedó incompleto -- contá qué faltó en un comentario para poder marcarla como realizada' };
     }
     if (inst.photo_required) {
-      const photo = photo_data_url || inst.photo_data_url;
-      if (!photo) { res.json({ error: 'Esta rutina necesita una foto para marcarse como realizada' }, 400); return; }
-      if (photo_data_url) {
-        const imgErr = validateImageDataUrl(photo_data_url, { maxBytes: 3_500_000 });
-        if (imgErr) { res.json({ error: imgErr }, 400); return; }
+      const photo = photoDataUrl || inst.photo_data_url;
+      if (!photo) return { error: 'Esta rutina necesita una foto para marcarse como realizada' };
+      if (photoDataUrl) {
+        const imgErr = validateImageDataUrl(photoDataUrl, { maxBytes: 3_500_000 });
+        if (imgErr) return { error: imgErr };
       }
     }
     const now = new Date().toISOString();
     await db.run(
       `UPDATE rutina_instances SET status = 'validada', completed_at = ?, completed_by = ?, validated_by = ?, validated_at = ?,
         photo_data_url = COALESCE(?, photo_data_url) WHERE id = ?`,
-      [now, user.id, user.id, now, photo_data_url || null, inst.id]
+      [now, user.id, user.id, now, photoDataUrl || null, inst.id]
     );
     await logHistory(inst.id, user.id, inst.status, 'validada', comment && comment.trim() ? comment.trim() : null);
     if (comment && comment.trim()) {
@@ -1592,6 +1592,19 @@ function register(router) {
       await db.run('UPDATE tasks SET status = ?, completed_at = ? WHERE id = ?', ['completada', now, linkedTask.id]);
       await db.run('UPDATE subtasks SET completed = 1 WHERE task_id = ?', [linkedTask.id]);
     }
+    return { ok: true };
+  }
+
+  router.patch('/api/rutinas/instances/:id/terminar', async (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const inst = await db.get('SELECT * FROM rutina_instances WHERE id = ?', [req.params.id]);
+    if (!inst) { res.json({ error: 'Instancia no encontrada' }, 404); return; }
+    if (!(await canDoFieldWork(user, inst))) { res.json({ error: 'No tenés acceso a esta rutina' }, 403); return; }
+    if (!['asignada', 'en_curso', 'rehacer', 'pendiente'].includes(inst.status)) { res.json({ error: 'Esta rutina no se puede marcar como realizada en su estado actual' }, 400); return; }
+    const { photo_data_url, comment } = req.body || {};
+    const result = await marcarInstanciaRealizada(inst, user, { photoDataUrl: photo_data_url, comment });
+    if (result.error) { res.json({ error: result.error }, 400); return; }
     res.json({ ok: true });
   });
 
@@ -1709,7 +1722,22 @@ function register(router) {
     if (!['asignada', 'en_curso', 'rehacer', 'pendiente'].includes(inst.status)) { res.json({ error: 'Esta rutina ya no se puede modificar' }, 400); return; }
     const { completed } = req.body || {};
     await db.run('UPDATE rutina_instance_items SET completed = ? WHERE id = ?', [completed ? 1 : 0, item.id]);
-    res.json({ ok: true });
+
+    // Ronda 17, punto 2: si con este tilde quedó el checklist 100% hecho,
+    // se marca sola como realizada -- no hace falta pasar por el botón
+    // "Marcar como realizada" aparte. Si falta la foto obligatoria (o
+    // cualquier otra condición de marcarInstanciaRealizada), no se fuerza
+    // nada acá: la rutina sigue como estaba y la persona la termina a mano
+    // cuando pueda cumplir lo que falte.
+    let instStatus = inst.status;
+    if (completed) {
+      const siblings = await db.all('SELECT completed FROM rutina_instance_items WHERE instance_id = ?', [inst.id]);
+      if (siblings.length > 0 && siblings.every((i) => i.completed)) {
+        const result = await marcarInstanciaRealizada(inst, user, {});
+        if (result.ok) instStatus = 'validada';
+      }
+    }
+    res.json({ ok: true, instance_status: instStatus });
   });
 
   // =====================================================================

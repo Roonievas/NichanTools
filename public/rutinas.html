@@ -626,8 +626,18 @@ async function openInstanceDetail(id) {
         ${inst.photo_required && !inst.photo_data_url && canFieldWork ? `
           <div class="drawer-section">
             <h3>Foto (obligatoria para marcar como realizada)</h3>
-            <label for="rutPhotoInput" class="btn secondary small file-label">📷 Subir foto</label>
+            <!-- Corrección Ronda 17: en el celular, "capture" no se puede
+                 combinar con el selector normal en la mayoría de los
+                 navegadores, así que van dos botones separados (mismo
+                 patrón ya usado en Mantenimiento) -- uno abre la galería,
+                 el otro la cámara directamente. Funciona en Android e
+                 iPhone. -->
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <label for="rutPhotoInput" class="btn secondary small file-label">🖼️ Elegir de la galería</label>
+              <label for="rutPhotoCamera" class="btn secondary small file-label">📷 Tomar foto</label>
+            </div>
             <input type="file" accept="image/*" id="rutPhotoInput" class="visually-hidden" />
+            <input type="file" accept="image/*" capture="environment" id="rutPhotoCamera" class="visually-hidden" />
             <span id="rutPhotoName" style="font-size:12px; color:var(--muted);"></span>
           </div>
         ` : ''}
@@ -650,8 +660,10 @@ async function openInstanceDetail(id) {
           ${canManageHere ? `
             <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; align-items:center;">
               <input type="text" id="rutNewCommentInput" placeholder="Escribir un comentario..." style="flex:1; min-width:160px;" />
-              <label for="rutNewCommentPhoto" class="btn secondary small file-label" title="Adjuntar una foto (opcional)">📷</label>
+              <label for="rutNewCommentPhoto" class="btn secondary small file-label" title="Adjuntar una foto desde la galería (opcional)">🖼️</label>
+              <label for="rutNewCommentPhotoCamera" class="btn secondary small file-label" title="Tomar una foto con la cámara (opcional)">📷</label>
               <input type="file" accept="image/*" id="rutNewCommentPhoto" class="visually-hidden" />
+              <input type="file" accept="image/*" capture="environment" id="rutNewCommentPhotoCamera" class="visually-hidden" />
               <span id="rutNewCommentPhotoName" style="font-size:12px; color:var(--muted);"></span>
               <button class="btn small" id="rutAddCommentBtn">Comentar</button>
             </div>
@@ -682,7 +694,25 @@ async function openInstanceDetail(id) {
     el.querySelectorAll('input[type=checkbox]').forEach((cb) => {
       cb.addEventListener('change', async () => {
         const itemId = Number(cb.closest('.subtask-row').dataset.id);
-        try { await Api.toggleRutinaItem(itemId, cb.checked); } catch (err) { alert(err.message); cb.checked = !cb.checked; }
+        try {
+          const result = await Api.toggleRutinaItem(itemId, cb.checked);
+          // Corrección Ronda 17: hay que reflejar el toggle en el `inst` local
+          // (no solo en el checkbox de la pantalla) -- si no, btnTerminar más
+          // abajo sigue viendo el estado viejo de los ítems y pide un
+          // comentario de "checklist incompleto" aunque ya estén todos
+          // tildados.
+          const it = (inst.items || []).find((i) => i.id === itemId);
+          if (it) it.completed = cb.checked ? 1 : 0;
+          cb.closest('.subtask-row').classList.toggle('completed', cb.checked);
+          // Ronda 17, punto 2: si al tildar este ítem el backend ya marcó
+          // la rutina como realizada sola (checklist 100%), refrescar todo
+          // el detalle -- cambian los botones disponibles, el estado, etc.
+          if (result && result.instance_status && result.instance_status !== inst.status) {
+            await renderDetail();
+            await refreshCurrentView();
+            return;
+          }
+        } catch (err) { alert(err.message); cb.checked = !cb.checked; }
       });
     });
   }
@@ -754,12 +784,15 @@ async function openInstanceDetail(id) {
     });
 
     let photoDataUrl = null;
-    const photoInput = backdrop.querySelector('#rutPhotoInput');
-    if (photoInput) photoInput.addEventListener('change', async (e) => {
+    const onRutPhotoChosen = async (e) => {
       const file = e.target.files[0];
       if (!file) return;
       try { photoDataUrl = await compressImage(file); backdrop.querySelector('#rutPhotoName').textContent = file.name; } catch { photoDataUrl = null; }
-    });
+    };
+    const photoInput = backdrop.querySelector('#rutPhotoInput');
+    if (photoInput) photoInput.addEventListener('change', onRutPhotoChosen);
+    const photoCameraInput = backdrop.querySelector('#rutPhotoCamera');
+    if (photoCameraInput) photoCameraInput.addEventListener('change', onRutPhotoChosen);
 
     const btnIniciar = backdrop.querySelector('#btnIniciar');
     if (btnIniciar) btnIniciar.addEventListener('click', async () => {
@@ -804,15 +837,18 @@ async function openInstanceDetail(id) {
 
     // Ronda 14, punto 3: comentar (sin notificación de panel -- ver backend).
     let newCommentPhotoDataUrl = null;
-    const newCommentPhotoInput = backdrop.querySelector('#rutNewCommentPhoto');
-    if (newCommentPhotoInput) newCommentPhotoInput.addEventListener('change', async (e) => {
+    const onNewCommentPhotoChosen = async (e) => {
       const file = e.target.files[0];
       if (!file) { newCommentPhotoDataUrl = null; backdrop.querySelector('#rutNewCommentPhotoName').textContent = ''; return; }
       try {
         newCommentPhotoDataUrl = await compressImage(file);
         backdrop.querySelector('#rutNewCommentPhotoName').textContent = file.name;
       } catch { newCommentPhotoDataUrl = null; }
-    });
+    };
+    const newCommentPhotoInput = backdrop.querySelector('#rutNewCommentPhoto');
+    if (newCommentPhotoInput) newCommentPhotoInput.addEventListener('change', onNewCommentPhotoChosen);
+    const newCommentPhotoCameraInput = backdrop.querySelector('#rutNewCommentPhotoCamera');
+    if (newCommentPhotoCameraInput) newCommentPhotoCameraInput.addEventListener('change', onNewCommentPhotoChosen);
     const addCommentBtn = backdrop.querySelector('#rutAddCommentBtn');
     if (addCommentBtn) addCommentBtn.addEventListener('click', async () => {
       const input = backdrop.querySelector('#rutNewCommentInput');
@@ -823,6 +859,7 @@ async function openInstanceDetail(id) {
         input.value = '';
         newCommentPhotoDataUrl = null;
         backdrop.querySelector('#rutNewCommentPhoto').value = '';
+        backdrop.querySelector('#rutNewCommentPhotoCamera').value = '';
         backdrop.querySelector('#rutNewCommentPhotoName').textContent = '';
         await renderDetail();
       } catch (err) { errorMsg.textContent = err.message; }

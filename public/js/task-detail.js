@@ -433,9 +433,20 @@ const TaskDetail = (() => {
           const row = cb.closest('.subtask-row');
           const id = Number(row.dataset.id);
           try {
-            await Api.updateSubtask(id, { completed: cb.checked });
+            const result = await Api.updateSubtask(id, { completed: cb.checked });
             const sub = task.subtasks.find((s) => s.id === id);
             sub.completed = cb.checked;
+            // Ronda 17, punto 2: el backend puede haber completado la tarea
+            // sola (o pasado de "pendiente" a "en progreso") al tildar este
+            // ítem -- ver la nueva lógica en PATCH /api/subtasks/:id.
+            // Reflejarlo acá sin esperar a un refresh completo de la
+            // pantalla, igual que ya hacía el botón de estado manual.
+            if (result && result.task_status && result.task_status !== task.status) {
+              task.status = result.task_status;
+              task.completed_at = result.task_completed_at || null;
+              const btn = backdrop.querySelector('#statusBtn');
+              if (btn) { btn.textContent = STATUS_LABEL[task.status]; btn.className = `status-btn ${task.status}`; }
+            }
             task.progress = calcProgress(task.status, task.subtasks);
             row.classList.toggle('completed', cb.checked);
             updateProgressUI();

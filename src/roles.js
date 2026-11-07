@@ -170,6 +170,21 @@ const OBJ_CASCADE_RANK = { staff_operaciones: 0, supervisor: 1, gerente_operacio
 // nunca Supervisor ni Staff.
 const OBJ_TENDENCIA_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
 
+// ---------------------------------------------------------------------
+// Ronda 17, punto 1: Ranking Mensual — Empleado del Mes. El pedido lo
+// plantea para "personal" en general, pero el resto del seguimiento
+// individual de desempeño de la app (Objetivos personales) ya es
+// exclusivo del circuito de Operaciones (Gerente/Supervisor/Staff de
+// Operaciones) — se adopta el mismo alcance acá por consistencia, en vez
+// de inventar un criterio nuevo para "todo el personal" de cualquier área
+// (Mantenimiento incluido). Documentado como interpretación en el informe.
+// Quién puede VER el ranking (podio + puntos + posición): todo el circuito
+// de Operaciones, Staff incluido (el pedido es explícito: "Staff puede
+// visualizar el ranking completo").
+const RANKING_VIEW_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor', 'staff_operaciones'];
+// Quién puede sumar/restar puntos y ver motivos/historial — nunca Staff.
+const RANKING_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor'];
+
 // Reportes: todos los roles "gerenciales", nunca Staff (ni de Operaciones
 // ni de Mantenimiento), que no tienen paneles de gestión para reportar.
 const REPORTS_NAV_ROLES = ['admin_general', 'directora_operaciones', 'gerente_mantenimiento', 'gerente_operaciones', 'supervisor'];
@@ -279,6 +294,7 @@ module.exports = {
   NOTIF_PEER_ROLES, NOTIF_DOWNWARD_TARGETS, PASSWORD_SELF_CHANGE_ROLES,
   EVAL_SUPERVISOR_ROLES, EVAL_STAFF_ROLES,
   OBJ_ASSIGN_ROLES, OBJ_ASSIGN_TO_GERENTE_ROLES, OBJ_ASSIGN_TO_SUPERVISOR_ROLES, OBJ_ASSIGN_TO_STAFF_ROLES, OBJ_CASCADE_RANK, OBJ_TENDENCIA_ROLES,
+  RANKING_VIEW_ROLES, RANKING_MANAGE_ROLES,
   REPORTS_NAV_ROLES, ADMIN_NAV_ROLES, GERENTE_MANAGEABLE_ROLES,
   RUTINAS_TEMPLATE_MANAGE_ROLES, RUTINAS_NAV_ROLES, RUTINAS_MANAGE_INSTANCE_ROLES, RUTINAS_UNRESTRICTED_ROLES,
   DEVOLUCIONES_GERENCIA_ROLES, DEVOLUCIONES_NAV_ROLES,

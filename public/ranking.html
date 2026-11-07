@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Ranking Mensual · Cine Gestión</title>
+<link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+<div class="topbar" id="topbar"></div>
+<div class="container">
+  <!-- Ronda 17, punto 1: Ranking Mensual — Empleado del Mes. Mismo patrón
+       visual que el resto de la app (card-panel + list-table + drawer
+       lateral para el detalle), nada de componentes ni estilos nuevos. -->
+  <div class="board-toolbar">
+    <h1 style="margin:0">Ranking Mensual</h1>
+    <div class="view-toggle" id="viewToggle" style="gap:10px; align-items:center;">
+      <input type="month" id="rankMonth" />
+    </div>
+  </div>
+
+  <div class="card-panel" id="podiumPanel">
+    <h2 style="margin:0 0 12px;">Podio del mes</h2>
+    <div id="podiumWrap" style="display:flex; gap:20px; flex-wrap:wrap; justify-content:center; align-items:flex-end;"></div>
+  </div>
+
+  <div class="card-panel">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+      <h2 style="margin:0">Posiciones</h2>
+      <button class="btn secondary small" id="rankSettingsBtn" style="display:none;">⚙ Puntos iniciales del mes</button>
+    </div>
+    <div class="table-scroll">
+      <table class="list-table" id="rankTable">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Nombre</th>
+            <th>Puntos</th>
+            <th id="rankActionsHead" style="display:none;"></th>
+          </tr>
+        </thead>
+        <tbody id="rankTableBody"></tbody>
+      </table>
+    </div>
+    <div class="empty-state" id="rankEmpty" style="display:none;">No hay personal en tu alcance para este mes.</div>
+  </div>
+</div>
+
+<script src="/js/api.js"></script>
+<script src="/js/roles.js"></script>
+<script>
+let currentUser;
+let currentData;
+
+(async () => {
+  currentUser = await requireSession();
+  if (!currentUser) return;
+  if (!RANKING_VIEW_ROLES.includes(currentUser.role)) { window.location.href = roleHome(currentUser.role); return; }
+  document.body.classList.add('ready');
+  renderTopbar(currentUser, '/ranking.html');
+
+  const monthInput = document.getElementById('rankMonth');
+  monthInput.value = new Date().toISOString().slice(0, 7);
+  monthInput.addEventListener('change', load);
+  document.getElementById('rankSettingsBtn').addEventListener('click', openSettingsDrawer);
+
+  await load();
+})();
+
+function currentMonthValue() {
+  return document.getElementById('rankMonth').value || new Date().toISOString().slice(0, 7);
+}
+
+async function load() {
+  currentData = await Api.ranking(currentMonthValue());
+  document.getElementById('rankSettingsBtn').style.display = currentData.can_manage ? 'inline-block' : 'none';
+  document.getElementById('rankActionsHead').style.display = currentData.can_manage ? '' : 'none';
+  renderPodium();
+  renderTable();
+}
+
+function renderPodium() {
+  const top3 = currentData.ranking.slice(0, 3);
+  const medals = ['🥇', '🥈', '🥉'];
+  const heights = [96, 72, 56];
+  document.getElementById('podiumWrap').innerHTML = top3.length ? top3.map((r, i) => `
+    <div style="text-align:center; min-width:120px;">
+      <div style="font-size:34px;">${medals[i] || ''}</div>
+      <div style="font-weight:700; margin-top:4px;">${escapeHtml(r.name)}</div>
+      <div style="color:var(--muted); font-size:13px; margin-bottom:6px;">${r.points} pts</div>
+      <div style="background:var(--panel-2); border:1px solid var(--border); border-radius:8px 8px 0 0; height:${heights[i]}px;"></div>
+    </div>
+  `).join('') : '<div class="empty-state">Todavía no hay nadie en el ranking de este mes.</div>';
+}
+
+function renderTable() {
+  const body = document.getElementById('rankTableBody');
+  const empty = document.getElementById('rankEmpty');
+  const rows = currentData.ranking;
+  // Ronda 17: los puntos solo se cargan en el mes en curso (el backend lo
+  // vuelve a validar igual) -- mirando un mes ya pasado, solo queda
+  // disponible "Historial" para consultarlo, nunca "+/- Puntos".
+  const isCurrentMonth = currentMonthValue() === new Date().toISOString().slice(0, 7);
+  empty.style.display = rows.length === 0 ? 'block' : 'none';
+  document.getElementById('rankTable').style.display = rows.length === 0 ? 'none' : '';
+  body.innerHTML = rows.map((r) => `
+    <tr data-id="${r.user_id}" data-name="${escapeHtml(r.name)}">
+      <td>${r.position}º</td>
+      <td>${escapeHtml(r.name)}</td>
+      <td>${r.points}</td>
+      <td>${currentData.can_manage ? `
+        ${isCurrentMonth ? '<button class="btn secondary small" data-action="points">+/- Puntos</button>' : ''}
+        <button class="btn secondary small" data-action="history">Historial</button>
+      ` : ''}</td>
+    </tr>
+  `).join('');
+  body.querySelectorAll('button[data-action="points"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tr = btn.closest('tr');
+      openPointsDrawer(Number(tr.dataset.id), tr.dataset.name);
+    });
+  });
+  body.querySelectorAll('button[data-action="history"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tr = btn.closest('tr');
+      openHistoryDrawer(Number(tr.dataset.id), tr.dataset.name);
+    });
+  });
+}
+
+// ---------------------------------------------------------------------
+// Sumar/restar puntos — drawer lateral con el formulario (monto + motivo,
+// el motivo es obligatorio: "agregar un motivo o comentario que
+// justifique el movimiento").
+// ---------------------------------------------------------------------
+function openPointsDrawer(userId, name) {
+  const backdrop = document.createElement('div');
+  backdrop.className = 'drawer-backdrop';
+  document.body.appendChild(backdrop);
+  function close() { backdrop.remove(); }
+  backdrop.innerHTML = `
+    <div class="drawer" style="width:420px; min-width:0;">
+      <div class="drawer-header">
+        <h2 style="margin:0; font-size:18px;">Puntos de ${escapeHtml(name)}</h2>
+        <button class="drawer-close">&times;</button>
+      </div>
+      <div class="field"><label>Cantidad (sumá un negativo para restar, ej. -10)</label><input type="number" id="rpDelta" step="1" /></div>
+      <div class="field"><label>Motivo</label><textarea id="rpReason" placeholder="Ej.: llegó tarde dos veces esta semana / superó la meta de combos"></textarea></div>
+      <div class="error-msg" id="rpError"></div>
+      <div class="modal-actions">
+        <button class="btn secondary" id="rpCancelBtn">Cancelar</button>
+        <button class="btn" id="rpSaveBtn">Guardar</button>
+      </div>
+    </div>
+  `;
+  backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
+  backdrop.querySelector('.drawer-close').addEventListener('click', close);
+  backdrop.querySelector('#rpCancelBtn').addEventListener('click', close);
+  backdrop.querySelector('#rpSaveBtn').addEventListener('click', async () => {
+    const errorMsg = backdrop.querySelector('#rpError');
+    const delta = Number(backdrop.querySelector('#rpDelta').value);
+    const reason = backdrop.querySelector('#rpReason').value.trim();
+    if (!Number.isInteger(delta) || delta === 0) { errorMsg.textContent = 'La cantidad tiene que ser un número entero distinto de cero'; return; }
+    if (!reason) { errorMsg.textContent = 'Contá el motivo de este cambio'; return; }
+    try {
+      await Api.addRankingMovement(userId, currentMonthValue(), delta, reason);
+      close();
+      await load();
+    } catch (err) { errorMsg.textContent = err.message; }
+  });
+}
+
+// ---------------------------------------------------------------------
+// Historial de movimientos de una persona, para el mes elegido — solo
+// Gerencia llega hasta acá (el botón ni se muestra para Staff, y el
+// backend lo vuelve a validar).
+// ---------------------------------------------------------------------
+async function openHistoryDrawer(userId, name) {
+  let movements;
+  try { movements = await Api.rankingMovements(userId, currentMonthValue()); } catch (err) { alert(err.message); return; }
+  const backdrop = document.createElement('div');
+  backdrop.className = 'drawer-backdrop';
+  document.body.appendChild(backdrop);
+  function close() { backdrop.remove(); }
+  backdrop.innerHTML = `
+    <div class="drawer" style="width:460px; min-width:0;">
+      <div class="drawer-header">
+        <h2 style="margin:0; font-size:18px;">Historial de ${escapeHtml(name)}</h2>
+        <button class="drawer-close">&times;</button>
+      </div>
+      <div style="color:var(--muted); font-size:13px; margin-bottom:12px;">${fmtMonthLabel(currentMonthValue())}</div>
+      ${movements.length ? movements.map((m) => `
+        <div class="comment">
+          <div class="comment-meta">${escapeHtml(m.created_by_name || 'Sistema')} · ${fmtDateTime(m.created_at)}</div>
+          <div><strong style="color:${m.delta > 0 ? 'var(--success, #2e7d32)' : 'var(--danger, #c0392b)'}">${m.delta > 0 ? '+' : ''}${m.delta} pts</strong> — ${escapeHtml(m.reason || '')}</div>
+        </div>
+      `).join('') : '<div class="empty-state">Sin movimientos este mes.</div>'}
+    </div>
+  `;
+  backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
+  backdrop.querySelector('.drawer-close').addEventListener('click', close);
+}
+
+function fmtMonthLabel(month) {
+  const [y, m] = month.split('-').map(Number);
+  const names = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  return `${names[m - 1]} ${y}`;
+}
+
+// ---------------------------------------------------------------------
+// Puntos iniciales del mes (configuración general, no por persona) —
+// "cantidad inicial de puntos establecida por el gerente o supervisor".
+// ---------------------------------------------------------------------
+function openSettingsDrawer() {
+  const backdrop = document.createElement('div');
+  backdrop.className = 'drawer-backdrop';
+  document.body.appendChild(backdrop);
+  function close() { backdrop.remove(); }
+  backdrop.innerHTML = `
+    <div class="drawer" style="width:380px; min-width:0;">
+      <div class="drawer-header">
+        <h2 style="margin:0; font-size:18px;">Puntos iniciales del mes</h2>
+        <button class="drawer-close">&times;</button>
+      </div>
+      <p style="color:var(--muted); font-size:13px;">Con cuántos puntos arranca cada empleado al comenzar un mes nuevo. No afecta los meses que ya empezaron.</p>
+      <div class="field"><label>Puntos iniciales</label><input type="number" id="rsInitial" min="0" step="1" value="${currentData.initial_points}" /></div>
+      <div class="error-msg" id="rsError"></div>
+      <div class="modal-actions">
+        <button class="btn secondary" id="rsCancelBtn">Cancelar</button>
+        <button class="btn" id="rsSaveBtn">Guardar</button>
+      </div>
+    </div>
+  `;
+  backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
+  backdrop.querySelector('.drawer-close').addEventListener('click', close);
+  backdrop.querySelector('#rsCancelBtn').addEventListener('click', close);
+  backdrop.querySelector('#rsSaveBtn').addEventListener('click', async () => {
+    const errorMsg = backdrop.querySelector('#rsError');
+    const value = Number(backdrop.querySelector('#rsInitial').value);
+    if (!Number.isInteger(value) || value < 0) { errorMsg.textContent = 'Tiene que ser un número entero mayor o igual a cero'; return; }
+    try {
+      await Api.updateRankingSettings(value);
+      close();
+      await load();
+    } catch (err) { errorMsg.textContent = err.message; }
+  });
+}
+</script>
+</body>
+</html>

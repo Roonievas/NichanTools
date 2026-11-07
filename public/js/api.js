@@ -113,6 +113,12 @@ const Api = {
   // desglose por supervisor), filtrada por mes (YYYY-MM).
   objectivesTendencia: (month) => api(`/api/personal-objectives/tendencia?month=${encodeURIComponent(month)}`),
 
+  // Ronda 17, punto 1: Ranking Mensual.
+  ranking: (month) => api(`/api/ranking?month=${encodeURIComponent(month)}`),
+  updateRankingSettings: (initial_points) => api('/api/ranking/settings', { method: 'PATCH', body: JSON.stringify({ initial_points }) }),
+  addRankingMovement: (user_id, month, delta, reason) => api('/api/ranking/movements', { method: 'POST', body: JSON.stringify({ user_id, month, delta, reason }) }),
+  rankingMovements: (user_id, month) => api(`/api/ranking/movements?user_id=${encodeURIComponent(user_id)}&month=${encodeURIComponent(month)}`),
+
   staffEvaluations: () => api('/api/staff-evaluations'),
   createStaffEvaluation: (e) => api('/api/staff-evaluations', { method: 'POST', body: JSON.stringify(e) }),
 
@@ -785,6 +791,9 @@ function renderTopbar(user, activePage) {
     { href: '/mi-tablero.html', label: 'Mi Tablero', roles: MI_TABLERO_ACCESS_ROLES },
     { href: '/calendario.html', label: 'Calendario', roles: CALENDAR_VIEW_ROLES },
     { href: '/objetivos.html', label: 'Objetivos', roles: OPS_NAV_ROLES },
+    // Ronda 17, punto 1: Ranking Mensual — mismo alcance que Objetivos
+    // (circuito de Operaciones), Staff incluido (lo pide ver el pedido).
+    { href: '/ranking.html', label: 'Ranking', roles: RANKING_VIEW_ROLES },
     // Ronda 10, punto 6: Devoluciones es un módulo nuevo, separado de
     // Objetivos (que tiene puntaje) — Gerencia sin restricción + Supervisor
     // acotado a su sucursal; Staff NUNCA (ni este link ni el acceso por

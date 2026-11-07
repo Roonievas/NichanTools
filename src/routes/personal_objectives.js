@@ -105,6 +105,20 @@ async function canManageObjective(user, obj) {
   return !!assignerRow && roles.isAboveInObjectiveCascade(user.role, assignerRow.role);
 }
 
+// Ronda 17, punto 3 ("Edición y eliminación de objetivos"): el pedido achica
+// el permiso de EDITAR/ELIMINAR el objetivo en sí (no sus subtareas,
+// imágenes ni ítems -- eso sigue con canManageObjective de arriba, sin
+// cambios, según "Mantener los permisos y roles actuales para el resto de
+// las funcionalidades") a solamente quien lo creó. El pedido no menciona a
+// Admin General en ningún momento, pero sacarle el acceso de "superusuario"
+// que tiene en TODO el resto de la app (Rutinas, Operaciones, Mantenimiento,
+// etc.) sería un cambio de criterio mucho más grande que lo pedido -- se
+// documenta como interpretación en el informe, por si no era lo que
+// Rocío tenía en mente.
+function isObjectiveCreatorOrAdmin(user, obj) {
+  return user.role === 'admin_general' || obj.assigned_by === user.id;
+}
+
 // Ronda 16, punto 2: semáforo automático. El pedido dice "con los mismos
 // criterios que ya se usan en las planillas de percápita y reseñas" pero
 // esos criterios no estaban escritos en ningún lado del código (son una
@@ -425,6 +439,18 @@ function register(router) {
       const todayInfo = await computeTodayValue(o);
       o.today_value = todayInfo.today_value;
       o.semaphore = todayInfo.semaphore;
+      // Ronda 17, punto 3 ("Visualización de objetivos asignados"): el
+      // pedido pide mostrar "progreso actual" y "porcentaje de
+      // cumplimiento" directo en esta tabla, sin tener que abrir cada
+      // objetivo. Para "numérico diario" con meta cargada, el % real es
+      // acumulado/meta (no o.progress, que mide otra cosa: días con
+      // observación cargada) -- mismo acumulado que ya usa Tendencia.
+      if (o.obj_type === 'numeric' && o.target_value) {
+        o.accumulated_value = await computeAccumulatedValue(o);
+        o.completion_pct = Math.min(100, Math.round((o.accumulated_value / o.target_value) * 100));
+      } else {
+        o.completion_pct = o.progress;
+      }
     }
     res.json(rows);
   });
@@ -626,10 +652,12 @@ function register(router) {
   const OBJ_STATUSES = ['pendiente', 'en_proceso', 'finalizado'];
 
   // Sección 18 (estados explícitos) + sección 20 (los plazos SOLO los edita
-  // quien creó el objetivo): quien asignó el objetivo (o Admin) puede editar
-  // cualquier campo, incluidas las fechas. La persona asignada (que no sea
-  // además quien lo asignó) únicamente puede cambiar el "status" — nunca
-  // fechas, título, descripción ni el link — y el backend lo rechaza si
+  // quien creó el objetivo), angostado en Ronda 17 punto 3: la INFORMACIÓN
+  // del objetivo (título, fechas, descripción, link, meta) la edita
+  // exclusivamente quien lo creó (o Admin General) — ver isCreatorOrAdmin.
+  // Reasignar personas sigue con la cascada de siempre (canManageAssignees,
+  // sin cambios). La persona asignada (que no gestiona el objetivo)
+  // únicamente puede cambiar el "status" — y el backend lo rechaza si
   // intenta mandar cualquier otro campo (nunca confiar solo en que el
   // frontend no muestre esos campos).
   router.patch('/api/personal-objectives/:id', async (req, res) => {
@@ -637,20 +665,30 @@ function register(router) {
     if (!user) return;
     const obj = await db.get('SELECT * FROM personal_objectives WHERE id = ?', [req.params.id]);
     if (!obj) { res.json({ error: 'Objetivo no encontrado' }, 404); return; }
-    // Ronda 16, punto 1: "la edición de un objetivo ya asignado sigue la
-    // misma cadena: lo edita quien lo asignó, o un rol por encima de él en
-    // la cascada" — ver canManageObjective.
-    const isCreatorOrAdmin = await canManageObjective(user, obj);
+    // Ronda 17, punto 3: "solo quien CREÓ el objetivo (o Admin General)
+    // puede editarlo o eliminarlo" -- se aplica a la INFORMACIÓN del
+    // objetivo (título, fechas, descripción, link, meta). El pedido no
+    // menciona reasignar personas ni el resto de las funcionalidades, así
+    // que ESO sigue con el criterio de cascada de siempre (canManageObjective
+    // / canManageAssignees acá abajo), tal cual pide "mantener los permisos
+    // actuales para el resto de las funcionalidades".
+    const isCreatorOrAdmin = isObjectiveCreatorOrAdmin(user, obj);
+    const canManageAssignees = await canManageObjective(user, obj); // cascada completa, sin cambios
     const isAssignee = await isObjectiveAssignee(obj.id, user.id);
-    if (!isCreatorOrAdmin && !isAssignee) {
+    if (!isCreatorOrAdmin && !canManageAssignees && !isAssignee) {
       res.json({ error: 'No tenés acceso a este objetivo' }, 403); return;
     }
 
     const bodyKeys = Object.keys(req.body || {});
-    if (!isCreatorOrAdmin && isAssignee) {
-      if (bodyKeys.some((k) => k !== 'status')) {
-        res.json({ error: 'Solo podés cambiar el estado de este objetivo' }, 403); return;
-      }
+    const infoKeys = ['title', 'description', 'start_date', 'end_date', 'external_link', 'target_value', 'target_unit'];
+    if (!isCreatorOrAdmin && bodyKeys.some((k) => infoKeys.includes(k))) {
+      res.json({ error: 'Solo quien creó el objetivo puede editar su información' }, 403); return;
+    }
+    if (!isCreatorOrAdmin && !canManageAssignees && bodyKeys.includes('assignee_ids')) {
+      res.json({ error: 'No tenés permiso para reasignar este objetivo' }, 403); return;
+    }
+    if (!isCreatorOrAdmin && !canManageAssignees && isAssignee && bodyKeys.some((k) => k !== 'status')) {
+      res.json({ error: 'Solo podés cambiar el estado de este objetivo' }, 403); return;
     }
 
     const { title, description, start_date, end_date, external_link, status, assignee_ids, target_value, target_unit } = req.body || {};
@@ -659,9 +697,8 @@ function register(router) {
     }
     // Ronda 16, punto 2: la meta/unidad se puede ajustar después de asignado
     // (ej. corregir un número mal cargado), pero solo en objetivos
-    // 'numeric' — y como "status" ya es el único campo que puede tocar la
-    // persona asignada (bodyKeys check de arriba), llegar hasta acá con
-    // estos campos ya implica ser isCreatorOrAdmin. El TIPO ('obj_type') a
+    // 'numeric' — el chequeo de arriba ya garantiza que llegar hasta acá
+    // con este campo implica ser isCreatorOrAdmin. El TIPO ('obj_type') a
     // propósito no es editable: cambiarlo a mitad de período invalidaría el
     // historial de check-ins/ítems ya cargado.
     let targetValueNum;
@@ -676,10 +713,9 @@ function register(router) {
         }
       }
     }
-    // Sección 13: solo quien asignó el objetivo (o Admin) puede cambiar
-    // QUIÉNES están asignados — la persona asignada ya está limitada arriba
-    // a solo "status", así que llegar hasta acá con assignee_ids implica
-    // ser isCreatorOrAdmin.
+    // Reasignar quiénes están a cargo: quien creó el objetivo, o (sin
+    // cambios respecto de antes) un rol por encima del asignador original
+    // en la cascada -- ver canManageAssignees más arriba.
     if (assignee_ids !== undefined) {
       const ids = [...new Set((assignee_ids || []).map(Number).filter((n) => !Number.isNaN(n)))];
       if (ids.length === 0) { res.json({ error: 'El objetivo necesita al menos una persona asignada' }, 400); return; }
@@ -714,8 +750,10 @@ function register(router) {
     if (!user) return;
     const obj = await db.get('SELECT * FROM personal_objectives WHERE id = ?', [req.params.id]);
     if (!obj) { res.json({ error: 'Objetivo no encontrado' }, 404); return; }
-    if (!(await canManageObjective(user, obj))) {
-      res.json({ error: 'Solo quien asignó el objetivo (o un rol por encima en la cascada) puede eliminarlo' }, 403); return;
+    // Ronda 17, punto 3: mismo criterio que la edición -- solo quien creó
+    // el objetivo (o Admin General) puede eliminarlo.
+    if (!isObjectiveCreatorOrAdmin(user, obj)) {
+      res.json({ error: 'Solo quien creó el objetivo puede eliminarlo' }, 403); return;
     }
     await db.run('DELETE FROM personal_objectives WHERE id = ?', [obj.id]);
     res.json({ ok: true });

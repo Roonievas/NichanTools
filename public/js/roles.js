@@ -89,6 +89,11 @@ const OBJ_ASSIGN_TO_SUPERVISOR_ROLES = ['admin_general', 'directora_operaciones'
 const OBJ_ASSIGN_TO_STAFF_ROLES = ['admin_general', 'directora_operaciones', 'supervisor', 'gerente_operaciones'];
 // Ronda 16, punto 4: quién ve la pantalla "Tendencia" dentro de Objetivos.
 const OBJ_TENDENCIA_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
+// Ronda 17, punto 1: Ranking Mensual — mismo alcance que Objetivos
+// personales (circuito de Operaciones). Ver el comentario largo en
+// src/roles.js.
+const RANKING_VIEW_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor', 'staff_operaciones'];
+const RANKING_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor'];
 // Espejo de OBJ_CASCADE_RANK/isAboveInObjectiveCascade (src/roles.js) —
 // solo para mostrar/ocultar "Editar"/"Eliminar objetivo" en la pantalla;
 // el backend vuelve a validar esto en cada request, nunca es el único

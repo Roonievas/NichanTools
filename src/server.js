@@ -23,6 +23,7 @@ const reportRoutes = require('./routes/reports');
 const rutinasRoutes = require('./routes/rutinas');
 const devolucionesRoutes = require('./routes/devoluciones');
 const auditRoutes = require('./routes/audit');
+const rankingRoutes = require('./routes/ranking');
 
 function loadDotEnvIfPresent() {
   // Mini-parser de .env, sin depender del paquete "dotenv".
@@ -91,6 +92,7 @@ async function main() {
   rutinasRoutes.register(router);
   devolucionesRoutes.register(router);
   auditRoutes.register(router);
+  rankingRoutes.register(router);
 
   const port = process.env.PORT || 3000;
   server.listen(port, () => {
