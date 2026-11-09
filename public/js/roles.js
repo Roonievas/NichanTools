@@ -94,6 +94,10 @@ const OBJ_TENDENCIA_ROLES = ['admin_general', 'directora_operaciones', 'gerente_
 // src/roles.js.
 const RANKING_VIEW_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor', 'staff_operaciones'];
 const RANKING_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor'];
+// Ronda 19: administrar el catálogo de ítems (crear/editar puntos/
+// reordenar/desactivar, categorías) -- más restringido que evaluar, nunca
+// Supervisor. Espejo de RANKING_ITEMS_MANAGE_ROLES en src/roles.js.
+const RANKING_ITEMS_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
 // Espejo de OBJ_CASCADE_RANK/isAboveInObjectiveCascade (src/roles.js) —
 // solo para mostrar/ocultar "Editar"/"Eliminar objetivo" en la pantalla;
 // el backend vuelve a validar esto en cada request, nunca es el único

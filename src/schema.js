@@ -1,5 +1,6 @@
 const db = require('./db');
 const { verifyPassword } = require('./auth');
+const { RANKING_CATALOG } = require('./ranking_catalog_data');
 
 // DDL levemente distinto entre SQLite y Postgres (autoincremental, tipos).
 async function init() {
@@ -363,6 +364,13 @@ async function init() {
   await migrateRankingMovementVoidColumns(isPg);
   await fixRutinaTerminadaNotificationScope();
   await voidDuplicateRankingMovements();
+
+  // ---------------------------------------------------------------------
+  // Ronda 19: evaluación de Ranking por checklist (catálogo de ítems con
+  // puntos predefinidos, en vez de cargar puntos sueltos a mano).
+  // ---------------------------------------------------------------------
+  await migrateRankingChecklistTables(isPg);
+  await seedRankingChecklistCatalog();
 }
 
 // Agrega columnas nuevas a "tasks" si vienen de una versión anterior de la
@@ -2208,6 +2216,163 @@ async function voidDuplicateRankingMovements() {
 
 function isPgNow() {
   return new Date().toISOString();
+}
+
+// ---------------------------------------------------------------------
+// Ronda 19: catálogo de ítems de evaluación de Ranking (reemplaza/completa
+// la carga manual de puntos por una carga por checklist, con ítems
+// predefinidos y sus puntos).
+//
+// ranking_categories / ranking_items: el catálogo en sí, administrable
+// desde "Ranking > Ítems" (ver routes/ranking_items.js). "points" puede ser
+// NULL -- hay un caso real en el catálogo inicial (ver
+// ranking_catalog_data.js) de un ítem sin puntaje todavía definido, que se
+// carga inactivo hasta que Gerencia le ponga un valor.
+//
+// ranking_evaluations / ranking_evaluation_items: una evaluación por
+// carga (staff + autor + fecha + categorías + comentario + total) con un
+// renglón por ítem tildado, copiando texto/puntos del catálogo EN ESE
+// MOMENTO (si después se edita el catálogo, lo ya evaluado no cambia).
+// "qty" permite tildar el mismo ítem más de una vez en la misma carga
+// (pedido opcional del punto 2, ej. "Llegada tarde" x2).
+//
+// Cada evaluación guardada deja TAMBIÉN una fila en
+// ranking_point_movements (con evaluation_id apuntando a ella) para que
+// aparezca en el mismo historial unificado que ya usa la carga manual --
+// así no hace falta un historial aparte ni mezclar dos fuentes distintas
+// en la pantalla. sucursal_id en el movimiento (y en la evaluación) es la
+// sucursal EN LA QUE se hizo la carga -- hace falta guardarla aparte
+// porque un staff puede tener más de una sucursal asignada (ver
+// rankedStaffInScope en routes/ranking.js) y, en ese caso, la sucursal no
+// se puede deducir solo del staff evaluado.
+async function migrateRankingChecklistTables(isPg) {
+  const idType = isPg ? 'SERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
+  const ts = isPg ? 'TIMESTAMP' : 'TEXT';
+  const now = isPg ? '(NOW())' : "(datetime('now'))";
+
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS ranking_categories (
+      id ${idType},
+      name TEXT NOT NULL UNIQUE,
+      display_order INTEGER NOT NULL DEFAULT 999,
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at ${ts} DEFAULT ${now}
+    );
+  `);
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS ranking_items (
+      id ${idType},
+      category_id INTEGER NOT NULL REFERENCES ranking_categories(id) ON DELETE CASCADE,
+      subgroup TEXT,
+      text TEXT NOT NULL,
+      item_type TEXT NOT NULL CHECK (item_type IN ('positivo', 'negativo')),
+      points INTEGER,
+      active INTEGER NOT NULL DEFAULT 1,
+      display_order INTEGER NOT NULL DEFAULT 999,
+      created_at ${ts} DEFAULT ${now}
+    );
+  `);
+  await db.exec(`CREATE INDEX IF NOT EXISTS ranking_items_category_idx ON ranking_items(category_id)`);
+
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS ranking_evaluations (
+      id ${idType},
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      month TEXT NOT NULL,
+      sucursal_id INTEGER REFERENCES sucursales(id),
+      created_by INTEGER REFERENCES users(id),
+      comment TEXT,
+      total INTEGER NOT NULL DEFAULT 0,
+      created_at ${ts} DEFAULT ${now},
+      voided_at ${ts},
+      voided_by INTEGER REFERENCES users(id),
+      void_reason TEXT
+    );
+  `);
+  await db.exec(`CREATE INDEX IF NOT EXISTS ranking_evaluations_user_month_idx ON ranking_evaluations(user_id, month)`);
+
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS ranking_evaluation_items (
+      id ${idType},
+      evaluation_id INTEGER NOT NULL REFERENCES ranking_evaluations(id) ON DELETE CASCADE,
+      item_id INTEGER REFERENCES ranking_items(id),
+      category_id INTEGER REFERENCES ranking_categories(id),
+      category_name TEXT NOT NULL,
+      item_text TEXT NOT NULL,
+      item_type TEXT NOT NULL CHECK (item_type IN ('positivo', 'negativo')),
+      points INTEGER NOT NULL,
+      qty INTEGER NOT NULL DEFAULT 1,
+      voided_at ${ts},
+      voided_by INTEGER REFERENCES users(id),
+      void_reason TEXT
+    );
+  `);
+  await db.exec(`CREATE INDEX IF NOT EXISTS ranking_evaluation_items_eval_idx ON ranking_evaluation_items(evaluation_id)`);
+
+  // El movimiento que representa una evaluación completa en el historial
+  // unificado (ver arriba) necesita saber de qué evaluación viene (para
+  // poder desplegarla) y en qué sucursal se cargó (para reportes/alcance).
+  if (!(await columnExists('ranking_point_movements', 'evaluation_id', isPg))) {
+    await db.exec('ALTER TABLE ranking_point_movements ADD COLUMN evaluation_id INTEGER REFERENCES ranking_evaluations(id)');
+  }
+  if (!(await columnExists('ranking_point_movements', 'sucursal_id', isPg))) {
+    await db.exec('ALTER TABLE ranking_point_movements ADD COLUMN sucursal_id INTEGER REFERENCES sucursales(id)');
+  }
+}
+
+// Carga el catálogo inicial (239 ítems, ver ranking_catalog_data.js) UNA
+// sola vez -- si Gerencia después edita/desactiva/reordena ítems desde
+// "Ranking > Ítems", un reinicio del servidor nunca tiene que volver a
+// pisar esos cambios. Si la carga se interrumpiera a mitad de camino (ej.
+// el servidor se reinicia en medio), 'migrationApplied' todavía no se
+// marcó, así que el próximo arranque la vuelve a intentar completa -- no
+// hay problema de duplicados porque las categorías son UNIQUE por nombre
+// y los ítems de esta migración en particular no se tocan a mano antes de
+// que termine.
+async function seedRankingChecklistCatalog() {
+  const MIGRATION = 'ronda19_seed_ranking_checklist_catalog_v1';
+  if (await migrationApplied(MIGRATION)) return;
+
+  const categoryIds = {};
+  let catOrder = 1;
+  for (const row of RANKING_CATALOG) {
+    const name = row[0];
+    if (categoryIds[name] !== undefined) continue;
+    const existing = await db.get('SELECT id FROM ranking_categories WHERE name = ?', [name]);
+    if (existing) { categoryIds[name] = existing.id; continue; }
+    const r = await db.run(
+      'INSERT INTO ranking_categories (name, display_order) VALUES (?, ?)',
+      [name, catOrder]
+    );
+    categoryIds[name] = r.lastInsertRowid;
+    catOrder += 1;
+  }
+
+  let itemOrder = 1;
+  let inserted = 0;
+  let inactiveNoPoints = 0;
+  const inactiveList = [];
+  for (const [categoryName, subgroup, itemType, text, points] of RANKING_CATALOG) {
+    const categoryId = categoryIds[categoryName];
+    // Ronda 19, punto 1 (pedido explícito): el único ítem del catálogo
+    // inicial sin puntaje definido ("apagado de lámpara", positivo) se
+    // carga INACTIVO y sin puntos, para que Gerencia le ponga el valor y
+    // lo active desde Ranking > Ítems -- no se inventa ningún puntaje acá.
+    const active = points === null ? 0 : 1;
+    if (active === 0) { inactiveNoPoints += 1; inactiveList.push(text); }
+    await db.run(
+      'INSERT INTO ranking_items (category_id, subgroup, text, item_type, points, active, display_order) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [categoryId, subgroup, text, itemType, points, active, itemOrder]
+    );
+    inserted += 1;
+    itemOrder += 1;
+  }
+
+  console.log(
+    `Ronda 19: catálogo inicial de Ranking cargado -- ${Object.keys(categoryIds).length} categoría(s), `
+    + `${inserted} ítem(s) (${inactiveNoPoints} inactivo(s) sin puntaje: ${inactiveList.join(', ') || 'ninguno'}).`
+  );
+  await markMigrationApplied(MIGRATION);
 }
 
 module.exports = {

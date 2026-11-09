@@ -9,40 +9,151 @@
 <body>
 <div class="topbar" id="topbar"></div>
 <div class="container">
-  <!-- Ronda 17, punto 1: Ranking Mensual — Empleado del Mes. Mismo patrón
-       visual que el resto de la app (card-panel + list-table + drawer
-       lateral para el detalle), nada de componentes ni estilos nuevos. -->
+  <!-- Ronda 17, punto 1 + Ronda 19: Ranking Mensual. Ahora con 4 pestañas
+       dentro de la misma pantalla (mismo patrón que Rutinas: view-toggle +
+       sucursal-tabs) -- "Ranking" (podio/tabla, igual que antes), "Evaluar"
+       (checklist nuevo), "Reportes" (nuevo) e "Ítems" (admin del catálogo,
+       solo quien puede gestionarlo). El selector de Complejo es COMPARTIDO
+       entre Ranking/Evaluar/Reportes (punto 5 del pedido). -->
   <div class="board-toolbar">
     <h1 style="margin:0">Ranking Mensual</h1>
-    <div class="view-toggle" id="viewToggle" style="gap:10px; align-items:center;">
-      <input type="month" id="rankMonth" />
+    <div class="view-toggle" id="rankTabs">
+      <button class="active" data-tab="ranking">Ranking</button>
+      <button data-tab="evaluar" id="evalTabBtn" style="display:none;">Evaluar</button>
+      <button data-tab="reportes" id="reportesTabBtn" style="display:none;">Reportes</button>
+      <button data-tab="items" id="itemsTabBtn" style="display:none;">Ítems</button>
     </div>
   </div>
 
-  <div class="card-panel" id="podiumPanel">
-    <h2 style="margin:0 0 12px;">Podio del mes</h2>
-    <div id="podiumWrap" style="display:flex; gap:20px; flex-wrap:wrap; justify-content:center; align-items:flex-end;"></div>
+  <div class="sucursal-tabs" id="rankSucursalTabs"></div>
+
+  <!-- ===================== RANKING ===================== -->
+  <div id="tabRanking">
+    <div class="board-toolbar">
+      <div></div>
+      <div class="view-toggle" id="viewToggle" style="gap:10px; align-items:center;">
+        <input type="month" id="rankMonth" />
+      </div>
+    </div>
+
+    <div class="card-panel" id="podiumPanel">
+      <h2 style="margin:0 0 12px;">Podio del mes</h2>
+      <div id="podiumWrap" style="display:flex; gap:20px; flex-wrap:wrap; justify-content:center; align-items:flex-end;"></div>
+    </div>
+
+    <div class="card-panel">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+        <h2 style="margin:0">Posiciones</h2>
+        <button class="btn secondary small" id="rankSettingsBtn" style="display:none;">⚙ Puntos iniciales del mes</button>
+      </div>
+      <div class="table-scroll">
+        <table class="list-table" id="rankTable">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Nombre</th>
+              <th>Puntos</th>
+              <th id="rankActionsHead" style="display:none;"></th>
+            </tr>
+          </thead>
+          <tbody id="rankTableBody"></tbody>
+        </table>
+      </div>
+      <div class="empty-state" id="rankEmpty" style="display:none;">No hay personal en tu alcance para este mes.</div>
+    </div>
   </div>
 
-  <div class="card-panel">
-    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
-      <h2 style="margin:0">Posiciones</h2>
-      <button class="btn secondary small" id="rankSettingsBtn" style="display:none;">⚙ Puntos iniciales del mes</button>
+  <!-- ===================== EVALUAR (Ronda 19, punto 2) ===================== -->
+  <div id="tabEvaluar" style="display:none; padding-bottom:110px;">
+    <div class="card-panel">
+      <div class="field" style="margin-bottom:4px;"><label>¿A quién evaluás?</label>
+        <select id="evStaffSelect"><option value="">Elegí a quién evaluar…</option></select>
+      </div>
+      <div id="evStaffInfo" style="color:var(--muted); font-size:13px;"></div>
+      <div style="margin-top:10px;">
+        <button class="btn secondary small" id="evOtroMotivoBtn" style="display:none;">+ Otro motivo (carga manual)</button>
+      </div>
     </div>
-    <div class="table-scroll">
-      <table class="list-table" id="rankTable">
-        <thead>
-          <tr>
-            <th>#</th>
-            <th>Nombre</th>
-            <th>Puntos</th>
-            <th id="rankActionsHead" style="display:none;"></th>
-          </tr>
-        </thead>
-        <tbody id="rankTableBody"></tbody>
-      </table>
+
+    <div id="evCategoriesWrap" class="card-panel" style="display:none;">
+      <h3 style="margin:0 0 10px;">Categoría</h3>
+      <div id="evCategoryButtons" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:18px;"></div>
+      <div id="evItemsWrap"></div>
+      <div class="field" style="margin-top:18px;"><label>Comentario general (opcional)</label><textarea id="evComment" placeholder="Algo más para agregar sobre esta evaluación..."></textarea></div>
+      <div class="error-msg" id="evError"></div>
     </div>
-    <div class="empty-state" id="rankEmpty" style="display:none;">No hay personal en tu alcance para este mes.</div>
+  </div>
+  <div id="evBottomBar" style="display:none; position:fixed; left:0; right:0; bottom:0; background:var(--panel); border-top:1px solid var(--border); padding:10px 20px; display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; z-index:50;">
+    <div style="font-size:13px;">
+      <span style="color:var(--success,#2e7d32); font-weight:600;" id="evTotPos">Positivos +0</span>
+      &nbsp;·&nbsp;
+      <span style="color:var(--danger,#c0392b); font-weight:600;" id="evTotNeg">Negativos −0</span>
+      &nbsp;·&nbsp;
+      <strong id="evTotTotal">Total +0</strong>
+      <div id="evStaffPreview" style="color:var(--muted);"></div>
+    </div>
+    <button class="btn" id="evSaveBtn">Guardar evaluación</button>
+  </div>
+
+  <!-- ===================== REPORTES (Ronda 19, punto 4) ===================== -->
+  <div id="tabReportes" style="display:none;">
+    <div class="card-panel">
+      <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end;">
+        <div class="field" style="margin:0;"><label>Mes</label><input type="month" id="repMonth" /></div>
+        <div class="field" style="margin:0;"><label>o desde</label><input type="date" id="repFrom" /></div>
+        <div class="field" style="margin:0;"><label>hasta</label><input type="date" id="repTo" /></div>
+        <div class="field" style="margin:0;"><label>Staff</label><select id="repStaff"><option value="">Todos</option></select></div>
+        <div class="field" style="margin:0;"><label>Categoría</label><select id="repCategoria"><option value="">Todas</option></select></div>
+        <div class="field" style="margin:0;"><label>Tipo</label><select id="repTipo"><option value="">Positivos y negativos</option><option value="positivo">Positivos</option><option value="negativo">Negativos</option></select></div>
+        <div class="field" style="margin:0;"><label>Supervisor</label><select id="repSupervisor"><option value="">Todos</option></select></div>
+        <button class="btn small" id="repFilterBtn">Filtrar</button>
+        <button class="btn secondary small" id="repExportBtn">⬇ Exportar a Excel</button>
+      </div>
+      <p style="color:var(--muted); font-size:12px; margin:10px 0 0;">Las evaluaciones y los ítems anulados nunca se cuentan en estos reportes.</p>
+    </div>
+
+    <div class="card-panel">
+      <h3 style="margin:0 0 10px;">Por staff</h3>
+      <div class="table-scroll">
+        <table class="list-table"><thead><tr><th>Staff</th><th>Positivos</th><th>Negativos</th><th>Total</th></tr></thead><tbody id="repStaffBody"></tbody></table>
+      </div>
+    </div>
+    <div class="card-panel">
+      <h3 style="margin:0 0 10px;">Por ítem</h3>
+      <div class="table-scroll">
+        <table class="list-table"><thead><tr><th>Ítem</th><th>Tipo</th><th>Categoría</th><th>Veces</th><th>Puntos totales</th></tr></thead><tbody id="repItemBody"></tbody></table>
+      </div>
+    </div>
+    <div class="card-panel">
+      <h3 style="margin:0 0 10px;">Por categoría</h3>
+      <div class="table-scroll">
+        <table class="list-table"><thead><tr><th>Categoría</th><th>Positivos</th><th>Negativos</th></tr></thead><tbody id="repCategoriaBody"></tbody></table>
+      </div>
+    </div>
+    <div class="card-panel">
+      <h3 style="margin:0 0 10px;">Por supervisor</h3>
+      <div class="table-scroll">
+        <table class="list-table"><thead><tr><th>Supervisor</th><th>Evaluaciones cargadas</th></tr></thead><tbody id="repSupervisorBody"></tbody></table>
+      </div>
+    </div>
+    <div class="card-panel" id="repEvolucionPanel" style="display:none;">
+      <h3 style="margin:0 0 10px;">Evolución mensual</h3>
+      <div class="table-scroll">
+        <table class="list-table"><thead><tr><th>Mes</th><th>Puntos</th></tr></thead><tbody id="repEvolucionBody"></tbody></table>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== ÍTEMS (Ronda 19, punto 1 -- admin catálogo) ===================== -->
+  <div id="tabItems" style="display:none;">
+    <div class="card-panel">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+        <h2 style="margin:0;">Categorías e ítems de evaluación</h2>
+        <button class="btn secondary small" id="itNewCategoryBtn">+ Nueva categoría</button>
+      </div>
+      <p style="color:var(--muted); font-size:12px;">Un ítem sin puntos asignados no se puede activar. Editar texto o puntos de un ítem nunca cambia evaluaciones ya guardadas -- solo afecta a las que se carguen de ahora en más.</p>
+      <div id="itCategoriesList"></div>
+    </div>
   </div>
 </div>
 
@@ -50,7 +161,19 @@
 <script src="/js/roles.js"></script>
 <script>
 let currentUser;
-let currentData;
+let currentData; // última respuesta de GET /api/ranking
+let canManage = false;
+let canManageItems = false;
+let currentTab = 'ranking';
+let currentSucursalId = null; // número, o 'all'
+let catalogCache = null; // GET /api/ranking/catalog (categorías activas + ítems activos)
+let itemsAdminCache = null; // GET /api/ranking/items (todo, para la pestaña Ítems)
+
+// Estado de la evaluación en curso (Ronda 19, punto 2) -- sobrevive al
+// cambiar de categoría (se pueden tildar ítems de varias categorías antes
+// de guardar), se reinicia al cambiar de staff o al guardar con éxito.
+let evalState = { staffId: null, ticks: new Map(), activeCategoryId: null };
+let evalIdempotencyKey = null;
 
 (async () => {
   currentUser = await requireSession();
@@ -59,10 +182,35 @@ let currentData;
   document.body.classList.add('ready');
   renderTopbar(currentUser, '/ranking.html');
 
+  canManage = RANKING_MANAGE_ROLES.includes(currentUser.role);
+  canManageItems = RANKING_ITEMS_MANAGE_ROLES.includes(currentUser.role);
+  document.getElementById('evalTabBtn').style.display = canManage ? '' : 'none';
+  document.getElementById('reportesTabBtn').style.display = canManage ? '' : 'none';
+  document.getElementById('itemsTabBtn').style.display = canManageItems ? '' : 'none';
+
+  document.querySelectorAll('#rankTabs button').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+
   const monthInput = document.getElementById('rankMonth');
   monthInput.value = new Date().toISOString().slice(0, 7);
   monthInput.addEventListener('change', load);
   document.getElementById('rankSettingsBtn').addEventListener('click', openSettingsDrawer);
+
+  if (canManage) {
+    document.getElementById('evOtroMotivoBtn').addEventListener('click', () => {
+      if (!evalState.staffId) return;
+      const row = currentData.ranking.find((r) => r.user_id === evalState.staffId);
+      openPointsDrawer(evalState.staffId, row ? row.name : '');
+    });
+    document.getElementById('evStaffSelect').addEventListener('change', onEvalStaffChange);
+    document.getElementById('evSaveBtn').addEventListener('click', withButtonLoading(document.getElementById('evSaveBtn'), 'Guardando…', saveEvaluation));
+    document.getElementById('repFilterBtn').addEventListener('click', loadReportes);
+    document.getElementById('repExportBtn').addEventListener('click', exportReportes);
+  }
+  if (canManageItems) {
+    document.getElementById('itNewCategoryBtn').addEventListener('click', openCategoryForm);
+  }
 
   await load();
 })();
@@ -71,12 +219,60 @@ function currentMonthValue() {
   return document.getElementById('rankMonth').value || new Date().toISOString().slice(0, 7);
 }
 
+// ---------------------------------------------------------------------
+// Ronda 19, punto 5: selector de Complejo, compartido entre Ranking,
+// Evaluar y Reportes (misma idea que #rutSucursalTabs en rutinas.html,
+// pero acá las OPCIONES y el "Todos los complejos" vienen resueltas por
+// el propio backend en GET /api/ranking -- sucursales/allow_all_sucursales
+// -- en vez de filtrarse a mano en el frontend).
+// ---------------------------------------------------------------------
+function renderSucursalSelector() {
+  const wrap = document.getElementById('rankSucursalTabs');
+  const options = (currentData && currentData.sucursales) || [];
+  const allowAll = !!(currentData && currentData.allow_all_sucursales);
+  if (options.length <= 1 && !allowAll) { wrap.innerHTML = ''; return; }
+  if (currentTab === 'items') { wrap.innerHTML = ''; return; } // el catálogo es global, no por sucursal
+  const buttons = [];
+  if (allowAll) buttons.push(`<button data-id="all" class="${currentSucursalId === 'all' ? 'active' : ''}">🏢🏢 Todos los complejos</button>`);
+  options.forEach((s) => buttons.push(`<button data-id="${s.id}" class="${currentSucursalId === s.id ? 'active' : ''}">🏢 ${escapeHtml(s.name)}</button>`));
+  wrap.innerHTML = buttons.join('');
+  wrap.querySelectorAll('button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const v = btn.dataset.id === 'all' ? 'all' : Number(btn.dataset.id);
+      if (v === currentSucursalId) return;
+      currentSucursalId = v;
+      loadForCurrentTab();
+    });
+  });
+}
+
+function switchTab(tab) {
+  currentTab = tab;
+  document.querySelectorAll('#rankTabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  document.getElementById('tabRanking').style.display = tab === 'ranking' ? 'block' : 'none';
+  document.getElementById('tabEvaluar').style.display = tab === 'evaluar' ? 'block' : 'none';
+  document.getElementById('tabReportes').style.display = tab === 'reportes' ? 'block' : 'none';
+  document.getElementById('tabItems').style.display = tab === 'items' ? 'block' : 'none';
+  document.getElementById('evBottomBar').style.display = tab === 'evaluar' && evalState.staffId ? 'flex' : 'none';
+  renderSucursalSelector();
+  loadForCurrentTab();
+}
+
+async function loadForCurrentTab() {
+  if (currentTab === 'ranking') { await load(); return; }
+  if (currentTab === 'evaluar') { await load(); await ensureCatalogLoaded(); renderEvaluarStaffOptions(); return; }
+  if (currentTab === 'reportes') { await load(); await ensureCatalogLoaded(); await loadReportes(); return; }
+  if (currentTab === 'items') { await loadItemsAdmin(); return; }
+}
+
+// ===================== RANKING =====================
 async function load() {
-  currentData = await Api.ranking(currentMonthValue());
+  currentData = await Api.ranking(currentMonthValue(), currentSucursalId === null ? undefined : currentSucursalId);
+  currentSucursalId = currentData.sucursal_id;
   document.getElementById('rankSettingsBtn').style.display = currentData.can_manage ? 'inline-block' : 'none';
   document.getElementById('rankActionsHead').style.display = currentData.can_manage ? '' : 'none';
-  renderPodium();
-  renderTable();
+  renderSucursalSelector();
+  if (currentTab === 'ranking') { renderPodium(); renderTable(); }
 }
 
 function renderPodium() {
@@ -97,9 +293,6 @@ function renderTable() {
   const body = document.getElementById('rankTableBody');
   const empty = document.getElementById('rankEmpty');
   const rows = currentData.ranking;
-  // Ronda 17: los puntos solo se cargan en el mes en curso (el backend lo
-  // vuelve a validar igual) -- mirando un mes ya pasado, solo queda
-  // disponible "Historial" para consultarlo, nunca "+/- Puntos".
   const isCurrentMonth = currentMonthValue() === new Date().toISOString().slice(0, 7);
   empty.style.display = rows.length === 0 ? 'block' : 'none';
   document.getElementById('rankTable').style.display = rows.length === 0 ? 'none' : '';
@@ -129,9 +322,8 @@ function renderTable() {
 }
 
 // ---------------------------------------------------------------------
-// Sumar/restar puntos — drawer lateral con el formulario (monto + motivo,
-// el motivo es obligatorio: "agregar un motivo o comentario que
-// justifique el movimiento").
+// Sumar/restar puntos a mano ("Otro motivo") — se conserva igual que en
+// la Ronda 18, con el agregado de sucursal_id (Ronda 19, punto 5).
 // ---------------------------------------------------------------------
 function openPointsDrawer(userId, name) {
   const backdrop = document.createElement('div');
@@ -141,7 +333,7 @@ function openPointsDrawer(userId, name) {
   backdrop.innerHTML = `
     <div class="drawer" style="width:420px; min-width:0;">
       <div class="drawer-header">
-        <h2 style="margin:0; font-size:18px;">Puntos de ${escapeHtml(name)}</h2>
+        <h2 style="margin:0; font-size:18px;">Otro motivo — Puntos de ${escapeHtml(name)}</h2>
         <button class="drawer-close">&times;</button>
       </div>
       <div class="field"><label>Cantidad (sumá un negativo para restar, ej. -10)</label><input type="number" id="rpDelta" step="1" /></div>
@@ -156,11 +348,6 @@ function openPointsDrawer(userId, name) {
   backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
   backdrop.querySelector('.drawer-close').addEventListener('click', close);
   backdrop.querySelector('#rpCancelBtn').addEventListener('click', close);
-  // Ronda 18, punto 2: una clave de idempotencia nueva por CADA apertura
-  // del drawer (no una por clic) -- si "Guardar" se reintenta solo (el
-  // handler la reusa, no genera una nueva en cada intento) es el MISMO
-  // envío para el backend; cerrar y volver a abrir el drawer para cargar
-  // otro movimiento sí arma uno nuevo.
   const idempotencyKey = genIdempotencyKey();
   const saveBtn = backdrop.querySelector('#rpSaveBtn');
   saveBtn.addEventListener('click', withButtonLoading(saveBtn, 'Guardando…', async () => {
@@ -170,25 +357,19 @@ function openPointsDrawer(userId, name) {
     if (!Number.isInteger(delta) || delta === 0) { errorMsg.textContent = 'La cantidad tiene que ser un número entero distinto de cero'; return; }
     if (!reason) { errorMsg.textContent = 'Contá el motivo de este cambio'; return; }
     try {
-      await Api.addRankingMovement(userId, currentMonthValue(), delta, reason, idempotencyKey);
+      const sucId = typeof currentSucursalId === 'number' ? currentSucursalId : undefined;
+      await Api.addRankingMovement(userId, currentMonthValue(), delta, reason, idempotencyKey, sucId);
       close();
-      await load();
+      await loadForCurrentTab();
     } catch (err) { errorMsg.textContent = err.message; }
   }));
 }
 
 // ---------------------------------------------------------------------
-// Historial de movimientos de una persona, para el mes elegido — solo
-// Gerencia llega hasta acá (el botón ni se muestra para Staff, y el
-// backend lo vuelve a validar).
+// Historial: ahora puede incluir tanto movimientos manuales como
+// evaluaciones por checklist (Ronda 19) -- un movimiento con
+// evaluation_id se muestra "desplegable" para ver los ítems tildados.
 // ---------------------------------------------------------------------
-// Ronda 18, punto 2: "Anular" un movimiento cargado por error -- nunca lo
-// borra (el backend genera un movimiento inverso y marca el original como
-// anulado, ver POST /api/ranking/movements/:id/void), así que acá solo
-// hace falta: 1) mostrarlo tachado con quién lo anuló y por qué, 2) un
-// botón "Anular" en los que todavía se puedan anular (no están anulados
-// ya, y no son ELLOS MISMOS la anulación de otro), y 3) pedir el motivo
-// antes de mandarlo.
 function movementRowHtml(m) {
   const isVoid = !!m.voids_movement_id;
   const canVoid = !m.voided_at && !isVoid;
@@ -204,7 +385,10 @@ function movementRowHtml(m) {
           Anulado por ${escapeHtml(m.voided_by_name || 'alguien')} · ${fmtDateTime(m.voided_at)} — ${escapeHtml(m.void_reason || '')}
         </div>
       ` : ''}
-      ${canVoid ? `<button class="btn secondary small voidMovementBtn" data-id="${m.id}" style="margin-top:8px;">Anular</button>` : ''}
+      <div style="margin-top:8px; display:flex; gap:8px; flex-wrap:wrap;">
+        ${m.evaluation_id ? `<button class="btn secondary small evalDetailBtn" data-eval-id="${m.evaluation_id}">Ver ítems tildados</button>` : ''}
+        ${canVoid ? `<button class="btn secondary small voidMovementBtn" data-id="${m.id}">Anular</button>` : ''}
+      </div>
     </div>
   `;
 }
@@ -223,14 +407,20 @@ async function openHistoryDrawer(userId, name) {
     backdrop.querySelectorAll('.voidMovementBtn').forEach((btn) => {
       btn.addEventListener('click', withButtonLoading(btn, 'Anulando…', async () => {
         const reason = prompt('Contá por qué se anula este movimiento (obligatorio):');
-        if (reason === null) return; // canceló el prompt
+        if (reason === null) return;
         if (!reason.trim()) { alert('Hace falta un motivo para anular un movimiento.'); return; }
         try {
           await Api.voidRankingMovement(Number(btn.dataset.id), reason.trim());
           movements = await Api.rankingMovements(userId, currentMonthValue());
           renderList();
-          await load();
+          await loadForCurrentTab();
         } catch (err) { alert(err.message); }
+      }));
+    });
+    backdrop.querySelectorAll('.evalDetailBtn').forEach((btn) => {
+      btn.addEventListener('click', () => openEvaluationDetailDrawer(Number(btn.dataset.evalId), name, () => {
+        Api.rankingMovements(userId, currentMonthValue()).then((m) => { movements = m; renderList(); });
+        loadForCurrentTab();
       }));
     });
   }
@@ -249,16 +439,84 @@ async function openHistoryDrawer(userId, name) {
   backdrop.querySelector('.drawer-close').addEventListener('click', close);
 }
 
+// Detalle "desplegable" de una evaluación por checklist: ítems tildados,
+// cada uno con su propio "Anular" (punto 3 -- se puede anular toda la
+// evaluación o un ítem puntual), más "Anular evaluación completa".
+async function openEvaluationDetailDrawer(evaluationId, staffName, onChange) {
+  let ev;
+  try { ev = await Api.rankingEvaluation(evaluationId); } catch (err) { alert(err.message); return; }
+  const backdrop = document.createElement('div');
+  backdrop.className = 'drawer-backdrop';
+  document.body.appendChild(backdrop);
+  function close() { backdrop.remove(); }
+  function render() {
+    const canVoidWhole = !ev.voided_at;
+    backdrop.querySelector('.drawer').innerHTML = `
+      <div class="drawer-header">
+        <h2 style="margin:0; font-size:18px;">Evaluación de ${escapeHtml(staffName)}</h2>
+        <button class="drawer-close">&times;</button>
+      </div>
+      <div style="color:var(--muted); font-size:13px; margin-bottom:10px;">
+        ${fmtDateTime(ev.created_at)} · cargada por ${escapeHtml(ev.created_by_name || '—')}${ev.sucursal_name ? ` · ${escapeHtml(ev.sucursal_name)}` : ''}
+        ${ev.voided_at ? `<br><span style="color:var(--danger,#c0392b);">Anulada por ${escapeHtml(ev.voided_by_name || 'alguien')} · ${fmtDateTime(ev.voided_at)} — ${escapeHtml(ev.void_reason || '')}</span>` : ''}
+      </div>
+      ${ev.comment ? `<p style="font-size:13px;"><em>${escapeHtml(ev.comment)}</em></p>` : ''}
+      <div id="evdItems"></div>
+      ${canVoidWhole ? '<div class="modal-actions"><button class="btn secondary" id="evdVoidAllBtn">Anular evaluación completa</button></div>' : ''}
+    `;
+    backdrop.querySelector('.drawer-close').addEventListener('click', close);
+    backdrop.querySelector('#evdItems').innerHTML = ev.items.map((it) => {
+      const color = it.item_type === 'positivo' ? 'var(--success,#2e7d32)' : 'var(--danger,#c0392b)';
+      const canVoidItem = !ev.voided_at && !it.voided_at;
+      return `
+        <div class="comment" style="${it.voided_at ? 'opacity:.6;' : ''}">
+          <div style="${it.voided_at ? 'text-decoration:line-through;' : ''}">
+            <strong style="color:${color}">${it.item_type === 'positivo' ? '+' : '−'}${Math.abs(it.points)}${it.qty > 1 ? ` ×${it.qty}` : ''}</strong>
+            — ${escapeHtml(it.item_text)} <span style="color:var(--muted); font-size:12px;">(${escapeHtml(it.category_name)})</span>
+          </div>
+          ${it.voided_at ? `<div style="color:var(--muted); font-size:12px; margin-top:4px;">Anulado por ${escapeHtml(it.voided_by_name || 'alguien')} · ${fmtDateTime(it.voided_at)} — ${escapeHtml(it.void_reason || '')}</div>` : ''}
+          ${canVoidItem ? `<button class="btn secondary small voidItemBtn" data-id="${it.id}" style="margin-top:6px;">Anular este ítem</button>` : ''}
+        </div>
+      `;
+    }).join('');
+    backdrop.querySelectorAll('.voidItemBtn').forEach((btn) => {
+      btn.addEventListener('click', withButtonLoading(btn, 'Anulando…', async () => {
+        const reason = prompt('Motivo de la anulación de este ítem (obligatorio):');
+        if (reason === null) return;
+        if (!reason.trim()) { alert('Hace falta un motivo.'); return; }
+        try {
+          await Api.voidRankingEvaluationItem(evaluationId, Number(btn.dataset.id), reason.trim());
+          ev = await Api.rankingEvaluation(evaluationId);
+          render();
+          onChange();
+        } catch (err) { alert(err.message); }
+      }));
+    });
+    const voidAllBtn = backdrop.querySelector('#evdVoidAllBtn');
+    if (voidAllBtn) {
+      voidAllBtn.addEventListener('click', withButtonLoading(voidAllBtn, 'Anulando…', async () => {
+        const reason = prompt('Motivo de la anulación de TODA la evaluación (obligatorio):');
+        if (reason === null) return;
+        if (!reason.trim()) { alert('Hace falta un motivo.'); return; }
+        try {
+          await Api.voidRankingEvaluation(evaluationId, reason.trim());
+          close();
+          onChange();
+        } catch (err) { alert(err.message); }
+      }));
+    }
+  }
+  backdrop.innerHTML = '<div class="drawer" style="width:460px; min-width:0;"></div>';
+  render();
+  backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
+}
+
 function fmtMonthLabel(month) {
   const [y, m] = month.split('-').map(Number);
   const names = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
   return `${names[m - 1]} ${y}`;
 }
 
-// ---------------------------------------------------------------------
-// Puntos iniciales del mes (configuración general, no por persona) —
-// "cantidad inicial de puntos establecida por el gerente o supervisor".
-// ---------------------------------------------------------------------
 function openSettingsDrawer() {
   const backdrop = document.createElement('div');
   backdrop.className = 'drawer-backdrop';
@@ -290,7 +548,426 @@ function openSettingsDrawer() {
     try {
       await Api.updateRankingSettings(value);
       close();
-      await load();
+      await loadForCurrentTab();
+    } catch (err) { errorMsg.textContent = err.message; }
+  }));
+}
+
+// ===================== EVALUAR (Ronda 19, punto 2) =====================
+async function ensureCatalogLoaded() {
+  if (!catalogCache) catalogCache = await Api.rankingCatalog();
+}
+
+function renderEvaluarStaffOptions() {
+  const sel = document.getElementById('evStaffSelect');
+  const prevValue = sel.value;
+  sel.innerHTML = '<option value="">Elegí a quién evaluar…</option>'
+    + currentData.ranking.map((r) => `<option value="${r.user_id}">${escapeHtml(r.name)} (${r.points} pts)</option>`).join('');
+  if (prevValue && currentData.ranking.some((r) => String(r.user_id) === prevValue)) sel.value = prevValue;
+  else resetEvalState();
+  renderEvaluarUI();
+}
+
+function resetEvalState() {
+  evalState = { staffId: null, ticks: new Map(), activeCategoryId: null };
+  evalIdempotencyKey = null;
+  document.getElementById('evStaffSelect').value = '';
+}
+
+function onEvalStaffChange() {
+  const sel = document.getElementById('evStaffSelect');
+  const newId = sel.value ? Number(sel.value) : null;
+  if (evalState.ticks.size > 0 && newId !== evalState.staffId) {
+    if (!confirm('Tenés ítems tildados sin guardar para otra persona. ¿Cambiar de staff y perderlos?')) {
+      sel.value = evalState.staffId ? String(evalState.staffId) : '';
+      return;
+    }
+  }
+  evalState = { staffId: newId, ticks: new Map(), activeCategoryId: null };
+  evalIdempotencyKey = genIdempotencyKey();
+  renderEvaluarUI();
+}
+
+function renderEvaluarUI() {
+  const staffRow = evalState.staffId ? currentData.ranking.find((r) => r.user_id === evalState.staffId) : null;
+  document.getElementById('evStaffInfo').textContent = staffRow ? `Puntaje actual: ${staffRow.points} pts` : '';
+  document.getElementById('evOtroMotivoBtn').style.display = staffRow ? '' : 'none';
+  document.getElementById('evCategoriesWrap').style.display = staffRow ? '' : 'none';
+  document.getElementById('evBottomBar').style.display = staffRow ? 'flex' : 'none';
+  if (!staffRow) return;
+
+  const categories = catalogCache.categories;
+  if (!evalState.activeCategoryId && categories.length) evalState.activeCategoryId = categories[0].id;
+
+  document.getElementById('evCategoryButtons').innerHTML = categories.map((c) => {
+    const tickedInCat = c.items.filter((i) => evalState.ticks.has(i.id)).length;
+    return `<button type="button" class="${c.id === evalState.activeCategoryId ? 'btn' : 'btn secondary'} small" data-cat="${c.id}">${escapeHtml(c.name)}${tickedInCat ? ` (${tickedInCat})` : ''}</button>`;
+  }).join('');
+  document.querySelectorAll('#evCategoryButtons button').forEach((btn) => {
+    btn.addEventListener('click', () => { evalState.activeCategoryId = Number(btn.dataset.cat); renderEvaluarUI(); });
+  });
+
+  const cat = categories.find((c) => c.id === evalState.activeCategoryId);
+  document.getElementById('evItemsWrap').innerHTML = cat ? renderCategoryItemsHtml(cat) : '';
+  wireItemCheckboxes();
+  updateBottomBar(staffRow);
+}
+
+// Agrupa por subgrupo DENTRO de cada sección (positivos/negativos), en el
+// orden en que aparecen -- el pedido pide "subgrupos como títulos dentro
+// de cada sección" solo cuando la categoría los tiene (ej. Boletería /
+// Candy -> "Boletería y cajas" / "Candy y gastronomía").
+function renderCategoryItemsHtml(cat) {
+  function section(type, label, color) {
+    const items = cat.items.filter((i) => i.item_type === type);
+    if (items.length === 0) return '';
+    const bySubgroup = [];
+    const seen = new Map();
+    for (const it of items) {
+      const key = it.subgroup || '';
+      if (!seen.has(key)) { seen.set(key, []); bySubgroup.push(key); }
+      seen.get(key).push(it);
+    }
+    const body = bySubgroup.map((key) => `
+      ${key ? `<div style="font-weight:600; font-size:12px; color:var(--muted); margin:10px 0 4px;">${escapeHtml(key)}</div>` : ''}
+      ${seen.get(key).map((it) => itemRowHtml(it, color)).join('')}
+    `).join('');
+    return `<div style="margin-bottom:16px;"><h4 style="margin:0 0 6px; color:${color};">${label}</h4>${body}</div>`;
+  }
+  return section('positivo', 'Positivos', 'var(--success,#2e7d32)') + section('negativo', 'Negativos', 'var(--danger,#c0392b)');
+}
+
+function itemRowHtml(item, color) {
+  const qty = evalState.ticks.get(item.id) || 0;
+  const checked = qty > 0;
+  const sign = item.item_type === 'positivo' ? '+' : '−';
+  return `
+    <label style="display:flex; align-items:center; gap:10px; padding:7px 0; border-bottom:1px solid var(--border); cursor:pointer;">
+      <input type="checkbox" class="evItemCb" data-item-id="${item.id}" ${checked ? 'checked' : ''} style="width:18px; height:18px; flex:none;" />
+      <span style="flex:1;">${escapeHtml(item.text)}</span>
+      <strong style="color:${color}; white-space:nowrap;">${sign}${Math.abs(item.points)}</strong>
+      <span class="evQtyStepper" data-item-id="${item.id}" style="display:${checked ? 'inline-flex' : 'none'}; align-items:center; gap:4px; white-space:nowrap;">
+        <button type="button" class="btn secondary small evQtyMinus" data-item-id="${item.id}" style="padding:2px 8px;">−</button>
+        <span style="min-width:18px; text-align:center;">×${qty || 1}</span>
+        <button type="button" class="btn secondary small evQtyPlus" data-item-id="${item.id}" style="padding:2px 8px;">+</button>
+      </span>
+    </label>
+  `;
+}
+
+function wireItemCheckboxes() {
+  const staffRow = currentData.ranking.find((r) => r.user_id === evalState.staffId);
+  document.querySelectorAll('.evItemCb').forEach((cb) => {
+    cb.addEventListener('change', () => {
+      const id = Number(cb.dataset.itemId);
+      if (cb.checked) evalState.ticks.set(id, 1); else evalState.ticks.delete(id);
+      renderEvaluarUI();
+    });
+  });
+  document.querySelectorAll('.evQtyPlus').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = Number(btn.dataset.itemId);
+      evalState.ticks.set(id, Math.min(10, (evalState.ticks.get(id) || 1) + 1));
+      renderEvaluarUI();
+    });
+  });
+  document.querySelectorAll('.evQtyMinus').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = Number(btn.dataset.itemId);
+      const next = (evalState.ticks.get(id) || 1) - 1;
+      if (next <= 0) evalState.ticks.delete(id); else evalState.ticks.set(id, next);
+      renderEvaluarUI();
+    });
+  });
+  if (staffRow) updateBottomBar(staffRow);
+}
+
+function allCatalogItemsById() {
+  const map = new Map();
+  catalogCache.categories.forEach((c) => c.items.forEach((i) => map.set(i.id, i)));
+  return map;
+}
+
+function updateBottomBar(staffRow) {
+  const itemsById = allCatalogItemsById();
+  let pos = 0, neg = 0;
+  evalState.ticks.forEach((qty, id) => {
+    const it = itemsById.get(id);
+    if (!it) return;
+    if (it.item_type === 'positivo') pos += it.points * qty; else neg += it.points * qty;
+  });
+  const total = pos + neg;
+  document.getElementById('evTotPos').textContent = `Positivos +${pos}`;
+  document.getElementById('evTotNeg').textContent = `Negativos −${Math.abs(neg)}`;
+  document.getElementById('evTotTotal').textContent = `Total ${total >= 0 ? '+' : ''}${total}`;
+  document.getElementById('evStaffPreview').textContent = staffRow ? `${staffRow.name}: ${staffRow.points} → ${staffRow.points + total}` : '';
+}
+
+async function saveEvaluation() {
+  const errorMsg = document.getElementById('evError');
+  errorMsg.textContent = '';
+  if (!evalState.staffId) { errorMsg.textContent = 'Elegí a quién evaluar'; return; }
+  if (evalState.ticks.size === 0) { errorMsg.textContent = 'Tildá al menos un ítem'; return; }
+  const itemsById = allCatalogItemsById();
+  const items = Array.from(evalState.ticks.entries()).map(([item_id, qty]) => ({ item_id, qty }));
+  let pos = 0, neg = 0;
+  items.forEach(({ item_id, qty }) => {
+    const it = itemsById.get(item_id);
+    if (it.item_type === 'positivo') pos += it.points * qty; else neg += it.points * qty;
+  });
+  const total = pos + neg;
+  const staffRow = currentData.ranking.find((r) => r.user_id === evalState.staffId);
+  const summary = `Se van a guardar ${items.length} ítem(s): positivos +${pos}, negativos ${neg}.\n${staffRow.name}: ${staffRow.points} → ${staffRow.points + total}\n\n¿Confirmás?`;
+  if (!confirm(summary)) return;
+  const comment = document.getElementById('evComment').value.trim();
+  if (!evalIdempotencyKey) evalIdempotencyKey = genIdempotencyKey();
+  try {
+    const sucId = typeof currentSucursalId === 'number' ? currentSucursalId : undefined;
+    await Api.createRankingEvaluation({ user_id: evalState.staffId, sucursal_id: sucId, items, comment, idempotency_key: evalIdempotencyKey });
+    document.getElementById('evComment').value = '';
+    resetEvalState();
+    document.getElementById('evCategoriesWrap').style.display = 'none';
+    document.getElementById('evBottomBar').style.display = 'none';
+    await load();
+    renderEvaluarStaffOptions();
+  } catch (err) { errorMsg.textContent = err.message; }
+}
+
+// ===================== REPORTES (Ronda 19, punto 4) =====================
+async function loadReportes() {
+  const sel = document.getElementById('repStaff');
+  const prevStaff = sel.value;
+  sel.innerHTML = '<option value="">Todos</option>' + currentData.ranking.map((r) => `<option value="${r.user_id}">${escapeHtml(r.name)}</option>`).join('');
+  if (prevStaff) sel.value = prevStaff;
+
+  const catSel = document.getElementById('repCategoria');
+  if (catSel.options.length <= 1) {
+    catSel.innerHTML = '<option value="">Todas</option>' + catalogCache.categories.map((c) => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join('');
+  }
+
+  const params = {};
+  const month = document.getElementById('repMonth').value;
+  const from = document.getElementById('repFrom').value;
+  const to = document.getElementById('repTo').value;
+  if (month) params.month = month;
+  else { if (from) params.from = from; if (to) params.to = to; }
+  if (sel.value) params.user_id = sel.value;
+  if (catSel.value) params.categoria = catSel.value;
+  const tipo = document.getElementById('repTipo').value;
+  if (tipo) params.tipo = tipo;
+  const supSel = document.getElementById('repSupervisor');
+  if (supSel.value) params.created_by = supSel.value;
+  if (typeof currentSucursalId !== 'undefined' && currentSucursalId !== null) params.sucursal_id = currentSucursalId;
+
+  let data;
+  try { data = await Api.rankingReportes(params); } catch (err) { alert(err.message); return; }
+
+  if (supSel.options.length <= 1) {
+    supSel.innerHTML = '<option value="">Todos</option>' + data.porSupervisor.filter((s) => s.created_by).map((s) => `<option value="${s.created_by}">${escapeHtml(s.name || ('Usuario ' + s.created_by))}</option>`).join('');
+  }
+
+  document.getElementById('repStaffBody').innerHTML = data.porStaff.length ? data.porStaff.map((r) => `
+    <tr><td>${escapeHtml(r.name)}</td><td>+${r.positivos}</td><td>−${Math.abs(r.negativos)}</td><td><strong>${r.total >= 0 ? '+' : ''}${r.total}</strong></td></tr>
+  `).join('') : '<tr><td colspan="4" class="empty-state">Sin datos para este filtro.</td></tr>';
+
+  document.getElementById('repItemBody').innerHTML = data.porItem.length ? data.porItem.map((r) => `
+    <tr><td>${escapeHtml(r.item_text)}</td><td>${r.item_type}</td><td>${escapeHtml(r.category_name)}</td><td>${r.veces}</td><td>${r.puntos_totales}</td></tr>
+  `).join('') : '<tr><td colspan="5" class="empty-state">Sin datos.</td></tr>';
+
+  document.getElementById('repCategoriaBody').innerHTML = data.porCategoria.length ? data.porCategoria.map((r) => `
+    <tr><td>${escapeHtml(r.category_name)}</td><td>+${r.positivos}</td><td>−${Math.abs(r.negativos)}</td></tr>
+  `).join('') : '<tr><td colspan="3" class="empty-state">Sin datos.</td></tr>';
+
+  document.getElementById('repSupervisorBody').innerHTML = data.porSupervisor.length ? data.porSupervisor.map((r) => `
+    <tr><td>${escapeHtml(r.name || '(sin autor)')}</td><td>${r.evaluaciones_cargadas}</td></tr>
+  `).join('') : '<tr><td colspan="2" class="empty-state">Sin datos.</td></tr>';
+
+  const evoPanel = document.getElementById('repEvolucionPanel');
+  if (data.evolucionMensual && data.evolucionMensual.length) {
+    evoPanel.style.display = '';
+    document.getElementById('repEvolucionBody').innerHTML = data.evolucionMensual.map((r) => `<tr><td>${fmtMonthLabel(r.month)}</td><td>${r.points}</td></tr>`).join('');
+  } else {
+    evoPanel.style.display = 'none';
+  }
+}
+
+function exportReportes() {
+  const params = {};
+  const month = document.getElementById('repMonth').value;
+  const from = document.getElementById('repFrom').value;
+  const to = document.getElementById('repTo').value;
+  if (month) params.month = month;
+  else { if (from) params.from = from; if (to) params.to = to; }
+  const staff = document.getElementById('repStaff').value;
+  if (staff) params.user_id = staff;
+  const categoria = document.getElementById('repCategoria').value;
+  if (categoria) params.categoria = categoria;
+  const tipo = document.getElementById('repTipo').value;
+  if (tipo) params.tipo = tipo;
+  const supervisor = document.getElementById('repSupervisor').value;
+  if (supervisor) params.created_by = supervisor;
+  if (typeof currentSucursalId !== 'undefined' && currentSucursalId !== null) params.sucursal_id = currentSucursalId;
+  const qs = new URLSearchParams(params).toString();
+  window.open(`/api/ranking/reportes/export?${qs}`, '_blank');
+}
+
+// ===================== ÍTEMS (Ronda 19, punto 1) =====================
+async function loadItemsAdmin() {
+  itemsAdminCache = await Api.rankingItemsAdmin();
+  renderItemsAdmin();
+}
+
+function renderItemsAdmin() {
+  const wrap = document.getElementById('itCategoriesList');
+  wrap.innerHTML = itemsAdminCache.categories.map((c) => `
+    <div class="card-panel" style="margin-top:14px;" data-cat-id="${c.id}">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+        <div style="display:flex; align-items:center; gap:10px;">
+          <strong>${escapeHtml(c.name)}</strong>
+          <label style="font-size:12px; color:var(--muted); display:flex; align-items:center; gap:4px;">
+            <input type="checkbox" class="catActiveCb" data-id="${c.id}" ${c.active ? 'checked' : ''} /> Activa
+          </label>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <label style="font-size:12px; color:var(--muted);">Orden <input type="number" class="catOrderInput" data-id="${c.id}" value="${c.display_order}" style="width:60px;" /></label>
+          <button class="btn secondary small newItemBtn" data-cat-id="${c.id}">+ Ítem</button>
+        </div>
+      </div>
+      <div class="table-scroll" style="margin-top:10px;">
+        <table class="list-table">
+          <thead><tr><th>Texto</th><th>Subgrupo</th><th>Tipo</th><th>Puntos</th><th>Activo</th><th>Orden</th><th></th></tr></thead>
+          <tbody>
+            ${c.items.map((it) => `
+              <tr data-item-id="${it.id}">
+                <td>${escapeHtml(it.text)}</td>
+                <td>${escapeHtml(it.subgroup || '')}</td>
+                <td>${it.item_type}</td>
+                <td><input type="number" class="itemPointsInput" data-id="${it.id}" value="${it.points === null ? '' : it.points}" style="width:70px;" placeholder="sin puntos" /></td>
+                <td><input type="checkbox" class="itemActiveCb" data-id="${it.id}" ${it.active ? 'checked' : ''} /></td>
+                <td><input type="number" class="itemOrderInput" data-id="${it.id}" value="${it.display_order}" style="width:60px;" /></td>
+                <td><button class="btn secondary small editItemBtn" data-id="${it.id}">Editar</button></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `).join('');
+
+  wrap.querySelectorAll('.catActiveCb').forEach((cb) => {
+    cb.addEventListener('change', async () => {
+      try { await Api.updateRankingCategory(Number(cb.dataset.id), { active: cb.checked }); await loadItemsAdmin(); }
+      catch (err) { alert(err.message); cb.checked = !cb.checked; }
+    });
+  });
+  wrap.querySelectorAll('.catOrderInput').forEach((inp) => {
+    inp.addEventListener('change', async () => {
+      try { await Api.updateRankingCategory(Number(inp.dataset.id), { display_order: Number(inp.value) }); await loadItemsAdmin(); }
+      catch (err) { alert(err.message); }
+    });
+  });
+  wrap.querySelectorAll('.newItemBtn').forEach((btn) => {
+    btn.addEventListener('click', () => openItemForm(Number(btn.dataset.catId)));
+  });
+  wrap.querySelectorAll('.itemPointsInput').forEach((inp) => {
+    inp.addEventListener('change', async () => {
+      const value = inp.value.trim() === '' ? null : Number(inp.value);
+      try { await Api.updateRankingItem(Number(inp.dataset.id), { points: value }); await loadItemsAdmin(); }
+      catch (err) { alert(err.message); await loadItemsAdmin(); }
+    });
+  });
+  wrap.querySelectorAll('.itemActiveCb').forEach((cb) => {
+    cb.addEventListener('change', async () => {
+      try { await Api.updateRankingItem(Number(cb.dataset.id), { active: cb.checked }); await loadItemsAdmin(); }
+      catch (err) { alert(err.message); await loadItemsAdmin(); }
+    });
+  });
+  wrap.querySelectorAll('.itemOrderInput').forEach((inp) => {
+    inp.addEventListener('change', async () => {
+      try { await Api.updateRankingItem(Number(inp.dataset.id), { display_order: Number(inp.value) }); await loadItemsAdmin(); }
+      catch (err) { alert(err.message); }
+    });
+  });
+  wrap.querySelectorAll('.editItemBtn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const catId = Number(btn.closest('[data-cat-id]').dataset.catId);
+      const item = itemsAdminCache.categories.find((c) => c.id === catId).items.find((i) => i.id === Number(btn.dataset.id));
+      openItemForm(catId, item);
+    });
+  });
+}
+
+function openCategoryForm() {
+  const backdrop = document.createElement('div');
+  backdrop.className = 'drawer-backdrop';
+  document.body.appendChild(backdrop);
+  function close() { backdrop.remove(); }
+  backdrop.innerHTML = `
+    <div class="drawer" style="width:380px; min-width:0;">
+      <div class="drawer-header"><h2 style="margin:0; font-size:18px;">Nueva categoría</h2><button class="drawer-close">&times;</button></div>
+      <div class="field"><label>Nombre</label><input type="text" id="catName" /></div>
+      <div class="error-msg" id="catError"></div>
+      <div class="modal-actions"><button class="btn secondary" id="catCancelBtn">Cancelar</button><button class="btn" id="catSaveBtn">Guardar</button></div>
+    </div>
+  `;
+  backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
+  backdrop.querySelector('.drawer-close').addEventListener('click', close);
+  backdrop.querySelector('#catCancelBtn').addEventListener('click', close);
+  const saveBtn = backdrop.querySelector('#catSaveBtn');
+  saveBtn.addEventListener('click', withButtonLoading(saveBtn, 'Guardando…', async () => {
+    const errorMsg = backdrop.querySelector('#catError');
+    const name = backdrop.querySelector('#catName').value.trim();
+    if (!name) { errorMsg.textContent = 'El nombre es obligatorio'; return; }
+    try { await Api.createRankingCategory({ name }); close(); await loadItemsAdmin(); }
+    catch (err) { errorMsg.textContent = err.message; }
+  }));
+}
+
+function openItemForm(categoryId, existing) {
+  const backdrop = document.createElement('div');
+  backdrop.className = 'drawer-backdrop';
+  document.body.appendChild(backdrop);
+  function close() { backdrop.remove(); }
+  const categories = itemsAdminCache.categories;
+  backdrop.innerHTML = `
+    <div class="drawer" style="width:420px; min-width:0;">
+      <div class="drawer-header"><h2 style="margin:0; font-size:18px;">${existing ? 'Editar ítem' : 'Nuevo ítem'}</h2><button class="drawer-close">&times;</button></div>
+      <div class="field"><label>Categoría</label>
+        <select id="itCategory">${categories.map((c) => `<option value="${c.id}" ${c.id === categoryId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}</select>
+      </div>
+      <div class="field"><label>Subgrupo (opcional)</label><input type="text" id="itSubgroup" value="${escapeHtml(existing ? (existing.subgroup || '') : '')}" /></div>
+      <div class="field"><label>Texto</label><textarea id="itText">${escapeHtml(existing ? existing.text : '')}</textarea></div>
+      <div class="field"><label>Tipo</label>
+        <select id="itType">
+          <option value="positivo" ${existing && existing.item_type === 'positivo' ? 'selected' : ''}>Positivo</option>
+          <option value="negativo" ${existing && existing.item_type === 'negativo' ? 'selected' : ''}>Negativo</option>
+        </select>
+      </div>
+      <div class="field"><label>Puntos (dejar vacío = sin puntos, queda inactivo)</label><input type="number" id="itPoints" value="${existing && existing.points !== null ? existing.points : ''}" /></div>
+      <div class="error-msg" id="itError"></div>
+      <div class="modal-actions"><button class="btn secondary" id="itCancelBtn">Cancelar</button><button class="btn" id="itSaveBtn">Guardar</button></div>
+    </div>
+  `;
+  backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
+  backdrop.querySelector('.drawer-close').addEventListener('click', close);
+  backdrop.querySelector('#itCancelBtn').addEventListener('click', close);
+  const saveBtn = backdrop.querySelector('#itSaveBtn');
+  saveBtn.addEventListener('click', withButtonLoading(saveBtn, 'Guardando…', async () => {
+    const errorMsg = backdrop.querySelector('#itError');
+    const text = backdrop.querySelector('#itText').value.trim();
+    if (!text) { errorMsg.textContent = 'El texto es obligatorio'; return; }
+    const payload = {
+      category_id: Number(backdrop.querySelector('#itCategory').value),
+      subgroup: backdrop.querySelector('#itSubgroup').value.trim() || null,
+      text,
+      item_type: backdrop.querySelector('#itType').value,
+      points: backdrop.querySelector('#itPoints').value.trim() === '' ? null : Number(backdrop.querySelector('#itPoints').value),
+    };
+    try {
+      if (existing) await Api.updateRankingItem(existing.id, payload);
+      else await Api.createRankingItem(payload);
+      close();
+      await loadItemsAdmin();
     } catch (err) { errorMsg.textContent = err.message; }
   }));
 }

@@ -184,6 +184,11 @@ const OBJ_TENDENCIA_ROLES = ['admin_general', 'directora_operaciones', 'gerente_
 const RANKING_VIEW_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor', 'staff_operaciones'];
 // Quién puede sumar/restar puntos y ver motivos/historial — nunca Staff.
 const RANKING_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor'];
+// Ronda 19: administrar el CATÁLOGO de ítems de evaluación (crear/editar
+// puntos/reordenar/desactivar ítems, crear/renombrar categorías) es más
+// restringido que cargar evaluaciones — pedido explícito: Supervisor
+// evalúa con el catálogo tal cual está, pero no lo edita.
+const RANKING_ITEMS_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
 
 // Reportes: todos los roles "gerenciales", nunca Staff (ni de Operaciones
 // ni de Mantenimiento), que no tienen paneles de gestión para reportar.
@@ -294,7 +299,7 @@ module.exports = {
   NOTIF_PEER_ROLES, NOTIF_DOWNWARD_TARGETS, PASSWORD_SELF_CHANGE_ROLES,
   EVAL_SUPERVISOR_ROLES, EVAL_STAFF_ROLES,
   OBJ_ASSIGN_ROLES, OBJ_ASSIGN_TO_GERENTE_ROLES, OBJ_ASSIGN_TO_SUPERVISOR_ROLES, OBJ_ASSIGN_TO_STAFF_ROLES, OBJ_CASCADE_RANK, OBJ_TENDENCIA_ROLES,
-  RANKING_VIEW_ROLES, RANKING_MANAGE_ROLES,
+  RANKING_VIEW_ROLES, RANKING_MANAGE_ROLES, RANKING_ITEMS_MANAGE_ROLES,
   REPORTS_NAV_ROLES, ADMIN_NAV_ROLES, GERENTE_MANAGEABLE_ROLES,
   RUTINAS_TEMPLATE_MANAGE_ROLES, RUTINAS_NAV_ROLES, RUTINAS_MANAGE_INSTANCE_ROLES, RUTINAS_UNRESTRICTED_ROLES,
   DEVOLUCIONES_GERENCIA_ROLES, DEVOLUCIONES_NAV_ROLES,

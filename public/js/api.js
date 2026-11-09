@@ -120,11 +120,24 @@ const Api = {
   // respuesta pero el servidor ya lo había guardado) o llega dos veces
   // por cualquier motivo, el backend devuelve el resultado ya existente
   // en vez de cargarlo de nuevo.
-  ranking: (month) => api(`/api/ranking?month=${encodeURIComponent(month)}`),
+  ranking: (month, sucursalId) => api(`/api/ranking?month=${encodeURIComponent(month)}${sucursalId !== undefined && sucursalId !== null ? `&sucursal_id=${encodeURIComponent(sucursalId)}` : ''}`),
   updateRankingSettings: (initial_points) => api('/api/ranking/settings', { method: 'PATCH', body: JSON.stringify({ initial_points }) }),
-  addRankingMovement: (user_id, month, delta, reason, idempotency_key) => api('/api/ranking/movements', { method: 'POST', body: JSON.stringify({ user_id, month, delta, reason, idempotency_key }) }),
+  addRankingMovement: (user_id, month, delta, reason, idempotency_key, sucursal_id) => api('/api/ranking/movements', { method: 'POST', body: JSON.stringify({ user_id, month, delta, reason, idempotency_key, sucursal_id }) }),
   voidRankingMovement: (movementId, reason) => api(`/api/ranking/movements/${encodeURIComponent(movementId)}/void`, { method: 'POST', body: JSON.stringify({ reason }) }),
   rankingMovements: (user_id, month) => api(`/api/ranking/movements?user_id=${encodeURIComponent(user_id)}&month=${encodeURIComponent(month)}`),
+
+  // Ronda 19: catálogo de ítems de evaluación (checklist) + evaluaciones.
+  rankingCatalog: () => api('/api/ranking/catalog'),
+  rankingItemsAdmin: () => api('/api/ranking/items'),
+  createRankingCategory: (c) => api('/api/ranking/categories', { method: 'POST', body: JSON.stringify(c) }),
+  updateRankingCategory: (id, c) => api(`/api/ranking/categories/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(c) }),
+  createRankingItem: (i) => api('/api/ranking/items', { method: 'POST', body: JSON.stringify(i) }),
+  updateRankingItem: (id, i) => api(`/api/ranking/items/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(i) }),
+  createRankingEvaluation: (e) => api('/api/ranking/evaluations', { method: 'POST', body: JSON.stringify(e) }),
+  rankingEvaluation: (id) => api(`/api/ranking/evaluations/${encodeURIComponent(id)}`),
+  voidRankingEvaluation: (id, reason) => api(`/api/ranking/evaluations/${encodeURIComponent(id)}/void`, { method: 'POST', body: JSON.stringify({ reason }) }),
+  voidRankingEvaluationItem: (evaluationId, itemRowId, reason) => api(`/api/ranking/evaluations/${encodeURIComponent(evaluationId)}/items/${encodeURIComponent(itemRowId)}/void`, { method: 'POST', body: JSON.stringify({ reason }) }),
+  rankingReportes: (params = {}) => api(`/api/ranking/reportes?${new URLSearchParams(params).toString()}`),
 
   staffEvaluations: () => api('/api/staff-evaluations'),
   createStaffEvaluation: (e) => api('/api/staff-evaluations', { method: 'POST', body: JSON.stringify(e) }),
