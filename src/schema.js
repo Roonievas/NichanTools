@@ -2170,15 +2170,27 @@ async function voidDuplicateRankingMovements() {
     groups.get(key).push(r);
   }
 
+  // Nota (fix post-Ronda 19): created_at llega como string en SQLite (TEXT,
+  // "YYYY-MM-DD HH:MM:SS") pero como objeto Date nativo en Postgres (columna
+  // TIMESTAMP vía el driver `pg`) -- esta función solo se probó contra
+  // SQLite, así que el .replace() de abajo rompía en producción (Postgres)
+  // con "created_at.replace is not a function". parseCreatedAt soporta
+  // ambos casos.
+  const parseCreatedAt = (value) => {
+    if (value instanceof Date) return value.getTime();
+    const s = String(value);
+    return new Date(s.replace(' ', 'T') + (s.includes('Z') ? '' : 'Z')).getTime();
+  };
+
   let voided = 0;
   const voidedDetails = [];
   for (const group of groups.values()) {
     if (group.length < 2) continue;
-    let lastKeptTime = new Date(group[0].created_at.replace(' ', 'T') + (group[0].created_at.includes('Z') ? '' : 'Z')).getTime();
+    let lastKeptTime = parseCreatedAt(group[0].created_at);
     let lastKeptId = group[0].id;
     for (let i = 1; i < group.length; i++) {
       const cur = group[i];
-      const curTime = new Date(cur.created_at.replace(' ', 'T') + (cur.created_at.includes('Z') ? '' : 'Z')).getTime();
+      const curTime = parseCreatedAt(cur.created_at);
       if (Number.isFinite(curTime) && Number.isFinite(lastKeptTime) && Math.abs(curTime - lastKeptTime) <= 10000) {
         const nowIso = isPgNow();
         await db.transaction(async (tx) => {
