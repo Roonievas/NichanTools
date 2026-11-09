@@ -287,7 +287,9 @@
           });
           document.getElementById('cancelPersonalObjBtn').addEventListener('click', closeNewObjPanel);
           poAssigneeMs = renderMultiSelect(document.getElementById('poAssigneeWrap'), namedTargets, [], { placeholder: 'Elegí una o más personas' });
-          document.getElementById('createPersonalObjBtn').addEventListener('click', createPersonalObjective);
+          // Ronda 18, punto 2: withButtonLoading evita crear el objetivo dos
+          // veces por doble clic.
+          document.getElementById('createPersonalObjBtn').addEventListener('click', withButtonLoading(document.getElementById('createPersonalObjBtn'), 'Creando…', createPersonalObjective));
           document.getElementById('poType').addEventListener('change', updatePoTypeFields);
           updatePoTypeFields();
         }
@@ -799,21 +801,25 @@
             editObjMode = true;
             render();
           });
-          backdrop.querySelector('#deleteObjBtn').addEventListener('click', async () => {
+          // Ronda 18, punto 2: withButtonLoading en todas las acciones de este
+          // drawer que llaman a la API, para que un doble clic no las repita.
+          const deleteObjBtnEl = backdrop.querySelector('#deleteObjBtn');
+          deleteObjBtnEl.addEventListener('click', withButtonLoading(deleteObjBtnEl, 'Eliminando…', async () => {
             if (!confirm(`¿Eliminar el objetivo "${obj.title}"? Esta acción no se puede deshacer.`)) return;
             try {
               await Api.deletePersonalObjective(obj.id);
               close();
               await loadObjectives();
             } catch (err) { alert(err.message); }
-          });
+          }));
         }
         if (canEditDeleteObjective && editObjMode) {
           backdrop.querySelector('#cancelEditObjBtn').addEventListener('click', () => {
             editObjMode = false;
             render();
           });
-          backdrop.querySelector('#saveEditObjBtn').addEventListener('click', async () => {
+          const saveEditObjBtnEl = backdrop.querySelector('#saveEditObjBtn');
+          saveEditObjBtnEl.addEventListener('click', withButtonLoading(saveEditObjBtnEl, 'Guardando…', async () => {
             const errorMsg = backdrop.querySelector('#editObjError');
             const title = backdrop.querySelector('#editObjTitle').value.trim();
             const start_date = backdrop.querySelector('#editObjStart').value;
@@ -836,11 +842,12 @@
               await refreshObj();
               loadObjectives();
             } catch (err) { errorMsg.textContent = err.message; }
-          });
+          }));
         }
 
         if (isAssigner) {
-          backdrop.querySelector('#saveObjAssigneesBtn').addEventListener('click', async () => {
+          const saveObjAssigneesBtnEl = backdrop.querySelector('#saveObjAssigneesBtn');
+          saveObjAssigneesBtnEl.addEventListener('click', withButtonLoading(saveObjAssigneesBtnEl, 'Guardando…', async () => {
             const errorMsg = backdrop.querySelector('#objAssigneesError');
             const ids = assigneesMs ? assigneesMs.getSelected() : [];
             if (ids.length === 0) { errorMsg.textContent = 'El objetivo necesita al menos una persona asignada'; return; }
@@ -850,7 +857,7 @@
               await refreshObj();
               loadObjectives();
             } catch (err) { errorMsg.textContent = err.message; }
-          });
+          }));
           backdrop.querySelector('#newObjTaskBtn').addEventListener('click', async () => {
             await loadTaskPickerData();
             const panel = backdrop.querySelector('#newObjTaskPanel');
@@ -869,7 +876,8 @@
           backdrop.querySelector('#cancelObjTaskBtn').addEventListener('click', () => {
             backdrop.querySelector('#newObjTaskPanel').style.display = 'none';
           });
-          backdrop.querySelector('#saveObjTaskBtn').addEventListener('click', async () => {
+          const saveObjTaskBtnEl = backdrop.querySelector('#saveObjTaskBtn');
+          saveObjTaskBtnEl.addEventListener('click', withButtonLoading(saveObjTaskBtnEl, 'Creando…', async () => {
             const errorMsg = backdrop.querySelector('#otError');
             const title = backdrop.querySelector('#otTitle').value.trim();
             if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
@@ -888,8 +896,9 @@
               errorMsg.textContent = '';
               await refreshObj();
             } catch (err) { errorMsg.textContent = err.message; }
-          });
-          backdrop.querySelector('#addObjSubtaskBtn').addEventListener('click', async () => {
+          }));
+          const addObjSubtaskBtnEl = backdrop.querySelector('#addObjSubtaskBtn');
+          addObjSubtaskBtnEl.addEventListener('click', withButtonLoading(addObjSubtaskBtnEl, 'Agregando…', async () => {
             const input = backdrop.querySelector('#newObjSubtaskInput');
             const title = input.value.trim();
             if (!title) return;
@@ -898,9 +907,10 @@
             input.value = '';
             renderSubtasks();
             loadObjectives();
-          });
+          }));
           if (obj.obj_type === 'list') {
-            backdrop.querySelector('#addObjItemBtn').addEventListener('click', async () => {
+            const addObjItemBtnEl = backdrop.querySelector('#addObjItemBtn');
+            addObjItemBtnEl.addEventListener('click', withButtonLoading(addObjItemBtnEl, 'Agregando…', async () => {
               const input = backdrop.querySelector('#newObjItemInput');
               const text = input.value.trim();
               if (!text) return;
@@ -909,7 +919,7 @@
               input.value = '';
               renderObjItems();
               loadObjectives();
-            });
+            }));
           }
           backdrop.querySelector('#objImageInput').addEventListener('change', async (e) => {
             const files = [...e.target.files];
@@ -936,7 +946,8 @@
             checkinPhotoDataUrl = await compressImage(file);
             backdrop.querySelector('#checkinPhotoName').textContent = file.name;
           });
-          backdrop.querySelector('#addCheckinBtn').addEventListener('click', async () => {
+          const addCheckinBtnEl = backdrop.querySelector('#addCheckinBtn');
+          addCheckinBtnEl.addEventListener('click', withButtonLoading(addCheckinBtnEl, 'Guardando…', async () => {
             const errorMsg = backdrop.querySelector('#checkinError');
             const note = noteEl.value.trim();
             if (note.length < 30) { errorMsg.textContent = 'La observación debe tener al menos 30 caracteres'; return; }
@@ -963,11 +974,12 @@
               render();
               loadObjectives();
             } catch (err) { errorMsg.textContent = err.message; }
-          });
+          }));
         }
 
         if (canReview && isEvaluable) {
-          backdrop.querySelector('#saveObjReviewBtn').addEventListener('click', async () => {
+          const saveObjReviewBtnEl = backdrop.querySelector('#saveObjReviewBtn');
+          saveObjReviewBtnEl.addEventListener('click', withButtonLoading(saveObjReviewBtnEl, 'Guardando…', async () => {
             const errorMsg = backdrop.querySelector('#orError');
             const score = backdrop.querySelector('#orScore').value;
             const notes = backdrop.querySelector('#orNotes').value.trim();
@@ -979,7 +991,7 @@
               errorMsg.textContent = '';
               await refreshObj();
             } catch (err) { errorMsg.textContent = err.message; }
-          });
+          }));
         }
       }
 

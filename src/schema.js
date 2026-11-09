@@ -355,6 +355,14 @@ async function init() {
   // Ronda 17, punto 1: Ranking Mensual — Empleado del Mes.
   // ---------------------------------------------------------------------
   await migrateRankingTables(isPg);
+
+  // ---------------------------------------------------------------------
+  // Ronda 18: notificaciones filtradas por sucursal (punto 1), ranking
+  // atómico/anulable (punto 2).
+  // ---------------------------------------------------------------------
+  await migrateRankingMovementVoidColumns(isPg);
+  await fixRutinaTerminadaNotificationScope();
+  await voidDuplicateRankingMovements();
 }
 
 // Agrega columnas nuevas a "tasks" si vienen de una versión anterior de la
@@ -537,6 +545,18 @@ async function migrateNewNotificationRecipientColumns(isPg) {
 async function migrateNewNotificationColumns(isPg) {
   if (!(await columnExists('notifications', 'related_event_id', isPg))) {
     await db.exec('ALTER TABLE notifications ADD COLUMN related_event_id INTEGER REFERENCES calendar_events(id) ON DELETE SET NULL');
+  }
+  // Ronda 18, punto 1: "sucursal_id" -- para que un aviso atado a una
+  // sucursal puntual (hoy: "Rutina terminada, pendiente de validar") quede
+  // registrado de qué sucursal es, y así se pueda auditar/depurar a quién
+  // le llegó y con qué filtro (ver fixRutinaTerminadaNotificationScope,
+  // más abajo, que la usa para la limpieza de este mismo cambio) sin tener
+  // que adivinarlo parseando el título/cuerpo del aviso. Opcional (NULL):
+  // no todos los tipos de aviso están atados a una sucursal (ej. "Te
+  // enviaron una notificación" manual, o un evento de Mantenimiento que
+  // puede no tener sucursal puntual).
+  if (!(await columnExists('notifications', 'sucursal_id', isPg))) {
+    await db.exec('ALTER TABLE notifications ADD COLUMN sucursal_id INTEGER REFERENCES sucursales(id)');
   }
 }
 
@@ -1973,6 +1993,221 @@ async function migrateRankingTables(isPg) {
   if (!(await columnExists('app_settings', 'ranking_initial_points', isPg))) {
     await db.exec('ALTER TABLE app_settings ADD COLUMN ranking_initial_points INTEGER NOT NULL DEFAULT 100');
   }
+}
+
+// Ronda 18, punto 2: columnas nuevas para "Anular" un movimiento de
+// Ranking cargado por error -- no se borra (el historial completo tiene
+// que quedar, incluidos los errores), se marca tachado con quién lo anuló,
+// cuándo y por qué, y se registra el movimiento inverso (ver POST
+// /api/ranking/movements/:id/void en routes/ranking.js) para que la suma
+// de puntos quede bien sin tener que recalcular nada por fuera.
+async function migrateRankingMovementVoidColumns(isPg) {
+  const ts = isPg ? 'TIMESTAMP' : 'TEXT';
+  if (!(await columnExists('ranking_point_movements', 'voided_at', isPg))) {
+    await db.exec(`ALTER TABLE ranking_point_movements ADD COLUMN voided_at ${ts}`);
+  }
+  if (!(await columnExists('ranking_point_movements', 'voided_by', isPg))) {
+    await db.exec('ALTER TABLE ranking_point_movements ADD COLUMN voided_by INTEGER REFERENCES users(id)');
+  }
+  if (!(await columnExists('ranking_point_movements', 'void_reason', isPg))) {
+    await db.exec('ALTER TABLE ranking_point_movements ADD COLUMN void_reason TEXT');
+  }
+  // El movimiento inverso que genera "Anular" (la resta de puntos) apunta
+  // al original que anula, para poder mostrarlos relacionados en el
+  // historial ("Anulado por este movimiento") y para que un movimiento
+  // inverso no pueda, a su vez, volver a anularse.
+  if (!(await columnExists('ranking_point_movements', 'voids_movement_id', isPg))) {
+    await db.exec('ALTER TABLE ranking_point_movements ADD COLUMN voids_movement_id INTEGER REFERENCES ranking_point_movements(id)');
+  }
+  // Clave de idempotencia opcional que manda el frontend (ver
+  // withButtonLoading/postIdempotent en public/js/api.js): si dos
+  // pedidos llegan con la misma clave (por un doble clic, un reintento de
+  // red, etc.), el segundo no inserta un movimiento nuevo -- devuelve el
+  // que ya se había creado con esa misma clave.
+  if (!(await columnExists('ranking_point_movements', 'idempotency_key', isPg))) {
+    await db.exec('ALTER TABLE ranking_point_movements ADD COLUMN idempotency_key TEXT');
+  }
+  // Índice único PARCIAL (solo cuando hay clave -- la mayoría de los
+  // movimientos viejos no tienen una): tanto SQLite como Postgres
+  // soportan "WHERE" en CREATE UNIQUE INDEX con la misma sintaxis.
+  await db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS ranking_movements_idempotency_uidx
+    ON ranking_point_movements(idempotency_key) WHERE idempotency_key IS NOT NULL
+  `);
+}
+
+// Ronda 18, punto 1: ver sucursalScopedManagementIds en routes/tasks.js
+// para el criterio nuevo completo. ESTA función corrige, UNA sola vez, los
+// avisos de "Rutina terminada, pendiente de validar" que ya se habían
+// mandado ANTES de esta ronda con el query viejo (sin filtrar por
+// sucursal) -- a un gerente de OTRA sucursal que la de la rutina.
+//
+// Esos avisos viejos no tienen sucursal_id guardado (la columna es nueva
+// de esta ronda), así que hay que reconstruirla: se busca, por cada aviso
+// de este tipo sin sucursal_id, la instancia de rutina terminada cuyo
+// título y fecha coincidan con los que quedaron en el título/cuerpo del
+// aviso (son los únicos datos que guardaba antes). Cuando ese cruce da
+// UNA sola instancia posible, se usa su sucursal para completar
+// notifications.sucursal_id (de paso, deja el dato bien para cualquier
+// auditoría futura) y recién ahí se borran -- SOLO de notification_recipients,
+// nunca la notificación entera, porque a los destinatarios que sí
+// correspondían (supervisores y gerencia de la sucursal correcta) el aviso
+// les sigue sirviendo -- los registros de quien NO debería haberlo
+// recibido según el criterio nuevo (sucursalScopedManagementIds).
+//
+// Cuando el cruce da CERO o MÁS DE UNA instancia posible (puede pasar si
+// dos sucursales tienen una rutina con el mismo título programada para el
+// mismo día), no se toca nada -- mejor dejar un aviso de más sin corregir
+// que arriesgarse a borrarle a alguien un aviso que sí le correspondía.
+// Esos casos ambiguos quedan contados en el log del servidor (Render,
+// pestaña Logs) para que Rocío los revise a mano si quiere.
+async function fixRutinaTerminadaNotificationScope() {
+  const MIGRATION = 'ronda18_fix_rutina_terminada_notification_scope_v1';
+  if (await migrationApplied(MIGRATION)) return;
+
+  const pending = await db.all(
+    `SELECT id, title, body FROM notifications WHERE title LIKE 'Rutina terminada, pendiente de validar: %' AND sucursal_id IS NULL`
+  );
+
+  let backfilled = 0;
+  let ambiguous = 0;
+  let recipientsRemoved = 0;
+
+  for (const n of pending) {
+    const titleMatch = /^Rutina terminada, pendiente de validar: "(.*)"$/.exec(n.title || '');
+    const dateMatch = /^Vencía el (\d{4}-\d{2}-\d{2})\.$/.exec(n.body || '');
+    if (!titleMatch || !dateMatch) { ambiguous += 1; continue; }
+    const candidates = await db.all(
+      `SELECT sucursal_id FROM rutina_instances WHERE status = 'terminada' AND title = ? AND scheduled_date = ?`,
+      [titleMatch[1], dateMatch[1]]
+    );
+    if (candidates.length !== 1) { ambiguous += 1; continue; }
+    const sucursalId = candidates[0].sucursal_id;
+    await db.run('UPDATE notifications SET sucursal_id = ? WHERE id = ?', [sucursalId, n.id]);
+    backfilled += 1;
+
+    const recipients = await db.all(
+      `SELECT nr.user_id, u.role FROM notification_recipients nr
+       JOIN users u ON u.id = nr.user_id
+       WHERE nr.notification_id = ? AND u.role IN ('admin_general', 'directora_operaciones', 'gerente_operaciones')`,
+      [n.id]
+    );
+    for (const r of recipients) {
+      const assigned = await db.all('SELECT sucursal_id FROM user_sucursales WHERE user_id = ?', [r.user_id]);
+      const assignedIds = assigned.map((a) => a.sucursal_id);
+      // Mismo criterio que sucursalScopedManagementIds: sin sucursal
+      // asignada = recibe todo (no se le borra nada); con sucursal(es)
+      // asignada(s) que NO incluyen la de este aviso, se le borra.
+      if (assignedIds.length > 0 && !assignedIds.includes(sucursalId)) {
+        await db.run('DELETE FROM notification_recipients WHERE notification_id = ? AND user_id = ?', [n.id, r.user_id]);
+        recipientsRemoved += 1;
+      }
+    }
+  }
+
+  console.log(
+    `Ronda 18, punto 1: revisados ${pending.length} aviso(s) viejo(s) de "Rutina terminada" sin sucursal registrada -- `
+    + `${backfilled} se pudieron ubicar (y se les completó la sucursal), ${ambiguous} quedaron ambiguos (sin tocar), `
+    + `${recipientsRemoved} destinatario(s) de gerencia de otra sucursal, borrados de esos avisos.`
+  );
+  await markMigrationApplied(MIGRATION);
+}
+
+// Ronda 18, punto 2: antes de esta ronda, un doble clic (o un reintento de
+// red) en "Guardar" de +/- Puntos insertaba el mismo movimiento dos veces
+// -- el caso real reportado fue el de Sabrina Pino, con el mismo movimiento
+// cargado dos veces a las 00:22 del 08/11. Esta migración corre UNA sola
+// vez y anula (nunca borra) los duplicados que ya existan en la base, con
+// el mismo mecanismo de "Anular" que ahora usa Gerencia a mano: deja el
+// original tachado, inserta un movimiento inverso que resta los puntos, y
+// registra quién/cuándo lo anuló (acá, el propio sistema).
+//
+// Un "duplicado" es: mismo empleado + mismo autor + mismos puntos (delta) +
+// mismo motivo (reason), con menos de 10 segundos de diferencia -- la
+// misma ventana de 10s que usa el chequeo de idempotencia para pedidos sin
+// clave propia (ver POST /api/ranking/movements). Dentro de un grupo así,
+// se conserva el PRIMERO (orden cronológico) y se anula cualquier otro que
+// esté a menos de 10s del último que se conservó -- así, si hubiera 3
+// copias seguidas del mismo clic, las 3 quedan resueltas (se anulan la 2da
+// y la 3ra contra la 1ra), en vez de comparar siempre contra la primera y
+// dejar pasar una 3ra que esté a más de 10s de esa pero pegada a la 2da.
+//
+// Se excluyen de este análisis los movimientos ya anulados y los
+// movimientos que SON una anulación (voids_movement_id no nulo) -- esos
+// nunca deberían tratarse como "el mismo movimiento cargado de nuevo".
+async function voidDuplicateRankingMovements() {
+  const MIGRATION = 'ronda18_void_duplicate_ranking_movements_v1';
+  if (await migrationApplied(MIGRATION)) return;
+
+  // Se atribuye la anulación automática a algún admin_general/directora de
+  // operaciones existente (si hay uno), para que en el historial se vea
+  // "Anulado por <nombre>" en lugar de un autor vacío; si no hubiera
+  // ninguno (no debería pasar), se deja sin asignar (voided_by admite NULL).
+  const admin = await db.get(
+    `SELECT id FROM users WHERE role IN ('admin_general', 'directora_operaciones') AND active = 1 ORDER BY id LIMIT 1`
+  );
+  const systemUserId = admin ? admin.id : null;
+  const VOID_REASON = 'Duplicado detectado automáticamente (Ronda 18): el mismo movimiento se cargó dos veces en menos de 10 segundos (doble clic o reintento).';
+
+  const rows = await db.all(
+    `SELECT id, user_id, month, delta, reason, created_by, created_at FROM ranking_point_movements
+     WHERE voided_at IS NULL AND voids_movement_id IS NULL
+     ORDER BY user_id, created_by, delta, reason, created_at`
+  );
+
+  const groups = new Map();
+  for (const r of rows) {
+    const key = `${r.user_id}|${r.created_by}|${r.delta}|${r.reason || ''}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(r);
+  }
+
+  let voided = 0;
+  const voidedDetails = [];
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    let lastKeptTime = new Date(group[0].created_at.replace(' ', 'T') + (group[0].created_at.includes('Z') ? '' : 'Z')).getTime();
+    let lastKeptId = group[0].id;
+    for (let i = 1; i < group.length; i++) {
+      const cur = group[i];
+      const curTime = new Date(cur.created_at.replace(' ', 'T') + (cur.created_at.includes('Z') ? '' : 'Z')).getTime();
+      if (Number.isFinite(curTime) && Number.isFinite(lastKeptTime) && Math.abs(curTime - lastKeptTime) <= 10000) {
+        const nowIso = isPgNow();
+        await db.transaction(async (tx) => {
+          await tx.run(
+            'UPDATE ranking_point_movements SET voided_at = ?, voided_by = ?, void_reason = ? WHERE id = ?',
+            [nowIso, systemUserId, VOID_REASON, cur.id]
+          );
+          await tx.run(
+            'INSERT INTO ranking_point_movements (user_id, month, delta, reason, created_by, voids_movement_id) VALUES (?, ?, ?, ?, ?, ?)',
+            [cur.user_id, cur.month, -cur.delta, `Anulación automática de "${cur.reason || 'sin motivo'}" (duplicado)`, systemUserId, cur.id]
+          );
+          await tx.run(
+            'UPDATE ranking_points SET points = points + ?, updated_at = ? WHERE user_id = ? AND month = ?',
+            [-cur.delta, nowIso, cur.user_id, cur.month]
+          );
+        });
+        voided += 1;
+        voidedDetails.push({ id: cur.id, user_id: cur.user_id, month: cur.month, delta: cur.delta, reason: cur.reason, created_at: cur.created_at });
+        // No se actualiza lastKeptTime/lastKeptId: éste se anuló contra el
+        // mismo "conservado" de antes, no pasa a ser el nuevo punto de
+        // referencia.
+      } else {
+        lastKeptTime = curTime;
+        lastKeptId = cur.id;
+      }
+    }
+  }
+
+  console.log(
+    `Ronda 18, punto 2: revisados los movimientos de ranking existentes en busca de duplicados (mismo empleado/autor/puntos/motivo a menos de 10s) -- ${voided} anulado(s) automáticamente.`
+    + (voided > 0 ? ` Detalle: ${JSON.stringify(voidedDetails)}` : '')
+  );
+  await markMigrationApplied(MIGRATION);
+}
+
+function isPgNow() {
+  return new Date().toISOString();
 }
 
 module.exports = {

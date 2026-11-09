@@ -61,7 +61,9 @@ let recipientsMs = null;
     document.getElementById('tabEnviadasBtn').style.display = 'inline-block';
     const options = await Api.notificationRecipientOptions();
     recipientsMs = renderMultiSelect(document.getElementById('recipientsWrap'), options.map((o) => ({ id: o.id, name: o.name, role: o.role })), [], { placeholder: 'Elegí destinatarios', groupByRole: true });
-    document.getElementById('sendNotifBtn').addEventListener('click', sendNotif);
+    // Ronda 18, punto 2: withButtonLoading evita mandar el mismo aviso dos
+    // veces por doble clic (mismo criterio que en Ranking/Administración).
+    document.getElementById('sendNotifBtn').addEventListener('click', withButtonLoading(document.getElementById('sendNotifBtn'), 'Enviando…', sendNotif));
   }
 
   document.querySelectorAll('#notifTabs button').forEach((btn) => {
@@ -154,7 +156,7 @@ async function loadReceived() {
     });
   });
   wrap.querySelectorAll('.sendReplyBtn').forEach((btn) => {
-    btn.addEventListener('click', async (e) => {
+    btn.addEventListener('click', withButtonLoading(btn, 'Enviando…', async (e) => {
       e.stopPropagation();
       const id = btn.dataset.id;
       const input = wrap.querySelector(`.replyInput[data-id="${id}"]`);
@@ -165,7 +167,7 @@ async function loadReceived() {
         input.value = '';
         await loadThread(id);
       } catch (err) { alert(err.message); }
-    });
+    }));
   });
   wrap.querySelectorAll('.notif-thread, .replyInput, .sendReplyBtn, .reactBtn, .viewEventBtn, .viewTaskBtn').forEach((el) => {
     el.addEventListener('click', (e) => e.stopPropagation());
@@ -246,7 +248,7 @@ async function loadSent() {
     });
   });
   wrap.querySelectorAll('.sendSentReplyBtn').forEach((btn) => {
-    btn.addEventListener('click', async () => {
+    btn.addEventListener('click', withButtonLoading(btn, 'Enviando…', async () => {
       const id = btn.dataset.id;
       const input = wrap.querySelector(`.sentReplyInput[data-id="${id}"]`);
       const body = input.value.trim();
@@ -262,7 +264,7 @@ async function loadSent() {
           </div>
         `).join('');
       } catch (err) { alert(err.message); }
-    });
+    }));
   });
 }
 

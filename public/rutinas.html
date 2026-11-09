@@ -245,7 +245,8 @@ function renderBulkBar(containerId, allIdsFn) {
     else renderHoyList();
   });
   el.querySelector(`#${containerId}CancelBtn`).addEventListener('click', () => toggleSelectMode(containerId, allIdsFn));
-  el.querySelector(`#${containerId}ApplyBtn`).addEventListener('click', async () => {
+  const applyBtnEl = el.querySelector(`#${containerId}ApplyBtn`);
+  applyBtnEl.addEventListener('click', withButtonLoading(applyBtnEl, 'Asignando…', async () => {
     const errorEl = el.querySelector(`#${containerId}Error`);
     if (rutSelectedIds.size === 0) { errorEl.textContent = 'Elegí al menos una rutina'; return; }
     const supervisorId = el.querySelector(`#${containerId}SupSelect`).value || null;
@@ -255,7 +256,7 @@ function renderBulkBar(containerId, allIdsFn) {
       toggleSelectMode(containerId, allIdsFn);
       await refreshCurrentView();
     } catch (err) { errorEl.textContent = err.message; }
-  });
+  }));
 }
 
 // Checkbox de una tarjeta (seleccionar/deseleccionar) -- se usa tanto en el
@@ -764,24 +765,27 @@ async function openInstanceDetail(id) {
       TaskDetail.open(inst.linked_task_id, currentUser, { onChange: renderDetail });
     });
 
+    // Ronda 18, punto 2: withButtonLoading (función común de public/js/api.js)
+    // en todas las acciones de este detalle que llaman a la API -- evita que
+    // un doble clic repita la misma acción dos veces.
     const assignBtn = backdrop.querySelector('#assignBtn');
-    if (assignBtn) assignBtn.addEventListener('click', async () => {
+    if (assignBtn) assignBtn.addEventListener('click', withButtonLoading(assignBtn, 'Asignando…', async () => {
       const sel = backdrop.querySelector('#assignSelect');
       if (!sel.value) { errorMsg.textContent = 'Elegí a quién asignarla'; return; }
       try { await Api.rutinaAsignar(id, Number(sel.value)); await renderDetail(); await refreshCurrentView(); } catch (err) { errorMsg.textContent = err.message; }
-    });
+    }));
 
     // Ronda 14, punto 1: asignar/reasignar/quitar el supervisor a cargo
     // (Gerencia) o tomarla cuando nadie la tiene todavía (cualquier manager).
     const supervisorBtn = backdrop.querySelector('#supervisorBtn');
-    if (supervisorBtn) supervisorBtn.addEventListener('click', async () => {
+    if (supervisorBtn) supervisorBtn.addEventListener('click', withButtonLoading(supervisorBtn, 'Guardando…', async () => {
       const sel = backdrop.querySelector('#supervisorSelect');
       try { await Api.rutinaAsignarSupervisor(id, sel.value ? Number(sel.value) : null); await renderDetail(); await refreshCurrentView(); } catch (err) { errorMsg.textContent = err.message; }
-    });
+    }));
     const tomarBtn = backdrop.querySelector('#tomarBtn');
-    if (tomarBtn) tomarBtn.addEventListener('click', async () => {
+    if (tomarBtn) tomarBtn.addEventListener('click', withButtonLoading(tomarBtn, 'Tomando…', async () => {
       try { await Api.rutinaTomarInstancia(id); await renderDetail(); await refreshCurrentView(); } catch (err) { errorMsg.textContent = err.message; }
-    });
+    }));
 
     let photoDataUrl = null;
     const onRutPhotoChosen = async (e) => {
@@ -795,11 +799,11 @@ async function openInstanceDetail(id) {
     if (photoCameraInput) photoCameraInput.addEventListener('change', onRutPhotoChosen);
 
     const btnIniciar = backdrop.querySelector('#btnIniciar');
-    if (btnIniciar) btnIniciar.addEventListener('click', async () => {
+    if (btnIniciar) btnIniciar.addEventListener('click', withButtonLoading(btnIniciar, 'Guardando…', async () => {
       try { await Api.rutinaIniciar(id); await renderDetail(); await refreshCurrentView(); } catch (err) { errorMsg.textContent = err.message; }
-    });
+    }));
     const btnTerminar = backdrop.querySelector('#btnTerminar');
-    if (btnTerminar) btnTerminar.addEventListener('click', async () => {
+    if (btnTerminar) btnTerminar.addEventListener('click', withButtonLoading(btnTerminar, 'Guardando…', async () => {
       // Ronda 14, punto 4: el checklist ya no es obligatorio para marcar
       // como realizada -- pero si queda algo sin tildar, el backend exige
       // un comentario contando qué faltó (se pide acá ANTES de llamar a la
@@ -811,29 +815,29 @@ async function openInstanceDetail(id) {
         if (!comment.trim()) return;
       }
       try { await Api.rutinaTerminar(id, photoDataUrl, comment); await renderDetail(); await refreshCurrentView(); } catch (err) { errorMsg.textContent = err.message; }
-    });
+    }));
     const btnValidar = backdrop.querySelector('#btnValidar');
-    if (btnValidar) btnValidar.addEventListener('click', async () => {
+    if (btnValidar) btnValidar.addEventListener('click', withButtonLoading(btnValidar, 'Guardando…', async () => {
       try { await Api.rutinaValidar(id); await renderDetail(); await refreshCurrentView(); } catch (err) { errorMsg.textContent = err.message; }
-    });
+    }));
     const btnRehacer = backdrop.querySelector('#btnRehacer');
-    if (btnRehacer) btnRehacer.addEventListener('click', async () => {
+    if (btnRehacer) btnRehacer.addEventListener('click', withButtonLoading(btnRehacer, 'Guardando…', async () => {
       const note = prompt('¿Qué hay que corregir? (opcional)') || '';
       try { await Api.rutinaRehacer(id, note); await renderDetail(); await refreshCurrentView(); } catch (err) { errorMsg.textContent = err.message; }
-    });
+    }));
     const btnParcial = backdrop.querySelector('#btnParcial');
-    if (btnParcial) btnParcial.addEventListener('click', async () => {
+    if (btnParcial) btnParcial.addEventListener('click', withButtonLoading(btnParcial, 'Guardando…', async () => {
       const note = prompt('¿Qué parte quedó pendiente?');
       if (!note || !note.trim()) return;
       try { await Api.rutinaParcial(id, note.trim()); await renderDetail(); await refreshCurrentView(); } catch (err) { errorMsg.textContent = err.message; }
-    });
+    }));
     const btnReprogramar = backdrop.querySelector('#btnReprogramar');
-    if (btnReprogramar) btnReprogramar.addEventListener('click', async () => {
+    if (btnReprogramar) btnReprogramar.addEventListener('click', withButtonLoading(btnReprogramar, 'Guardando…', async () => {
       const newDate = prompt('Nueva fecha (YYYY-MM-DD):', inst.scheduled_date);
       if (!newDate) return;
       const note = prompt('Motivo (opcional):') || '';
       try { await Api.rutinaReprogramar(id, newDate, note); await renderDetail(); await refreshCurrentView(); } catch (err) { errorMsg.textContent = err.message; }
-    });
+    }));
 
     // Ronda 14, punto 3: comentar (sin notificación de panel -- ver backend).
     let newCommentPhotoDataUrl = null;
@@ -850,7 +854,7 @@ async function openInstanceDetail(id) {
     const newCommentPhotoCameraInput = backdrop.querySelector('#rutNewCommentPhotoCamera');
     if (newCommentPhotoCameraInput) newCommentPhotoCameraInput.addEventListener('change', onNewCommentPhotoChosen);
     const addCommentBtn = backdrop.querySelector('#rutAddCommentBtn');
-    if (addCommentBtn) addCommentBtn.addEventListener('click', async () => {
+    if (addCommentBtn) addCommentBtn.addEventListener('click', withButtonLoading(addCommentBtn, 'Enviando…', async () => {
       const input = backdrop.querySelector('#rutNewCommentInput');
       const body = input.value.trim();
       if (!body) return;
@@ -863,7 +867,7 @@ async function openInstanceDetail(id) {
         backdrop.querySelector('#rutNewCommentPhotoName').textContent = '';
         await renderDetail();
       } catch (err) { errorMsg.textContent = err.message; }
-    });
+    }));
   }
 
   await renderDetail();
@@ -1108,19 +1112,24 @@ async function openTemplateForm(templateId = null) {
   backdrop.querySelector('.drawer-close').addEventListener('click', close);
   backdrop.querySelector('#tplCancelBtn').addEventListener('click', close);
 
+  // Ronda 18, punto 2: withButtonLoading también en el formulario de
+  // plantillas de rutina (crear/editar es el mismo tipo de "Guardar" que
+  // en el resto de la app -- un doble clic no debería crear la plantilla
+  // dos veces).
   if (isEdit && !readOnly) {
-    backdrop.querySelector('#tplDeleteBtn').addEventListener('click', async () => {
+    const tplDeleteBtnEl = backdrop.querySelector('#tplDeleteBtn');
+    tplDeleteBtnEl.addEventListener('click', withButtonLoading(tplDeleteBtnEl, 'Eliminando…', async () => {
       if (!(await confirmRutinaTemplateDeletion(templateId))) return;
       try {
         await Api.deleteRutinaTemplate(templateId);
         close();
         await loadTemplates();
       } catch (err) { backdrop.querySelector('#tplError').textContent = err.message; }
-    });
+    }));
   }
 
   const tomarBtn = backdrop.querySelector('#tplTomarBtn');
-  if (tomarBtn) tomarBtn.addEventListener('click', async () => {
+  if (tomarBtn) tomarBtn.addEventListener('click', withButtonLoading(tomarBtn, 'Guardando…', async () => {
     if (!confirm('¿Tomar esta rutina como propia? Vas a quedar vos como "Creada por".')) return;
     try {
       await Api.rutinaTomarPlantilla(templateId);
@@ -1128,11 +1137,12 @@ async function openTemplateForm(templateId = null) {
       await loadTemplates();
       openTemplateForm(templateId);
     } catch (err) { alert(err.message); }
-  });
+  }));
 
   if (readOnly) return; // sin botón de Guardar ni listener que lo use.
 
-  backdrop.querySelector('#tplSaveBtn').addEventListener('click', async () => {
+  const tplSaveBtnEl = backdrop.querySelector('#tplSaveBtn');
+  tplSaveBtnEl.addEventListener('click', withButtonLoading(tplSaveBtnEl, 'Guardando…', async () => {
     const errorMsg = backdrop.querySelector('#tplError');
     const warnMsg = backdrop.querySelector('#tplWarnings');
     const title = backdrop.querySelector('#tplTitle').value.trim();
@@ -1180,7 +1190,7 @@ async function openTemplateForm(templateId = null) {
       await loadTemplates();
       await refreshCurrentView();
     } catch (err) { errorMsg.textContent = err.message; }
-  });
+  }));
 }
 </script>
 </body>

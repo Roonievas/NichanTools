@@ -403,21 +403,10 @@ const addPhotosPicker = makePhotoPicker('apPhotoInput', 'apPhotoCamera', 'apPhot
 const completePhotos = makePhotoPicker('cPhotoInput', 'cPhotoCamera', 'cPhotoPreview');
 const selfReportPhotos = makePhotoPicker('srPhotoInput', 'srPhotoCamera', 'srPhotoPreview');
 
-// Sección 4: deshabilita un botón de guardar mientras la request está en
-// vuelo, y lo restaura al terminar (éxito o error) — bloqueo real contra
-// clicks repetidos, no solo "ocultarlo un segundo".
-async function withSaveGuard(btn, fn) {
-  if (btn.disabled) return; // ya hay una request en curso para este mismo click
-  const original = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = 'Guardando...';
-  try {
-    await fn();
-  } finally {
-    btn.disabled = false;
-    btn.textContent = original;
-  }
-}
+// Sección 4 (ex-"withSaveGuard" local): Ronda 18, punto 2 -- esto se
+// mueve a la función común withButtonLoading de public/js/api.js, así
+// todas las páginas de la app usan el mismo mecanismo contra doble clic
+// en vez de reinventarlo página por página.
 
 (async () => {
   currentUser = await requireSession();
@@ -496,15 +485,17 @@ async function withSaveGuard(btn, fn) {
 
   document.getElementById('newReportBtn').addEventListener('click', openNewModal);
   document.getElementById('mCancelBtn').addEventListener('click', closeNewModal);
-  document.getElementById('mSaveBtn').addEventListener('click', () => withSaveGuard(document.getElementById('mSaveBtn'), saveReport));
+  document.getElementById('mSaveBtn').addEventListener('click', withButtonLoading(document.getElementById('mSaveBtn'), 'Guardando…', saveReport));
   document.getElementById('apCancelBtn').addEventListener('click', closeAddPhotosModal);
-  document.getElementById('apSaveBtn').addEventListener('click', () => withSaveGuard(document.getElementById('apSaveBtn'), saveAddPhotos));
+  document.getElementById('apSaveBtn').addEventListener('click', withButtonLoading(document.getElementById('apSaveBtn'), 'Guardando…', saveAddPhotos));
   document.getElementById('cCancelBtn').addEventListener('click', closeCompleteModal);
-  document.getElementById('cSaveBtn').addEventListener('click', () => withSaveGuard(document.getElementById('cSaveBtn'), saveComplete));
+  document.getElementById('cSaveBtn').addEventListener('click', withButtonLoading(document.getElementById('cSaveBtn'), 'Guardando…', saveComplete));
   document.getElementById('srCancelBtn').addEventListener('click', closeSelfReportModal);
-  document.getElementById('srSaveBtn').addEventListener('click', () => withSaveGuard(document.getElementById('srSaveBtn'), saveSelfReport));
+  document.getElementById('srSaveBtn').addEventListener('click', withButtonLoading(document.getElementById('srSaveBtn'), 'Guardando…', saveSelfReport));
   document.getElementById('eaCancelBtn').addEventListener('click', closeEvalStaffModal);
-  document.getElementById('eaSaveBtn').addEventListener('click', saveStaffEvaluation);
+  // eaSaveBtn no tenía ninguna protección contra doble clic (a diferencia
+  // de los otros de esta misma pantalla) -- Ronda 18, punto 2, se agrega acá.
+  document.getElementById('eaSaveBtn').addEventListener('click', withButtonLoading(document.getElementById('eaSaveBtn'), 'Guardando…', saveStaffEvaluation));
   document.getElementById('maintArchiveSearchBtn').addEventListener('click', searchMaintArchive);
   document.getElementById('edCloseBtn').addEventListener('click', closeEvalDetailModal);
 })();
@@ -893,7 +884,8 @@ async function openDetail(id) {
   }
 
   if (isManager) {
-    backdrop.querySelector('#dSaveBtn').addEventListener('click', async () => {
+    const dSaveBtnEl = backdrop.querySelector('#dSaveBtn');
+    dSaveBtnEl.addEventListener('click', withButtonLoading(dSaveBtnEl, 'Guardando…', async () => {
       try {
         await Api.updateMaintenanceReport(r.id, {
           materials: backdrop.querySelector('#dMaterials').value.trim() || null,
@@ -905,18 +897,19 @@ async function openDetail(id) {
         close();
         await loadReports();
       } catch (err) { backdrop.querySelector('#dError').textContent = err.message; }
-    });
+    }));
   }
 
   if (canDelete) {
-    backdrop.querySelector('#deleteReportBtn').addEventListener('click', async () => {
+    const deleteReportBtnEl = backdrop.querySelector('#deleteReportBtn');
+    deleteReportBtnEl.addEventListener('click', withButtonLoading(deleteReportBtnEl, 'Eliminando…', async () => {
       if (!confirm('¿Eliminar definitivamente esta tarea de mantenimiento? Esta acción no se puede deshacer.')) return;
       try {
         await Api.deleteMaintenanceReport(r.id);
         close();
         await loadReports();
       } catch (err) { alert(err.message); }
-    });
+    }));
   }
 
   if (canEvaluate) {

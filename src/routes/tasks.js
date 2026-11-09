@@ -28,6 +28,46 @@ async function userSucursalIds(userId) {
   return rows.map((r) => r.sucursal_id);
 }
 
+// Ronda 18, punto 1: a quién de Gerencia le llega un aviso atado a UNA
+// sucursal puntual (hoy: "rutina terminada, pendiente de validar"). Antes,
+// esta función no existía y cada lugar que generaba un aviso así hacía su
+// propia consulta -- la de acá (notifyRutinaTerminadaFromTask) traía a
+// TODOS los admin_general/directora_operaciones/gerente_operaciones del
+// sistema, sin filtrar por sucursal, así que un gerente de otra sucursal
+// recibía avisos que no eran suyos.
+//
+// Criterio único para toda la app (ver INFORME_RONDA_18.md, punto 1):
+//   - gerente_operaciones: SOLO si tiene esa sucursal asignada en
+//     user_sucursales -- mismo criterio que ya usa canAccessSucursal()
+//     más abajo desde la Ronda 15 para decidir si puede siquiera VER la
+//     tarea/rutina. Antes de esta ronda, acá no se aplicaba ese mismo
+//     criterio -- quedó así desde antes de la Ronda 15, cuando se lo
+//     restringió para todo lo demás.
+//   - admin_general / directora_operaciones: mismo filtro SI tienen
+//     alguna sucursal puntual asignada (por si alguna vez se usa para
+//     alguien con alcance acotado); si no tienen NINGUNA sucursal
+//     asignada -- el caso normal hoy, supervisión de toda la cadena --
+//     "sin asignar" se interpreta como "todas", así que reciben el aviso
+//     igual, sin filtrar. Esto es una decisión de negocio (preferencia de
+//     Rocío), no algo que ya estuviera definido en otro lado del código.
+//
+// Se duplica (en vez de compartirse) en cada archivo que genera avisos,
+// con el mismo criterio de "módulos separados" que ya usa el resto de la
+// app (ver el comentario de notifyRutinaTerminadaFromTask más abajo).
+async function sucursalScopedManagementIds(sucursalId, excludeUserId) {
+  const rows = await db.all(
+    `SELECT id FROM users WHERE role IN ('admin_general', 'directora_operaciones', 'gerente_operaciones') AND active = 1 AND id != ?`,
+    [excludeUserId]
+  );
+  const out = [];
+  for (const u of rows) {
+    const assigned = await userSucursalIds(u.id);
+    if (assigned.length === 0) { out.push(u.id); continue; }
+    if (assigned.includes(Number(sucursalId))) out.push(u.id);
+  }
+  return out;
+}
+
 async function isAssignee(taskId, userId) {
   const row = await db.get('SELECT 1 FROM task_assignees WHERE task_id = ? AND user_id = ?', [taskId, userId]);
   return !!row;
@@ -803,15 +843,19 @@ async function notifyRutinaTerminadaFromTask(inst, actingUser) {
      WHERE u.role = 'supervisor' AND us.sucursal_id = ? AND u.active = 1 AND u.id != ?`,
     [inst.sucursal_id, actingUser.id]
   );
-  const gerenciaRows = await db.all(
-    `SELECT id FROM users WHERE role IN ('admin_general','directora_operaciones','gerente_operaciones') AND active = 1 AND id != ?`,
-    [actingUser.id]
-  );
-  const recipientIds = [...new Set([...supervisorRows.map((r) => r.id), ...gerenciaRows.map((r) => r.id)])];
+  // Ronda 18, punto 1: antes acá se traía a TODA la gerencia del sistema
+  // sin filtrar por sucursal (ver sucursalScopedManagementIds más arriba
+  // para el criterio completo y por qué).
+  const gerenciaIds = await sucursalScopedManagementIds(inst.sucursal_id, actingUser.id);
+  const recipientIds = [...new Set([...supervisorRows.map((r) => r.id), ...gerenciaIds])];
   if (recipientIds.length === 0) return;
+  // Ronda 18, punto 1: se guarda sucursal_id en la notificación (columna
+  // nueva, ver schema.js) para que quede registrado de qué sucursal es
+  // este aviso -- antes no había forma de saberlo sin adivinarlo del
+  // título/cuerpo.
   const result = await db.run(
-    'INSERT INTO notifications (sender_id, title, body) VALUES (?, ?, ?)',
-    [actingUser.id, `Rutina terminada, pendiente de validar: "${inst.title}"`, `Vencía el ${inst.scheduled_date}.`]
+    'INSERT INTO notifications (sender_id, title, body, sucursal_id) VALUES (?, ?, ?, ?)',
+    [actingUser.id, `Rutina terminada, pendiente de validar: "${inst.title}"`, `Vencía el ${inst.scheduled_date}.`, inst.sucursal_id]
   );
   for (const uid of recipientIds) {
     await db.run('INSERT INTO notification_recipients (notification_id, user_id) VALUES (?, ?)', [result.lastInsertRowid, uid]);

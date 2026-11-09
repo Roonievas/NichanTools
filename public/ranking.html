@@ -156,18 +156,25 @@ function openPointsDrawer(userId, name) {
   backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
   backdrop.querySelector('.drawer-close').addEventListener('click', close);
   backdrop.querySelector('#rpCancelBtn').addEventListener('click', close);
-  backdrop.querySelector('#rpSaveBtn').addEventListener('click', async () => {
+  // Ronda 18, punto 2: una clave de idempotencia nueva por CADA apertura
+  // del drawer (no una por clic) -- si "Guardar" se reintenta solo (el
+  // handler la reusa, no genera una nueva en cada intento) es el MISMO
+  // envío para el backend; cerrar y volver a abrir el drawer para cargar
+  // otro movimiento sí arma uno nuevo.
+  const idempotencyKey = genIdempotencyKey();
+  const saveBtn = backdrop.querySelector('#rpSaveBtn');
+  saveBtn.addEventListener('click', withButtonLoading(saveBtn, 'Guardando…', async () => {
     const errorMsg = backdrop.querySelector('#rpError');
     const delta = Number(backdrop.querySelector('#rpDelta').value);
     const reason = backdrop.querySelector('#rpReason').value.trim();
     if (!Number.isInteger(delta) || delta === 0) { errorMsg.textContent = 'La cantidad tiene que ser un número entero distinto de cero'; return; }
     if (!reason) { errorMsg.textContent = 'Contá el motivo de este cambio'; return; }
     try {
-      await Api.addRankingMovement(userId, currentMonthValue(), delta, reason);
+      await Api.addRankingMovement(userId, currentMonthValue(), delta, reason, idempotencyKey);
       close();
       await load();
     } catch (err) { errorMsg.textContent = err.message; }
-  });
+  }));
 }
 
 // ---------------------------------------------------------------------
@@ -175,6 +182,33 @@ function openPointsDrawer(userId, name) {
 // Gerencia llega hasta acá (el botón ni se muestra para Staff, y el
 // backend lo vuelve a validar).
 // ---------------------------------------------------------------------
+// Ronda 18, punto 2: "Anular" un movimiento cargado por error -- nunca lo
+// borra (el backend genera un movimiento inverso y marca el original como
+// anulado, ver POST /api/ranking/movements/:id/void), así que acá solo
+// hace falta: 1) mostrarlo tachado con quién lo anuló y por qué, 2) un
+// botón "Anular" en los que todavía se puedan anular (no están anulados
+// ya, y no son ELLOS MISMOS la anulación de otro), y 3) pedir el motivo
+// antes de mandarlo.
+function movementRowHtml(m) {
+  const isVoid = !!m.voids_movement_id;
+  const canVoid = !m.voided_at && !isVoid;
+  const color = m.delta > 0 ? 'var(--success, #2e7d32)' : 'var(--danger, #c0392b)';
+  return `
+    <div class="comment" data-movement-id="${m.id}" style="${m.voided_at ? 'opacity:.6;' : ''}">
+      <div class="comment-meta">${escapeHtml(m.created_by_name || 'Sistema')} · ${fmtDateTime(m.created_at)}</div>
+      <div style="${m.voided_at ? 'text-decoration:line-through;' : ''}">
+        <strong style="color:${color}">${m.delta > 0 ? '+' : ''}${m.delta} pts</strong> — ${escapeHtml(m.reason || '')}
+      </div>
+      ${m.voided_at ? `
+        <div style="color:var(--muted); font-size:12px; margin-top:4px;">
+          Anulado por ${escapeHtml(m.voided_by_name || 'alguien')} · ${fmtDateTime(m.voided_at)} — ${escapeHtml(m.void_reason || '')}
+        </div>
+      ` : ''}
+      ${canVoid ? `<button class="btn secondary small voidMovementBtn" data-id="${m.id}" style="margin-top:8px;">Anular</button>` : ''}
+    </div>
+  `;
+}
+
 async function openHistoryDrawer(userId, name) {
   let movements;
   try { movements = await Api.rankingMovements(userId, currentMonthValue()); } catch (err) { alert(err.message); return; }
@@ -182,6 +216,24 @@ async function openHistoryDrawer(userId, name) {
   backdrop.className = 'drawer-backdrop';
   document.body.appendChild(backdrop);
   function close() { backdrop.remove(); }
+  function renderList() {
+    backdrop.querySelector('#rhList').innerHTML = movements.length
+      ? movements.map(movementRowHtml).join('')
+      : '<div class="empty-state">Sin movimientos este mes.</div>';
+    backdrop.querySelectorAll('.voidMovementBtn').forEach((btn) => {
+      btn.addEventListener('click', withButtonLoading(btn, 'Anulando…', async () => {
+        const reason = prompt('Contá por qué se anula este movimiento (obligatorio):');
+        if (reason === null) return; // canceló el prompt
+        if (!reason.trim()) { alert('Hace falta un motivo para anular un movimiento.'); return; }
+        try {
+          await Api.voidRankingMovement(Number(btn.dataset.id), reason.trim());
+          movements = await Api.rankingMovements(userId, currentMonthValue());
+          renderList();
+          await load();
+        } catch (err) { alert(err.message); }
+      }));
+    });
+  }
   backdrop.innerHTML = `
     <div class="drawer" style="width:460px; min-width:0;">
       <div class="drawer-header">
@@ -189,14 +241,10 @@ async function openHistoryDrawer(userId, name) {
         <button class="drawer-close">&times;</button>
       </div>
       <div style="color:var(--muted); font-size:13px; margin-bottom:12px;">${fmtMonthLabel(currentMonthValue())}</div>
-      ${movements.length ? movements.map((m) => `
-        <div class="comment">
-          <div class="comment-meta">${escapeHtml(m.created_by_name || 'Sistema')} · ${fmtDateTime(m.created_at)}</div>
-          <div><strong style="color:${m.delta > 0 ? 'var(--success, #2e7d32)' : 'var(--danger, #c0392b)'}">${m.delta > 0 ? '+' : ''}${m.delta} pts</strong> — ${escapeHtml(m.reason || '')}</div>
-        </div>
-      `).join('') : '<div class="empty-state">Sin movimientos este mes.</div>'}
+      <div id="rhList"></div>
     </div>
   `;
+  renderList();
   backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
   backdrop.querySelector('.drawer-close').addEventListener('click', close);
 }
@@ -234,7 +282,8 @@ function openSettingsDrawer() {
   backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
   backdrop.querySelector('.drawer-close').addEventListener('click', close);
   backdrop.querySelector('#rsCancelBtn').addEventListener('click', close);
-  backdrop.querySelector('#rsSaveBtn').addEventListener('click', async () => {
+  const rsSaveBtn = backdrop.querySelector('#rsSaveBtn');
+  rsSaveBtn.addEventListener('click', withButtonLoading(rsSaveBtn, 'Guardando…', async () => {
     const errorMsg = backdrop.querySelector('#rsError');
     const value = Number(backdrop.querySelector('#rsInitial').value);
     if (!Number.isInteger(value) || value < 0) { errorMsg.textContent = 'Tiene que ser un número entero mayor o igual a cero'; return; }
@@ -243,7 +292,7 @@ function openSettingsDrawer() {
       close();
       await load();
     } catch (err) { errorMsg.textContent = err.message; }
-  });
+  }));
 }
 </script>
 </body>

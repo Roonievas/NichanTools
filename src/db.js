@@ -57,30 +57,63 @@ if (usePg) {
     return has;
   }
 
-  engine = {
-    kind: 'pg',
-    async run(sql, params = []) {
-      let pgSql = toPgPlaceholders(sql);
-      const insertMatch = /^\s*INSERT\s+INTO\s+(\w+)/i.exec(pgSql);
-      if (insertMatch && !/RETURNING/i.test(pgSql) && (await tableHasIdColumn(insertMatch[1]))) {
-        pgSql += ' RETURNING id';
-      }
-      const res = await pool.query(pgSql, params);
-      return { lastInsertRowid: res.rows[0] ? res.rows[0].id : undefined, changes: res.rowCount };
-    },
-    async get(sql, params = []) {
-      const pgSql = toPgPlaceholders(sql);
-      const res = await pool.query(pgSql, params);
-      return res.rows[0];
-    },
-    async all(sql, params = []) {
-      const pgSql = toPgPlaceholders(sql);
-      const res = await pool.query(pgSql, params);
-      return res.rows;
-    },
-    async exec(sql) {
-      await pool.query(sql);
-    },
+  // Arma un engine run/get/all/exec que ejecuta sobre un "queryable" dado
+  // (el pool entero para uso normal fuera de transacción, o un client
+  // puntual sacado de pool.connect() mientras se está DENTRO de una
+  // transacción) -- así run/get/all/exec no se duplican a mano para cada
+  // caso, solo cambia de dónde sale la conexión.
+  function makePgEngine(queryable) {
+    return {
+      kind: 'pg',
+      async run(sql, params = []) {
+        let pgSql = toPgPlaceholders(sql);
+        const insertMatch = /^\s*INSERT\s+INTO\s+(\w+)/i.exec(pgSql);
+        if (insertMatch && !/RETURNING/i.test(pgSql) && (await tableHasIdColumn(insertMatch[1]))) {
+          pgSql += ' RETURNING id';
+        }
+        const res = await queryable.query(pgSql, params);
+        return { lastInsertRowid: res.rows[0] ? res.rows[0].id : undefined, changes: res.rowCount };
+      },
+      async get(sql, params = []) {
+        const pgSql = toPgPlaceholders(sql);
+        const res = await queryable.query(pgSql, params);
+        return res.rows[0];
+      },
+      async all(sql, params = []) {
+        const pgSql = toPgPlaceholders(sql);
+        const res = await queryable.query(pgSql, params);
+        return res.rows;
+      },
+      async exec(sql) {
+        await queryable.query(sql);
+      },
+    };
+  }
+
+  engine = makePgEngine(pool);
+  // Ronda 18, punto 2: transacción real -- hace falta un client PROPIO
+  // (pool.connect()), no pool.query() para cada sentencia, porque
+  // pool.query() puede sacar una conexión DISTINTA del pool en cada
+  // llamada y entonces el BEGIN de una no alcanzaría al resto (cada
+  // sentencia terminaría en su propio auto-commit implícito, exactamente
+  // el problema que esto tiene que evitar). Se arma un engine nuevo que
+  // corre sobre ESE client puntual, se lo pasa a fn(tx), y se hace
+  // COMMIT/ROLLBACK sobre el mismo client al final -- siempre se libera
+  // (finally) para no dejarlo colgado del pool.
+  engine.transaction = async function transaction(fn) {
+    const client = await pool.connect();
+    const tx = makePgEngine(client);
+    try {
+      await client.query('BEGIN');
+      const result = await fn(tx);
+      await client.query('COMMIT');
+      return result;
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
   };
 } else {
   // ---- Motor SQLite (default, cero dependencias) ----
@@ -109,6 +142,22 @@ if (usePg) {
     async exec(sql) {
       db.exec(sql);
     },
+  };
+  // Ronda 18, punto 2: acá no hace falta un client aparte -- node:sqlite
+  // (DatabaseSync) ya es UNA sola conexión para toda la app, así que
+  // run/get/all de arriba YA corren siempre sobre ella; alcanza con
+  // envolver fn(tx) entre BEGIN/COMMIT (o ROLLBACK si tira error) usando
+  // ese mismo engine como tx.
+  engine.transaction = async function transaction(fn) {
+    db.exec('BEGIN');
+    try {
+      const result = await fn(engine);
+      db.exec('COMMIT');
+      return result;
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
   };
 }
 

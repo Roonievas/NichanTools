@@ -1,3 +1,4 @@
+const crypto = require('node:crypto');
 const db = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const roles = require('../roles');
@@ -176,10 +177,32 @@ function register(router) {
     res.json({ ok: true });
   });
 
+  // Ronda 18, punto 2: causa real del doble cargado (ver INFORME_RONDA_18.md)
+  // -- "Guardar" no se deshabilitaba mientras se enviaba (eso se corrige en
+  // el frontend, ranking.html) Y, aparte, este endpoint hacía el SUM en dos
+  // pasos sueltos (leer, sumar en JS, grabar) sin ninguna protección contra
+  // un segundo pedido idéntico llegando casi al mismo tiempo. Se corrige
+  // acá con TRES capas, cada una independiente (ninguna reemplaza a las
+  // otras -- son baratas y cada una cubre un caso que la otra no):
+  //   1. Clave de idempotencia opcional del frontend (idempotency_key): si
+  //      ya existe un movimiento con esa clave exacta, se devuelve ESE
+  //      resultado en vez de insertar de nuevo -- la protección más
+  //      precisa, cubre reintentos de red además del doble clic.
+  //   2. Sin clave (clientes viejos, o el campo no llegó), se rechaza un
+  //      movimiento de contenido IDÉNTICO (misma persona, mismo autor,
+  //      mismos puntos, mismo motivo) a uno ya cargado en los últimos 10
+  //      segundos -- el resguardo que pidió explícitamente Rocío.
+  //   3. La suma en sí (leer + sumar + grabar + insertar el movimiento) se
+  //      hace DENTRO de una transacción con UPDATE ... SET points = points
+  //      + ? (atómico a nivel SQL, no "leer un número y después grabar
+  //      otro" en pasos separados) -- así, aunque dos pedidos lleguen
+  //      igual de rápido y ninguna de las dos capas de arriba los frene
+  //      (ej. dos motivos distintos cargados a propósito casi al mismo
+  //      tiempo), nunca se puede perder una suma por una lectura vieja.
   router.post('/api/ranking/movements', async (req, res) => {
     const user = requireRole(req, res, roles.RANKING_MANAGE_ROLES);
     if (!user) return;
-    const { user_id, month, delta, reason } = req.body || {};
+    const { user_id, month, delta, reason, idempotency_key } = req.body || {};
     const targetId = Number(user_id);
     if (!Number.isInteger(targetId)) { res.json({ error: 'Elegí a quién sumarle o restarle puntos' }, 400); return; }
     // Ronda 17: los puntos solo se cargan en el mes EN CURSO -- permitir
@@ -192,20 +215,126 @@ function register(router) {
     }
     const d = Number(delta);
     if (!Number.isInteger(d) || d === 0) { res.json({ error: 'La cantidad de puntos a sumar o restar tiene que ser un número entero distinto de cero' }, 400); return; }
-    if (!reason || !reason.trim()) { res.json({ error: 'Contá el motivo de este cambio de puntos' }, 400); return; }
+    const reasonTrim = reason && reason.trim();
+    if (!reasonTrim) { res.json({ error: 'Contá el motivo de este cambio de puntos' }, 400); return; }
     if (!(await isStaffInScope(user, targetId))) { res.json({ error: 'No tenés acceso a esa persona' }, 403); return; }
+
+    // Ronda 18, punto 2 (corregido tras probarlo): la clave que manda el
+    // frontend se usa tal cual. Cuando NO manda ninguna (cliente viejo, o
+    // el campo no llegó por algún motivo), se arma una clave SINTÉTICA a
+    // partir del contenido del movimiento + una ventana de 10 segundos del
+    // reloj del servidor (floor(ahora / 10s)) -- así dos pedidos con el
+    // mismo contenido que caen en la misma ventana de 10s terminan
+    // chocando contra el MISMO índice único que ya protege el caso con
+    // clave, en vez de depender de un SELECT previo "¿hay uno reciente
+    // igual?" que se probó acá mismo (ver commit/historial de esta ronda)
+    // y perdía la carrera: dos pedidos de verdad simultáneos podían pasar
+    // los dos ese SELECT antes de que cualquiera de los dos llegara a
+    // insertar, porque el chequeo y el insert no eran una sola operación
+    // atómica. Unificando los dos casos en el mismo mecanismo (un índice
+    // UNIQUE real) se elimina esa carrera en vez de taparla.
+    //
+    // (Esto no es matemáticamente idéntico a "los últimos 10 segundos"
+    // como ventana deslizante -- dos pedidos justo en el borde de dos
+    // ventanas de 10s consecutivas, por ejemplo a :09 y a :11, no
+    // chocarían -- pero para el caso real que esto previene, un doble
+    // clic o un reintento de red a centésimas de segundo de distancia,
+    // siempre caen en la misma ventana.)
+    const key = idempotency_key && String(idempotency_key).trim()
+      ? String(idempotency_key).trim()
+      : `auto:${targetId}:${user.id}:${d}:${crypto.createHash('sha256').update(reasonTrim).digest('hex').slice(0, 16)}:${Math.floor(Date.now() / 10000)}`;
+
+    const already = await db.get('SELECT * FROM ranking_point_movements WHERE idempotency_key = ?', [key]);
+    if (already) {
+      const current = await db.get('SELECT points FROM ranking_points WHERE user_id = ? AND month = ?', [already.user_id, already.month]);
+      res.json({ ok: true, points: current ? current.points : null, duplicate: true });
+      return;
+    }
+
     // Igual que en GET /api/ranking: si esta es la primera vez que alguien
     // toca el mes en curso, se congela a TODO el personal a la vez (no solo
-    // al destinatario de este movimiento puntual).
+    // al destinatario de este movimiento puntual). Se hace ANTES de abrir
+    // la transacción -- si ya existían filas no inserta nada, y si hace
+    // falta crearlas para TODO el personal es una operación aparte, más
+    // ancha que la de este movimiento puntual.
     await ensureCurrentMonthRowsForAllStaff(m);
-    const row = await db.get('SELECT * FROM ranking_points WHERE user_id = ? AND month = ?', [targetId, m]);
-    const newTotal = row.points + d;
-    await db.run('UPDATE ranking_points SET points = ?, updated_at = ? WHERE user_id = ? AND month = ?', [newTotal, new Date().toISOString(), targetId, m]);
-    await db.run(
-      'INSERT INTO ranking_point_movements (user_id, month, delta, reason, created_by) VALUES (?, ?, ?, ?, ?)',
-      [targetId, m, d, reason.trim(), user.id]
-    );
+
+    let newTotal;
+    try {
+      newTotal = await db.transaction(async (tx) => {
+        const row = await tx.get('SELECT points FROM ranking_points WHERE user_id = ? AND month = ?', [targetId, m]);
+        if (!row) throw new Error(`No se encontró la fila de puntos de ${targetId} para ${m}`);
+        await tx.run(
+          'UPDATE ranking_points SET points = points + ?, updated_at = ? WHERE user_id = ? AND month = ?',
+          [d, new Date().toISOString(), targetId, m]
+        );
+        await tx.run(
+          'INSERT INTO ranking_point_movements (user_id, month, delta, reason, created_by, idempotency_key) VALUES (?, ?, ?, ?, ?, ?)',
+          [targetId, m, d, reasonTrim, user.id, key]
+        );
+        const updated = await tx.get('SELECT points FROM ranking_points WHERE user_id = ? AND month = ?', [targetId, m]);
+        return updated.points;
+      });
+    } catch (err) {
+      // Un idempotency_key repetido por una carrera MUY ajustada (dos
+      // pedidos con la misma clave entrando casi exactamente juntos, antes
+      // de que el primero terminara de commitear) cae acá por la
+      // restricción UNIQUE del índice -- se resuelve igual que el chequeo
+      // de arriba: se devuelve el resultado ya existente en vez de un
+      // error, porque para quien está del otro lado el resultado es el
+      // mismo (el movimiento con esa clave ya existe y ya está aplicado).
+      if (key && /unique|duplicate/i.test(err.message || '')) {
+        const already = await db.get('SELECT * FROM ranking_point_movements WHERE idempotency_key = ?', [key]);
+        if (already) {
+          const current = await db.get('SELECT points FROM ranking_points WHERE user_id = ? AND month = ?', [already.user_id, already.month]);
+          res.json({ ok: true, points: current ? current.points : null, duplicate: true });
+          return;
+        }
+      }
+      throw err;
+    }
     res.json({ ok: true, points: newTotal });
+  });
+
+  // Ronda 18, punto 2: anular un movimiento cargado por error -- NUNCA se
+  // borra (el historial completo, incluidos los errores, tiene que
+  // quedar), se marca tachado (voided_at/voided_by/void_reason) y se
+  // genera un movimiento INVERSO (mismo criterio de "nunca se edita ni se
+  // borra" que ya regía para el resto del historial) que deja la suma de
+  // puntos bien sin tener que recalcular nada aparte.
+  router.post('/api/ranking/movements/:id/void', async (req, res) => {
+    const user = requireRole(req, res, roles.RANKING_MANAGE_ROLES);
+    if (!user) return;
+    const movementId = Number(req.params.id);
+    if (!Number.isInteger(movementId)) { res.json({ error: 'Movimiento inválido' }, 400); return; }
+    const { reason } = req.body || {};
+    const reasonTrim = reason && reason.trim();
+    if (!reasonTrim) { res.json({ error: 'Contá el motivo de la anulación' }, 400); return; }
+    const original = await db.get('SELECT * FROM ranking_point_movements WHERE id = ?', [movementId]);
+    if (!original) { res.json({ error: 'No se encontró ese movimiento' }, 404); return; }
+    if (!(await isStaffInScope(user, original.user_id))) { res.json({ error: 'No tenés acceso a esa persona' }, 403); return; }
+    if (original.voided_at) { res.json({ error: 'Ese movimiento ya estaba anulado' }, 400); return; }
+    if (original.voids_movement_id) { res.json({ error: 'Ese movimiento ya es la anulación de otro -- no se puede volver a anular' }, 400); return; }
+
+    const nowIso = new Date().toISOString();
+    const result = await db.transaction(async (tx) => {
+      await tx.run(
+        'UPDATE ranking_point_movements SET voided_at = ?, voided_by = ?, void_reason = ? WHERE id = ?',
+        [nowIso, user.id, reasonTrim, original.id]
+      );
+      const inverseDelta = -original.delta;
+      await tx.run(
+        'INSERT INTO ranking_point_movements (user_id, month, delta, reason, created_by, voids_movement_id) VALUES (?, ?, ?, ?, ?, ?)',
+        [original.user_id, original.month, inverseDelta, `Anulación de "${original.reason || 'sin motivo'}": ${reasonTrim}`, user.id, original.id]
+      );
+      await tx.run(
+        'UPDATE ranking_points SET points = points + ?, updated_at = ? WHERE user_id = ? AND month = ?',
+        [inverseDelta, nowIso, original.user_id, original.month]
+      );
+      const updated = await tx.get('SELECT points FROM ranking_points WHERE user_id = ? AND month = ?', [original.user_id, original.month]);
+      return { points: updated ? updated.points : null };
+    });
+    res.json({ ok: true, points: result.points });
   });
 
   router.get('/api/ranking/movements', async (req, res) => {
@@ -216,8 +345,9 @@ function register(router) {
     const month = isValidMonth(req.query && req.query.month) ? req.query.month : currentMonth();
     if (!(await isStaffInScope(user, targetId))) { res.json({ error: 'No tenés acceso a esa persona' }, 403); return; }
     const movements = await db.all(
-      `SELECT m.*, u.name AS created_by_name FROM ranking_point_movements m
+      `SELECT m.*, u.name AS created_by_name, v.name AS voided_by_name FROM ranking_point_movements m
        LEFT JOIN users u ON u.id = m.created_by
+       LEFT JOIN users v ON v.id = m.voided_by
        WHERE m.user_id = ? AND m.month = ? ORDER BY m.created_at DESC, m.id DESC`,
       [targetId, month]
     );

@@ -177,12 +177,13 @@ let categoriasList = [];
   document.getElementById('addPersonaCancelBtn').addEventListener('click', () => {
     document.getElementById('addPersonaModalBackdrop').style.display = 'none';
   });
-  document.getElementById('addPersonaSaveBtn').addEventListener('click', saveNewPersona);
+  // Ronda 18, punto 2: withButtonLoading evita doble envío por doble clic.
+  document.getElementById('addPersonaSaveBtn').addEventListener('click', withButtonLoading(document.getElementById('addPersonaSaveBtn'), 'Guardando…', saveNewPersona));
   document.getElementById('backToListLink').addEventListener('click', (e) => { e.preventDefault(); showListView(); });
   document.getElementById('entrySeLeDio').addEventListener('change', (e) => {
     document.getElementById('entryRespuestaField').style.display = e.target.checked ? '' : 'none';
   });
-  document.getElementById('saveEntryBtn').addEventListener('click', saveNewEntry);
+  document.getElementById('saveEntryBtn').addEventListener('click', withButtonLoading(document.getElementById('saveEntryBtn'), 'Guardando…', saveNewEntry));
   document.getElementById('filterTipo').addEventListener('change', loadPersonDetail);
   document.getElementById('filterCategoria').addEventListener('change', loadPersonDetail);
   document.getElementById('filterDesde').addEventListener('change', loadPersonDetail);
@@ -336,7 +337,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('ocultarCancelBtn').addEventListener('click', () => {
     document.getElementById('ocultarModalBackdrop').style.display = 'none';
   });
-  document.getElementById('ocultarSaveBtn').addEventListener('click', async () => {
+  document.getElementById('ocultarSaveBtn').addEventListener('click', withButtonLoading(document.getElementById('ocultarSaveBtn'), 'Guardando…', async () => {
     const motivo = document.getElementById('ocultarMotivo').value.trim();
     if (!motivo) { document.getElementById('ocultarError').textContent = 'Indicá el motivo'; return; }
     try {
@@ -344,7 +345,7 @@ document.addEventListener('DOMContentLoaded', () => {
       document.getElementById('ocultarModalBackdrop').style.display = 'none';
       await loadPersonDetail();
     } catch (err) { document.getElementById('ocultarError').textContent = err.message; }
-  });
+  }));
 });
 
 async function saveNewEntry() {

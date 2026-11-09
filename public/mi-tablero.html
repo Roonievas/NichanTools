@@ -137,7 +137,10 @@ function renderPersonalBoard() {
     });
   });
   board.querySelectorAll('.p-status-btn').forEach((btn) => {
-    btn.addEventListener('click', async (e) => {
+    // Ronda 18, punto 2: withButtonLoading contra doble clic -- acá es
+    // seguro porque loadPersonal() vuelve a dibujar toda la columna (este
+    // botón se reemplaza por uno nuevo), no queda pisando su propio texto.
+    btn.addEventListener('click', withButtonLoading(btn, '…', async (e) => {
       e.stopPropagation();
       const id = Number(btn.closest('.p-card').dataset.id);
       const task = personalTasks.find((t) => t.id === id);
@@ -152,7 +155,7 @@ function renderPersonalBoard() {
       } catch (err) {
         alert(err.message);
       }
-    });
+    }));
   });
 }
 

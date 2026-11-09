@@ -137,7 +137,12 @@ const TaskForm = (() => {
     backdrop.querySelector('#tfRecurFreq').addEventListener('change', updateRecurFreqUI);
     backdrop.querySelector('#tfRecurMonthMode').addEventListener('change', updateRecurFreqUI);
 
-    backdrop.querySelector('#tfSaveBtn').addEventListener('click', async () => {
+    // Ronda 18, punto 2: withButtonLoading (función común de public/js/api.js)
+    // -- este formulario de tarea lo usan TODAS las pantallas de la app
+    // (Tablero, Mi Tablero, Objetivos...), así que protegerlo acá cubre un
+    // doble clic en "Guardar" desde cualquiera de ellas.
+    const tfSaveBtnEl = backdrop.querySelector('#tfSaveBtn');
+    tfSaveBtnEl.addEventListener('click', withButtonLoading(tfSaveBtnEl, 'Guardando…', async () => {
       const errorMsg = backdrop.querySelector('#tfError');
       const title = backdrop.querySelector('#tfTitle').value.trim();
       if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
@@ -178,7 +183,7 @@ const TaskForm = (() => {
       } catch (err) {
         errorMsg.textContent = err.message;
       }
-    });
+    }));
   }
 
   return { open };

@@ -250,19 +250,22 @@ let isFullAdmin = true; // admin_general / directora_operaciones; false para ger
     document.getElementById('auditRefreshBtn').addEventListener('click', loadAuditLog);
   }
 
-  document.getElementById('changeMyPwBtn').addEventListener('click', changeMyPassword);
-  document.getElementById('addAreaBtn').addEventListener('click', addArea);
-  document.getElementById('addSucursalBtn').addEventListener('click', addSucursal);
-  document.getElementById('createUserBtn').addEventListener('click', createUser);
+  // Ronda 18, punto 2: "guardar/crear" con withButtonLoading (función común
+  // de public/js/api.js) para que un doble clic no mande el pedido dos
+  // veces -- mismo criterio que en Ranking, aplicado acá a Administración.
+  document.getElementById('changeMyPwBtn').addEventListener('click', withButtonLoading(document.getElementById('changeMyPwBtn'), 'Guardando…', changeMyPassword));
+  document.getElementById('addAreaBtn').addEventListener('click', withButtonLoading(document.getElementById('addAreaBtn'), 'Agregando…', addArea));
+  document.getElementById('addSucursalBtn').addEventListener('click', withButtonLoading(document.getElementById('addSucursalBtn'), 'Agregando…', addSucursal));
+  document.getElementById('createUserBtn').addEventListener('click', withButtonLoading(document.getElementById('createUserBtn'), 'Creando…', createUser));
   document.getElementById('backupBtn').addEventListener('click', () => { window.location.href = '/api/backup'; });
   document.getElementById('logoInput').addEventListener('change', uploadLogo);
   document.getElementById('removeLogoBtn').addEventListener('click', removeLogo);
   document.getElementById('watermarkInput').addEventListener('change', uploadWatermark);
   document.getElementById('removeWatermarkBtn').addEventListener('click', removeWatermark);
   document.getElementById('pwCancelBtn').addEventListener('click', closePasswordModal);
-  document.getElementById('pwSaveBtn').addEventListener('click', savePassword);
+  document.getElementById('pwSaveBtn').addEventListener('click', withButtonLoading(document.getElementById('pwSaveBtn'), 'Guardando…', savePassword));
   document.getElementById('editUserCancelBtn').addEventListener('click', closeEditUserModal);
-  document.getElementById('editUserSaveBtn').addEventListener('click', saveEditUser);
+  document.getElementById('editUserSaveBtn').addEventListener('click', withButtonLoading(document.getElementById('editUserSaveBtn'), 'Guardando…', saveEditUser));
   document.getElementById('userSearchInput').addEventListener('input', renderUsersTable);
 })();
 

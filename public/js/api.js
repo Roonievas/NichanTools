@@ -114,9 +114,16 @@ const Api = {
   objectivesTendencia: (month) => api(`/api/personal-objectives/tendencia?month=${encodeURIComponent(month)}`),
 
   // Ronda 17, punto 1: Ranking Mensual.
+  // Ronda 18, punto 2: addRankingMovement manda SIEMPRE una clave de
+  // idempotencia generada en el momento del clic (ver genIdempotencyKey
+  // más abajo) -- si el pedido se reintenta solo (ej. se cortó la
+  // respuesta pero el servidor ya lo había guardado) o llega dos veces
+  // por cualquier motivo, el backend devuelve el resultado ya existente
+  // en vez de cargarlo de nuevo.
   ranking: (month) => api(`/api/ranking?month=${encodeURIComponent(month)}`),
   updateRankingSettings: (initial_points) => api('/api/ranking/settings', { method: 'PATCH', body: JSON.stringify({ initial_points }) }),
-  addRankingMovement: (user_id, month, delta, reason) => api('/api/ranking/movements', { method: 'POST', body: JSON.stringify({ user_id, month, delta, reason }) }),
+  addRankingMovement: (user_id, month, delta, reason, idempotency_key) => api('/api/ranking/movements', { method: 'POST', body: JSON.stringify({ user_id, month, delta, reason, idempotency_key }) }),
+  voidRankingMovement: (movementId, reason) => api(`/api/ranking/movements/${encodeURIComponent(movementId)}/void`, { method: 'POST', body: JSON.stringify({ reason }) }),
   rankingMovements: (user_id, month) => api(`/api/ranking/movements?user_id=${encodeURIComponent(user_id)}&month=${encodeURIComponent(month)}`),
 
   staffEvaluations: () => api('/api/staff-evaluations'),
@@ -286,6 +293,62 @@ function isDueSoon(iso, hoursAhead = 48) {
 
 function escapeHtml(str) {
   return String(str ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// ---------------------------------------------------------------------
+// Ronda 18, punto 2: causa real del doble cargado de puntos en Ranking
+// (ver INFORME_RONDA_18.md) -- el botón "Guardar" no se deshabilitaba
+// mientras se enviaba el pedido, así que un doble clic, un doble toque en
+// el celular, o simplemente una conexión lenta con alguien impaciente,
+// mandaban DOS pedidos al servidor. El pedido fue explícito en aplicar
+// esto a TODOS los botones de guardar/enviar de la app, "idealmente con
+// una función común" -- esta es esa función común, para no repetir la
+// misma lógica de deshabilitar/reactivar en cada pantalla por separado.
+//
+// Uso (reemplaza un addEventListener('click', async () => {...}) común):
+//   btn.addEventListener('click', withButtonLoading(btn, 'Guardando...', async () => {
+//     ...el mismo código async que ya tenía el handler...
+//   }));
+//
+// Mientras el handler está corriendo, el botón queda disabled y muestra
+// loadingText; al terminar (ya sea que el handler haya tirado una
+// excepción o no) se reactiva y vuelve a mostrar su texto original.  Si
+// por algún motivo llega un segundo clic mientras el primero sigue en
+// vuelo (ej. un toque doble que dispara dos eventos "click" casi
+// juntos, antes de que el navegador llegue a pintar el estado disabled),
+// ese segundo clic se ignora directamente acá, sin ni siquiera llamar al
+// handler -- un resguardo extra además del disabled del DOM, no un
+// reemplazo de la protección del backend (que sigue siendo la que
+// importa de verdad: esta función es para que el pedido de más nunca
+// llegue a mandarse, pero el servidor tiene que poder defenderse solo
+// igual, por si alguna pantalla se queda vieja en el navegador de
+// alguien o por cualquier otro motivo).
+function withButtonLoading(btn, loadingText, handler) {
+  return async (...args) => {
+    if (btn.disabled) return;
+    const originalText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = loadingText;
+    try {
+      await handler(...args);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = originalText;
+    }
+  };
+}
+
+// Clave de idempotencia para un envío puntual -- un string distinto cada
+// vez que se arma un pedido "nuevo" (por ejemplo, al abrir un formulario),
+// NO cada vez que se hace clic en Guardar, para que reintentar el MISMO
+// envío (por un error de red, por ejemplo) mande la MISMA clave y el
+// backend lo pueda identificar como "esto ya lo intenté" en vez de como un
+// envío distinto. randomUUID existe en todos los navegadores modernos
+// (Chrome/Edge/Firefox/Safari recientes); el fallback de abajo es solo por
+// las dudas de un navegador viejo sin esa función.
+function genIdempotencyKey() {
+  if (window.crypto && typeof window.crypto.randomUUID === 'function') return window.crypto.randomUUID();
+  return `idk-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
 // Sección 11.1: los links dentro de una descripción deben verse como

@@ -256,7 +256,10 @@ const TaskDetail = (() => {
 
       try {
         if (canDelegateFullTask) {
-          backdrop.querySelector('#delegateFullTaskBtn').addEventListener('click', async () => {
+          // Ronda 18, punto 2: withButtonLoading contra doble clic (función
+          // común de public/js/api.js).
+          const delegateFullTaskBtnEl = backdrop.querySelector('#delegateFullTaskBtn');
+          delegateFullTaskBtnEl.addEventListener('click', withButtonLoading(delegateFullTaskBtnEl, 'Guardando…', async () => {
             const errorMsg = backdrop.querySelector('#delegateFullTaskError');
             const sel = backdrop.querySelector('#delegateFullTaskSelect');
             const targetId = sel.value ? Number(sel.value) : null;
@@ -266,30 +269,40 @@ const TaskDetail = (() => {
               errorMsg.textContent = '';
               close(); // ya llama a notifyChange()
             } catch (err) { errorMsg.textContent = err.message; }
-          });
+          }));
         }
       } catch (err) { console.error('TaskDetail: fallo al cablear delegateFullTaskBtn', err); }
 
       try {
-        backdrop.querySelector('#statusBtn').addEventListener('click', async () => {
-          if (!canTouchProgress) return;
+        // Ronda 18, punto 2: acá NO se usa withButtonLoading tal cual, porque
+        // ese helper restaura el texto ORIGINAL del botón al terminar -- y
+        // este botón cambia su propio texto a la etiqueta del estado nuevo
+        // como resultado normal (no es un "Guardando..." pasajero). Mismo
+        // bloqueo contra doble clic (disabled mientras la request está en
+        // vuelo), pero sin pisar el texto final que deja el handler.
+        const statusBtnEl = backdrop.querySelector('#statusBtn');
+        statusBtnEl.addEventListener('click', async () => {
+          if (!canTouchProgress || statusBtnEl.disabled) return;
+          statusBtnEl.disabled = true;
           try {
             const next = STATUS_CYCLE[task.status];
             await Api.updateTask(taskId, { status: next });
             task.status = next;
             task.progress = calcProgress(task.status, task.subtasks);
-            const btn = backdrop.querySelector('#statusBtn');
-            btn.textContent = STATUS_LABEL[next];
-            btn.className = `status-btn ${next}`;
+            statusBtnEl.textContent = STATUS_LABEL[next];
+            statusBtnEl.className = `status-btn ${next}`;
             updateProgressUI();
             notifyChange();
-          } catch (err) { alert(err.message); }
+          } catch (err) { alert(err.message); } finally {
+            statusBtnEl.disabled = false;
+          }
         });
       } catch (err) { console.error('TaskDetail: fallo al cablear statusBtn', err); }
 
       try {
         if (canManage) {
-          backdrop.querySelector('#addSubtaskBtn').addEventListener('click', async () => {
+          const addSubtaskBtnEl = backdrop.querySelector('#addSubtaskBtn');
+          addSubtaskBtnEl.addEventListener('click', withButtonLoading(addSubtaskBtnEl, 'Agregando…', async () => {
             const input = backdrop.querySelector('#newSubtaskInput');
             const title = input.value.trim();
             if (!title) return;
@@ -306,7 +319,7 @@ const TaskDetail = (() => {
               updateProgressUI();
               notifyChange();
             } catch (err) { alert(err.message); }
-          });
+          }));
         }
       } catch (err) { console.error('TaskDetail: fallo al cablear addSubtaskBtn', err); }
 
@@ -341,7 +354,7 @@ const TaskDetail = (() => {
         // Supervisor sin ser el creador de la tarea no lo ve).
         const deleteBtn = backdrop.querySelector('#deleteTaskBtn');
         if (deleteBtn) {
-          deleteBtn.addEventListener('click', async () => {
+          deleteBtn.addEventListener('click', withButtonLoading(deleteBtn, 'Eliminando…', async () => {
             // Ronda 13, punto 3: si es parte de una serie recurrente (sea la
             // raíz o una ocurrencia ya generada), hay que preguntar qué
             // alcance tiene el borrado -- antes "eliminar" una ocurrencia
@@ -373,7 +386,7 @@ const TaskDetail = (() => {
               await Api.deleteTask(taskId, scope);
               close(); // ya llama a notifyChange()
             } catch (err) { alert(err.message); }
-          });
+          }));
         }
       } catch (err) { console.error('TaskDetail: fallo al cablear deleteTaskBtn', err); }
 
@@ -388,7 +401,10 @@ const TaskDetail = (() => {
               backdrop.querySelector('#newCommentPhotoName').textContent = file.name;
             } catch { newCommentPhotoDataUrl = null; }
           });
-          backdrop.querySelector('#addCommentBtn').addEventListener('click', async () => {
+          // Ronda 18, punto 2: withButtonLoading contra el doble clic en
+          // "Comentar" (pedido explícito -- comentarios duplicados).
+          const addCommentBtnEl = backdrop.querySelector('#addCommentBtn');
+          addCommentBtnEl.addEventListener('click', withButtonLoading(addCommentBtnEl, 'Enviando…', async () => {
             const input = backdrop.querySelector('#newCommentInput');
             const body = input.value.trim();
             if (!body) return;
@@ -404,7 +420,7 @@ const TaskDetail = (() => {
               backdrop.querySelector('#newCommentPhotoName').textContent = '';
               renderComments();
             } catch (err) { alert(err.message); }
-          });
+          }));
         }
       } catch (err) { console.error('TaskDetail: fallo al cablear comentarios', err); }
     }
@@ -648,7 +664,8 @@ const TaskDetail = (() => {
       backdrop.querySelector('#editRecurFreq').addEventListener('change', updateEditRecurFreqUI);
       backdrop.querySelector('#editRecurMonthMode').addEventListener('change', updateEditRecurFreqUI);
 
-      backdrop.querySelector('#saveEditBtn').addEventListener('click', async () => {
+      const saveEditBtnEl = backdrop.querySelector('#saveEditBtn');
+      saveEditBtnEl.addEventListener('click', withButtonLoading(saveEditBtnEl, 'Guardando…', async () => {
         const errorMsg = backdrop.querySelector('#editError');
         const title = backdrop.querySelector('#editTitle').value.trim();
         if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
@@ -689,7 +706,7 @@ const TaskDetail = (() => {
           notifyChange();
           renderView();
         } catch (err) { errorMsg.textContent = err.message; }
-      });
+      }));
     }
 
     renderView();

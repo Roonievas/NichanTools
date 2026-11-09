@@ -287,7 +287,9 @@ function openEventForm(event = null, defaultDate = null) {
     });
   }
 
-  backdrop.querySelector('#evSaveBtn').addEventListener('click', async () => {
+  // Ronda 18, punto 2: withButtonLoading evita que un doble clic en
+  // "Guardar" cree el mismo evento dos veces.
+  backdrop.querySelector('#evSaveBtn').addEventListener('click', withButtonLoading(backdrop.querySelector('#evSaveBtn'), 'Guardando…', async () => {
     const errorMsg = backdrop.querySelector('#evError');
     const title = backdrop.querySelector('#evTitle').value.trim();
     const eventDate = backdrop.querySelector('#evDate').value;
@@ -309,7 +311,7 @@ function openEventForm(event = null, defaultDate = null) {
       close();
       await loadMonth();
     } catch (err) { errorMsg.textContent = err.message; }
-  });
+  }));
 }
 </script>
 </body>
