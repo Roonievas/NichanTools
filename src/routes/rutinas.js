@@ -86,6 +86,21 @@ function parseDateUTC(str) {
 function toDateStr(d) {
   return d.toISOString().slice(0, 10);
 }
+// Argentina no tiene horario de verano (UTC-3 todo el año), así que "hoy"
+// para este módulo tiene que ser la fecha-calendario de Buenos Aires -- NO
+// la fecha UTC del servidor (Render corre en UTC). Usar toDateStr(new
+// Date()) a secas para "hoy" hace que, entre las 21:00 y las 23:59 hora
+// Argentina, el servidor ya "vea" el día siguiente (la medianoche UTC ya
+// pasó) -- y settleStaleInstances barre como vencida (-> no_hecha) una
+// instancia programada para HOY, antes de que el Supervisor llegue a
+// marcarla. Se nota sobre todo el miércoles: es el último día de la
+// semana de Rutinas (jueves a miércoles), así que no hay más días esa
+// semana a los que reprogramarla -- el resto de la semana, al tener
+// margen, cae en "reprogramada" (más disimulado); el miércoles cae
+// directo y sin vuelta a "no_hecha".
+function todayStrArgentina() {
+  return toDateStr(new Date(Date.now() - 3 * 60 * 60 * 1000));
+}
 function addDaysUTC(d, n) {
   const copy = new Date(d);
   copy.setUTCDate(copy.getUTCDate() + n);
@@ -328,7 +343,7 @@ async function ensureInstancesForTemplate(tpl, toStr, fromStrOverride) {
 const FUTURE_UNFINISHED_STATUSES = ['pendiente', 'asignada', 'en_curso', 'reprogramada', 'rehacer'];
 
 async function propagateTemplateEditToFutureInstances(templateId, tpl) {
-  const todayStr = toDateStr(new Date());
+  const todayStr = todayStrArgentina();
   const placeholders = FUTURE_UNFINISHED_STATUSES.map(() => '?').join(',');
   const futureInstances = await db.all(
     `SELECT * FROM rutina_instances WHERE template_id = ? AND scheduled_date >= ? AND status IN (${placeholders})`,
@@ -509,7 +524,7 @@ async function settleStaleInstances(todayStr) {
 // en el calendario sin esperar a mañana.
 async function triggerInstanceGenerationForTemplate(tpl) {
   if (!tpl.active) return;
-  const todayStr = toDateStr(new Date());
+  const todayStr = todayStrArgentina();
   const state = await db.get('SELECT * FROM rutina_generation_state WHERE id = 1');
   const defaultHorizon = toDateStr(addDaysUTC(parseDateUTC(todayStr), 60));
   const horizon = state && state.horizon_to && state.horizon_to > defaultHorizon ? state.horizon_to : defaultHorizon;
@@ -538,7 +553,7 @@ async function triggerInstanceGenerationForTemplate(tpl) {
 // dispare una generación de años hacia adelante.
 const MAX_HORIZON_DAYS = 400;
 async function ensureRutinasUpToDate(toStrAtLeast) {
-  const todayStr = toDateStr(new Date());
+  const todayStr = todayStrArgentina();
   const maxAllowed = toDateStr(addDaysUTC(parseDateUTC(todayStr), MAX_HORIZON_DAYS));
   const requestedTo = toStrAtLeast && toStrAtLeast > todayStr ? toStrAtLeast : todayStr;
   const boundedTo = requestedTo > maxAllowed ? maxAllowed : requestedTo;
@@ -1095,7 +1110,7 @@ function register(router) {
       await db.run('DELETE FROM rutina_template_items WHERE template_id = ? AND version = ?', [tpl.id, 'B']);
     }
     const savedTpl = await db.get('SELECT * FROM rutina_templates WHERE id = ?', [tpl.id]);
-    const todayStr = toDateStr(new Date());
+    const todayStr = todayStrArgentina();
     // Ronda 13, punto 4: ORDEN importa --
     //  1) recalcular primero: borra las instancias futuras no terminadas
     //     que la plantilla GUARDADA (frecuencia/días/paridad/fecha de
@@ -1238,7 +1253,7 @@ function register(router) {
     const tpl = await db.get('SELECT * FROM rutina_templates WHERE id = ?', [req.params.id]);
     if (!tpl) { res.json({ error: 'Plantilla no encontrada' }, 404); return; }
     if (!(await sucursalAllowedForTemplates(user, tpl.sucursal_id))) { res.json({ error: 'No tenés acceso a esta plantilla' }, 403); return; }
-    const todayStr = toDateStr(new Date());
+    const todayStr = todayStrArgentina();
     const toRemove = await futureUnfinishedInstancesFor(tpl.id, todayStr);
     const ids = toRemove.map((r) => r.id);
     const linkedTasks = await linkedTasksForInstances(ids);
@@ -1254,7 +1269,7 @@ function register(router) {
     if (!(await sucursalAllowedForTemplates(user, tpl.sucursal_id))) { res.json({ error: 'No tenés acceso a esta plantilla' }, 403); return; }
     // Ronda 10, punto 2: mismo criterio que PATCH, más arriba.
     if (!canEditTemplate(tpl, user)) { res.json({ error: 'Solo quien creó esta rutina (o Administración General) puede eliminarla' }, 403); return; }
-    const todayStr = toDateStr(new Date());
+    const todayStr = todayStrArgentina();
     const { removedInstances, removedLinkedTasks } = await removeFutureUnfinishedInstances(tpl.id, todayStr);
     await db.run('UPDATE rutina_templates SET deleted = 1, active = 0 WHERE id = ?', [tpl.id]);
     res.json({ ok: true, removed_future_instances: removedInstances, removed_linked_tasks: removedLinkedTasks });
@@ -1287,7 +1302,7 @@ function register(router) {
     const user = requireAuth(req, res);
     if (!user) return;
     if (!isManager(user.role)) { res.json({ error: 'No tenés acceso a Rutinas' }, 403); return; }
-    const todayStr = toDateStr(new Date());
+    const todayStr = todayStrArgentina();
     const from = req.query.from || toDateStr(startOfRutinaWeekUTC(new Date()));
     const to = req.query.to || toDateStr(addDaysUTC(parseDateUTC(from), 6));
     await ensureRutinasUpToDate(to > todayStr ? to : todayStr);
@@ -1343,7 +1358,7 @@ function register(router) {
     const user = requireAuth(req, res);
     if (!user) return;
     if (!isManager(user.role)) { res.json({ error: 'No tenés acceso a Rutinas' }, 403); return; }
-    const todayStr = toDateStr(new Date());
+    const todayStr = todayStrArgentina();
     await ensureRutinasUpToDate(todayStr);
     // Ronda 11, punto 1: mismo filtro que GET /instances, ver comentario ahí.
     const clauses = ['scheduled_date = ?', 'template_id NOT IN (SELECT id FROM rutina_templates WHERE deleted = 1)'];
