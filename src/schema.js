@@ -371,6 +371,16 @@ async function init() {
   // ---------------------------------------------------------------------
   await migrateRankingChecklistTables(isPg);
   await seedRankingChecklistCatalog();
+
+  // ---------------------------------------------------------------------
+  // Ronda 20: objetivo "Promedio diario" (percápita), 4 niveles de meta
+  // (base/meta/buena/destacada) y comentarios en objetivos.
+  // ---------------------------------------------------------------------
+  await migrateObjectiveGoalLevelsColumns(isPg);
+  await migrateObjectiveDailyValuesTable(isPg);
+  await migrateObjectiveCommentsTables(isPg);
+  await convertPercapObjectiveToPromedioDiario();
+  await reportSuspiciousObjectiveTargets();
 }
 
 // Agrega columnas nuevas a "tasks" si vienen de una versión anterior de la
@@ -1951,6 +1961,198 @@ async function migrateObjectiveItemsTable(isPg) {
       created_at ${ts} DEFAULT ${now}
     );
   `);
+}
+
+// Ronda 20, puntos 1 y 2: tercer tipo de objetivo "promedio_diario" (junto a
+// 'numeric'/'list', ver migrateObjectiveTypeColumns más arriba) y los 4
+// niveles de meta. "target_value" (ya existía) sigue siendo "Meta" (la
+// obligatoria); se agregan target_base/target_buena/target_destacada
+// (opcionales). Ninguna se valida con CHECK de SQL (SQLite y Postgres la
+// escriben distinto y ya hay precedente en este archivo de no usar CHECK
+// para esto -- se valida en la capa de la app, en personal_objectives.js).
+// "target_is_money" (punto 3, acotado por Rocío a "por el momento solo
+// objetivos de percápita"): marca qué objetivos muestran/interpretan sus
+// metas y cargas diarias en formato argentino con $ -- default 0 (ningún
+// objetivo existente cambia de comportamiento), se prende a mano al crear/
+// editar un objetivo de tipo 'promedio_diario' (o 'numeric').
+async function migrateObjectiveGoalLevelsColumns(isPg) {
+  if (!(await columnExists('personal_objectives', 'target_base', isPg))) {
+    await db.exec('ALTER TABLE personal_objectives ADD COLUMN target_base REAL');
+  }
+  if (!(await columnExists('personal_objectives', 'target_buena', isPg))) {
+    await db.exec('ALTER TABLE personal_objectives ADD COLUMN target_buena REAL');
+  }
+  if (!(await columnExists('personal_objectives', 'target_destacada', isPg))) {
+    await db.exec('ALTER TABLE personal_objectives ADD COLUMN target_destacada REAL');
+  }
+  if (!(await columnExists('personal_objectives', 'target_is_money', isPg))) {
+    await db.exec('ALTER TABLE personal_objectives ADD COLUMN target_is_money INTEGER NOT NULL DEFAULT 0');
+  }
+}
+
+// Ronda 20, punto 1: un valor por día para un objetivo 'promedio_diario' --
+// tabla APARTE de personal_objective_checkins a propósito (esa exige nota de
+// 30+ caracteres y casi siempre foto, pensada para el seguimiento de
+// desempeño de 'numeric'/'list'; acá Rocío pide "un valor, ya calculado por
+// él", sin nota ni foto). UNIQUE(objective_id, value_date) es lo que hace
+// posible el "si se carga dos veces la misma fecha, vale la última carga
+// (se reemplaza, no se suma ni cuenta doble)" como un UPDATE real en vez de
+// "insertar de nuevo y long que el cálculo ignore la fila vieja" -- así
+// "queda registrado quién la cambió" (updated_by/updated_at) es un dato real
+// y no hay que inventarlo a partir del historial.
+async function migrateObjectiveDailyValuesTable(isPg) {
+  const idType = isPg ? 'SERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
+  const ts = isPg ? 'TIMESTAMP' : 'TEXT';
+  const now = isPg ? '(NOW())' : "(datetime('now'))";
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS personal_objective_daily_values (
+      id ${idType},
+      objective_id INTEGER NOT NULL REFERENCES personal_objectives(id) ON DELETE CASCADE,
+      value_date TEXT NOT NULL,
+      value REAL NOT NULL,
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at ${ts} DEFAULT ${now},
+      updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      updated_at ${ts}
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS personal_objective_daily_values_uidx ON personal_objective_daily_values(objective_id, value_date);
+  `);
+}
+
+// Ronda 20, punto 4: comentarios en objetivos -- "objective_comments" con
+// DOS referencias opcionales ("responder a una carga") en vez de la única
+// "checkin_id" que menciona el pedido como ejemplo técnico: hace falta
+// poder referenciar tanto una fila de personal_objective_checkins (carga
+// diaria de 'numeric'/'list') COMO una de personal_objective_daily_values
+// (carga de 'promedio_diario', que no pasa por personal_objective_checkins)
+// -- el pedido pide explícitamente que los comentarios funcionen en los
+// TRES tipos de objetivo (ver prueba 3 del checklist). Ambas nulas =
+// comentario de la "Conversación del objetivo" general. Mismo patrón que
+// rutina_instance_comments/rutina_instance_reads (Ronda 14, punto 3) para
+// el globito de no leídos -- ver migrateRutinaInstanceCommentsTable/
+// migrateRutinaInstanceReadsTable y su comentario largo sobre por qué
+// last_opened_at tiene que guardarse con el mismo formato de texto que
+// created_at (nowSqlTimestamp(), no new Date().toISOString()).
+async function migrateObjectiveCommentsTables(isPg) {
+  const idType = isPg ? 'SERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
+  const ts = isPg ? 'TIMESTAMP' : 'TEXT';
+  const now = isPg ? '(NOW())' : "(datetime('now'))";
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS objective_comments (
+      id ${idType},
+      objective_id INTEGER NOT NULL REFERENCES personal_objectives(id) ON DELETE CASCADE,
+      checkin_id INTEGER REFERENCES personal_objective_checkins(id) ON DELETE CASCADE,
+      daily_value_id INTEGER REFERENCES personal_objective_daily_values(id) ON DELETE CASCADE,
+      user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      body TEXT NOT NULL,
+      created_at ${ts} DEFAULT ${now},
+      updated_at ${ts}
+    );
+    CREATE INDEX IF NOT EXISTS objective_comments_objective_id_idx ON objective_comments(objective_id);
+
+    CREATE TABLE IF NOT EXISTS objective_comment_reads (
+      objective_id INTEGER NOT NULL REFERENCES personal_objectives(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      last_opened_at ${ts},
+      PRIMARY KEY (objective_id, user_id)
+    );
+  `);
+}
+
+// Ronda 20, punto 3: corrección puntual pedida por Rocío -- "Percap de este
+// mes (Noviembre)" quedó con meta 6.9 (Number("6.900") tomó el punto como
+// decimal) y hay que convertirlo a 'promedio_diario' con meta base 6.500 y
+// meta 6.900, SIN perder lo ya cargado. Se busca por título exacto (con y
+// sin mayúsculas/espacios de más) a propósito: si no hay NINGUNA coincidencia
+// o hay MÁS DE UNA, no se toca nada y se deja constancia en el log -- un
+// ajuste de datos en producción nunca debe adivinar sobre qué fila actuar.
+// Lo ya cargado (si el objetivo era 'numeric') vivía en
+// personal_objective_checkins.value -- se migra UN valor por día a
+// personal_objective_daily_values con el mismo criterio de "el último
+// cargado ese día gana" que ya usa computeAccumulatedValue en
+// personal_objectives.js (ver toDayStr ahí sobre por qué nunca se usa
+// substr()/una función de fecha de SQL para esto -- mismo motivo acá:
+// created_at llega como string en SQLite y como objeto Date en Postgres).
+async function convertPercapObjectiveToPromedioDiario() {
+  const MIGRATION = 'ronda20_convert_percap_objective_v1';
+  if (await migrationApplied(MIGRATION)) return;
+  function toDayStrLocal(createdAt) {
+    if (createdAt instanceof Date) return createdAt.toISOString().slice(0, 10);
+    return String(createdAt).slice(0, 10);
+  }
+  const candidates = await db.all(
+    `SELECT * FROM personal_objectives WHERE LOWER(TRIM(title)) = LOWER(TRIM(?))`,
+    ['Percap de este mes (Noviembre)']
+  );
+  if (candidates.length !== 1) {
+    console.log(
+      `Ronda 20, punto 3: se buscó el objetivo "Percap de este mes (Noviembre)" para convertirlo a "Promedio diario" -- se encontraron ${candidates.length} coincidencia(s) (se esperaba exactamente 1), así que NO SE TOCÓ NADA. Si el objetivo existe con otro título, hay que convertirlo a mano desde la pantalla de Objetivos.`
+    );
+    await markMigrationApplied(MIGRATION);
+    return;
+  }
+  const obj = candidates[0];
+  if (obj.obj_type === 'numeric') {
+    const rows = await db.all(
+      'SELECT value, created_at, created_by FROM personal_objective_checkins WHERE objective_id = ? AND value IS NOT NULL ORDER BY id ASC',
+      [obj.id]
+    );
+    const byDay = new Map();
+    for (const r of rows) byDay.set(toDayStrLocal(r.created_at), r); // el último de ese día (ASC) pisa al anterior
+    // Chequeo-y-después-inserto en vez de "ON CONFLICT" (sin precedente en
+    // este archivo, y esta migración corre UNA sola vez por MIGRATION key
+    // de todos modos -- no hace falta nada más fino que esto, en ningún
+    // motor).
+    for (const [day, r] of byDay) {
+      const exists = await db.get(
+        'SELECT 1 FROM personal_objective_daily_values WHERE objective_id = ? AND value_date = ?',
+        [obj.id, day]
+      );
+      if (!exists) {
+        await db.run(
+          'INSERT INTO personal_objective_daily_values (objective_id, value_date, value, created_by, created_at) VALUES (?, ?, ?, ?, ?)',
+          [obj.id, day, r.value, r.created_by, r.created_at]
+        );
+      }
+    }
+    console.log(`Ronda 20, punto 3: migrados ${byDay.size} día(s) de carga de "${obj.title}" (#${obj.id}) desde los check-ins viejos a la tabla de valores diarios de "Promedio diario".`);
+  }
+  await db.run(
+    `UPDATE personal_objectives SET obj_type = 'promedio_diario', target_value = 6900, target_base = 6500, target_is_money = 1 WHERE id = ?`,
+    [obj.id]
+  );
+  console.log(`Ronda 20, punto 3: objetivo "${obj.title}" (#${obj.id}) convertido a "Promedio diario" -- meta base $6.500, meta $6.900 (meta buena y destacada quedan sin cargar, las completa Rocío).`);
+  await markMigrationApplied(MIGRATION);
+}
+
+// Ronda 20, punto 3: "buscar otras metas o valores que parezcan haber
+// perdido los miles... y listarlos para que yo confirme antes de
+// corregirlos" -- esto NUNCA corrige nada solo, solo lo deja escrito en el
+// log del servidor (Render > Logs) para que Rocío lo revise. Heurística
+// simple y declarada como tal: una meta/base/buena/destacada puesta y
+// menor a 100 es rara para un monto en pesos (perder ",000" de los miles da
+// justamente números así de chicos) -- puede perfectamente ser un objetivo
+// de cantidad (no de plata) cuya meta real ES chica, así que esto es una
+// LISTA PARA REVISAR, nunca una corrección automática.
+async function reportSuspiciousObjectiveTargets() {
+  const MIGRATION = 'ronda20_report_suspicious_targets_v1';
+  if (await migrationApplied(MIGRATION)) return;
+  const rows = await db.all(
+    `SELECT id, title, target_value, target_base, target_buena, target_destacada FROM personal_objectives
+     WHERE (target_value IS NOT NULL AND target_value > 0 AND target_value < 100)
+        OR (target_base IS NOT NULL AND target_base > 0 AND target_base < 100)
+        OR (target_buena IS NOT NULL AND target_buena > 0 AND target_buena < 100)
+        OR (target_destacada IS NOT NULL AND target_destacada > 0 AND target_destacada < 100)`
+  );
+  if (rows.length === 0) {
+    console.log('Ronda 20, punto 3: no se encontraron metas de objetivos sospechosas de haber perdido los miles (ningún target menor a 100 cargado).');
+  } else {
+    console.log(
+      `Ronda 20, punto 3: OJO -- ${rows.length} objetivo(s) con una meta menor a 100 (posible "6.900" guardado como "6.9"). Revisar y corregir A MANO desde Objetivos si corresponde, NO se tocó nada automáticamente:\n`
+      + rows.map((r) => `  - #${r.id} "${r.title}": meta=${r.target_value ?? '—'} base=${r.target_base ?? '—'} buena=${r.target_buena ?? '—'} destacada=${r.target_destacada ?? '—'}`).join('\n')
+    );
+  }
+  await markMigrationApplied(MIGRATION);
 }
 
 // Ronda 17, punto 1: Ranking Mensual — Empleado del Mes.

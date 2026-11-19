@@ -113,6 +113,19 @@ const Api = {
   // desglose por supervisor), filtrada por mes (YYYY-MM).
   objectivesTendencia: (month) => api(`/api/personal-objectives/tendencia?month=${encodeURIComponent(month)}`),
 
+  // Ronda 20, punto 1: valores diarios de un objetivo "Promedio diario"
+  // (percápita) -- un valor por día, siempre reemplaza al de ese mismo día.
+  addObjectiveDailyValue: (objId, value, value_date) => api(`/api/personal-objectives/${objId}/daily-values`, { method: 'POST', body: JSON.stringify({ value, value_date }) }),
+  updateObjectiveDailyValue: (id, d) => api(`/api/personal-objective-daily-values/${id}`, { method: 'PATCH', body: JSON.stringify(d) }),
+  deleteObjectiveDailyValue: (id) => api(`/api/personal-objective-daily-values/${id}`, { method: 'DELETE' }),
+
+  // Ronda 20, punto 4: comentarios en objetivos -- "Responder" a una carga
+  // puntual (checkin_id o daily_value_id) o "Conversación del objetivo"
+  // general (ninguno de los dos).
+  addObjectiveComment: (objId, body, extra = {}) => api(`/api/personal-objectives/${objId}/comments`, { method: 'POST', body: JSON.stringify({ body, ...extra }) }),
+  updateObjectiveComment: (id, body) => api(`/api/personal-objective-comments/${id}`, { method: 'PATCH', body: JSON.stringify({ body }) }),
+  deleteObjectiveComment: (id) => api(`/api/personal-objective-comments/${id}`, { method: 'DELETE' }),
+
   // Ronda 17, punto 1: Ranking Mensual.
   // Ronda 18, punto 2: addRankingMovement manda SIEMPRE una clave de
   // idempotencia generada en el momento del clic (ver genIdempotencyKey

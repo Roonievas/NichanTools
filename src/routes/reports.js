@@ -31,6 +31,29 @@ function toDayStr(createdAt) {
   return String(createdAt).slice(0, 10);
 }
 
+// Ronda 20, punto 2: mismo criterio que compute4LevelStatus() de
+// routes/personal_objectives.js (duplicado a propósito, ver cabecera de ese
+// archivo sobre módulos separados) -- los 3 cortes de color son SOLO
+// base/buena/destacada; "meta" es de referencia y no corta nada.
+function goalLevelStatusLabel(value, base, buena, destacada) {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return '';
+  const v = Number(value);
+  const b = base != null ? Number(base) : -Infinity;
+  const g = buena != null ? Number(buena) : Infinity;
+  const d = destacada != null ? Number(destacada) : Infinity;
+  if (v < b) return 'Debajo de la meta base';
+  if (v < g) return 'Meta cumplida';
+  if (v < d) return 'Meta buena';
+  return 'Meta destacada';
+}
+// Ronda 20, punto 3: formato argentino SOLO para campos marcados como
+// monetarios (target_is_money) -- mismo alcance acotado por Rocío que en
+// personal_objectives.js.
+function fmtGoalNumber(n, isMoney) {
+  if (n === null || n === undefined) return '';
+  return isMoney ? '$' + Number(n).toLocaleString('es-AR', { maximumFractionDigits: 2 }) : n;
+}
+
 function parseStatusFilter(req) {
   const raw = req.query.status || '';
   return raw.split(',').map((s) => s.trim()).filter(Boolean);
@@ -299,19 +322,39 @@ async function fetchObjetivosSheets(user, { from, to, statuses }) {
       objAssigneeNames.get(r.objective_id).push(r.name);
     }
   }
-  const objRows = [['ID', 'Título', 'Descripción', 'Asignado a', 'Asignado por', 'Fecha inicio', 'Fecha fin', 'Link externo', 'Subtareas hechas', 'Subtareas total', 'Observaciones diarias cargadas', 'Progreso (%)', 'Estado (estimado)']];
+  // Ronda 20, punto 2: se agregan los 4 niveles de meta + (para "Promedio
+  // diario") el promedio actual y su estado -- deben verse "en la pantalla
+  // de detalle, tablero de Objetivos, Tendencia Y exportación a Excel"
+  // (pedido explícito). "Tipo" se suma porque ahora hay 3 tipos posibles.
+  const objRows = [['ID', 'Título', 'Descripción', 'Tipo', 'Asignado a', 'Asignado por', 'Fecha inicio', 'Fecha fin', 'Link externo',
+    'Subtareas hechas', 'Subtareas total', 'Observaciones/valores diarios cargados', 'Progreso (%)', 'Estado (estimado)',
+    'Meta base', 'Meta', 'Meta buena', 'Meta destacada', 'Promedio diario actual', 'Estado (meta)']];
   const today = new Date().toISOString().slice(0, 10);
+  const OBJ_TYPE_LABEL = { numeric: 'Numérico diario', list: 'Lista', promedio_diario: 'Promedio diario (percápita)' };
   for (const o of objectives) {
     o.assigned_to_name = (objAssigneeNames.get(o.id) || []).join(', ');
     const subs = await db.all('SELECT completed FROM personal_objective_subtasks WHERE objective_id = ?', [o.id]);
-    const checkinCount = await db.get('SELECT COUNT(*) AS c FROM personal_objective_checkins WHERE objective_id = ?', [o.id]);
     const totalDays = (() => {
       const a = new Date(`${o.start_date}T00:00:00Z`); const b = new Date(`${o.end_date}T00:00:00Z`);
       return isNaN(a) || isNaN(b) || b < a ? 0 : Math.round((b - a) / 86400000) + 1;
     })();
-    const checkinRows = await db.all('SELECT created_at FROM personal_objective_checkins WHERE objective_id = ?', [o.id]);
-    const distinctDays = new Set(checkinRows.map((r) => toDayStr(r.created_at)));
-    const progress = totalDays > 0 ? Math.min(100, Math.round((distinctDays.size / totalDays) * 100)) : 0;
+    // Ronda 20, punto 1: 'promedio_diario' no usa personal_objective_checkins
+    // (esa tabla exige nota/foto) -- sus cargas viven en
+    // personal_objective_daily_values, una fila por día (no hace falta
+    // dedupear por fecha acá, UNIQUE(objective_id, value_date) ya lo
+    // garantiza en el origen).
+    let daysLoadedCount, progress, dailyAverage = null;
+    if (o.obj_type === 'promedio_diario') {
+      const dvRows = await db.all('SELECT value FROM personal_objective_daily_values WHERE objective_id = ?', [o.id]);
+      daysLoadedCount = dvRows.length;
+      progress = totalDays > 0 ? Math.min(100, Math.round((daysLoadedCount / totalDays) * 100)) : 0;
+      dailyAverage = dvRows.length > 0 ? dvRows.reduce((acc, r) => acc + Number(r.value), 0) / dvRows.length : null;
+    } else {
+      const checkinRows = await db.all('SELECT created_at FROM personal_objective_checkins WHERE objective_id = ?', [o.id]);
+      const distinctDays = new Set(checkinRows.map((r) => toDayStr(r.created_at)));
+      daysLoadedCount = distinctDays.size;
+      progress = totalDays > 0 ? Math.min(100, Math.round((daysLoadedCount / totalDays) * 100)) : 0;
+    }
     // Estado estimado (no hay un campo de estado guardado para objetivos
     // individuales): antes de la fecha de inicio = "pendiente"; después de
     // la fecha de fin = "completado" si llegó a 100%, si no "vencido"; en
@@ -327,10 +370,35 @@ async function fetchObjetivosSheets(user, { from, to, statuses }) {
       const requestedEstados = statuses.map((s) => STATUS_MAP.tasks[s] === 'completada' ? 'completado' : s === 'pendientes' ? 'pendiente' : s === 'en_curso' ? 'en_curso' : null).filter(Boolean);
       if (requestedEstados.length > 0 && !requestedEstados.includes(estado)) continue;
     }
+    const isMoney = !!o.target_is_money;
+    // Punto 2: el estado de meta (columna "Estado (meta)") se calcula sobre
+    // el promedio para 'promedio_diario', y sobre el acumulado real para
+    // 'numeric' -- en ambos casos, SOLO si hay al menos un nivel
+    // base/buena/destacada cargado (si no, queda vacío; 'numeric' sin esos
+    // niveles sigue usando únicamente su semáforo de 3 colores de siempre,
+    // que no se exporta a Excel ni se tocó en esta ronda).
+    const hasLevels = o.target_base != null || o.target_buena != null || o.target_destacada != null;
+    let estadoMeta = '';
+    if (o.obj_type === 'promedio_diario' && dailyAverage !== null) {
+      estadoMeta = goalLevelStatusLabel(dailyAverage, o.target_base, o.target_buena, o.target_destacada);
+    } else if (o.obj_type === 'numeric' && hasLevels) {
+      const checkinRows = await db.all('SELECT value, created_at FROM personal_objective_checkins WHERE objective_id = ? AND value IS NOT NULL', [o.id]);
+      const latestPerDay = new Map();
+      for (const r of checkinRows.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))) {
+        const day = toDayStr(r.created_at);
+        if (!latestPerDay.has(day)) latestPerDay.set(day, Number(r.value));
+      }
+      let acc = 0; for (const v of latestPerDay.values()) acc += v;
+      estadoMeta = goalLevelStatusLabel(acc, o.target_base, o.target_buena, o.target_destacada);
+    }
     objRows.push([
-      o.id, o.title, o.description || '', o.assigned_to_name || '', o.assigned_by_name || '',
+      o.id, o.title, o.description || '', OBJ_TYPE_LABEL[o.obj_type] || o.obj_type, o.assigned_to_name || '', o.assigned_by_name || '',
       o.start_date, o.end_date, o.external_link || '',
-      subs.filter((s) => s.completed).length, subs.length, Number(checkinCount.c), progress, estado,
+      subs.filter((s) => s.completed).length, subs.length, daysLoadedCount, progress, estado,
+      fmtGoalNumber(o.target_base, isMoney), fmtGoalNumber(o.target_value, isMoney),
+      fmtGoalNumber(o.target_buena, isMoney), fmtGoalNumber(o.target_destacada, isMoney),
+      o.obj_type === 'promedio_diario' ? fmtGoalNumber(dailyAverage !== null ? Math.round(dailyAverage * 100) / 100 : null, isMoney) : '',
+      estadoMeta,
     ]);
   }
 

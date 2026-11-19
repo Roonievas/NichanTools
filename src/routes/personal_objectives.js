@@ -3,6 +3,27 @@ const { requireAuth, requireRole } = require('../middleware/auth');
 const roles = require('../roles');
 const { validateImageDataUrl } = require('../image-validate');
 
+// Ronda 20, punto 4: mismo criterio que nowSqlTimestamp() de routes/rutinas.js
+// (duplicado a propósito, ver cabecera de ese archivo sobre módulos
+// separados) -- objective_comment_reads.last_opened_at se compara con un
+// simple ">" de texto contra objective_comments.created_at, así que tiene
+// que guardarse en el mismo formato que datetime('now') de SQLite
+// ("YYYY-MM-DD HH:MM:SS"), nunca new Date().toISOString().
+function nowSqlTimestamp() {
+  return new Date().toISOString().slice(0, 19).replace('T', ' ');
+}
+
+// Ronda 20, punto 1: mismo criterio que todayStrArgentina() de
+// routes/rutinas.js (duplicado a propósito, ver cabecera de ese archivo --
+// Argentina no tiene horario de verano, UTC-3 todo el año) -- el "hoy" que
+// se ofrece por default al cargar un valor diario tiene que ser el día
+// calendario de Buenos Aires, no el día UTC del servidor (Render corre en
+// UTC), por el mismo motivo que ya causó el bug de Rutinas de los
+// miércoles.
+function todayStrArgentina() {
+  return new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
 // ---------------------------------------------------------------------
 // Objetivos individuales — nueva lógica jerárquica (ronda 3), ADITIVA a la
 // ya existente de percap/sub-objetivos por período (routes/objectives.js,
@@ -194,6 +215,17 @@ async function computeObjectiveProgress(objective) {
     const done = items.filter((i) => i.status === 'hecho').length;
     return Math.min(100, Math.round((done / items.length) * 100));
   }
+  // Ronda 20: "promedio_diario" no usa personal_objective_checkins (tiene su
+  // propia tabla, ver personal_objective_daily_values) -- mismo criterio de
+  // "días con carga / total de días del período" que 'numeric', pero
+  // contando días en la tabla nueva.
+  if (objective.obj_type === 'promedio_diario') {
+    if (!objective.start_date || !objective.end_date) return 0;
+    const totalDays = daysBetweenInclusive(objective.start_date, objective.end_date);
+    if (totalDays <= 0) return 0;
+    const countRow = await db.get('SELECT COUNT(*) AS c FROM personal_objective_daily_values WHERE objective_id = ?', [objective.id]);
+    return Math.min(100, Math.round((Number(countRow.c) / totalDays) * 100));
+  }
   if (!objective.start_date || !objective.end_date) return 0;
   const totalDays = daysBetweenInclusive(objective.start_date, objective.end_date);
   if (totalDays <= 0) return 0;
@@ -261,6 +293,140 @@ function computeProgressiveTarget(objective, todayStr) {
   return Number(objective.target_value) * (elapsedDays / totalDays);
 }
 
+// ---------------------------------------------------------------------
+// Ronda 20: utilidades compartidas (números en formato argentino, 4
+// niveles de meta, promedio diario del tipo "Promedio diario").
+// ---------------------------------------------------------------------
+
+// Punto 3, acotado por Rocío a "solo en datos que sea de peso, por el
+// momento solo en objetivos de percápita" (ver target_is_money en
+// schema.js): en Argentina el punto es separador de miles y la coma es
+// decimal -- "6.900" = 6900; "6.900,50" = 6900,5; "6900" = 6900. Regla
+// literal y sin excepciones (nunca se interpreta el punto como decimal en
+// estos campos, ni siquiera con 1 o 2 dígitos después -- así lo pidió
+// Rocío explícitamente, es justamente la causa del bug original). Acepta
+// también un number de JS tal cual, para llamados internos que ya tienen
+// el valor numérico.
+function parseArMoney(raw) {
+  if (typeof raw === 'number') return raw;
+  if (raw === null || raw === undefined) return NaN;
+  let s = String(raw).trim();
+  if (s === '') return NaN;
+  const negative = s.startsWith('-');
+  if (negative) s = s.slice(1);
+  s = s.replace(/\$/g, '').replace(/\s/g, '');
+  s = s.replace(/\./g, '').replace(',', '.');
+  const n = Number(s);
+  if (!Number.isFinite(n)) return NaN;
+  return negative ? -n : n;
+}
+
+// Mismo formato para mostrar un monto ya guardado (texto plano, para el
+// Excel o mensajes del servidor -- en las pantallas el frontend usa
+// toLocaleString('es-AR') directo sobre el número).
+function formatArMoney(n) {
+  if (n === null || n === undefined || !Number.isFinite(Number(n))) return '';
+  return '$' + Number(n).toLocaleString('es-AR', { maximumFractionDigits: 2 });
+}
+
+// Punto 2: estado/color a partir de los 3 CORTES reales (base/buena/
+// destacada) -- "meta" (el campo de siempre, obligatorio) es una
+// referencia que se muestra siempre, pero la tabla de estados del pedido
+// no la usa como frontera de color (literal de la tabla: "menor a la meta
+// base" / "desde la meta base y menor a la buena" / "desde la buena y
+// menor a la destacada" / "desde la destacada" -- "meta" no aparece ahí).
+// Un nivel opcional que falta no corta nada: si falta "base" nunca da
+// rojo; si faltan "buena"/"destacada" nunca llega a esos colores -- así un
+// objetivo con menos niveles cargados (p.ej. recién convertido, con
+// buena/destacada todavía sin completar) sigue dando un resultado
+// razonable en vez de romperse o inventar un corte que Rocío no cargó.
+const OBJ_LEVEL_META = {
+  debajo_base: { label: 'Debajo de la meta base', color: 'red' },
+  cumplida: { label: 'Meta cumplida', color: 'yellow' },
+  buena: { label: 'Meta buena', color: 'green' },
+  destacada: { label: 'Meta destacada', color: 'blue' },
+};
+function compute4LevelStatus(value, levels) {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return null;
+  const v = Number(value);
+  const base = levels.base != null ? Number(levels.base) : -Infinity;
+  const buena = levels.buena != null ? Number(levels.buena) : Infinity;
+  const destacada = levels.destacada != null ? Number(levels.destacada) : Infinity;
+  let key;
+  if (v < base) key = 'debajo_base';
+  else if (v < buena) key = 'cumplida';
+  else if (v < destacada) key = 'buena';
+  else key = 'destacada';
+  return { key, ...OBJ_LEVEL_META[key] };
+}
+
+// "Cuánto falta para el próximo nivel de meta" ("Faltan 269 para la meta
+// base" del ejemplo del pedido) -- el primer nivel, en orden ascendente
+// (base, meta, buena, destacada), que todavía está por encima del valor
+// actual. Si ya se alcanzó/superó el nivel más alto cargado, no falta
+// nada (se devuelve null).
+function nextLevelGap(value, levels) {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return null;
+  const v = Number(value);
+  const ordered = [
+    { key: 'base', label: 'la meta base', value: levels.base },
+    { key: 'meta', label: 'la meta', value: levels.meta },
+    { key: 'buena', label: 'la meta buena', value: levels.buena },
+    { key: 'destacada', label: 'la meta destacada', value: levels.destacada },
+  ].filter((l) => l.value !== null && l.value !== undefined && Number.isFinite(Number(l.value)));
+  for (const l of ordered) {
+    if (v < Number(l.value)) {
+      return { level: l.key, label: l.label, gap: Math.round((Number(l.value) - v) * 100) / 100, target: Number(l.value) };
+    }
+  }
+  return null;
+}
+
+// "Validar que vayan en orden: base ≤ meta ≤ buena ≤ destacada" -- se
+// valida el orden solo entre los niveles que SÍ están cargados (los
+// opcionales pueden faltar; se saltean, no rompen la validación).
+function validateGoalLevelsOrder({ base, meta, buena, destacada }) {
+  const filled = [base, meta, buena, destacada]
+    .filter((v) => v !== null && v !== undefined)
+    .map(Number);
+  for (let i = 1; i < filled.length; i++) {
+    if (filled[i] < filled[i - 1]) return false;
+  }
+  return true;
+}
+
+// Punto 1: promedio = SUMA de los valores cargados ÷ CANTIDAD DE DÍAS
+// CARGADOS -- nunca sobre el total de días del período (los días sin
+// carga "no cuentan, no valen cero", pedido explícito). No filtra por
+// fecha del período a propósito, mismo criterio que computeAccumulatedValue
+// de 'numeric' arriba (tampoco filtra): en la práctica nunca debería haber
+// filas fuera de [start_date, end_date] porque el alta de un valor diario
+// ya lo valida (ver POST .../daily-values más abajo).
+async function computeDailyAverage(objective) {
+  if (objective.obj_type !== 'promedio_diario') return { average: null, days_loaded: 0 };
+  const rows = await db.all('SELECT value FROM personal_objective_daily_values WHERE objective_id = ?', [objective.id]);
+  if (rows.length === 0) return { average: null, days_loaded: 0 };
+  const sum = rows.reduce((acc, r) => acc + Number(r.value), 0);
+  return { average: sum / rows.length, days_loaded: rows.length };
+}
+
+// "Aporte de cada asignado" de un 'promedio_diario': cuántos DÍAS cargó
+// cada uno (pedido explícito: "no sumar valores"). El crédito de un día
+// queda SIEMPRE en quien lo cargó originalmente (created_by) -- quien
+// corrige ese valor después no se lo "roba" (esa corrección se audita
+// aparte en updated_by/updated_at, ver migrateObjectiveDailyValuesTable en
+// schema.js).
+async function computeDailyContributions(objective) {
+  if (objective.obj_type !== 'promedio_diario') return [];
+  const rows = await db.all(
+    `SELECT pdv.created_by, u.name, COUNT(*) AS dias
+     FROM personal_objective_daily_values pdv LEFT JOIN users u ON u.id = pdv.created_by
+     WHERE pdv.objective_id = ? GROUP BY pdv.created_by, u.name ORDER BY dias DESC`,
+    [objective.id]
+  );
+  return rows.map((r) => ({ user_id: r.created_by, name: r.name || '(usuario eliminado)', dias: Number(r.dias) }));
+}
+
 async function attachExtras(obj) {
   obj.subtasks = await db.all('SELECT * FROM personal_objective_subtasks WHERE objective_id = ? ORDER BY position, id', [obj.id]);
   obj.images = await db.all('SELECT * FROM personal_objective_images WHERE objective_id = ? ORDER BY id', [obj.id]);
@@ -279,6 +445,36 @@ async function attachExtras(obj) {
   obj.today_value = todayInfo.today_value;
   obj.semaphore = todayInfo.semaphore;
   obj.accumulated_value = await computeAccumulatedValue(obj);
+  // Ronda 20, punto 1: campos propios de "Promedio diario" -- promedio +
+  // días cargados, último valor cargado (fecha y quién), aporte de cada
+  // asignado (días, no suma) y, si tiene algún nivel de meta cargado,
+  // estado/color (punto 2) y cuánto falta para el próximo nivel.
+  if (obj.obj_type === 'promedio_diario') {
+    obj.daily_values = await db.all(
+      `SELECT dv.*, cb.name AS created_by_name, ub.name AS updated_by_name
+       FROM personal_objective_daily_values dv
+       LEFT JOIN users cb ON cb.id = dv.created_by
+       LEFT JOIN users ub ON ub.id = dv.updated_by
+       WHERE dv.objective_id = ? ORDER BY dv.value_date DESC`,
+      [obj.id]
+    );
+    const { average, days_loaded } = await computeDailyAverage(obj);
+    obj.daily_average = average !== null ? Math.round(average * 100) / 100 : null;
+    obj.days_loaded = days_loaded;
+    obj.last_daily_value = obj.daily_values[0] || null;
+    obj.daily_contributions = await computeDailyContributions(obj);
+    const levels = { base: obj.target_base, meta: obj.target_value, buena: obj.target_buena, destacada: obj.target_destacada };
+    obj.level_status = compute4LevelStatus(obj.daily_average, levels);
+    obj.next_level_gap = nextLevelGap(obj.daily_average, levels);
+  } else {
+    obj.daily_values = [];
+    obj.daily_average = null;
+    obj.days_loaded = null;
+    obj.last_daily_value = null;
+    obj.daily_contributions = [];
+    obj.level_status = null;
+    obj.next_level_gap = null;
+  }
   // Sección 13: la lista real de asignados (puede ser más de uno) sale de
   // la tabla puente, no de la columna assigned_to (que solo refleja al
   // primero, por compatibilidad). El detalle (GET /:id) no traía nombres/rol
@@ -466,6 +662,29 @@ function register(router) {
     const byByRows = await db.all('SELECT id, name FROM users');
     const byNameMap = new Map(byByRows.map((u) => [u.id, u.name]));
     const todayStr = new Date().toISOString().slice(0, 10);
+    // Ronda 20, punto 4: globito de comentarios sin leer en el tablero --
+    // mismo patrón exacto que ya usa attachExtrasToInstances en
+    // routes/rutinas.js con rutina_instance_reads (ver nowSqlTimestamp arriba
+    // y objective_comment_reads en schema.js). Un comentario propio nunca
+    // cuenta como "sin leer" (user_id != el propio viewer).
+    const commentCountByObj = new Map();
+    const unreadCommentByObj = new Map();
+    if (ids.length > 0) {
+      const placeholders = ids.map(() => '?').join(',');
+      const [countRows, unreadRows] = await Promise.all([
+        db.all(`SELECT objective_id, COUNT(*) AS c FROM objective_comments WHERE objective_id IN (${placeholders}) GROUP BY objective_id`, ids),
+        db.all(
+          `SELECT oc.objective_id, COUNT(*) AS c FROM objective_comments oc
+           LEFT JOIN objective_comment_reads ocr ON ocr.objective_id = oc.objective_id AND ocr.user_id = ?
+           WHERE oc.objective_id IN (${placeholders}) AND (oc.user_id IS NULL OR oc.user_id != ?)
+             AND (ocr.last_opened_at IS NULL OR oc.created_at > ocr.last_opened_at)
+           GROUP BY oc.objective_id`,
+          [user.id, ...ids, user.id]
+        ),
+      ]);
+      for (const r of countRows) commentCountByObj.set(r.objective_id, Number(r.c));
+      for (const r of unreadRows) unreadCommentByObj.set(r.objective_id, Number(r.c));
+    }
     // Ronda 17: cada objetivo se enriquece en su propio try/catch -- antes,
     // si UN SOLO objetivo tenía un dato raro que hacía fallar alguno de
     // estos cálculos, la excepción tiraba abajo TODA la respuesta (la
@@ -481,6 +700,8 @@ function register(router) {
       o.assigned_to_name = assignees[0] ? assignees[0].name : null;
       o.assigned_to_role = assignees[0] ? assignees[0].role : null;
       o.assigned_by_name = o.assigned_by ? (byNameMap.get(o.assigned_by) || null) : null;
+      o.comment_count = commentCountByObj.get(o.id) || 0;
+      o.unread_comment_count = unreadCommentByObj.get(o.id) || 0;
       try {
         o.progress = await computeObjectiveProgress(o);
         o.display_status = computeDisplayStatus(o, todayStr);
@@ -499,6 +720,13 @@ function register(router) {
         if (o.obj_type === 'numeric' && o.target_value) {
           o.accumulated_value = await computeAccumulatedValue(o);
           o.completion_pct = Math.min(100, Math.round((o.accumulated_value / o.target_value) * 100));
+        } else if (o.obj_type === 'promedio_diario') {
+          // Ronda 20, punto 1/2: en el tablero, sin abrir el detalle, ya se
+          // ve el promedio actual y su estado/color (los 4 niveles).
+          const { average } = await computeDailyAverage(o);
+          o.daily_average = average !== null ? Math.round(average * 100) / 100 : null;
+          o.level_status = compute4LevelStatus(o.daily_average, { base: o.target_base, meta: o.target_value, buena: o.target_buena, destacada: o.target_destacada });
+          o.completion_pct = o.progress;
         } else {
           o.completion_pct = o.progress;
         }
@@ -509,6 +737,8 @@ function register(router) {
         o.today_value = null;
         o.semaphore = null;
         o.accumulated_value = null;
+        o.daily_average = o.daily_average ?? null;
+        o.level_status = o.level_status ?? null;
         o.completion_pct = null;
       }
     }
@@ -595,7 +825,12 @@ function register(router) {
     for (const o of allInScope) { o.assignees = assigneesByObj.get(o.id) || []; }
 
     // Un gráfico por objetivo NUMÉRICO: acumulado real contra meta
-    // progresiva, con los mismos tres colores del semáforo.
+    // progresiva, con los mismos tres colores del semáforo. Ronda 20, punto
+    // 2: si además tiene los 4 niveles cargados (base/buena/destacada), se
+    // suma también ese estado/color -- "opcionalmente también para
+    // Numérico diario" del pedido -- SIN tocar el semáforo de 3 colores de
+    // siempre (progressive_target/semaphore siguen iguales, por no romper
+    // objetivos existentes).
     const numericObjectives = allInScope.filter((o) => o.obj_type === 'numeric' && o.target_value);
     const objectives = [];
     for (const o of numericObjectives) {
@@ -605,6 +840,8 @@ function register(router) {
       try {
         const accumulated = await computeAccumulatedValue(o);
         const progressiveTarget = computeProgressiveTarget(o, todayStr);
+        const levels = { base: o.target_base, meta: o.target_value, buena: o.target_buena, destacada: o.target_destacada };
+        const hasExtraLevels = o.target_base != null || o.target_buena != null || o.target_destacada != null;
         objectives.push({
           id: o.id,
           title: o.title,
@@ -616,9 +853,45 @@ function register(router) {
           accumulated_value: accumulated,
           progressive_target: progressiveTarget != null ? Math.round(progressiveTarget * 100) / 100 : null,
           semaphore: progressiveTarget != null ? semaphoreColor(accumulated, progressiveTarget) : null,
+          target_base: o.target_base, target_buena: o.target_buena, target_destacada: o.target_destacada,
+          level_status: hasExtraLevels ? compute4LevelStatus(accumulated, levels) : null,
         });
       } catch (err) {
         console.error(`GET /api/personal-objectives/tendencia: falló el objetivo #${o.id} ("${o.title}") -- se lo omite de este gráfico. Detalle:`, err);
+      }
+    }
+
+    // Ronda 20, punto 1/2: un gráfico por objetivo "Promedio diario" --
+    // promedio actual contra los 4 niveles de meta (estáticos: el promedio
+    // no "crece" con los días, así que acá NO hay meta progresiva, a
+    // diferencia del gráfico numérico de arriba -- pedido explícito del
+    // punto 2: "No aplica 'meta progresiva' para este tipo").
+    const promedioObjectives = allInScope.filter((o) => o.obj_type === 'promedio_diario');
+    const promedio_objectives = [];
+    for (const o of promedioObjectives) {
+      try {
+        const { average, days_loaded } = await computeDailyAverage(o);
+        const levels = { base: o.target_base, meta: o.target_value, buena: o.target_buena, destacada: o.target_destacada };
+        const roundedAvg = average !== null ? Math.round(average * 100) / 100 : null;
+        promedio_objectives.push({
+          id: o.id,
+          title: o.title,
+          start_date: o.start_date,
+          end_date: o.end_date,
+          target_value: o.target_value,
+          target_base: o.target_base,
+          target_buena: o.target_buena,
+          target_destacada: o.target_destacada,
+          target_is_money: !!o.target_is_money,
+          assignees: o.assignees,
+          daily_average: roundedAvg,
+          days_loaded,
+          level_status: compute4LevelStatus(roundedAvg, levels),
+          next_level_gap: nextLevelGap(roundedAvg, levels),
+          contributions: await computeDailyContributions(o),
+        });
+      } catch (err) {
+        console.error(`GET /api/personal-objectives/tendencia: falló el objetivo "promedio_diario" #${o.id} ("${o.title}") -- se lo omite de este gráfico. Detalle:`, err);
       }
     }
 
@@ -646,7 +919,7 @@ function register(router) {
       avg_progress: s.objectives.length ? Math.round(s.objectives.reduce((sum, ob) => sum + ob.progress, 0) / s.objectives.length) : 0,
     }));
 
-    res.json({ month, objectives, by_supervisor: bySupervisor });
+    res.json({ month, objectives, promedio_objectives, by_supervisor: bySupervisor });
   });
 
   router.get('/api/personal-objectives/:id', async (req, res) => {
@@ -657,6 +930,25 @@ function register(router) {
     if (!(await canAccessObjective(user, obj))) { res.json({ error: 'No tenés acceso a este objetivo' }, 403); return; }
     try {
       await attachExtras(obj);
+      // Ronda 20, punto 4: comentarios del objetivo (de ambos tipos: réplica
+      // a una carga puntual -- checkin_id/daily_value_id -- o conversación
+      // general del objetivo), más viejo primero (mismo orden que ya usa
+      // rutinas.js para su historial/comentarios).
+      obj.comments = await db.all(
+        `SELECT oc.*, u.name AS user_name, u.role AS user_role FROM objective_comments oc
+         LEFT JOIN users u ON u.id = oc.user_id WHERE oc.objective_id = ? ORDER BY oc.created_at, oc.id`,
+        [obj.id]
+      );
+      // Se marca como "abierta ahora" DESPUÉS de traer los comentarios (si
+      // no, esta misma apertura se contaría a sí misma como ya leída y el
+      // unread_comment_count que ya mandó el listado un instante antes
+      // quedaría inconsistente con lo que acá se está abriendo).
+      const nowTs = nowSqlTimestamp();
+      if (await db.get('SELECT 1 FROM objective_comment_reads WHERE objective_id = ? AND user_id = ?', [obj.id, user.id])) {
+        await db.run('UPDATE objective_comment_reads SET last_opened_at = ? WHERE objective_id = ? AND user_id = ?', [nowTs, obj.id, user.id]);
+      } else {
+        await db.run('INSERT INTO objective_comment_reads (objective_id, user_id, last_opened_at) VALUES (?, ?, ?)', [obj.id, user.id, nowTs]);
+      }
       res.json(obj);
     } catch (err) {
       console.error(`GET /api/personal-objectives/${obj.id}: error inesperado al armar el detalle. Detalle:`, err);
@@ -671,20 +963,53 @@ function register(router) {
     // detalle de A QUIÉN puede asignarle cada uno se valida más abajo,
     // persona por persona, con canAssignObjectiveTo).
     if (!roles.OBJ_ASSIGN_ROLES.includes(user.role)) { res.json({ error: 'No tenés permiso para asignar objetivos' }, 403); return; }
-    const { title, description, start_date, end_date, assigned_to, assignee_ids, external_link, images, obj_type, target_value, target_unit, items } = req.body || {};
+    const { title, description, start_date, end_date, assigned_to, assignee_ids, external_link, images, obj_type, target_value, target_unit, target_base, target_buena, target_destacada, target_is_money, items } = req.body || {};
     if (!title || !title.trim()) { res.json({ error: 'El título es obligatorio' }, 400); return; }
     if (!start_date || !end_date) { res.json({ error: 'La fecha de inicio y de fin son obligatorias' }, 400); return; }
     if (end_date < start_date) { res.json({ error: 'La fecha de fin no puede ser anterior a la de inicio' }, 400); return; }
     // Ronda 16, punto 2/3: el tipo se elige al asignar y queda fijo (no se
     // puede editar después — ver PATCH más abajo, que a propósito no lo
     // acepta como campo editable). "numeric" es el default por compatibilidad
-    // con objetivos de rondas anteriores (que no tenían tipo).
-    const objType = obj_type === 'list' ? 'list' : 'numeric';
+    // con objetivos de rondas anteriores (que no tenían tipo). Ronda 20,
+    // punto 1: se suma el tipo "promedio_diario" (percápita).
+    const objType = obj_type === 'list' ? 'list' : obj_type === 'promedio_diario' ? 'promedio_diario' : 'numeric';
+    // Ronda 20, punto 3: el parseo "formato argentino" (punto=miles,
+    // coma=decimal) se aplica SOLO cuando el frontend marca el campo como
+    // monetario (target_is_money) -- acotado por Rocío a "por el momento
+    // solo en objetivos de percápita", nunca a todos los campos del sistema.
+    const isMoney = !!target_is_money;
+    const parseNum = (raw) => (isMoney ? parseArMoney(raw) : Number(raw));
     let targetValueNum = null;
-    if (objType === 'numeric' && target_value !== undefined && target_value !== null && target_value !== '') {
-      targetValueNum = Number(target_value);
+    if ((objType === 'numeric' || objType === 'promedio_diario') && target_value !== undefined && target_value !== null && target_value !== '') {
+      targetValueNum = parseNum(target_value);
       if (!Number.isFinite(targetValueNum) || targetValueNum <= 0) {
         res.json({ error: 'La meta debe ser un número mayor a cero' }, 400); return;
+      }
+    }
+    // Punto 1: en "Promedio diario" la Meta es obligatoria (los otros 3
+    // niveles son opcionales); en 'numeric' sigue siendo opcional, sin
+    // cambios respecto de rondas anteriores.
+    if (objType === 'promedio_diario' && targetValueNum === null) {
+      res.json({ error: 'La meta es obligatoria para un objetivo de "Promedio diario"' }, 400); return;
+    }
+    // Punto 2: los otros 3 niveles de meta (base/buena/destacada), siempre
+    // opcionales, válidos para 'numeric' y 'promedio_diario'.
+    let targetBaseNum = null, targetBuenaNum = null, targetDestacadaNum = null;
+    if (objType === 'numeric' || objType === 'promedio_diario') {
+      if (target_base !== undefined && target_base !== null && target_base !== '') {
+        targetBaseNum = parseNum(target_base);
+        if (!Number.isFinite(targetBaseNum)) { res.json({ error: 'La meta base debe ser un número' }, 400); return; }
+      }
+      if (target_buena !== undefined && target_buena !== null && target_buena !== '') {
+        targetBuenaNum = parseNum(target_buena);
+        if (!Number.isFinite(targetBuenaNum)) { res.json({ error: 'La meta buena debe ser un número' }, 400); return; }
+      }
+      if (target_destacada !== undefined && target_destacada !== null && target_destacada !== '') {
+        targetDestacadaNum = parseNum(target_destacada);
+        if (!Number.isFinite(targetDestacadaNum)) { res.json({ error: 'La meta destacada debe ser un número' }, 400); return; }
+      }
+      if (!validateGoalLevelsOrder({ base: targetBaseNum, meta: targetValueNum, buena: targetBuenaNum, destacada: targetDestacadaNum })) {
+        res.json({ error: 'Los niveles de meta deben ir en orden: base ≤ meta ≤ buena ≤ destacada' }, 400); return;
       }
     }
     // Ronda 16, punto 3: la lista de ítems llega como array de strings (una
@@ -708,10 +1033,11 @@ function register(router) {
       }
     }
     const result = await db.run(
-      `INSERT INTO personal_objectives (title, description, start_date, end_date, assigned_to, assigned_by, external_link, obj_type, target_value, target_unit)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO personal_objectives (title, description, start_date, end_date, assigned_to, assigned_by, external_link, obj_type, target_value, target_unit, target_base, target_buena, target_destacada, target_is_money)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [title.trim(), description || null, start_date, end_date, ids[0], user.id, (external_link || '').trim() || null,
-        objType, targetValueNum, objType === 'numeric' ? ((target_unit || '').trim() || null) : null]
+        objType, targetValueNum, (objType === 'numeric' || objType === 'promedio_diario') ? ((target_unit || '').trim() || null) : null,
+        targetBaseNum, targetBuenaNum, targetDestacadaNum, isMoney ? 1 : 0]
     );
     const objId = result.lastInsertRowid;
     await setObjectiveAssignees(objId, ids);
@@ -760,7 +1086,11 @@ function register(router) {
     }
 
     const bodyKeys = Object.keys(req.body || {});
-    const infoKeys = ['title', 'description', 'start_date', 'end_date', 'external_link', 'target_value', 'target_unit'];
+    // Ronda 20, punto 2: los 4 niveles de meta son INFORMACIÓN del objetivo
+    // (mismo criterio/permiso que ya tenía target_value) -- target_is_money
+    // también, porque es parte de cómo se interpreta/guarda esa meta.
+    const infoKeys = ['title', 'description', 'start_date', 'end_date', 'external_link', 'target_value', 'target_unit',
+      'target_base', 'target_buena', 'target_destacada', 'target_is_money'];
     if (!isCreatorOrAdmin && bodyKeys.some((k) => infoKeys.includes(k))) {
       res.json({ error: 'Solo quien creó el objetivo puede editar su información' }, 403); return;
     }
@@ -771,26 +1101,67 @@ function register(router) {
       res.json({ error: 'Solo podés cambiar el estado de este objetivo' }, 403); return;
     }
 
-    const { title, description, start_date, end_date, external_link, status, assignee_ids, target_value, target_unit } = req.body || {};
+    const { title, description, start_date, end_date, external_link, status, assignee_ids, target_value, target_unit,
+      target_base, target_buena, target_destacada, target_is_money } = req.body || {};
     if (status !== undefined && !OBJ_STATUSES.includes(status)) {
       res.json({ error: 'Estado inválido' }, 400); return;
     }
     // Ronda 16, punto 2: la meta/unidad se puede ajustar después de asignado
-    // (ej. corregir un número mal cargado), pero solo en objetivos
-    // 'numeric' — el chequeo de arriba ya garantiza que llegar hasta acá
-    // con este campo implica ser isCreatorOrAdmin. El TIPO ('obj_type') a
-    // propósito no es editable: cambiarlo a mitad de período invalidaría el
-    // historial de check-ins/ítems ya cargado.
+    // (ej. corregir un número mal cargado), en objetivos 'numeric' o (Ronda
+    // 20) 'promedio_diario' -- el chequeo de arriba ya garantiza que llegar
+    // hasta acá con este campo implica ser isCreatorOrAdmin. El TIPO
+    // ('obj_type') a propósito no es editable: cambiarlo a mitad de período
+    // invalidaría el historial de check-ins/ítems ya cargado.
+    const goalFieldsTouched = [target_value, target_base, target_buena, target_destacada, target_is_money].some((v) => v !== undefined);
+    if (goalFieldsTouched && obj.obj_type !== 'numeric' && obj.obj_type !== 'promedio_diario') {
+      res.json({ error: 'La meta solo aplica a objetivos de tipo numérico o "Promedio diario"' }, 400); return;
+    }
+    // target_is_money puede llegar solo (p.ej. al convertir un campo
+    // existente a monetario sin tocar su valor) -- si no llega, se mantiene
+    // el que ya tenía el objetivo, tanto para la bandera como para decidir
+    // si target_value/base/buena/destacada se parsean en formato argentino.
+    const isMoney = target_is_money !== undefined ? !!target_is_money : !!obj.target_is_money;
+    const parseNum = (raw) => (isMoney ? parseArMoney(raw) : Number(raw));
     let targetValueNum;
     if (target_value !== undefined) {
-      if (obj.obj_type !== 'numeric') { res.json({ error: 'La meta solo aplica a objetivos de tipo numérico' }, 400); return; }
       if (target_value === null || target_value === '') {
         targetValueNum = null;
       } else {
-        targetValueNum = Number(target_value);
+        targetValueNum = parseNum(target_value);
         if (!Number.isFinite(targetValueNum) || targetValueNum <= 0) {
           res.json({ error: 'La meta debe ser un número mayor a cero' }, 400); return;
         }
+      }
+      if (obj.obj_type === 'promedio_diario' && targetValueNum === null) {
+        res.json({ error: 'La meta es obligatoria para un objetivo de "Promedio diario"' }, 400); return;
+      }
+    }
+    // Punto 2: base/buena/destacada -- siempre opcionales (null los borra).
+    let targetBaseNum, targetBuenaNum, targetDestacadaNum;
+    for (const [raw, setter, label] of [
+      [target_base, (v) => { targetBaseNum = v; }, 'La meta base debe ser un número'],
+      [target_buena, (v) => { targetBuenaNum = v; }, 'La meta buena debe ser un número'],
+      [target_destacada, (v) => { targetDestacadaNum = v; }, 'La meta destacada debe ser un número'],
+    ]) {
+      if (raw === undefined) continue;
+      if (raw === null || raw === '') { setter(null); continue; }
+      const n = parseNum(raw);
+      if (!Number.isFinite(n)) { res.json({ error: label }, 400); return; }
+      setter(n);
+    }
+    if (goalFieldsTouched) {
+      // Para validar el orden se completa con lo que YA tenía el objetivo en
+      // los niveles que esta request no toca (una edición parcial de un solo
+      // nivel no puede dejar el conjunto resultante desordenado sin que se
+      // note).
+      const effective = {
+        base: target_base !== undefined ? targetBaseNum : obj.target_base,
+        meta: target_value !== undefined ? targetValueNum : obj.target_value,
+        buena: target_buena !== undefined ? targetBuenaNum : obj.target_buena,
+        destacada: target_destacada !== undefined ? targetDestacadaNum : obj.target_destacada,
+      };
+      if (!validateGoalLevelsOrder(effective)) {
+        res.json({ error: 'Los niveles de meta deben ir en orden: base ≤ meta ≤ buena ≤ destacada' }, 400); return;
       }
     }
     // Reasignar quiénes están a cargo: quien creó el objetivo, o (sin
@@ -818,6 +1189,10 @@ function register(router) {
     if (status !== undefined) { fields.push('status = ?'); params.push(status); }
     if (target_value !== undefined) { fields.push('target_value = ?'); params.push(targetValueNum); }
     if (target_unit !== undefined) { fields.push('target_unit = ?'); params.push((target_unit || '').trim() || null); }
+    if (target_base !== undefined) { fields.push('target_base = ?'); params.push(targetBaseNum); }
+    if (target_buena !== undefined) { fields.push('target_buena = ?'); params.push(targetBuenaNum); }
+    if (target_destacada !== undefined) { fields.push('target_destacada = ?'); params.push(targetDestacadaNum); }
+    if (target_is_money !== undefined) { fields.push('target_is_money = ?'); params.push(isMoney ? 1 : 0); }
     if (fields.length > 0) {
       params.push(obj.id);
       await db.run(`UPDATE personal_objectives SET ${fields.join(', ')} WHERE id = ?`, params);
@@ -1017,6 +1392,172 @@ function register(router) {
     const obj = await db.get('SELECT * FROM personal_objectives WHERE id = ?', [item.objective_id]);
     if (!(await canManageObjective(user, obj))) { res.json({ error: 'No tenés permiso' }, 403); return; }
     await db.run('DELETE FROM personal_objective_items WHERE id = ?', [item.id]);
+    res.json({ ok: true });
+  });
+
+  // ---------------------------------------------------------------------
+  // Ronda 20, punto 1: valores diarios de un objetivo "Promedio diario"
+  // (percápita) -- un valor por día, siempre REEMPLAZA el de ese mismo día
+  // (nunca suma ni duplica, UNIQUE(objective_id, value_date) en schema.js),
+  // y registra quién lo cargó/corrigió por última vez.
+  // ---------------------------------------------------------------------
+  router.post('/api/personal-objectives/:id/daily-values', async (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const obj = await db.get('SELECT * FROM personal_objectives WHERE id = ?', [req.params.id]);
+    if (!obj) { res.json({ error: 'Objetivo no encontrado' }, 404); return; }
+    if (obj.obj_type !== 'promedio_diario') { res.json({ error: 'Este objetivo no admite carga de valores diarios' }, 400); return; }
+    // Punto 1: "cualquier supervisor asignado" carga -- se suma Gerencia
+    // (mismo criterio que ya gestiona/revisa el objetivo, canReviewObjective)
+    // para que también pueda cargar un día, igual que ya puede editar o
+    // borrar cualquier valor ya cargado (ver PATCH/DELETE más abajo).
+    const canLoad = (await isObjectiveAssignee(obj.id, user.id)) || (await canReviewObjective(user, obj));
+    if (!canLoad) { res.json({ error: 'No tenés permiso para cargar valores en este objetivo' }, 403); return; }
+    const { value, value_date } = req.body || {};
+    const valueDate = value_date || todayStrArgentina();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(valueDate) || valueDate < obj.start_date || valueDate > obj.end_date) {
+      res.json({ error: 'La fecha tiene que ser válida y estar dentro del período del objetivo' }, 400); return;
+    }
+    const n = obj.target_is_money ? parseArMoney(value) : Number(value);
+    if (!Number.isFinite(n)) { res.json({ error: 'El valor debe ser un número' }, 400); return; }
+    const existing = await db.get(
+      'SELECT id FROM personal_objective_daily_values WHERE objective_id = ? AND value_date = ?',
+      [obj.id, valueDate]
+    );
+    if (existing) {
+      // Reemplaza el valor de ese día (nunca suma ni cuenta doble); se
+      // audita quién lo corrigió, sin perder quién lo cargó originalmente.
+      await db.run(
+        'UPDATE personal_objective_daily_values SET value = ?, updated_by = ?, updated_at = ? WHERE id = ?',
+        [n, user.id, nowSqlTimestamp(), existing.id]
+      );
+    } else {
+      await db.run(
+        'INSERT INTO personal_objective_daily_values (objective_id, value_date, value, created_by) VALUES (?, ?, ?, ?)',
+        [obj.id, valueDate, n, user.id]
+      );
+    }
+    res.json({ ok: true });
+  });
+
+  // Editar o borrar un valor diario ya cargado: "quien lo cargó ese día, O
+  // Gerencia" (canReviewObjective -- mismo criterio que ya usa reseñar/
+  // gestionar el objetivo).
+  router.patch('/api/personal-objective-daily-values/:id', async (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const dv = await db.get('SELECT * FROM personal_objective_daily_values WHERE id = ?', [req.params.id]);
+    if (!dv) { res.json({ error: 'Valor no encontrado' }, 404); return; }
+    const obj = await db.get('SELECT * FROM personal_objectives WHERE id = ?', [dv.objective_id]);
+    if (!obj) { res.json({ error: 'Objetivo no encontrado' }, 404); return; }
+    const canEdit = dv.created_by === user.id || (await canReviewObjective(user, obj));
+    if (!canEdit) { res.json({ error: 'No tenés permiso para editar este valor' }, 403); return; }
+    const { value, value_date } = req.body || {};
+    const fields = [];
+    const params = [];
+    if (value !== undefined) {
+      const n = obj.target_is_money ? parseArMoney(value) : Number(value);
+      if (!Number.isFinite(n)) { res.json({ error: 'El valor debe ser un número' }, 400); return; }
+      fields.push('value = ?'); params.push(n);
+    }
+    if (value_date !== undefined) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value_date) || value_date < obj.start_date || value_date > obj.end_date) {
+        res.json({ error: 'La fecha tiene que ser válida y estar dentro del período del objetivo' }, 400); return;
+      }
+      const clash = await db.get(
+        'SELECT id FROM personal_objective_daily_values WHERE objective_id = ? AND value_date = ? AND id != ?',
+        [obj.id, value_date, dv.id]
+      );
+      if (clash) { res.json({ error: 'Ya hay un valor cargado para esa fecha -- cargalo en ese registro en vez de moverlo' }, 400); return; }
+      fields.push('value_date = ?'); params.push(value_date);
+    }
+    if (fields.length === 0) { res.json({ ok: true }); return; }
+    fields.push('updated_by = ?', 'updated_at = ?');
+    params.push(user.id, nowSqlTimestamp());
+    params.push(dv.id);
+    await db.run(`UPDATE personal_objective_daily_values SET ${fields.join(', ')} WHERE id = ?`, params);
+    res.json({ ok: true });
+  });
+
+  router.delete('/api/personal-objective-daily-values/:id', async (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const dv = await db.get('SELECT * FROM personal_objective_daily_values WHERE id = ?', [req.params.id]);
+    if (!dv) { res.json({ error: 'Valor no encontrado' }, 404); return; }
+    const obj = await db.get('SELECT * FROM personal_objectives WHERE id = ?', [dv.objective_id]);
+    if (!obj) { res.json({ error: 'Objetivo no encontrado' }, 404); return; }
+    const canEdit = dv.created_by === user.id || (await canReviewObjective(user, obj));
+    if (!canEdit) { res.json({ error: 'No tenés permiso para borrar este valor' }, 403); return; }
+    await db.run('DELETE FROM personal_objective_daily_values WHERE id = ?', [dv.id]);
+    res.json({ ok: true });
+  });
+
+  // ---------------------------------------------------------------------
+  // Ronda 20, punto 4: comentarios en objetivos -- "Responder" a una carga
+  // puntual (checkin_id para 'numeric'/'list', daily_value_id para
+  // 'promedio_diario') o "Conversación del objetivo" general (ninguno de
+  // los dos). Permiso: quien puede VER el objetivo (canAccessObjective,
+  // mismo criterio que el GET de detalle) puede comentar y responder --
+  // decisión de interpretación documentada en el informe (el pedido original
+  // dice "Gerencia comenta y responde, asignados solo responden"; el modelo
+  // simétrico es el que, sin contradicciones, también cumple "Staff no ve
+  // estos comentarios en objetivos de Supervisores": si no puede ver el
+  // objetivo, tampoco puede comentar en él).
+  // ---------------------------------------------------------------------
+  router.post('/api/personal-objectives/:id/comments', async (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const obj = await db.get('SELECT * FROM personal_objectives WHERE id = ?', [req.params.id]);
+    if (!obj) { res.json({ error: 'Objetivo no encontrado' }, 404); return; }
+    if (!(await canAccessObjective(user, obj))) { res.json({ error: 'No tenés acceso a este objetivo' }, 403); return; }
+    const { body, checkin_id, daily_value_id } = req.body || {};
+    if (!body || !body.trim()) { res.json({ error: 'El comentario no puede estar vacío' }, 400); return; }
+    if (checkin_id != null && daily_value_id != null) {
+      res.json({ error: 'Un comentario no puede responder a dos cargas a la vez' }, 400); return;
+    }
+    let checkinId = null, dailyValueId = null;
+    if (checkin_id != null) {
+      const c = await db.get('SELECT id FROM personal_objective_checkins WHERE id = ? AND objective_id = ?', [checkin_id, obj.id]);
+      if (!c) { res.json({ error: 'La carga a la que querés responder no existe' }, 404); return; }
+      checkinId = c.id;
+    }
+    if (daily_value_id != null) {
+      const d = await db.get('SELECT id FROM personal_objective_daily_values WHERE id = ? AND objective_id = ?', [daily_value_id, obj.id]);
+      if (!d) { res.json({ error: 'La carga a la que querés responder no existe' }, 404); return; }
+      dailyValueId = d.id;
+    }
+    // Punto 4: comentar NO cuenta como "notificación al panel" -- mismo
+    // criterio que ya usan los comentarios de Rutinas/tareas (queda
+    // reflejado solo en el globito comment_count/unread_comment_count del
+    // tablero de Objetivos, ver GET /api/personal-objectives).
+    await db.run(
+      'INSERT INTO objective_comments (objective_id, checkin_id, daily_value_id, user_id, body) VALUES (?, ?, ?, ?, ?)',
+      [obj.id, checkinId, dailyValueId, user.id, body.trim()]
+    );
+    res.json({ ok: true });
+  });
+
+  // Punto 4: "cada persona puede editar o borrar su propio comentario" --
+  // literal, sin cascada de permisos (ni Gerencia puede editar el de otro).
+  router.patch('/api/personal-objective-comments/:id', async (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const comment = await db.get('SELECT * FROM objective_comments WHERE id = ?', [req.params.id]);
+    if (!comment) { res.json({ error: 'Comentario no encontrado' }, 404); return; }
+    if (comment.user_id !== user.id) { res.json({ error: 'Solo podés editar tu propio comentario' }, 403); return; }
+    const { body } = req.body || {};
+    if (!body || !body.trim()) { res.json({ error: 'El comentario no puede estar vacío' }, 400); return; }
+    await db.run('UPDATE objective_comments SET body = ?, updated_at = ? WHERE id = ?', [body.trim(), nowSqlTimestamp(), comment.id]);
+    res.json({ ok: true });
+  });
+
+  router.delete('/api/personal-objective-comments/:id', async (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const comment = await db.get('SELECT * FROM objective_comments WHERE id = ?', [req.params.id]);
+    if (!comment) { res.json({ error: 'Comentario no encontrado' }, 404); return; }
+    if (comment.user_id !== user.id) { res.json({ error: 'Solo podés borrar tu propio comentario' }, 403); return; }
+    await db.run('DELETE FROM objective_comments WHERE id = ?', [comment.id]);
     res.json({ ok: true });
   });
 

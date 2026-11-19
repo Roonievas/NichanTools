@@ -629,7 +629,32 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: upp
 .task-progress .fill.orange { background: #f59e0b; }
 .task-progress .fill.yellow { background: #eab308; }
 .task-progress .fill.green { background: #22c55e; }
+/* Ronda 20, punto 2: 4to color de los niveles de meta (destacada) -- no
+   existía ningún "blue" en el semáforo de siempre (que es de 3 colores),
+   se agrega solo para esta barra nueva. */
+.task-progress .fill.blue { background: #6366f1; }
 .progress-label { font-size: 11px; color: var(--muted); margin-top: 2px; display: flex; justify-content: space-between; }
+
+/* Ronda 20, punto 2: estado/color de los 4 niveles de meta
+   (base/meta/buena/destacada) -- mismo patrón visual que .status-badge. */
+.goal-status-badge { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.goal-status-red { background: #fee2e2; color: #b91c1c; }
+.goal-status-yellow { background: #fef3c7; color: #92400e; }
+.goal-status-green { background: #dcfce7; color: #15803d; }
+.goal-status-blue { background: #e0e7ff; color: #4338ca; }
+
+/* Ronda 20, punto 1: barra con los 4 niveles de meta marcados (ticks) sobre
+   el promedio actual -- mismo contenedor que .task-progress, con marcas
+   verticales en las posiciones de base/meta/buena/destacada. */
+.goal-levels-bar { position: relative; background: var(--panel-2); border-radius: 999px; height: 10px; overflow: visible; border: 1px solid var(--border); margin: 10px 0 18px; }
+.goal-levels-bar .fill { height: 100%; border-radius: 999px 0 0 999px; transition: width .2s; }
+.goal-levels-bar .tick { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--text); opacity: .55; }
+.goal-levels-bar .tick-label { position: absolute; top: 12px; font-size: 10px; color: var(--muted); white-space: nowrap; transform: translateX(-50%); }
+
+/* Ronda 20, punto 3: previsualización en vivo de cómo se va a guardar un
+   campo monetario en formato argentino ("Se guarda como $6.900"). */
+.ar-money-preview { font-size: 11px; color: var(--muted); margin-top: 2px; min-height: 14px; }
+.ar-money-preview.ar-money-error { color: #b91c1c; }
 
 /* ---------- Badges de prioridad ---------- */
 .priority-badge { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .02em; }
