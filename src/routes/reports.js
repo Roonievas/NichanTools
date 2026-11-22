@@ -382,13 +382,12 @@ async function fetchObjetivosSheets(user, { from, to, statuses }) {
     if (o.obj_type === 'promedio_diario' && dailyAverage !== null) {
       estadoMeta = goalLevelStatusLabel(dailyAverage, o.target_base, o.target_buena, o.target_destacada);
     } else if (o.obj_type === 'numeric' && hasLevels) {
-      const checkinRows = await db.all('SELECT value, created_at FROM personal_objective_checkins WHERE objective_id = ? AND value IS NOT NULL', [o.id]);
-      const latestPerDay = new Map();
-      for (const r of checkinRows.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))) {
-        const day = toDayStr(r.created_at);
-        if (!latestPerDay.has(day)) latestPerDay.set(day, Number(r.value));
-      }
-      let acc = 0; for (const v of latestPerDay.values()) acc += v;
+      // Ronda 21: mismo cambio que computeAccumulatedValue() en
+      // personal_objectives.js -- se suman TODAS las cargas del objetivo
+      // (ya no se queda con una sola por día), para que el Excel coincida
+      // con el acumulado que se ve en la pantalla.
+      const checkinRows = await db.all('SELECT value FROM personal_objective_checkins WHERE objective_id = ? AND value IS NOT NULL', [o.id]);
+      let acc = 0; for (const r of checkinRows) acc += Number(r.value);
       estadoMeta = goalLevelStatusLabel(acc, o.target_base, o.target_buena, o.target_destacada);
     }
     objRows.push([

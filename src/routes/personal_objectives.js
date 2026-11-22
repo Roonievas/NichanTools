@@ -246,13 +246,18 @@ async function computeTodayValue(objective) {
   // Ronda 17: se trae todo (nunca son muchas filas por objetivo) y se
   // filtra el día en JS con toDayStr -- ver el comentario largo ahí sobre
   // por qué ya no se usa substr(created_at, ...) en el SQL.
+  // Ronda 21: "valor de hoy" pasa a ser la SUMA de todas las cargas de
+  // hoy (antes se quedaba solo con la última cargada hoy) -- mismo
+  // criterio que computeAccumulatedValue() de abajo, recortado al día de
+  // hoy, para que no se muestre un número de "Hoy" más chico que lo que
+  // realmente se sumó al acumulado.
   const rows = await db.all(
     `SELECT value, created_at FROM personal_objective_checkins
      WHERE objective_id = ? AND value IS NOT NULL ORDER BY id DESC`,
     [objective.id]
   );
-  const row = rows.find((r) => toDayStr(r.created_at) === todayStr);
-  const todayValue = row ? row.value : null;
+  const todayRows = rows.filter((r) => toDayStr(r.created_at) === todayStr);
+  const todayValue = todayRows.length > 0 ? todayRows.reduce((acc, r) => acc + Number(r.value), 0) : null;
   return { today_value: todayValue, semaphore: semaphoreColor(todayValue, objective.target_value) };
 }
 
@@ -261,17 +266,21 @@ async function computeTodayValue(objective) {
 // de check-ins de este objetivo (usado también en la Tendencia, punto 4).
 async function computeAccumulatedValue(objective) {
   if (objective.obj_type !== 'numeric') return null;
+  // Ronda 21: hasta acá se quedaba con un solo valor por día (el último
+  // cargado ese día), pensado para que una corrección del mismo día
+  // reemplace a la carga anterior en vez de sumarse. En la práctica las
+  // supervisoras cargan varias veces en el mismo día observaciones
+  // DISTINTAS que esperan que se sumen entre sí (p. ej. varias ventas o
+  // reseñas del día) -- Rocío confirmó que el comportamiento correcto es
+  // sumar TODAS las cargas, sin dedupear por día. Se quita el dedupe por
+  // día: ahora suma el "value" de cada check-in, sin importar cuántos
+  // haya el mismo día.
   const rows = await db.all(
-    'SELECT value, created_at FROM personal_objective_checkins WHERE objective_id = ? AND value IS NOT NULL ORDER BY id DESC',
+    'SELECT value FROM personal_objective_checkins WHERE objective_id = ? AND value IS NOT NULL',
     [objective.id]
   );
-  const latestPerDay = new Map();
-  for (const r of rows) {
-    const day = toDayStr(r.created_at);
-    if (!latestPerDay.has(day)) latestPerDay.set(day, Number(r.value));
-  }
   let total = 0;
-  for (const v of latestPerDay.values()) total += v;
+  for (const r of rows) total += Number(r.value);
   return total;
 }
 
