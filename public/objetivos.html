@@ -856,16 +856,11 @@
                   <label>Aporte de cada asignado (objetivo compartido)</label>
                   <div style="font-size:13px;">
                     ${obj.assignees.map((a) => {
-            const porDia = new Map();
-            (obj.checkins || [])
-              .filter((c) => c.created_by === a.id && c.value != null)
-              .forEach((c) => {
-                const dia = String(c.created_at).slice(0, 10);
-                if (!porDia.has(dia)) porDia.set(dia, Number(c.value));
-              });
-            const aportado = [...porDia.values()].reduce((sum, v) => sum + v, 0);
-            return `${escapeHtml(a.name)}: ${aportado}${obj.target_unit ? ' ' + escapeHtml(obj.target_unit) : ''}`;
-          }).join(' · ')}
+                      const aportado = (obj.checkins || [])
+                        .filter((c) => c.created_by === a.id && c.value != null)
+                        .reduce((sum, c) => sum + Number(c.value), 0);
+                      return `${escapeHtml(a.name)}: ${aportado}${obj.target_unit ? ' ' + escapeHtml(obj.target_unit) : ''}`;
+                    }).join(' · ')}
                   </div>
                 </div>
               ` : ''}
