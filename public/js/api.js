@@ -36,6 +36,7 @@ const Api = {
   // backend; ver src/routes/audit.js — acá no se repite ningún chequeo de
   // rol, la pantalla ya lo gatea antes de llamar a esto).
   auditLog: (params = {}) => api(`/api/audit-log?${new URLSearchParams(params).toString()}`),
+  auditLogOptions: () => api('/api/audit-log/options'),
 
   areas: () => api('/api/areas'),
   createArea: (name) => api('/api/areas', { method: 'POST', body: JSON.stringify({ name }) }),
@@ -164,6 +165,7 @@ const Api = {
   createMaintenanceEvaluation: (e) => api('/api/maintenance-evaluations', { method: 'POST', body: JSON.stringify(e) }),
   maintenanceEvalAreas: () => api('/api/maintenance/eval-areas'),
 
+  reportModules: () => api('/api/reports/modules'),
   reportData: (params) => api(`/api/reports/data?${new URLSearchParams(params).toString()}`),
   reportExportUrl: (params) => `/api/reports/export?${new URLSearchParams(params).toString()}`,
 
@@ -204,20 +206,9 @@ const Api = {
   // uno nuevo).
   addRutinaComment: (id, body, imageDataUrl) => api(`/api/rutinas/instances/${id}/comments`, { method: 'POST', body: JSON.stringify({ body, image_data_url: imageDataUrl || undefined }) }),
 
-  // Ronda 10, punto 6: módulo Devoluciones.
-  devolucionesPeople: (params = {}) => api(`/api/devoluciones/people?${new URLSearchParams(params).toString()}`),
-  devolucionesPersonDetail: (id, params = {}) => api(`/api/devoluciones/people/${id}?${new URLSearchParams(params).toString()}`),
-  createDevolucionesPersona: (p) => api('/api/devoluciones/people', { method: 'POST', body: JSON.stringify(p) }),
-  updateDevolucionesPersona: (id, p) => api(`/api/devoluciones/people/${id}`, { method: 'PATCH', body: JSON.stringify(p) }),
-  createDevolucionesEntry: (personId, e) => api(`/api/devoluciones/people/${personId}/entries`, { method: 'POST', body: JSON.stringify(e) }),
-  updateDevolucionesEntry: (id, e) => api(`/api/devoluciones/entries/${id}`, { method: 'PATCH', body: JSON.stringify(e) }),
-  deleteDevolucionesEntry: (id) => api(`/api/devoluciones/entries/${id}`, { method: 'DELETE' }),
-  ocultarDevolucionesEntry: (id, motivo) => api(`/api/devoluciones/entries/${id}/ocultar`, { method: 'PATCH', body: JSON.stringify({ motivo }) }),
-  mostrarDevolucionesEntry: (id) => api(`/api/devoluciones/entries/${id}/mostrar`, { method: 'PATCH' }),
-  devolucionesCategorias: () => api('/api/devoluciones/categorias'),
-  devolucionesExportUrl: (params = {}) => `/api/devoluciones/export?${new URLSearchParams(params).toString()}`,
 
-  notifications: () => api('/api/notifications'),
+  // Ronda 21, punto 6.1: vista = 'pendientes' | 'leidas' (sin parámetro: todas).
+  notifications: (params = {}) => api(`/api/notifications${params.vista ? `?vista=${encodeURIComponent(params.vista)}` : ''}`),
   markNotificationRead: (id) => api(`/api/notifications/${id}/read`, { method: 'POST' }),
   sentNotifications: () => api('/api/notifications/sent'),
   notificationRecipientOptions: () => api('/api/notifications/recipients-options'),
@@ -236,7 +227,9 @@ const Api = {
   deleteCalendarEvent: (id) => api(`/api/calendar-events/${id}`, { method: 'DELETE' }),
 
   maintenanceAreas: () => api('/api/maintenance/areas'),
-  maintenanceReports: () => api('/api/maintenance'),
+  // Ronda 21, punto 1.2: estado = 'activas' | 'archivadas' (sin parámetro: todas).
+  maintenanceReports: (estado) => api(`/api/maintenance${estado ? `?estado=${encodeURIComponent(estado)}` : ''}`),
+  setMaintenanceStatus: (id, status, note) => api(`/api/maintenance/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status, note }) }),
   maintenanceReport: (id) => api(`/api/maintenance/${id}`),
   createMaintenanceReport: (m) => api('/api/maintenance', { method: 'POST', body: JSON.stringify(m) }),
   updateMaintenanceReport: (id, m) => api(`/api/maintenance/${id}`, { method: 'PATCH', body: JSON.stringify(m) }),
@@ -251,6 +244,26 @@ const Api = {
     return api(`/api/maintenance/${id}/complete`, { method: 'POST', body: JSON.stringify(opts) });
   },
   selfReportMaintenance: (m) => api('/api/maintenance/self-report', { method: 'POST', body: JSON.stringify(m) }),
+
+  // Ronda 21, punto 2: Controles periódicos.
+  controlesMeta: () => api('/api/controles/meta'),
+  addControlCatalogValue: (c) => api('/api/controles/catalog', { method: 'POST', body: JSON.stringify(c) }),
+  setControlCatalogActive: (id, active) => api(`/api/controles/catalog/${id}`, { method: 'PATCH', body: JSON.stringify({ active }) }),
+  setLucesSistema: (sucursalId, luces_sistema) => api(`/api/controles/luces-config/${sucursalId}`, { method: 'PATCH', body: JSON.stringify({ luces_sistema }) }),
+  controlList: (kind, params = {}) => api(`/api/controles/${kind}?${new URLSearchParams(params).toString()}`),
+  controlGet: (kind, id) => api(`/api/controles/${kind}/${id}`),
+  controlCreate: (kind, body) => api(`/api/controles/${kind}`, { method: 'POST', body: JSON.stringify(body) }),
+  controlUpdate: (kind, id, body) => api(`/api/controles/${kind}/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  controlDelete: (kind, id) => api(`/api/controles/${kind}/${id}`, { method: 'DELETE' }),
+  controlRondaBase: (kind, sucursalId) => api(`/api/controles/${kind}/ronda-base?sucursal_id=${encodeURIComponent(sucursalId)}`),
+  controlRonda: (kind, body) => api(`/api/controles/${kind}/ronda`, { method: 'POST', body: JSON.stringify(body) }),
+
+  // Ronda 21, punto 3: Procedimientos.
+  procedures: () => api('/api/procedures'),
+  createProcedure: (p) => api('/api/procedures', { method: 'POST', body: JSON.stringify(p) }),
+  updateProcedure: (id, p) => api(`/api/procedures/${id}`, { method: 'PATCH', body: JSON.stringify(p) }),
+  deleteProcedure: (id) => api(`/api/procedures/${id}`, { method: 'DELETE' }),
+  procedureFileUrl: (id, download) => `/api/procedures/${id}/file${download ? '?download=1' : ''}`,
 };
 
 // Las columnas de fecha/hora llegan distinto según el motor: en SQLite
@@ -354,11 +367,13 @@ function withButtonLoading(btn, loadingText, handler) {
     if (btn.disabled) return;
     const originalText = btn.textContent;
     btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
     btn.textContent = loadingText;
     try {
       await handler(...args);
     } finally {
       btn.disabled = false;
+      btn.removeAttribute('aria-busy');
       btn.textContent = originalText;
     }
   };
@@ -860,186 +875,217 @@ function attachSelectAllToCheckboxList(container) {
 }
 
 // ---------------------------------------------------------------------
-// Barra superior, común a todas las páginas. Incluye el logo (si el
-// gerente configuró uno) y la campanita de notificaciones.
+// Ronda 21, puntos 7 y 8: navegación general. Menú lateral ("cabina")
+// agrupado por sección, con subcategorías desplegables, en escritorio; en
+// celular/tablet es un panel deslizable que se abre con el botón de menú de
+// la barra superior. Se arma desde acá para TODAS las pantallas: cada
+// página sigue llamando a renderTopbar(user, '/pagina.html') como siempre.
+//
+// Orden pedido: 1 Mi Tablero · 2 Operaciones (Tareas, Rutinas, Objetivos,
+// Ranking) · 3 Mantenimiento (Tareas, Evaluaciones, Controles) ·
+// 4 Calendario · 5 Notificaciones · 6 Reportes · 7 Procedimientos ·
+// 8 Administración. Cada ítem se muestra solo a los roles que tienen acceso
+// (y el backend lo vuelve a validar igual).
 // ---------------------------------------------------------------------
+const NAV_ICONS = {
+  board: '<path d="M4 5h6v6H4zM14 5h6v4h-6zM14 13h6v6h-6zM4 15h6v4H4z"/>',
+  ops: '<path d="M4 9h16v10H4z"/><path d="M4 9l2.5-4h13L17 9M9 5l-2.5 4M14 5l-2.5 4"/>',
+  maint: '<path d="M14.5 6.5a4 4 0 0 0-5.3 5.3L4 17l3 3 5.2-5.2a4 4 0 0 0 5.3-5.3l-2.6 2.6-2.4-.6-.6-2.4z"/>',
+  cal: '<path d="M4 6h16v14H4zM4 10h16M8 3v5M16 3v5"/>',
+  bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0"/>',
+  chart: '<path d="M5 20V10M12 20V4M19 20v-7M3 20h18"/>',
+  doc: '<path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"/>',
+  gear: '<path d="M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  chevron: '<path d="M9 6l6 6-6 6"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+};
+function navIcon(name, cls = 'sb-icon') {
+  return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${NAV_ICONS[name] || ''}</svg>`;
+}
+
+function navDefinition() {
+  return [
+    { label: 'Mi Tablero', icon: 'board', href: '/mi-tablero.html', roles: MI_TABLERO_ACCESS_ROLES },
+    { label: 'Operaciones', icon: 'ops', children: [
+      { label: 'Tareas', href: '/board.html', roles: OPS_NAV_ROLES },
+      { label: 'Rutinas', href: '/rutinas.html', roles: RUTINAS_NAV_ROLES },
+      { label: 'Objetivos', href: '/objetivos.html', roles: OPS_NAV_ROLES },
+      { label: 'Ranking', href: '/ranking.html', roles: RANKING_VIEW_ROLES },
+    ] },
+    { label: 'Mantenimiento', icon: 'maint', children: [
+      { label: 'Tareas', href: '/mantenimiento.html', roles: MAINT_NAV_ROLES },
+      { label: 'Evaluaciones', href: '/mantenimiento.html?vista=evaluaciones', roles: MAINT_MANAGE_ROLES },
+      { label: 'Controles', href: '/controles.html', roles: CONTROLES_VIEW_ROLES },
+    ] },
+    { label: 'Calendario', icon: 'cal', href: '/calendario.html', roles: CALENDAR_VIEW_ROLES },
+    { label: 'Notificaciones', icon: 'bell', href: '/notificaciones.html', roles: ROLES, badge: true },
+    { label: 'Reportes', icon: 'chart', href: '/reportes.html', roles: REPORTS_NAV_ROLES },
+    { label: 'Procedimientos', icon: 'doc', href: '/procedimientos.html', roles: PROC_VIEW_ROLES },
+    { label: 'Administración', icon: 'gear', href: '/admin.html', roles: ADMIN_NAV_ROLES },
+  ];
+}
+
+// ¿Este link es la pantalla actual? Compara ruta + parámetro "vista" (así
+// Mantenimiento > Tareas y Mantenimiento > Evaluaciones, que son la misma
+// página, se marcan por separado).
+function isActiveNavHref(href) {
+  const [path, query] = href.split('?');
+  if (path !== window.location.pathname) return false;
+  const wanted = new URLSearchParams(query || '').get('vista') || '';
+  const current = new URLSearchParams(window.location.search).get('vista') || '';
+  return wanted === current;
+}
+
+const NAV_GROUP_STATE_KEY = 'cg_nav_groups_v1';
+function readNavGroupState() {
+  try { return JSON.parse(localStorage.getItem(NAV_GROUP_STATE_KEY) || '{}') || {}; } catch { return {}; }
+}
+
 function renderTopbar(user, activePage) {
-  // OPERACIONES: solo los tableros de Operaciones (nunca Mantenimiento ni
-  // Administración, que tienen su propia sección de navegación).
-  const links = [
-    { href: '/board.html', label: 'Operaciones', roles: OPS_NAV_ROLES },
-    // Ronda 8, parte B: Rutinas es un módulo separado de Tareas/Tablero —
-    // Gerencia (sin restricción) y Supervisor (acotado a sus sucursales)
-    // ven el calendario semanal y validan; Staff no tiene este link (sus
-    // rutinas de hoy están dentro de "Mi Tablero").
-    { href: '/rutinas.html', label: 'Rutinas', roles: RUTINAS_NAV_ROLES },
-    // Ronda 8, punto B3c: Staff de Operaciones ahora también entra a "Mi
-    // Tablero" (MI_TABLERO_ACCESS_ROLES = PERSONAL_TASK_ROLES + staff_operaciones)
-    // pero solo ve ahí la sección "Mis rutinas de hoy" — nunca tareas
-    // personales ni "Asignadas a mí" (ver mi-tablero.html).
-    { href: '/mi-tablero.html', label: 'Mi Tablero', roles: MI_TABLERO_ACCESS_ROLES },
-    { href: '/calendario.html', label: 'Calendario', roles: CALENDAR_VIEW_ROLES },
-    { href: '/objetivos.html', label: 'Objetivos', roles: OPS_NAV_ROLES },
-    // Ronda 17, punto 1: Ranking Mensual — mismo alcance que Objetivos
-    // (circuito de Operaciones), Staff incluido (lo pide ver el pedido).
-    { href: '/ranking.html', label: 'Ranking', roles: RANKING_VIEW_ROLES },
-    // Ronda 10, punto 6: Devoluciones es un módulo nuevo, separado de
-    // Objetivos (que tiene puntaje) — Gerencia sin restricción + Supervisor
-    // acotado a su sucursal; Staff NUNCA (ni este link ni el acceso por
-    // API, ver src/routes/devoluciones.js).
-    { href: '/devoluciones.html', label: 'Devoluciones', roles: DEVOLUCIONES_NAV_ROLES },
-    { href: '/mantenimiento.html', label: 'Mantenimiento', roles: MAINT_NAV_ROLES },
-    { href: '/reportes.html', label: 'Reportes', roles: REPORTS_NAV_ROLES },
-    { href: '/notificaciones.html', label: 'Notificaciones', roles: ROLES },
-    { href: '/admin.html', label: 'Administración', roles: ADMIN_NAV_ROLES },
-  ].filter((l) => l.roles.includes(user.role));
+  const role = user.role;
+  const groups = navDefinition()
+    .map((item) => (item.children
+      ? { ...item, children: item.children.filter((c) => c.roles.includes(role)) }
+      : item))
+    .filter((item) => (item.children ? item.children.length > 0 : item.roles.includes(role)));
+  // Si la página actual no está en el menú con su "vista" exacta (p.ej.
+  // board.html?algo), se marca igual el link de esa ruta.
+  const anyExact = groups.some((g) => (g.children || [g]).some((l) => isActiveNavHref(l.href)));
+  const isActive = (href) => (anyExact ? isActiveNavHref(href) : href.split('?')[0] === activePage);
+  const groupState = readNavGroupState();
 
-  // Ronda 15, punto 3: cada link guarda su propio <a> ya armado, para poder
-  // repartirlos después entre "visibles en la barra" y "adentro de Más ▾"
-  // sin tener que volver a generar el HTML.
-  const navItemsHtml = links.map((l) => `<a href="${l.href}" class="${activePage === l.href ? 'active' : ''}" data-href="${l.href}">${l.label}${l.href === '/notificaciones.html' ? '<span class="notif-badge" id="notifBadge" style="display:none"></span>' : ''}</a>`);
-
-  // Iniciales para el ícono del usuario (1 o 2 letras, de la primera y
-  // segunda palabra del nombre) — ej. "Rocío Nievas" -> "RN".
-  const initials = (user.name || '')
-    .trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
-
-  // Logo: se cachea en localStorage para poder mostrarlo de entrada, sin
-  // esperar el fetch de /api/settings. Así se evita que en cada navegación
-  // entre páginas (esta app no es una SPA: cada link recarga la página)
-  // aparezca primero el texto "🎬 Cine Gestión" y recién después el logo
-  // configurado, generando un parpadeo. La primera vez que se abre la app
-  // (sin nada todavía en caché) se muestra un espacio neutro en vez de
-  // texto, hasta que se sepa si hay logo o no.
-  document.getElementById('topbar').innerHTML = `
-    <div class="brand" id="brandLogo">${brandLogoInitialHtml()}</div>
-    <nav id="topbarNav">
-      ${navItemsHtml.join('')}
-      <div class="nav-more-wrap" id="navMoreWrap" style="display:none;">
-        <button class="nav-more-btn" id="navMoreBtn" type="button" aria-haspopup="true">Más <span aria-hidden="true">▾</span></button>
-        <div class="nav-more-menu" id="navMoreMenu"></div>
-      </div>
-    </nav>
-    <button class="topbar-hamburger" id="topbarHamburgerBtn" title="Menú" aria-label="Abrir menú">☰</button>
-    <div class="user-menu" id="userMenuWrap">
-      <button class="user-menu-btn" id="userMenuBtn" type="button" aria-haspopup="true" title="${escapeHtml(user.name)} · ${escapeHtml(ROLE_LABEL[user.role] || user.role)}">
-        <span class="user-avatar">${escapeHtml(initials)}</span>
+  const navHtml = groups.map((g) => {
+    if (!g.children) {
+      const active = isActive(g.href);
+      return `<a class="sb-link${active ? ' active' : ''}" href="${g.href}"${active ? ' aria-current="page"' : ''}>
+        ${navIcon(g.icon)}<span>${escapeHtml(g.label)}</span>${g.badge ? '<span class="sb-count" id="notifBadge" style="display:none"></span>' : ''}
+      </a>`;
+    }
+    const hasActive = g.children.some((c) => isActive(c.href));
+    const open = hasActive || groupState[g.label] === true;
+    const id = `sbg-${g.label.normalize('NFD').replace(/[^\w]/g, '')}`;
+    return `<div class="sb-group${open ? ' open' : ''}${hasActive ? ' has-active' : ''}" data-group="${escapeHtml(g.label)}">
+      <button type="button" class="sb-group-btn" aria-expanded="${open}" aria-controls="${id}">
+        ${navIcon(g.icon)}<span>${escapeHtml(g.label)}</span>${navIcon('chevron', 'sb-chevron')}
       </button>
-      <div class="user-menu-dropdown" id="userMenuDropdown">
-        <div class="user-menu-name">${escapeHtml(user.name)}</div>
-        <div class="pill">${escapeHtml(ROLE_LABEL[user.role] || user.role)}</div>
-        <button class="btn secondary small" id="logoutBtn" style="margin-top:8px; width:100%;">Salir</button>
+      <div class="sb-sub" id="${id}">
+        ${g.children.map((c) => {
+          const active = isActive(c.href);
+          return `<a class="sb-sublink${active ? ' active' : ''}" href="${c.href}"${active ? ' aria-current="page"' : ''}>${escapeHtml(c.label)}</a>`;
+        }).join('')}
       </div>
+    </div>`;
+  }).join('');
+
+  // Iniciales para el ícono del usuario (de nombre y apellido).
+  // Solo letras: un nombre como "ROCÍO (ADMINISTRADORA)" daba "R(".
+  const nameWords = (user.first_name && user.last_name)
+    ? [user.first_name, user.last_name]
+    : (user.name || '').replace(/[^\p{L}\s]/gu, ' ').trim().split(/\s+/);
+  const initials = nameWords.filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
+
+  // Barra superior (solo visible en celular/tablet, vía CSS).
+  const topbar = document.getElementById('topbar');
+  if (topbar) {
+    topbar.setAttribute('role', 'banner');
+    topbar.innerHTML = `
+      <button class="topbar-hamburger" id="topbarHamburgerBtn" type="button" aria-label="Abrir menú" aria-controls="appSidebar" aria-expanded="false">${navIcon('menu', '')}</button>
+      <div class="brand" id="brandLogoTop">${brandLogoInitialHtml()}</div>
+      <a class="topbar-notif" href="/notificaciones.html" aria-label="Notificaciones">${navIcon('bell', '')}<span class="notif-badge" id="notifBadgeTop" style="display:none"></span></a>
+    `;
+  }
+
+  // Menú lateral (se inserta una sola vez al principio del body).
+  document.getElementById('appSidebar')?.remove();
+  document.getElementById('sbScrim')?.remove();
+  const sidebar = document.createElement('aside');
+  sidebar.className = 'app-sidebar';
+  sidebar.id = 'appSidebar';
+  sidebar.setAttribute('aria-label', 'Navegación principal');
+  sidebar.innerHTML = `
+    <div class="sb-brand"><a href="${roleHome(role)}" id="brandLogo" aria-label="Inicio">${brandLogoInitialHtml(true)}</a></div>
+    <nav class="sb-nav" id="topbarNav">${navHtml}</nav>
+    <div class="sb-user">
+      <span class="user-avatar" aria-hidden="true">${escapeHtml(initials)}</span>
+      <div class="sb-user-text">
+        <div class="sb-user-name" title="${escapeHtml(user.name)}">${escapeHtml(user.name)}</div>
+        <div class="sb-user-role">${escapeHtml(ROLE_LABEL[role] || role)}</div>
+      </div>
+      <button class="sb-logout" id="logoutBtn" type="button">Salir</button>
     </div>
   `;
+  const scrim = document.createElement('div');
+  scrim.className = 'sb-scrim';
+  scrim.id = 'sbScrim';
+  document.body.prepend(scrim);
+  document.body.prepend(sidebar);
+  document.body.classList.add('has-shell');
+
+  // Enlace "Saltar al contenido" para teclado / lector de pantalla.
+  const main = document.querySelector('.container');
+  if (main && !main.id) main.id = 'contenido';
+  if (main) main.setAttribute('role', 'main');
+  if (main && !document.querySelector('.skip-link')) {
+    const skip = document.createElement('a');
+    skip.className = 'skip-link';
+    skip.href = `#${main.id}`;
+    skip.textContent = 'Saltar al contenido';
+    document.body.prepend(skip);
+  }
+
   document.getElementById('logoutBtn').addEventListener('click', async () => {
-    await Api.logout();
+    try { await Api.logout(); } catch { /* igual se sale */ }
     window.location.href = '/login.html';
   });
 
-  // Menú hamburguesa (solo visible en pantallas chicas, vía CSS): abre/cierra
-  // la navegación como un panel desplegable con las mismas opciones ya
-  // filtradas por rol de arriba. Se cierra al elegir una opción, al hacer
-  // click afuera, o al agrandar la ventana.
-  const hamburgerBtn = document.getElementById('topbarHamburgerBtn');
-  const topbarNav = document.getElementById('topbarNav');
-  hamburgerBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    topbarNav.classList.toggle('open');
-  });
-  topbarNav.addEventListener('click', (e) => e.stopPropagation());
-
-  // Menú "Más ▾" (desktop): los links que no entran en la fila se mueven
-  // acá — ver fitTopbarNav() más abajo.
-  const navMoreWrap = document.getElementById('navMoreWrap');
-  const navMoreBtn = document.getElementById('navMoreBtn');
-  navMoreBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    navMoreWrap.classList.toggle('open');
+  sidebar.querySelectorAll('.sb-group-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const group = btn.closest('.sb-group');
+      const open = !group.classList.contains('open');
+      group.classList.toggle('open', open);
+      btn.setAttribute('aria-expanded', String(open));
+      const state = readNavGroupState();
+      state[group.dataset.group] = open;
+      try { localStorage.setItem(NAV_GROUP_STATE_KEY, JSON.stringify(state)); } catch { /* no disponible */ }
+    });
   });
 
-  // Menú de usuario (nombre/rol/Salir), siempre como desplegable desde el
-  // ícono de iniciales — así la barra nunca necesita una segunda línea por
-  // un nombre largo, sin importar el ancho de pantalla.
-  const userMenuWrap = document.getElementById('userMenuWrap');
-  const userMenuBtn = document.getElementById('userMenuBtn');
-  userMenuBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    userMenuWrap.classList.toggle('open');
+  const hamburger = document.getElementById('topbarHamburgerBtn');
+  function setDrawer(open) {
+    document.body.classList.toggle('sb-open', open);
+    if (hamburger) hamburger.setAttribute('aria-expanded', String(open));
+    if (open) sidebar.querySelector('a, button')?.focus();
+  }
+  if (hamburger) hamburger.addEventListener('click', () => setDrawer(!document.body.classList.contains('sb-open')));
+  scrim.addEventListener('click', () => setDrawer(false));
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && document.body.classList.contains('sb-open')) { setDrawer(false); hamburger?.focus(); }
   });
-
-  document.addEventListener('click', () => {
-    topbarNav.classList.remove('open');
-    navMoreWrap.classList.remove('open');
-    userMenuWrap.classList.remove('open');
-  });
-
-  fitTopbarNav();
-  // Ronda 15, punto 3: recalcular qué entra en la fila cada vez que cambia
-  // el ancho de la ventana (pasar de notebook a proyector, girar una
-  // tablet, etc.) — no solo una vez al cargar la página.
-  window.addEventListener('resize', debounce(fitTopbarNav, 150));
 
   applyBrandLogo();
   refreshNotifBadge();
 }
 
-// Sección reusable: evita disparar el recálculo en cada pixel durante un
-// resize (podría ser costoso si hay muchos links) — espera a que el ancho
-// se "asiente" un rato antes de recalcular.
+// Sección reusable: evita disparar un recálculo en cada pixel de un resize.
 function debounce(fn, ms) {
   let t;
   return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
 }
-
-// Ronda 15, punto 3: la barra de navegación nunca pasa a una segunda línea
-// ni queda con scroll horizontal — si no entran todos los links en el
-// ancho disponible, los que sobran (de atrás para adelante) se mueven
-// adentro del menú "Más ▾". Por debajo de 900px esto no aplica: el CSS ya
-// oculta <nav> y lo reemplaza por el panel del menú hamburguesa (que
-// siempre muestra TODOS los links, sin recorte), así que ahí no hace falta
-// medir nada.
-function fitTopbarNav() {
-  const nav = document.getElementById('topbarNav');
-  const moreWrap = document.getElementById('navMoreWrap');
-  const moreMenu = document.getElementById('navMoreMenu');
-  if (!nav || !moreWrap) return;
-  if (window.innerWidth <= 900) {
-    // Modo hamburguesa: se devuelven todos los links "Más" a la barra (en
-    // ese panel entran todos, no hace falta recortar) y se esconde "Más".
-    while (moreMenu.firstChild) nav.insertBefore(moreMenu.firstChild, moreWrap);
-    moreWrap.style.display = 'none';
-    return;
-  }
-  // Se devuelven primero todos los links que estaban en "Más" a la barra
-  // principal, para volver a medir desde cero (si la ventana se agrandó,
-  // puede que ahora entren todos).
-  while (moreMenu.firstChild) nav.insertBefore(moreMenu.firstChild, moreWrap);
-  moreWrap.style.display = 'none';
-
-  // ":scope > a" (no descendientes): los <a> que ya están adentro de
-  // #navMoreMenu NO cuentan como "visibles en la barra".
-  const links = () => [...nav.querySelectorAll(':scope > a[data-href]')];
-  let guard = 0; // nunca debería hacer falta más vueltas que links hay, pero por si acaso no queda colgado
-  while (nav.scrollWidth > nav.clientWidth + 1 && links().length > 0 && guard < 50) {
-    guard++;
-    moreWrap.style.display = 'inline-flex';
-    const visible = links();
-    const last = visible[visible.length - 1];
-    moreMenu.insertBefore(last, moreMenu.firstChild);
-  }
-}
+// Se conserva por compatibilidad (ya no hay barra horizontal que recortar).
+function fitTopbarNav() {}
 
 const BRAND_LOGO_CACHE_KEY = 'cg_logo_cache_v1';
-function brandLogoInitialHtml() {
+function brandLogoHtml(url, onDark) {
+  if (!url) return 'Cine Gestión';
+  const img = `<img src="${url}" alt="Logo" class="brand-logo-img" />`;
+  // Sobre la cabina oscura el logo va en un marco claro para que se lea.
+  return onDark ? `<span class="brand-logo-frame">${img}</span>` : img;
+}
+function brandLogoInitialHtml(onDark = false) {
   let cached = null;
   try { cached = localStorage.getItem(BRAND_LOGO_CACHE_KEY); } catch { /* localStorage no disponible */ }
-  if (cached === 'none') return '🎬 Cine Gestión';
-  if (cached) return `<img src="${cached}" alt="Logo" class="brand-logo-img" />`;
-  // Todavía no sabemos si hay logo configurado: ni texto ni imagen, para no
-  // mostrar algo que después haya que reemplazar (eso es justamente el
-  // parpadeo que se busca eliminar). Un espacio en blanco del mismo alto es
-  // imperceptible y dura, como máximo, un solo primer load.
+  if (cached === 'none') return 'Cine Gestión';
+  if (cached) return brandLogoHtml(cached, onDark);
   return '<span class="brand-placeholder">&nbsp;</span>';
 }
 
@@ -1047,31 +1093,183 @@ async function applyBrandLogo() {
   try {
     const { logo_data_url } = await Api.settings();
     try { localStorage.setItem(BRAND_LOGO_CACHE_KEY, logo_data_url || 'none'); } catch { /* localStorage no disponible */ }
-    const brand = document.getElementById('brandLogo');
-    if (!brand) return;
-    if (logo_data_url) {
-      // Evita re-pintar si ya se había mostrado el mismo logo desde caché.
-      const currentImg = brand.querySelector('img.brand-logo-img');
-      if (!currentImg || currentImg.src !== logo_data_url) {
-        brand.innerHTML = `<img src="${logo_data_url}" alt="Logo" class="brand-logo-img" />`;
+    for (const [id, onDark] of [['brandLogo', true], ['brandLogoTop', false]]) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      const currentImg = el.querySelector('img.brand-logo-img');
+      if (logo_data_url) {
+        if (!currentImg || currentImg.src !== logo_data_url) el.innerHTML = brandLogoHtml(logo_data_url, onDark);
+      } else if (!currentImg) {
+        el.textContent = 'Cine Gestión';
       }
-    } else if (!brand.querySelector('img.brand-logo-img')) {
-      brand.textContent = '🎬 Cine Gestión';
     }
   } catch { /* si falla, se queda con lo que ya se mostró desde la caché */ }
 }
 
 async function refreshNotifBadge() {
-  const badge = document.getElementById('notifBadge');
-  if (!badge) return;
+  const badges = [document.getElementById('notifBadge'), document.getElementById('notifBadgeTop')].filter(Boolean);
+  if (badges.length === 0) return;
   try {
-    const list = await Api.notifications();
-    const unread = list.filter((n) => !n.read_at).length;
-    if (unread > 0) {
+    const list = await Api.notifications({ vista: 'pendientes' });
+    const unread = list.length;
+    for (const badge of badges) {
       badge.textContent = unread > 9 ? '9+' : String(unread);
-      badge.style.display = 'inline-flex';
-    } else {
-      badge.style.display = 'none';
+      badge.style.display = unread > 0 ? 'inline-flex' : 'none';
+      badge.setAttribute('aria-label', `${unread} sin leer`);
     }
   } catch { /* silencioso */ }
+}
+
+// ---------------------------------------------------------------------
+// Ronda 21, punto 8: avisos (toast) y confirmaciones propias, en vez de
+// los cuadros nativos del navegador (que cortan el flujo y no siguen el
+// estilo de la app). showToast no bloquea; confirmDialog devuelve una
+// Promise<boolean>.
+// ---------------------------------------------------------------------
+function showToast(message, type = 'info', ms = 4500) {
+  let stack = document.getElementById('toastStack');
+  if (!stack) {
+    stack = document.createElement('div');
+    stack.id = 'toastStack';
+    stack.className = 'toast-stack';
+    stack.setAttribute('role', 'status');
+    stack.setAttribute('aria-live', 'polite');
+    document.body.appendChild(stack);
+  }
+  const t = document.createElement('div');
+  t.className = `toast ${type}`;
+  if (type === 'error') t.setAttribute('role', 'alert');
+  t.innerHTML = `<span class="toast-text"></span><button type="button" class="toast-close" aria-label="Cerrar aviso">&times;</button>`;
+  t.querySelector('.toast-text').textContent = String(message ?? '');
+  const remove = () => t.remove();
+  t.querySelector('.toast-close').addEventListener('click', remove);
+  stack.appendChild(t);
+  if (ms) setTimeout(remove, ms);
+  return t;
+}
+
+// Los alert() que todavía quedan en algunas pantallas pasan a mostrarse
+// como aviso propio (no bloqueante), con el mismo texto de siempre.
+window.alert = (message) => { showToast(message, /error|no se pudo|no ten[eé]s|inv[aá]lid|obligatori/i.test(String(message)) ? 'error' : 'info'); };
+
+function confirmDialog({ title = '¿Confirmás?', message = '', confirmText = 'Confirmar', cancelText = 'Cancelar', danger = false } = {}) {
+  return new Promise((resolve) => {
+    const previous = document.activeElement;
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop';
+    backdrop.innerHTML = `
+      <div class="modal confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmText">
+        <h3 id="confirmTitle"></h3>
+        <div class="confirm-text" id="confirmText"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn secondary" data-act="cancel"></button>
+          <button type="button" class="btn ${danger ? 'danger' : ''}" data-act="ok"></button>
+        </div>
+      </div>`;
+    backdrop.querySelector('#confirmTitle').textContent = title;
+    backdrop.querySelector('#confirmText').textContent = message;
+    backdrop.querySelector('[data-act="cancel"]').textContent = cancelText;
+    backdrop.querySelector('[data-act="ok"]').textContent = confirmText;
+    function done(value) {
+      backdrop.remove();
+      document.removeEventListener('keydown', onKey, true);
+      if (previous && previous.focus) previous.focus();
+      resolve(value);
+    }
+    function onKey(e) {
+      if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); done(false); }
+    }
+    backdrop.querySelector('[data-act="cancel"]').addEventListener('click', () => done(false));
+    backdrop.querySelector('[data-act="ok"]').addEventListener('click', () => done(true));
+    backdrop.addEventListener('click', (e) => { if (e.target === backdrop) done(false); });
+    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(backdrop);
+    backdrop.querySelector('[data-act="cancel"]').focus();
+  });
+}
+
+// ---------------------------------------------------------------------
+// Ronda 21, punto 8 (accesibilidad): comportamiento común de teclado.
+//  - Escape cierra el modal o panel lateral que esté arriba de todo
+//    (usando su propio botón de cerrar/cancelar, así corre la misma lógica
+//    que con el mouse).
+//  - Tarjetas y filas que se abren con un clic también se abren con
+//    Enter/Espacio, y se pueden alcanzar con Tab.
+//  - Los botones de cerrar sin texto reciben un nombre accesible.
+// ---------------------------------------------------------------------
+const CLICKABLE_SELECTOR = '.card[data-task-id], .card[data-id], .maint-card[data-id], .m-card[data-id], .list-table tr[data-id], .list-table tr[data-task-id], .clickable-row, .day-item-row, .cal-cell:not(.empty)';
+function enhanceAccessibility(root = document) {
+  root.querySelectorAll(CLICKABLE_SELECTOR).forEach((el) => {
+    if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '0');
+  });
+  root.querySelectorAll('.drawer-close:not([aria-label]), .toast-close:not([aria-label])').forEach((el) => el.setAttribute('aria-label', 'Cerrar'));
+  root.querySelectorAll('.modal:not([role]), .drawer:not([role])').forEach((el) => { el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); });
+  root.querySelectorAll('img:not([alt])').forEach((el) => el.setAttribute('alt', ''));
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    const layers = [...document.querySelectorAll('.lightbox-backdrop, .drawer-backdrop, .modal-backdrop')]
+      .filter((el) => el.offsetParent !== null || getComputedStyle(el).position === 'fixed' && getComputedStyle(el).display !== 'none');
+    const top = layers[layers.length - 1];
+    if (!top) return;
+    if (top.classList.contains('lightbox-backdrop')) { top.remove(); return; }
+    const closer = top.querySelector('.drawer-close, [id$="CancelBtn"], [id$="CloseBtn"], [data-act="cancel"], .modal-actions .btn.secondary');
+    if (closer) { e.preventDefault(); closer.click(); }
+    return;
+  }
+  if ((e.key === 'Enter' || e.key === ' ') && e.target instanceof Element && e.target.matches(CLICKABLE_SELECTOR)) {
+    e.preventDefault();
+    e.target.click();
+  }
+});
+if (typeof MutationObserver !== 'undefined') {
+  const obs = new MutationObserver(debounce(() => enhanceAccessibility(), 60));
+  document.addEventListener('DOMContentLoaded', () => {
+    enhanceAccessibility();
+    obs.observe(document.body, { childList: true, subtree: true });
+  });
+}
+
+// ---------------------------------------------------------------------
+// Ronda 21: paginación común para tablas (Usuarios, Registro de
+// movimientos, Controles). `state` = { page, pageSize, total }.
+// ---------------------------------------------------------------------
+function renderPager(container, { page, pageSize, total }, onChange) {
+  if (!container) return;
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const from = total === 0 ? 0 : (page - 1) * pageSize + 1;
+  const to = Math.min(total, page * pageSize);
+  container.innerHTML = total <= pageSize ? (total ? `<span>${total} resultado${total === 1 ? '' : 's'}</span>` : '') : `
+    <span>Mostrando ${from}–${to} de ${total}</span>
+    <div class="pager-buttons">
+      <button type="button" class="btn secondary small" data-p="prev" ${page <= 1 ? 'disabled' : ''} aria-label="Página anterior">‹ Anterior</button>
+      <span class="pager-page">Página ${page} de ${pages}</span>
+      <button type="button" class="btn secondary small" data-p="next" ${page >= pages ? 'disabled' : ''} aria-label="Página siguiente">Siguiente ›</button>
+    </div>`;
+  container.className = 'pager';
+  container.querySelectorAll('[data-p]').forEach((b) => b.addEventListener('click', () => {
+    onChange(b.dataset.p === 'prev' ? Math.max(1, page - 1) : Math.min(pages, page + 1));
+  }));
+}
+
+// Fechas "mes/año" (AAAA-MM-01) <-> "MM/AAAA" y <input type="month">.
+function fmtMonth(iso) {
+  if (!iso) return '';
+  const [y, m] = String(iso).split('-');
+  return y && m ? `${m}/${y}` : String(iso);
+}
+function monthInputValue(iso) { return iso ? String(iso).slice(0, 7) : ''; }
+
+// Texto de una etiqueta de estado, con su clase de color.
+const STATUS_TAG_CLASS = {
+  VIGENTE: 'ok', 'POR VENCER': 'warn', VENCIDO: 'bad', 'SIN DATO': 'neutral',
+  OK: 'ok', 'NO FUNCIONA': 'bad', 'NO APLICA': 'neutral', 'AL LÍMITE': 'warn', 'SIN MEDIDOR': 'neutral',
+  NUEVO: 'ok', USADO: 'info', 'FUERA DE USO/ROTO': 'bad',
+  'EN UBICACIÓN': 'ok', FALTANTE: 'bad', 'RETIRADO PARA RECARGA': 'warn',
+  RESUELTO: 'ok', PENDIENTE: 'warn', PREVENTIVO: 'info', CORRECTIVO: 'warn',
+  ENTREGA: 'info', 'DEVOLUCIÓN': 'warn', 'REASIGNACIÓN': 'neutral', BAJA: 'bad',
+};
+function statusTag(value, label) {
+  if (!value) return '<span class="muted">—</span>';
+  return `<span class="tag ${STATUS_TAG_CLASS[value] || 'neutral'}">${escapeHtml(label || value)}</span>`;
 }

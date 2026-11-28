@@ -12,6 +12,28 @@ const { validateImageDataUrl } = require('../image-validate');
 // pasaba con las Áreas/Sucursales borrables de Operaciones).
 const MAINT_AREAS = ['Cocina', 'Cabina', 'Oficina', 'Pasillos', 'Salas', 'Baños', 'Cuarto de aseo', 'Depósito', 'Lobby'];
 const MAINT_PRIORITIES = ['baja', 'media', 'alta'];
+// Ronda 21: estados de una tarea de Mantenimiento. En pantalla 'asignada'
+// se muestra como "En curso" (mismo valor guardado de siempre, para no
+// tener que reconstruir la tabla ni tocar los registros existentes).
+const MAINT_STATUSES = ['pendiente', 'asignada', 'finalizada'];
+
+// Ronda 21: historial de cambios de estado (incluida la reversión de una
+// finalizada). `q` es db o la transacción en curso.
+async function recordStatusChange(q, reportId, oldStatus, newStatus, userId, note) {
+  await q.run(
+    'INSERT INTO maintenance_status_history (maintenance_report_id, old_status, new_status, changed_by, note) VALUES (?, ?, ?, ?, ?)',
+    [reportId, oldStatus || null, newStatus, userId || null, note || null]
+  );
+}
+
+// Ronda 21, punto 1.2: "archivadas" = finalizadas (archivado lógico, sin
+// borrar nada). ?estado=activas | archivadas; sin el parámetro se devuelve
+// todo, como antes (para no romper a ningún otro consumidor de la API).
+function estadoClause(estado) {
+  if (estado === 'activas') return "m.status != 'finalizada'";
+  if (estado === 'archivadas') return "m.status = 'finalizada'";
+  return null;
+}
 
 // Ronda 5: límites para las fotos de mantenimiento (inicial y de
 // finalización). MAX_PHOTO_BYTES es por imagen YA comprimida en el
@@ -94,6 +116,12 @@ async function loadReportDetail(id) {
   );
   report.images = images.filter((i) => i.kind === 'inicial');
   report.completion_images = images.filter((i) => i.kind === 'finalizacion');
+  report.status_history = await db.all(
+    `SELECT h.id, h.old_status, h.new_status, h.note, h.created_at, u.name AS changed_by_name
+     FROM maintenance_status_history h LEFT JOIN users u ON u.id = h.changed_by
+     WHERE h.maintenance_report_id = ? ORDER BY h.id DESC`,
+    [id]
+  );
   return report;
 }
 
@@ -141,11 +169,12 @@ function register(router) {
     const user = requireAuth(req, res);
     if (!user) return;
 
+    const estadoSql = estadoClause(req.query.estado);
     if (user.role === 'staff_mantenimiento') {
       const reports = await db.all(
         `SELECT m.*, s.name AS sucursal_name FROM maintenance_reports m
          LEFT JOIN sucursales s ON s.id = m.sucursal_id
-         WHERE m.assigned_to = ? ORDER BY m.created_at DESC, m.id DESC`,
+         WHERE m.assigned_to = ?${estadoSql ? ` AND ${estadoSql}` : ''} ORDER BY m.created_at DESC, m.id DESC`,
         [user.id]
       );
       res.json(reports);
@@ -155,6 +184,7 @@ function register(router) {
 
     const clauses = [];
     const params = [];
+    if (estadoSql) clauses.push(estadoSql);
     if (roles.MAINT_SCOPED_VIEW_ROLES.includes(user.role)) {
       const allowed = await userSucursalIds(user.id);
       if (allowed.length === 0) { res.json([]); return; }
@@ -305,23 +335,88 @@ function register(router) {
     if (scheduled_date !== undefined) { fields.push('scheduled_date = ?'); params.push(scheduled_date || null); }
     if (due_date !== undefined) { fields.push('due_date = ?'); params.push(due_date || null); }
     if (manager_notes !== undefined) { fields.push('manager_notes = ?'); params.push(manager_notes || null); }
-    if (assigned_to !== undefined) {
+    // Ronda 21, punto 1.1: el estado de una tarea FINALIZADA solo se cambia
+    // por PATCH /api/maintenance/:id/status (que además limpia la evidencia
+    // de finalización de forma coherente). Antes, reasignar una tarea ya
+    // finalizada la volvía a "asignada" acá mismo, dejando la foto de
+    // finalización y completed_at colgando en una tarea "activa".
+    const isFinished = report.status === 'finalizada';
+    const assignmentChanged = assigned_to !== undefined
+      && Number(assigned_to || 0) !== Number(report.assigned_to || 0);
+    if (assigned_to !== undefined && assignmentChanged) {
       if (assigned_to) {
         const staffUser = await db.get('SELECT * FROM users WHERE id = ? AND role = ? AND active = 1', [assigned_to, 'staff_mantenimiento']);
         if (!staffUser) { res.json({ error: 'Elegí un integrante del Staff de Mantenimiento válido' }, 400); return; }
         fields.push('assigned_to = ?'); params.push(assigned_to);
         fields.push('assigned_at = ?'); params.push(new Date().toISOString());
-        fields.push(`status = 'asignada'`);
+        if (!isFinished) fields.push(`status = 'asignada'`);
       } else {
         fields.push('assigned_to = NULL');
         fields.push('assigned_at = NULL');
-        fields.push(`status = 'pendiente'`);
+        if (!isFinished) fields.push(`status = 'pendiente'`);
       }
     }
     if (fields.length === 0) { res.json({ ok: true }); return; }
     params.push(report.id);
     await db.run(`UPDATE maintenance_reports SET ${fields.join(', ')} WHERE id = ?`, params);
+    if (assignmentChanged && !isFinished) {
+      const newStatus = assigned_to ? 'asignada' : 'pendiente';
+      if (newStatus !== report.status) {
+        await recordStatusChange(db, report.id, report.status, newStatus, user.id, assigned_to ? 'Asignada a Staff' : 'Sin asignar');
+      }
+    }
     res.json({ ok: true });
+  });
+
+  // Ronda 21, punto 1.1 / 1.2: cambio de estado manual por Gerencia de
+  // Mantenimiento / Administración (MAINT_STATUS_CHANGE_ROLES), SIN foto
+  // obligatoria — la exigencia de foto del Staff de Mantenimiento no cambia
+  // (sigue en POST /:id/complete).
+  //
+  // Reversión (Finalizada -> Pendiente / En curso): la tarea vuelve a la
+  // tabla de activas y se invalida SOLO su evidencia de finalización —
+  // las filas de maintenance_report_images con kind = 'finalizacion' y la
+  // "foto de portada" completion_photo_data_url — en la misma transacción,
+  // para que nunca quede una referencia a una foto que ya no existe. Las
+  // fotos iniciales, observaciones, fechas, asignación, evaluaciones y el
+  // resto del historial se conservan. Una futura finalización por Staff
+  // vuelve a exigir (y guardar) su propia foto, como siempre.
+  router.patch('/api/maintenance/:id/status', async (req, res) => {
+    const user = requireRole(req, res, roles.MAINT_STATUS_CHANGE_ROLES);
+    if (!user) return;
+    const { status, note } = req.body || {};
+    if (!MAINT_STATUSES.includes(status)) { res.json({ error: 'Estado inválido' }, 400); return; }
+    const report = await db.get('SELECT * FROM maintenance_reports WHERE id = ?', [req.params.id]);
+    if (!report) { res.json({ error: 'No encontrada' }, 404); return; }
+    if (report.status === status) { res.json({ ok: true, unchanged: true }); return; }
+
+    const now = new Date().toISOString();
+    const reverting = report.status === 'finalizada';
+    let removedEvidence = 0;
+    await db.transaction(async (tx) => {
+      if (status === 'finalizada') {
+        await tx.run(`UPDATE maintenance_reports SET status = 'finalizada', completed_at = ? WHERE id = ?`, [now, report.id]);
+      } else if (reverting) {
+        const countRow = await tx.get(
+          `SELECT COUNT(*) AS c FROM maintenance_report_images WHERE maintenance_report_id = ? AND kind = 'finalizacion'`,
+          [report.id]
+        );
+        removedEvidence = Number(countRow.c) || 0;
+        await tx.run(`DELETE FROM maintenance_report_images WHERE maintenance_report_id = ? AND kind = 'finalizacion'`, [report.id]);
+        await tx.run(
+          'UPDATE maintenance_reports SET status = ?, completed_at = NULL, completion_photo_data_url = NULL WHERE id = ?',
+          [status, report.id]
+        );
+      } else {
+        await tx.run('UPDATE maintenance_reports SET status = ? WHERE id = ?', [status, report.id]);
+      }
+      const autoNote = reverting
+        ? `Finalización revertida${removedEvidence ? ` (se quitaron ${removedEvidence} foto(s) de evidencia de finalización)` : ''}`
+        : null;
+      const fullNote = [autoNote, (note || '').trim() || null].filter(Boolean).join(' · ') || null;
+      await recordStatusChange(tx, report.id, report.status, status, user.id, fullNote);
+    });
+    res.json({ ok: true, reverted: reverting, removed_evidence: removedEvidence });
   });
 
   // Staff de Mantenimiento: marcar como finalizada (con observación final
@@ -345,6 +440,9 @@ function register(router) {
       [new Date().toISOString(), (staff_notes || '').trim() || null, photos[0], report.id]
     );
     await insertImages(report.id, photos, 'finalizacion', user.id);
+    if (report.status !== 'finalizada') {
+      await recordStatusChange(db, report.id, report.status, 'finalizada', user.id, 'Finalizada por Staff con foto de evidencia');
+    }
     res.json({ ok: true });
   });
 

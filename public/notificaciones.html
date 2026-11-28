@@ -10,28 +10,31 @@
 <div class="topbar" id="topbar"></div>
 <div class="container">
   <h1>Notificaciones</h1>
+  <p class="page-sub">Newsletters de Gerencia y avisos del Calendario. Al leer una notificación pasa a "Leídas"; no se borra.</p>
 
-  <div class="view-toggle" id="notifTabs" style="margin-bottom:16px;">
-    <button data-tab="recibidas" class="active">Recibidas</button>
-    <button data-tab="enviar" id="tabEnviarBtn" style="display:none;">Enviar</button>
-    <button data-tab="enviadas" id="tabEnviadasBtn" style="display:none;">Enviadas</button>
+  <!-- Ronda 21, punto 6.1: Pendientes (sin leer) y Leídas (archivo). -->
+  <div class="tabs" role="tablist" id="notifTabs" aria-label="Notificaciones">
+    <button role="tab" data-tab="pendientes" class="active" aria-selected="true">Pendientes <span class="filter-count" id="pendCount" style="display:none;"></span></button>
+    <button role="tab" data-tab="leidas" aria-selected="false">Leídas</button>
+    <button role="tab" data-tab="enviar" id="tabEnviarBtn" style="display:none;" aria-selected="false">Enviar newsletter</button>
+    <button role="tab" data-tab="enviadas" id="tabEnviadasBtn" style="display:none;" aria-selected="false">Enviadas</button>
   </div>
 
-  <div id="panelRecibidas">
+  <div id="panelRecibidas" role="tabpanel">
     <div id="receivedList"></div>
-    <div class="empty-state" id="receivedEmpty" style="display:none">No tenés notificaciones todavía.</div>
+    <div class="empty-state" id="receivedEmpty" style="display:none"></div>
   </div>
 
-  <div id="panelEnviar" style="display:none;">
-    <div class="card-panel" style="max-width:520px;">
-      <div class="field"><label>Título</label><input type="text" id="nTitle" /></div>
-      <div class="field"><label>Mensaje (opcional)</label><textarea id="nBody"></textarea></div>
+  <div id="panelEnviar" style="display:none;" role="tabpanel">
+    <div class="card-panel" style="max-width:560px;">
+      <div class="field"><label for="nTitle">Título<span class="req" aria-hidden="true">*</span></label><input type="text" id="nTitle" maxlength="160" /></div>
+      <div class="field"><label for="nBody">Mensaje (opcional)</label><textarea id="nBody"></textarea></div>
       <div class="field">
-        <label>Destinatarios</label>
+        <span class="label">Destinatarios<span class="req" aria-hidden="true">*</span></span>
         <div id="recipientsWrap"></div>
       </div>
-      <div class="error-msg" id="nError"></div>
-      <button class="btn" id="sendNotifBtn">Enviar notificación</button>
+      <div class="error-msg" id="nError" role="alert"></div>
+      <button class="btn" id="sendNotifBtn">Enviar newsletter</button>
     </div>
   </div>
 
@@ -66,44 +69,76 @@ let recipientsMs = null;
     document.getElementById('sendNotifBtn').addEventListener('click', withButtonLoading(document.getElementById('sendNotifBtn'), 'Enviando…', sendNotif));
   }
 
-  document.querySelectorAll('#notifTabs button').forEach((btn) => {
+  document.querySelectorAll('#notifTabs [role="tab"]').forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
 
   await loadReceived();
 })();
 
+let receivedVista = 'pendientes';
 function switchTab(tab) {
-  document.querySelectorAll('#notifTabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
-  document.getElementById('panelRecibidas').style.display = tab === 'recibidas' ? 'block' : 'none';
+  document.querySelectorAll('#notifTabs [role="tab"]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tab === tab);
+    b.setAttribute('aria-selected', String(b.dataset.tab === tab));
+  });
+  const received = tab === 'pendientes' || tab === 'leidas';
+  document.getElementById('panelRecibidas').style.display = received ? 'block' : 'none';
   document.getElementById('panelEnviar').style.display = tab === 'enviar' ? 'block' : 'none';
   document.getElementById('panelEnviadas').style.display = tab === 'enviadas' ? 'block' : 'none';
+  if (received) { receivedVista = tab; loadReceived(); }
   if (tab === 'enviadas') loadSent();
 }
 
+const NOTIF_CATEGORY_LABEL = { newsletter: 'Newsletter', calendario: 'Calendario' };
+
+// Marca como leída (pasa al archivo "Leídas" de esta persona).
+async function archiveNotification(id) {
+  await Api.markNotificationRead(id);
+  await refreshNotifBadge();
+  updatePendingCount();
+}
+async function updatePendingCount() {
+  try {
+    const n = (await Api.notifications({ vista: 'pendientes' })).length;
+    const el = document.getElementById('pendCount');
+    el.textContent = n;
+    el.style.display = n ? 'inline-flex' : 'none';
+  } catch { /* silencioso */ }
+}
+
 async function loadReceived() {
-  const list = await Api.notifications();
   const wrap = document.getElementById('receivedList');
-  document.getElementById('receivedEmpty').style.display = list.length === 0 ? 'block' : 'none';
+  wrap.innerHTML = '<div class="loading-state">Cargando…</div>';
+  const list = await Api.notifications({ vista: receivedVista });
+  updatePendingCount();
+  const empty = document.getElementById('receivedEmpty');
+  empty.style.display = list.length === 0 ? 'block' : 'none';
+  empty.innerHTML = receivedVista === 'pendientes'
+    ? '<strong>Estás al día</strong>No tenés notificaciones sin leer. Las que ya leíste están en "Leídas".'
+    : '<strong>Todavía no hay notificaciones leídas</strong>Cuando leas una, queda guardada acá.';
   wrap.innerHTML = list.map((n) => `
     <div class="card-panel notif-item ${n.read_at ? '' : 'unread'}" data-id="${n.id}">
-      <div class="notif-head" style="display:flex; justify-content:space-between; gap:10px; cursor:${n.can_reply ? 'pointer' : 'default'};">
-        <strong>${n.read_at ? '' : '🔵 '}${escapeHtml(n.title)}</strong>
-        <span style="color:var(--muted); font-size:12px; white-space:nowrap;">${fmtDateTime(n.created_at)}</span>
+      <div class="notif-head" style="display:flex; justify-content:space-between; gap:10px; cursor:${n.can_reply ? 'pointer' : 'default'};" ${n.can_reply ? 'tabindex="0" role="button" aria-label="Ver conversación"' : ''}>
+        <span class="notif-title">${escapeHtml(n.title)}</span>
+        <span class="muted nowrap" style="font-size:12px;">${fmtDateTime(n.created_at)}</span>
       </div>
-      ${n.body ? `<div style="margin-top:6px; font-size:14px;">${escapeHtml(n.body)}</div>` : ''}
-      <div style="margin-top:8px; color:var(--muted); font-size:12px;">De: ${escapeHtml(n.sender_name || 'Sistema')} ${n.read_at ? `· Leída ${fmtDateTime(n.read_at)}` : ''}</div>
+      ${n.body ? `<div class="desc-readonly" style="margin-top:6px;">${linkifyHtml(n.body)}</div>` : ''}
+      <div class="notif-meta">
+        <span class="tag ${n.category === 'calendario' ? 'info' : 'neutral'}">${NOTIF_CATEGORY_LABEL[n.category] || 'Aviso'}</span>
+        <span>De: ${escapeHtml(n.sender_name || 'Sistema')}</span>
+        ${n.read_at ? `<span>Leída el ${fmtDateTime(n.read_at)}</span>` : ''}
+      </div>
 
-      ${n.related_event_id ? `<button class="btn secondary small viewEventBtn" data-event-id="${n.related_event_id}" style="margin-top:8px;">📅 Ver evento completo</button>` : ''}
-      ${n.task_id ? `<button class="btn secondary small viewTaskBtn" data-task-id="${n.task_id}" style="margin-top:8px;">✓ Ver tarea</button>` : ''}
-
-      ${n.can_react ? `
-        <div style="margin-top:10px; display:flex; gap:8px;">
-          <button class="btn secondary small reactBtn ${n.reaction === 'up' ? 'active' : ''}" data-id="${n.id}" data-reaction="up">👍</button>
-          <button class="btn secondary small reactBtn ${n.reaction === 'down' ? 'active' : ''}" data-id="${n.id}" data-reaction="down">👎</button>
-          ${n.reaction ? `<span style="color:var(--muted); font-size:12px; align-self:center;">Ya respondiste</span>` : ''}
-        </div>
-      ` : ''}
+      <div class="notif-actions">
+        ${n.related_event_id ? `<button class="btn secondary small viewEventBtn" data-event-id="${n.related_event_id}">Ver evento</button>` : ''}
+        ${n.can_react ? `
+          <button class="btn secondary small reactBtn ${n.reaction === 'up' ? 'active' : ''}" data-id="${n.id}" data-reaction="up" aria-label="Me gusta" aria-pressed="${n.reaction === 'up'}">👍</button>
+          <button class="btn secondary small reactBtn ${n.reaction === 'down' ? 'active' : ''}" data-id="${n.id}" data-reaction="down" aria-label="No me gusta" aria-pressed="${n.reaction === 'down'}">👎</button>
+          ${n.reaction ? '<span class="muted" style="font-size:12px;">Ya respondiste</span>' : ''}
+        ` : ''}
+        ${!n.read_at ? `<button class="btn small markReadBtn ml-auto" data-id="${n.id}">Marcar como leída</button>` : ''}
+      </div>
 
       ${n.can_reply ? `
         <div class="notif-thread" id="thread-${n.id}" style="display:none; margin-top:12px; padding-top:10px; border-top:1px solid var(--border);">
@@ -123,9 +158,12 @@ async function loadReceived() {
       const id = item.dataset.id;
       const n = list.find((x) => String(x.id) === id);
       if (!n.can_reply) return;
+      // Abrir la conversación cuenta como leerla: se archiva (queda
+      // visible acá hasta recargar, para poder responder).
       if (n.read_at === null || n.read_at === undefined) {
-        await Api.markNotificationRead(id);
-        await refreshNotifBadge();
+        await archiveNotification(id);
+        n.read_at = new Date().toISOString();
+        item.classList.remove('unread');
       }
       const thread = document.getElementById(`thread-${id}`);
       const opening = thread.style.display === 'none';
@@ -139,20 +177,27 @@ async function loadReceived() {
       try { await showEventDetail(btn.dataset.eventId); } catch (err) { alert(err.message); }
     });
   });
-  wrap.querySelectorAll('.viewTaskBtn').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
+  wrap.querySelectorAll('.markReadBtn').forEach((btn) => {
+    btn.addEventListener('click', withButtonLoading(btn, 'Guardando…', async (e) => {
       e.stopPropagation();
-      TaskDetail.open(Number(btn.dataset.taskId), currentUser, {});
-    });
+      try {
+        await archiveNotification(btn.dataset.id);
+        btn.closest('.notif-item').remove();
+        if (!wrap.querySelector('.notif-item')) await loadReceived();
+        showToast('Movida a "Leídas".', 'success');
+      } catch (err) { showToast(err.message, 'error'); }
+    }));
   });
   wrap.querySelectorAll('.reactBtn').forEach((btn) => {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
       try {
+        // Reaccionar cuenta como lectura: también pasa a "Leídas".
         await Api.reactToNotification(btn.dataset.id, btn.dataset.reaction);
         await loadReceived();
         await refreshNotifBadge();
-      } catch (err) { alert(err.message); }
+        if (receivedVista === 'pendientes') showToast('Respuesta enviada. La notificación pasó a "Leídas".', 'success');
+      } catch (err) { showToast(err.message, 'error'); }
     });
   });
   wrap.querySelectorAll('.sendReplyBtn').forEach((btn) => {
@@ -169,7 +214,7 @@ async function loadReceived() {
       } catch (err) { alert(err.message); }
     }));
   });
-  wrap.querySelectorAll('.notif-thread, .replyInput, .sendReplyBtn, .reactBtn, .viewEventBtn, .viewTaskBtn').forEach((el) => {
+  wrap.querySelectorAll('.notif-thread, .replyInput, .sendReplyBtn, .reactBtn, .viewEventBtn, .markReadBtn').forEach((el) => {
     el.addEventListener('click', (e) => e.stopPropagation());
   });
 }
@@ -316,6 +361,7 @@ async function sendNotif() {
     document.getElementById('nBody').value = '';
     recipientsMs.setSelected([]);
     errorMsg.textContent = '';
+    showToast('Newsletter enviada.', 'success');
     switchTab('enviadas');
   } catch (err) { errorMsg.textContent = err.message; }
 }

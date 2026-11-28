@@ -10,11 +10,11 @@
 <div class="topbar" id="topbar"></div>
 <div class="container">
   <div class="board-toolbar">
-    <h1 id="calTitle" style="margin:0">Calendario</h1>
-    <div style="display:flex; gap:10px; align-items:center;">
-      <button class="btn secondary small" id="prevMonthBtn">&larr; Mes anterior</button>
+    <h1 id="calTitle" style="margin:0" aria-live="polite">Calendario</h1>
+    <div class="toolbar-actions">
+      <button class="btn secondary small" id="prevMonthBtn" aria-label="Mes anterior">&larr; Anterior</button>
       <button class="btn secondary small" id="todayBtn">Hoy</button>
-      <button class="btn secondary small" id="nextMonthBtn">Mes siguiente &rarr;</button>
+      <button class="btn secondary small" id="nextMonthBtn" aria-label="Mes siguiente">Siguiente &rarr;</button>
       <button class="btn" id="newEventBtn" style="display:none;">+ Nuevo evento</button>
     </div>
   </div>

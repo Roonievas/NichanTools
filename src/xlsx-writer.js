@@ -161,7 +161,17 @@ const OFFICE_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relati
 
 // sheets: [{ name: 'Operaciones', rows: [[...header], [...row1], ...] }]
 function buildXlsxBuffer(sheets) {
-  const safeSheets = sheets.map((s) => ({ ...s, name: (s.name || 'Hoja').slice(0, 31) }));
+  // Ronda 21: Excel rechaza el archivo si un nombre de hoja tiene \ / ? * [ ] :
+  // o si dos hojas quedan con el mismo nombre (pasa al cortar a 31
+  // caracteres). Se reemplazan esos caracteres y se numeran los repetidos.
+  const used = new Set();
+  const safeSheets = sheets.map((s) => {
+    const base = String(s.name || 'Hoja').replace(/[\\/?*[\]:]/g, '-').replace(/^'+|'+$/g, '').trim() || 'Hoja';
+    let name = base.slice(0, 31);
+    for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base.slice(0, 31 - String(n).length - 1)} ${n}`;
+    used.add(name.toLowerCase());
+    return { ...s, name };
+  });
 
   const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="${CT_TYPES}">

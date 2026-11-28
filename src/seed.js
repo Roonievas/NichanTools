@@ -4,6 +4,7 @@
 const db = require('./db');
 const schema = require('./schema');
 const { hashPassword } = require('./auth');
+const { normalizePersonName } = require('./names');
 
 async function upsertArea(name) {
   const existing = await db.get('SELECT * FROM areas WHERE name = ?', [name]);
@@ -48,9 +49,14 @@ async function upsertUser({ name, username, password, role }) {
   // esta migración se marcan aparte, por su contraseña ACTUAL, en
   // backfillMustChangeSeedPassword (schema.js) — no acá, porque esta
   // función ni se llama para una fila que ya existe.
+  // Ronda 21, punto 5.4: los usuarios de arranque tienen nombres
+  // descriptivos ("Supervisor de ejemplo"), no un nombre y apellido reales:
+  // se guardan en MAYÚSCULAS y marcados para completar NOMBRE/APELLIDO
+  // desde Administración (name_review = 1), igual que la migración de los
+  // usuarios existentes.
   const r = await db.run(
-    'INSERT INTO users (name, username, password_hash, role, must_change_password) VALUES (?, ?, ?, ?, 1)',
-    [name, username, hashPassword(password), role]
+    'INSERT INTO users (name, name_original, name_review, username, password_hash, role, must_change_password) VALUES (?, ?, 1, ?, ?, ?, 1)',
+    [normalizePersonName(name), name, username, hashPassword(password), role]
   );
   return r.lastInsertRowid;
 }

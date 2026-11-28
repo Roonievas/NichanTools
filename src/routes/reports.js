@@ -3,6 +3,7 @@ const { requireAuth } = require('../middleware/auth');
 const roles = require('../roles');
 const { buildXlsxBuffer } = require('../xlsx-writer');
 const audit = require('../audit');
+const controlesReports = require('../controles_reports');
 
 // ---------------------------------------------------------------------
 // Reportes: 4 paneles (Tablero de Operaciones, Mi Tablero, Tablero de
@@ -436,24 +437,61 @@ async function fetchObjetivosSheets(user, { from, to, statuses }) {
   ];
 }
 
+// Ronda 21, punto 4: el acceso a cada reporte se valida acá (no solo
+// ocultando la pestaña). Gerente de Mantenimiento ya no ve Operaciones ni
+// Objetivos (roles.REPORTS_OPS_ROLES); sí Mi Tablero, Mantenimiento y los
+// cuatro Controles. El resto de los roles conserva exactamente el acceso
+// que tenía (Operaciones ya excluía a ese rol; Objetivos antes no tenía
+// restricción y ahora es REPORTS_OPS_ROLES = la lista de Reportes sin
+// Gerente de Mantenimiento).
 const MODULES = {
-  operaciones: { fetch: fetchOperacionesRows, toSheet: operacionesToSheetRows, sheetName: 'Operaciones', roles: roles.OPS_MANAGE_ROLES },
+  operaciones: { fetch: fetchOperacionesRows, toSheet: operacionesToSheetRows, sheetName: 'Operaciones', roles: roles.OPS_MANAGE_ROLES.filter((r) => roles.REPORTS_OPS_ROLES.includes(r)) },
   mitablero: { fetch: fetchMiTableroRows, toSheet: miTableroToSheetRows, sheetName: 'MiTablero', roles: roles.PERSONAL_TASK_ROLES },
   mantenimiento: { fetch: fetchMantenimientoRows, toSheet: mantenimientoToSheetRows, sheetName: 'Mantenimiento', roles: null },
-  objetivos: { multi: fetchObjetivosSheets, roles: null },
+  objetivos: { multi: fetchObjetivosSheets, roles: roles.REPORTS_OPS_ROLES },
+  // Ronda 21, punto 2.8: los cuatro Controles (mismo alcance que la sección
+  // Controles: quien puede verla, con sus sucursales).
+  ctl_matafuegos: { multi: controlesReports.matafuegos, roles: roles.CONTROLES_VIEW_ROLES, label: 'Control de matafuegos' },
+  ctl_handys: { multi: controlesReports.handys, roles: roles.CONTROLES_VIEW_ROLES, label: 'Control y entrega de handys' },
+  ctl_maquinarias: { multi: controlesReports.maquinarias, roles: roles.CONTROLES_VIEW_ROLES, label: 'Control preventivo y correctivo de maquinarias' },
+  ctl_luces: { multi: controlesReports.luces, roles: roles.CONTROLES_VIEW_ROLES, label: 'Control de sistemas de luces de emergencia' },
 };
 
+function readFilters(req) {
+  const date = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null);
+  return {
+    from: date(req.query.from),
+    to: date(req.query.to),
+    statuses: parseStatusFilter(req),
+    sucursal_id: Number(req.query.sucursal_id) || null,
+    numero: req.query.numero ? String(req.query.numero).slice(0, 60) : null,
+    codigo: req.query.codigo ? String(req.query.codigo).slice(0, 60) : null,
+    maquina: req.query.maquina ? String(req.query.maquina).slice(0, 80) : null,
+  };
+}
+
+// Qué reportes puede pedir este rol (para armar las pestañas).
+function modulesForRole(role) {
+  return Object.entries(MODULES).filter(([, m]) => !m.roles || m.roles.includes(role)).map(([k]) => k);
+}
+
 function register(router) {
+  router.get('/api/reports/modules', async (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    res.json(modulesForRole(user.role));
+  });
+
   router.get('/api/reports/data', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
     const mod = MODULES[req.query.module];
     if (!mod) { res.json({ error: 'Módulo de reporte inválido' }, 400); return; }
     if (mod.roles && !mod.roles.includes(user.role)) { res.json({ error: 'No tenés acceso a este reporte' }, 403); return; }
-    const filters = { from: req.query.from || null, to: req.query.to || null, statuses: parseStatusFilter(req) };
+    const filters = readFilters(req);
     if (mod.multi) {
       const sheets = await mod.multi(user, filters);
-      res.json({ sheets: sheets.map((s) => ({ name: s.name, header: s.rows[0] || [], rows: s.rows.slice(1) })) });
+      res.json({ sheets: sheets.map((s) => ({ name: s.name, header: s.rows[0] || [], rows: s.rows.slice(1), empty: s.empty || null })) });
       return;
     }
     const rows = await mod.fetch(user, filters);
@@ -467,7 +505,7 @@ function register(router) {
     const mod = MODULES[req.query.module];
     if (!mod) { res.json({ error: 'Módulo de reporte inválido' }, 400); return; }
     if (mod.roles && !mod.roles.includes(user.role)) { res.json({ error: 'No tenés acceso a este reporte' }, 403); return; }
-    const filters = { from: req.query.from || null, to: req.query.to || null, statuses: parseStatusFilter(req) };
+    const filters = readFilters(req);
 
     let sheets;
     if (mod.multi) {

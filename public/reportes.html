@@ -10,32 +10,51 @@
 <div class="topbar" id="topbar"></div>
 <div class="container">
   <h1>Reportes</h1>
+  <p class="page-sub">Elegí un reporte, ajustá los filtros y tocá "Ver reporte". Todos se pueden exportar a Excel.</p>
 
-  <div class="view-toggle" id="moduleTabs" style="margin-bottom:16px;">
-    <button data-module="operaciones" class="active">Operaciones</button>
-    <button data-module="mitablero">Mi Tablero</button>
-    <button data-module="mantenimiento">Mantenimiento</button>
-    <button data-module="objetivos">Objetivos</button>
-  </div>
+  <!-- Ronda 21, punto 4: las pestañas salen de /api/reports/modules (lo que
+       el backend habilita para este rol). Gerente de Mantenimiento no ve
+       Operaciones ni Objetivos; el backend lo valida igual. -->
+  <div class="tabs" role="tablist" id="moduleTabs" aria-label="Reportes disponibles"></div>
 
-  <button class="btn secondary small filter-toggle-btn" id="filterToggleBtn">☰ Filtros</button>
+  <button class="btn secondary small filter-toggle-btn" id="filterToggleBtn" aria-controls="filterBar">Filtros</button>
   <div class="filter-bar" id="filterBar">
-    <div class="field"><label>Desde</label><input type="date" id="rFrom" /></div>
-    <div class="field"><label>Hasta</label><input type="date" id="rTo" /></div>
-    <div class="field">
-      <label>Estado</label>
+    <div class="field" id="fSucursalField" style="display:none;">
+      <label for="rSucursal">Sucursal</label>
+      <select id="rSucursal"><option value="">Todas</option></select>
+    </div>
+    <div class="field"><label for="rFrom">Desde</label><input type="date" id="rFrom" /></div>
+    <div class="field"><label for="rTo">Hasta</label><input type="date" id="rTo" /></div>
+    <div class="field" id="fStatusField">
+      <span class="label">Estado</span>
       <div class="status-checks">
         <label class="status-check-item"><input type="checkbox" class="statusCb" value="completadas" /><span>Completadas</span></label>
         <label class="status-check-item"><input type="checkbox" class="statusCb" value="pendientes" /><span>Pendientes</span></label>
         <label class="status-check-item"><input type="checkbox" class="statusCb" value="en_curso" /><span>En curso</span></label>
       </div>
     </div>
-    <div class="field"><label>&nbsp;</label><button class="btn small" id="runReportBtn">Ver</button></div>
-    <div class="field"><label>&nbsp;</label><button class="btn secondary small" id="exportReportBtn">⬇ Exportar a Excel</button></div>
+    <div class="field" id="fNumeroField" style="display:none;">
+      <label for="rNumero">Historial de un matafuego (N°)</label>
+      <input type="search" id="rNumero" placeholder="Ej: 0-839202" />
+    </div>
+    <div class="field" id="fCodigoField" style="display:none;">
+      <label for="rCodigo">Historial de un código</label>
+      <input type="search" id="rCodigo" placeholder="Ej: AV-E-01" />
+    </div>
+    <div class="field" id="fMaquinaField" style="display:none;">
+      <label for="rMaquina">Historial de una máquina</label>
+      <select id="rMaquina"><option value="">—</option></select>
+    </div>
+    <div class="field"><label>&nbsp;</label>
+      <div class="row tight">
+        <button class="btn" id="runReportBtn">Ver reporte</button>
+        <button class="btn secondary" id="exportReportBtn">Exportar a Excel</button>
+      </div>
+    </div>
   </div>
 
-  <div class="card-panel" id="resultsPanel">
-    <div class="empty-state" id="resultsEmpty">Elegí un módulo y un rango de fechas, y tocá "Ver".</div>
+  <div id="resultsPanel">
+    <div class="card-panel"><div class="empty-state" id="resultsEmpty"><strong>Todavía no hay datos en pantalla</strong>Elegí un reporte y tocá "Ver reporte".</div></div>
     <div id="resultsSheets"></div>
   </div>
 </div>
@@ -44,7 +63,13 @@
 <script src="/js/roles.js"></script>
 <script>
 let currentUser = null;
-let currentModule = 'operaciones';
+let currentModule = null;
+const MODULE_LABEL = {
+  operaciones: 'Operaciones', mitablero: 'Mi Tablero', mantenimiento: 'Mantenimiento', objetivos: 'Objetivos',
+  ctl_matafuegos: 'Matafuegos', ctl_handys: 'Handys', ctl_maquinarias: 'Maquinarias', ctl_luces: 'Luces de emergencia',
+};
+const MODULE_ORDER = ['operaciones', 'mitablero', 'objetivos', 'mantenimiento', 'ctl_matafuegos', 'ctl_handys', 'ctl_maquinarias', 'ctl_luces'];
+const STATUS_MODULES = ['operaciones', 'mitablero', 'mantenimiento'];
 
 (async () => {
   currentUser = await requireSession();
@@ -53,58 +78,88 @@ let currentModule = 'operaciones';
   document.body.classList.add('ready');
   renderTopbar(currentUser, '/reportes.html');
 
-  document.querySelectorAll('#moduleTabs button').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('#moduleTabs button').forEach((b) => b.classList.toggle('active', b === btn));
-      currentModule = btn.dataset.module;
-      document.getElementById('resultsSheets').innerHTML = '';
-      document.getElementById('resultsEmpty').style.display = 'block';
-    });
-  });
-  document.getElementById('filterToggleBtn').addEventListener('click', () => {
-    document.getElementById('filterBar').classList.toggle('open');
-  });
-  document.getElementById('runReportBtn').addEventListener('click', runReport);
+  const modules = (await Api.reportModules()).filter((m) => MODULE_LABEL[m]);
+  modules.sort((a, b) => MODULE_ORDER.indexOf(a) - MODULE_ORDER.indexOf(b));
+  const tabs = document.getElementById('moduleTabs');
+  tabs.innerHTML = modules.map((m) => `<button role="tab" data-module="${m}" aria-selected="false">${escapeHtml(MODULE_LABEL[m])}</button>`).join('');
+  tabs.querySelectorAll('[role="tab"]').forEach((btn) => btn.addEventListener('click', () => selectModule(btn.dataset.module)));
+
+  if (modules.some((m) => m.startsWith('ctl_'))) {
+    try {
+      const meta = await Api.controlesMeta();
+      document.getElementById('rSucursal').innerHTML += meta.sucursales.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
+      document.getElementById('rMaquina').innerHTML += (meta.catalogs.mq_maquina || []).map((c) => `<option value="${escapeHtml(c.value)}">${escapeHtml(c.value)}</option>`).join('');
+    } catch { /* sin sucursales: el filtro queda en "Todas" */ }
+  }
+  const requested = new URLSearchParams(location.search).get('reporte');
+  selectModule(modules.includes(requested) ? requested : modules[0]);
+
+  document.getElementById('filterToggleBtn').addEventListener('click', () => document.getElementById('filterBar').classList.toggle('open'));
+  document.getElementById('runReportBtn').addEventListener('click', withButtonLoading(document.getElementById('runReportBtn'), 'Cargando…', runReport));
   document.getElementById('exportReportBtn').addEventListener('click', exportReport);
 })();
 
-function currentFilters() {
-  return {
-    module: currentModule,
-    from: document.getElementById('rFrom').value || '',
-    to: document.getElementById('rTo').value || '',
-    status: [...document.querySelectorAll('.statusCb:checked')].map((cb) => cb.value).join(','),
-  };
+function selectModule(mod) {
+  currentModule = mod;
+  document.querySelectorAll('#moduleTabs [role="tab"]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.module === mod);
+    b.setAttribute('aria-selected', String(b.dataset.module === mod));
+  });
+  const isCtl = mod && mod.startsWith('ctl_');
+  document.getElementById('fSucursalField').style.display = isCtl ? '' : 'none';
+  document.getElementById('fStatusField').style.display = STATUS_MODULES.includes(mod) ? '' : 'none';
+  document.getElementById('fNumeroField').style.display = mod === 'ctl_matafuegos' ? '' : 'none';
+  document.getElementById('fCodigoField').style.display = mod === 'ctl_handys' ? '' : 'none';
+  document.getElementById('fMaquinaField').style.display = mod === 'ctl_maquinarias' ? '' : 'none';
+  document.getElementById('resultsSheets').innerHTML = '';
+  document.getElementById('resultsEmpty').parentElement.style.display = '';
+  history.replaceState(null, '', `/reportes.html?reporte=${mod}`);
 }
 
-function renderSheet(name, header, rows) {
+function currentFilters() {
+  const f = { module: currentModule };
+  const add = (k, v) => { if (v) f[k] = v; };
+  add('from', document.getElementById('rFrom').value);
+  add('to', document.getElementById('rTo').value);
+  if (STATUS_MODULES.includes(currentModule)) add('status', [...document.querySelectorAll('.statusCb:checked')].map((cb) => cb.value).join(','));
+  if (currentModule.startsWith('ctl_')) add('sucursal_id', document.getElementById('rSucursal').value);
+  if (currentModule === 'ctl_matafuegos') add('numero', document.getElementById('rNumero').value.trim());
+  if (currentModule === 'ctl_handys') add('codigo', document.getElementById('rCodigo').value.trim());
+  if (currentModule === 'ctl_maquinarias') add('maquina', document.getElementById('rMaquina').value);
+  return f;
+}
+
+function renderSheet(name, header, rows, emptyText) {
   return `
-    <h2 style="margin-top:18px;">${escapeHtml(name || '')}</h2>
-    <div class="table-scroll">
-      <table class="list-table">
-        <thead><tr>${header.map((h) => `<th>${escapeHtml(String(h))}</th>`).join('')}</tr></thead>
-        <tbody>
-          ${rows.length ? rows.map((r) => `<tr>${r.map((c) => `<td>${escapeHtml(c === null || c === undefined ? '' : String(c))}</td>`).join('')}</tr>`).join('') : `<tr><td colspan="${header.length}" style="color:var(--muted)">Sin resultados</td></tr>`}
-        </tbody>
-      </table>
+    <div class="card-panel">
+      ${name ? `<h2>${escapeHtml(name)}</h2>` : ''}
+      ${rows.length ? `
+        <div class="table-scroll">
+          <table class="list-table">
+            <thead><tr>${header.map((h) => `<th>${escapeHtml(String(h))}</th>`).join('')}</tr></thead>
+            <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${typeof c === 'number' ? `<span style="font-variant-numeric:tabular-nums">${escapeHtml(String(c))}</span>` : escapeHtml(c === null || c === undefined ? '' : String(c))}</td>`).join('')}</tr>`).join('')}</tbody>
+          </table>
+        </div>
+        <div class="pager"><span>${rows.length} fila${rows.length === 1 ? '' : 's'}</span></div>
+      ` : `<div class="empty-state">${escapeHtml(emptyText || 'No hay resultados para estos filtros.')}</div>`}
     </div>
   `;
 }
 
 async function runReport() {
   const wrap = document.getElementById('resultsSheets');
-  const empty = document.getElementById('resultsEmpty');
-  wrap.innerHTML = '<div class="empty-state">Cargando...</div>';
-  empty.style.display = 'none';
+  document.getElementById('resultsEmpty').parentElement.style.display = 'none';
+  wrap.innerHTML = '<div class="card-panel"><div class="loading-state">Armando el reporte…</div></div>';
   try {
     const data = await Api.reportData(currentFilters());
     if (data.sheets) {
-      wrap.innerHTML = data.sheets.map((s) => renderSheet(s.name, s.header, s.rows)).join('');
+      wrap.innerHTML = data.sheets.map((s) => renderSheet(s.name, s.header, s.rows, s.empty)).join('')
+        || '<div class="card-panel"><div class="empty-state">No hay resultados para estos filtros.</div></div>';
     } else {
-      wrap.innerHTML = renderSheet(null, data.header, data.rows);
+      wrap.innerHTML = renderSheet(null, data.header, data.rows, 'No hay resultados para estos filtros.');
     }
   } catch (err) {
-    wrap.innerHTML = `<div class="error-msg">${escapeHtml(err.message)}</div>`;
+    wrap.innerHTML = `<div class="card-panel"><div class="error-msg" role="alert">${escapeHtml(err.message)}</div></div>`;
   }
 }
 

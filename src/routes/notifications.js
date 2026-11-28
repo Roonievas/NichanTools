@@ -88,6 +88,13 @@ async function cleanupOldConversations() {
   }
 }
 
+// Ronda 21, punto 6: el módulo muestra SOLO notificaciones de Newsletter
+// (mensajes que manda Gerencia/Supervisión desde acá) y de Calendario
+// (avisos generados por eventos). Las de otras secciones que hayan quedado
+// guardadas de antes (rutinas, tareas) no se borran, solo dejan de listarse.
+const VISIBLE_CATEGORIES = ['newsletter', 'calendario'];
+const CATEGORY_SQL = `n.category IN (${VISIBLE_CATEGORIES.map((c) => `'${c}'`).join(',')})`;
+
 function register(router) {
   // Notificaciones que ME llegaron, con si las leí o no, mi reacción (si
   // soy Staff) y si puedo responder por chat (si soy Gerencia/Supervisor).
@@ -95,13 +102,19 @@ function register(router) {
     const user = requireAuth(req, res);
     if (!user) return;
     await cleanupOldConversations();
+    // Ronda 21, punto 6.1: ?vista=pendientes (sin leer) | leidas (archivo).
+    // Sin el parámetro devuelve las dos (lo usa el contador de la barra).
+    // "Leída" es por persona (notification_recipients.read_at): que una
+    // persona archive una notificación no la archiva para el resto.
+    const vista = req.query.vista;
+    const readClause = vista === 'pendientes' ? ' AND nr.read_at IS NULL' : vista === 'leidas' ? ' AND nr.read_at IS NOT NULL' : '';
     const rows = await db.all(
-      `SELECT n.id, n.title, n.body, n.created_at, n.sender_id, n.related_event_id, n.task_id, u.name AS sender_name, nr.read_at, nr.reaction
+      `SELECT n.id, n.title, n.body, n.created_at, n.sender_id, n.related_event_id, n.category, u.name AS sender_name, nr.read_at, nr.reaction
        FROM notification_recipients nr
        JOIN notifications n ON n.id = nr.notification_id
        LEFT JOIN users u ON u.id = n.sender_id
-       WHERE nr.user_id = ?
-       ORDER BY n.created_at DESC, n.id DESC`,
+       WHERE nr.user_id = ? AND ${CATEGORY_SQL}${readClause}
+       ORDER BY ${vista === 'leidas' ? 'nr.read_at DESC, ' : ''}n.created_at DESC, n.id DESC`,
       [user.id]
     );
     for (const n of rows) {
@@ -206,7 +219,7 @@ function register(router) {
     if (!user) return;
     await cleanupOldConversations();
     const sent = await db.all(
-      'SELECT * FROM notifications WHERE sender_id = ? ORDER BY created_at DESC, id DESC',
+      `SELECT * FROM notifications n WHERE n.sender_id = ? AND ${CATEGORY_SQL} ORDER BY n.created_at DESC, n.id DESC`,
       [user.id]
     );
     for (const n of sent) {
@@ -246,7 +259,7 @@ function register(router) {
     if (ids.length === 0) { res.json({ error: 'No tenés permiso para notificar a esas personas' }, 403); return; }
 
     const result = await db.run(
-      'INSERT INTO notifications (sender_id, title, body) VALUES (?, ?, ?)',
+      "INSERT INTO notifications (sender_id, title, body, category) VALUES (?, ?, ?, 'newsletter')",
       [user.id, title.trim(), (body || '').trim() || null]
     );
     const notifId = result.lastInsertRowid;

@@ -118,9 +118,14 @@ if (usePg) {
 } else {
   // ---- Motor SQLite (default, cero dependencias) ----
   const { DatabaseSync } = require('node:sqlite');
-  const dataDir = path.join(__dirname, '..', 'data');
+  // Ronda 21: SQLITE_PATH (opcional) permite apuntar a otro archivo, p.ej.
+  // una base de prueba descartable, sin tocar data/cine.db. Sin la variable,
+  // todo sigue exactamente igual que antes.
+  const dbPath = process.env.SQLITE_PATH
+    ? path.resolve(process.env.SQLITE_PATH)
+    : path.join(__dirname, '..', 'data', 'cine.db');
+  const dataDir = path.dirname(dbPath);
   if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
-  const dbPath = path.join(dataDir, 'cine.db');
   const db = new DatabaseSync(dbPath);
   db.exec('PRAGMA foreign_keys = ON;');
 

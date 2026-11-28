@@ -10,15 +10,20 @@
 <div class="topbar" id="topbar"></div>
 <div class="container">
   <div class="board-toolbar">
-    <h1 style="margin:0" id="pageTitle">Mantenimiento</h1>
-    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-      <!-- Sección 28 (ronda 4): pills "Mantenimiento" / "Evaluaciones", esta
-           última gateada a MAINT_MANAGE_ROLES (Admin / Gerente de
-           Mantenimiento). El resto de los roles (Ger.Op, Supervisor, Staff
-           de Mant.) no ve el selector: van directo a su vista de siempre. -->
-      <div class="view-toggle" id="maintViewToggle" style="display:none;">
-        <button id="viewMaintBtn" class="active" data-view="mantenimiento">Mantenimiento</button>
-        <button id="viewMaintEvalBtn" data-view="evaluaciones">Evaluaciones</button>
+    <h1 id="pageTitle">Tareas de mantenimiento</h1>
+    <div class="toolbar-actions">
+      <!-- Sección 28 (ronda 4) / Ronda 21: "Tareas" / "Evaluaciones" son
+           subcategorías de Mantenimiento en el menú lateral; este selector
+           queda como atajo (solo Admin / Gerente de Mantenimiento). -->
+      <div class="view-toggle" id="maintViewToggle" style="display:none;" role="group" aria-label="Sección">
+        <button id="viewMaintBtn" class="active" data-view="mantenimiento" aria-pressed="true">Tareas</button>
+        <button id="viewMaintEvalBtn" data-view="evaluaciones" aria-pressed="false">Evaluaciones</button>
+      </div>
+      <!-- Ronda 21, punto 1.2: las finalizadas se archivan (no se borran):
+           salen de la vista de activas y se consultan acá. -->
+      <div class="view-toggle" id="scopeToggle" role="group" aria-label="Tareas activas o archivadas">
+        <button id="scopeActivasBtn" class="active" aria-pressed="true">Activas</button>
+        <button id="scopeArchivadasBtn" aria-pressed="false">Archivadas</button>
       </div>
       <!-- Ronda 5, sección 11: Staff de Mantenimiento elige Lista o Cuadro,
            igual que en Operaciones. Oculto para el resto de los roles. -->
@@ -28,7 +33,7 @@
       </div>
       <!-- Sección 7: pill "Filtros" para la tabla de Gerencia/Supervisor. -->
       <div class="view-toggle" id="managerFiltersToggle" style="display:none;">
-        <button id="viewManagerFiltersBtn">☰ Filtros</button>
+        <button id="viewManagerFiltersBtn" aria-pressed="false" aria-controls="managerFilterBar">Filtros</button>
       </div>
       <!-- Sección 10: filtro de prioridad para Staff de Mantenimiento. -->
       <div class="field" id="staffPriorityFilterWrap" style="display:none; margin:0; min-width:140px;">
@@ -49,8 +54,8 @@
     <!-- Vista Gerente/Supervisor: tabla -->
     <div class="card-panel" id="managerView" style="display:none;">
       <div class="filter-bar pill-controlled" id="managerFilterBar">
-        <div class="field"><label>Estado</label>
-          <select id="fStatus"><option value="">Todos</option><option value="pendiente">Pendiente</option><option value="asignada">Asignada</option><option value="finalizada">Finalizada</option></select>
+        <div class="field" id="fStatusField"><label for="fStatus">Estado</label>
+          <select id="fStatus"><option value="">Todos</option><option value="pendiente">Pendiente</option><option value="asignada">En curso</option></select>
         </div>
         <div class="field"><label>Prioridad</label>
           <select id="fPriority"><option value="">Todas</option><option value="alta">Alta</option><option value="media">Media</option><option value="baja">Baja</option></select>
@@ -63,6 +68,8 @@
         <div class="field"><label>Leída</label><select id="fReadState"><option value="">Todas</option><option value="leida">Leída</option><option value="no_leida">No leída</option></select></div>
         <div class="field"><label>Cargada desde</label><input type="date" id="fDateFrom" /></div>
         <div class="field"><label>Cargada hasta</label><input type="date" id="fDateTo" /></div>
+        <div class="field archived-only" style="display:none;"><label for="fDoneFrom">Finalizada desde</label><input type="date" id="fDoneFrom" /></div>
+        <div class="field archived-only" style="display:none;"><label for="fDoneTo">Finalizada hasta</label><input type="date" id="fDoneTo" /></div>
         <div class="field filter-actions-col">
           <label>&nbsp;</label>
           <button class="btn secondary small" id="clearManagerFiltersBtn">Limpiar filtros</button>
@@ -72,9 +79,9 @@
         <table class="list-table mant-table-fixed">
           <thead>
             <tr>
-              <th style="width:70px;">Estado</th><th class="resizable-th" id="descTh" style="width:260px;">Descripción<span class="col-resizer" id="descResizer"></span></th><th style="width:110px;">Sucursal</th><th style="width:90px;">Área</th>
-              <th>Urg.</th><th>Pelig.</th><th>Visible</th><th>Impide</th>
-              <th>Prioridad</th><th>Foto</th><th>Cargada</th><th>Por</th><th>Asignado</th><th>Tarea</th>
+              <th style="width:96px;">Lectura</th><th class="resizable-th" id="descTh" style="width:280px;">Descripción<span class="col-resizer" id="descResizer" aria-hidden="true"></span></th><th style="width:110px;">Sucursal</th><th style="width:96px;">Área</th>
+              <th style="width:60px;" title="Urgente">Urg.</th><th style="width:60px;" title="Peligroso">Pelig.</th><th style="width:66px;" title="A la vista del cliente">Visible</th><th style="width:66px;" title="Impide operar">Impide</th>
+              <th style="width:90px;">Prioridad</th><th style="width:62px;">Foto</th><th style="width:132px;">Cargada</th><th style="width:130px;">Por</th><th style="width:130px;">Asignado</th><th style="width:110px;">Estado</th>
             </tr>
           </thead>
           <tbody id="reportsBody"></tbody>
@@ -85,7 +92,7 @@
            CSS (@media) y se muestra esta vista de tarjetas en su lugar.
            Misma fuente de datos (reports filtrados), mismo click → detalle. -->
       <div class="maint-cards" id="reportsCards"></div>
-      <div class="empty-state" id="reportsEmpty" style="display:none">No hay observaciones cargadas todavía.</div>
+      <div class="empty-state" id="reportsEmpty" style="display:none">No hay tareas que coincidan con los filtros.</div>
     </div>
 
     <!-- Vista Staff: tarjetas (Cuadro) o tabla (Lista) de lo asignado -->
@@ -109,34 +116,13 @@
           </table>
         </div>
       </div>
-      <div class="empty-state" id="staffEmpty" style="display:none">No tenés tareas de mantenimiento asignadas por ahora.</div>
+      <div class="empty-state" id="staffEmpty" style="display:none"><strong>No hay tareas para mostrar</strong>Acá aparecen las tareas que Gerencia te asigna.</div>
     </div>
 
-    <!-- Ronda 6, sección 8: archivo de tareas finalizadas de Mantenimiento,
-         espejo del archivo de Operaciones (board.html #archivePanel) pero
-         totalmente separado (nunca se mezclan). Visible tanto para
-         Gerencia/Supervisor (managerView) como para Staff (staffView): en
-         ambos casos busca dentro de los reportes que YA tiene cargados ese
-         rol (reports o staffReports, según corresponda), que el backend ya
-         scopea por sucursal/asignación — nunca borra nada, solo filtra. -->
-    <div class="card-panel" id="maintArchivePanel" style="margin-top:24px;">
-      <h2>Archivo de tareas finalizadas</h2>
-      <p style="color:var(--muted); font-size:13px; margin-top:-6px;">
-        Buscá observaciones de mantenimiento ya finalizadas por rango de fecha de finalización, con su detalle y fotos completas.
-      </p>
-      <div class="filter-bar archive-filters" style="margin-bottom:0;">
-        <div class="field"><label>Finalizada desde</label><input type="date" id="maintArcFrom" /></div>
-        <div class="field"><label>Finalizada hasta</label><input type="date" id="maintArcTo" /></div>
-        <div class="field"><label>&nbsp;</label><button class="btn small" id="maintArchiveSearchBtn">Buscar</button></div>
-      </div>
-      <div class="table-scroll" style="margin-top:14px;">
-        <table class="list-table">
-          <thead><tr><th>Descripción</th><th>Sucursal</th><th>Área</th><th>Finalizada</th><th>Asignado</th></tr></thead>
-          <tbody id="maintArchiveBody"></tbody>
-        </table>
-      </div>
-      <div class="empty-state" id="maintArchiveEmpty">Buscá un rango de fechas para ver observaciones finalizadas.</div>
-    </div>
+    <!-- Ronda 21, punto 1.2: el "Archivo de tareas finalizadas" (Ronda 6,
+         sección 8) pasa a ser la vista "Archivadas" del selector de arriba:
+         la misma tabla, con filtro por fecha de finalización. Nada se
+         borra: es un archivado lógico (status = 'finalizada'). -->
   </div>
 
   <!-- ===================== Pill EVALUACIONES (secciones 29-33) ===================== -->
@@ -350,7 +336,14 @@ function cacheMaintView(role, view) {
 }
 paintCachedMaintView();
 const MAINT_PRIORITY_LABEL = { baja: 'Baja', media: 'Media', alta: 'Alta' };
-const MAINT_STATUS_LABEL = { pendiente: 'Pendiente', asignada: 'Asignada', finalizada: 'Finalizada' };
+// Ronda 21: 'asignada' se muestra como "En curso" (mismo valor guardado).
+const MAINT_STATUS_LABEL = { pendiente: 'Pendiente', asignada: 'En curso', finalizada: 'Finalizada' };
+const MAINT_STATUS_TAG = { pendiente: 'neutral', asignada: 'info', finalizada: 'ok' };
+const MAINT_STATUS_ORDER = ['pendiente', 'asignada', 'finalizada'];
+function maintStatusTag(status) { return `<span class="tag ${MAINT_STATUS_TAG[status] || 'neutral'}">${escapeHtml(MAINT_STATUS_LABEL[status] || status)}</span>`; }
+function readIndicator(r) { return r.is_read ? '<span class="read-indicator read">Leída</span>' : '<span class="read-indicator unread">No leída</span>'; }
+// 'activas' | 'archivadas' (Ronda 21, punto 1.2).
+let maintScope = 'activas';
 const MAINT_EVAL_CRITERIA = ['diagnostico', 'calidad', 'orden', 'limpieza', 'materiales', 'seguridad', 'tiempo', 'resultado', 'documentacion'];
 const MAINT_EVAL_CRITERIA_LABEL = {
   diagnostico: 'Diagnóstico',
@@ -496,17 +489,49 @@ const selfReportPhotos = makePhotoPicker('srPhotoInput', 'srPhotoCamera', 'srPho
   // eaSaveBtn no tenía ninguna protección contra doble clic (a diferencia
   // de los otros de esta misma pantalla) -- Ronda 18, punto 2, se agrega acá.
   document.getElementById('eaSaveBtn').addEventListener('click', withButtonLoading(document.getElementById('eaSaveBtn'), 'Guardando…', saveStaffEvaluation));
-  document.getElementById('maintArchiveSearchBtn').addEventListener('click', searchMaintArchive);
   document.getElementById('edCloseBtn').addEventListener('click', closeEvalDetailModal);
+  document.getElementById('scopeActivasBtn').addEventListener('click', () => setMaintScope('activas'));
+  document.getElementById('scopeArchivadasBtn').addEventListener('click', () => setMaintScope('archivadas'));
+
+  // Ronda 21, punto 7: "Mantenimiento > Evaluaciones" del menú lateral abre
+  // esta misma página con ?vista=evaluaciones.
+  const vista = new URLSearchParams(window.location.search).get('vista');
+  if (vista === 'evaluaciones' && isManager) switchMaintView('evaluaciones', { fromUrl: true });
 })();
 
-function switchMaintView(view) {
+// Ronda 21, punto 1.2: Activas (pendientes / en curso) o Archivadas
+// (finalizadas). Se piden al backend por separado.
+async function setMaintScope(scope) {
+  maintScope = scope;
+  document.getElementById('scopeActivasBtn').classList.toggle('active', scope === 'activas');
+  document.getElementById('scopeArchivadasBtn').classList.toggle('active', scope === 'archivadas');
+  document.getElementById('scopeActivasBtn').setAttribute('aria-pressed', String(scope === 'activas'));
+  document.getElementById('scopeArchivadasBtn').setAttribute('aria-pressed', String(scope === 'archivadas'));
+  document.getElementById('pageTitle').textContent = scope === 'archivadas' ? 'Tareas de mantenimiento archivadas' : 'Tareas de mantenimiento';
+  document.getElementById('fStatusField').style.display = scope === 'archivadas' ? 'none' : '';
+  document.querySelectorAll('.archived-only').forEach((el) => { el.style.display = scope === 'archivadas' ? '' : 'none'; });
+  if (scope === 'archivadas') document.getElementById('fStatus').value = '';
+  if (currentUser.role === 'staff_mantenimiento') await loadStaffReports(); else await loadReports();
+}
+
+function switchMaintView(view, { fromUrl = false } = {}) {
   document.getElementById('viewMaintBtn').classList.toggle('active', view === 'mantenimiento');
   document.getElementById('viewMaintEvalBtn').classList.toggle('active', view === 'evaluaciones');
+  document.getElementById('viewMaintBtn').setAttribute('aria-pressed', String(view === 'mantenimiento'));
+  document.getElementById('viewMaintEvalBtn').setAttribute('aria-pressed', String(view === 'evaluaciones'));
   document.getElementById('maintPillView').style.display = view === 'mantenimiento' ? 'block' : 'none';
   document.getElementById('maintEvalPillView').style.display = view === 'evaluaciones' ? 'block' : 'none';
-  document.getElementById('newReportBtn').style.display = (view === 'mantenimiento' && MAINT_CREATE_ROLES.includes(currentUser.role)) ? 'inline-block' : 'none';
+  document.getElementById('newReportBtn').style.display = (view === 'mantenimiento' && MAINT_CREATE_ROLES.includes(currentUser.role)) ? 'inline-flex' : 'none';
   document.getElementById('managerFiltersToggle').style.display = view === 'mantenimiento' ? 'flex' : 'none';
+  document.getElementById('scopeToggle').style.display = view === 'mantenimiento' ? 'inline-flex' : 'none';
+  document.getElementById('pageTitle').textContent = view === 'evaluaciones' ? 'Evaluaciones de mantenimiento' : (maintScope === 'archivadas' ? 'Tareas de mantenimiento archivadas' : 'Tareas de mantenimiento');
+  document.title = `${view === 'evaluaciones' ? 'Evaluaciones' : 'Tareas'} · Mantenimiento · Cine Gestión`;
+  // La URL refleja la subsección (para el menú lateral y para recargar).
+  if (!fromUrl) {
+    const url = view === 'evaluaciones' ? '/mantenimiento.html?vista=evaluaciones' : '/mantenimiento.html';
+    history.replaceState(null, '', url);
+    renderTopbar(currentUser, '/mantenimiento.html');
+  }
   if (view === 'evaluaciones' && maintEvaluations.length === 0) loadMaintEvaluations();
 }
 
@@ -522,15 +547,14 @@ function setupManagerFilters() {
   document.getElementById('viewManagerFiltersBtn').addEventListener('click', () => {
     const open = document.getElementById('managerFilterBar').classList.toggle('open');
     document.getElementById('viewManagerFiltersBtn').classList.toggle('active', open);
+    document.getElementById('viewManagerFiltersBtn').setAttribute('aria-pressed', String(open));
   });
-  ['fStatus', 'fPriority', 'fSucursal', 'fArea', 'fDescription', 'fCreator', 'fAssignedTo', 'fReadState', 'fDateFrom', 'fDateTo'].forEach((id) => {
+  ['fStatus', 'fPriority', 'fSucursal', 'fArea', 'fDescription', 'fCreator', 'fAssignedTo', 'fReadState', 'fDateFrom', 'fDateTo', 'fDoneFrom', 'fDoneTo'].forEach((id) => {
     document.getElementById(id).addEventListener('input', renderReportsTable);
     document.getElementById(id).addEventListener('change', renderReportsTable);
   });
   document.getElementById('clearManagerFiltersBtn').addEventListener('click', () => {
-    ['fStatus', 'fPriority', 'fSucursal', 'fArea', 'fDescription', 'fCreator', 'fAssignedTo', 'fReadState'].forEach((id) => document.getElementById(id).value = '');
-    document.getElementById('fDateFrom').value = '';
-    document.getElementById('fDateTo').value = '';
+    ['fStatus', 'fPriority', 'fSucursal', 'fArea', 'fDescription', 'fCreator', 'fAssignedTo', 'fReadState', 'fDateFrom', 'fDateTo', 'fDoneFrom', 'fDoneTo'].forEach((id) => { document.getElementById(id).value = ''; });
     renderReportsTable();
   });
 }
@@ -564,6 +588,14 @@ function matchesManagerFilters(r) {
     if (dateFrom && created < toJsDate(dateFrom)) return false;
     if (dateTo && created > new Date(`${dateTo}T23:59:59`)) return false;
   }
+  const doneFrom = document.getElementById('fDoneFrom').value;
+  const doneTo = document.getElementById('fDoneTo').value;
+  if (maintScope === 'archivadas' && (doneFrom || doneTo)) {
+    if (!r.completed_at) return false;
+    const done = toJsDate(r.completed_at);
+    if (doneFrom && done < toJsDate(doneFrom)) return false;
+    if (doneTo && done > new Date(`${doneTo}T23:59:59`)) return false;
+  }
   return true;
 }
 
@@ -586,7 +618,11 @@ function populateManagerFilterPeople() {
 }
 
 async function loadReports() {
-  reports = await Api.maintenanceReports();
+  const tbody = document.getElementById('reportsBody');
+  if (tbody && !reports.length) tbody.innerHTML = '<tr><td colspan="14"><div class="loading-state">Cargando tareas…</div></td></tr>';
+  reports = await Api.maintenanceReports(maintScope);
+  // Archivadas: las más recientemente finalizadas primero.
+  if (maintScope === 'archivadas') reports.sort((a, b) => toJsDate(b.completed_at || b.created_at) - toJsDate(a.completed_at || a.created_at));
   populateManagerFilterPeople();
   renderReportsTable();
 }
@@ -594,11 +630,17 @@ async function loadReports() {
 function renderReportsTable() {
   const filtered = reports.filter(matchesManagerFilters);
   const tbody = document.getElementById('reportsBody');
-  document.getElementById('reportsEmpty').style.display = filtered.length === 0 ? 'block' : 'none';
+  const empty = document.getElementById('reportsEmpty');
+  empty.style.display = filtered.length === 0 ? 'block' : 'none';
+  empty.innerHTML = reports.length === 0
+    ? (maintScope === 'archivadas'
+      ? '<strong>No hay tareas archivadas</strong>Las tareas finalizadas aparecen acá.'
+      : '<strong>No hay tareas activas</strong>Las tareas pendientes y en curso aparecen acá.')
+    : '<strong>Sin resultados</strong>Ninguna tarea coincide con los filtros.';
   tbody.innerHTML = filtered.map((r) => `
     <tr data-id="${r.id}">
-      <td>${r.is_read ? '🟢' : '🔴'}</td>
-      <td>${escapeHtml(r.description)}</td>
+      <td>${readIndicator(r)}</td>
+      <td><span class="cell-clamp">${escapeHtml(r.description)}</span></td>
       <td>${escapeHtml(r.sucursal_name || '—')}</td>
       <td>${escapeHtml(r.area)}</td>
       <td>${r.urgent ? 'Sí' : 'No'}</td>
@@ -606,11 +648,11 @@ function renderReportsTable() {
       <td>${r.visible_to_client ? 'Sí' : 'No'}</td>
       <td>${r.blocks_operation ? 'Sí' : 'No'}</td>
       <td><span class="priority-badge priority-${r.priority}">${MAINT_PRIORITY_LABEL[r.priority]}</span></td>
-      <td><img src="${r.photo_data_url}" style="width:40px; height:40px; object-fit:cover; border-radius:6px;" /></td>
+      <td>${r.photo_data_url ? `<img src="${r.photo_data_url}" class="thumb-sm" alt="Foto de la observación" loading="lazy" />` : '—'}</td>
       <td>${fmtDateTime(r.created_at)}</td>
       <td>${escapeHtml(r.created_by_name || '—')}</td>
       <td>${escapeHtml(r.assigned_to_name || '—')}</td>
-      <td><span class="pill">${MAINT_STATUS_LABEL[r.status]}</span></td>
+      <td>${maintStatusTag(r.status)}${r.status === 'finalizada' && r.completed_at ? `<span class="cell-sub">${fmtDate(r.completed_at)}</span>` : ''}</td>
     </tr>
   `).join('');
   tbody.querySelectorAll('tr').forEach((row) => {
@@ -636,12 +678,12 @@ function renderReportsCards(filtered) {
     return `
     <div class="maint-card" data-id="${r.id}">
       <div class="maint-card-top">
-        <span>${r.is_read ? '🟢' : '🔴'}</span>
+        ${readIndicator(r)}
         <span class="priority-badge priority-${r.priority}">${MAINT_PRIORITY_LABEL[r.priority]}</span>
-        <span class="pill" style="margin-left:auto;">${MAINT_STATUS_LABEL[r.status]}</span>
+        <span class="ml-auto">${maintStatusTag(r.status)}</span>
       </div>
       <div class="maint-card-body">
-        ${r.photo_data_url ? `<img src="${r.photo_data_url}" class="maint-card-photo" />` : ''}
+        ${r.photo_data_url ? `<img src="${r.photo_data_url}" class="maint-card-photo" alt="Foto de la observación" loading="lazy" />` : ''}
         <div class="maint-card-text">
           <p class="maint-card-desc">${escapeHtml(r.description)}</p>
           <p class="maint-card-meta">${escapeHtml(r.sucursal_name || '—')} · ${escapeHtml(r.area)}</p>
@@ -784,6 +826,9 @@ async function openDetail(id) {
   // Mantenimiento (MAINT_MANAGE_ROLES) — ningún otro rol ve el botón, y el
   // backend lo rechaza igual aunque alguien intentara llamarlo directo.
   const canDelete = isManager;
+  // Ronda 21, punto 1.1: cambio manual de estado (incluida la reversión de
+  // una finalizada), sin foto obligatoria. El backend valida el rol igual.
+  const canChangeStatus = MAINT_STATUS_CHANGE_ROLES.includes(currentUser.role);
   // Sección 3: agregar más fotos — mismos roles que pueden cargar
   // observaciones (creadores + gerencia).
   const canAddPhotos = roles_maintCreate().includes(currentUser.role);
@@ -793,10 +838,23 @@ async function openDetail(id) {
   backdrop.innerHTML = `
     <div class="drawer">
       <div class="drawer-header">
-        <h2>${escapeHtml(r.area)} · ${escapeHtml(r.sucursal_name || '')}</h2>
-        <button class="drawer-close">&times;</button>
+        <h2 id="maintDrawerTitle">${escapeHtml(r.area)} · ${escapeHtml(r.sucursal_name || '')}</h2>
+        <button class="drawer-close" aria-label="Cerrar detalle">&times;</button>
       </div>
-      <div class="pill" style="margin-bottom:10px;">${r.is_read ? '🟢 Leída' : '🔴 No leída'} · ${MAINT_STATUS_LABEL[r.status]}</div>
+      <div class="row tight mb-8">${maintStatusTag(r.status)} ${readIndicator(r)}</div>
+
+      ${canChangeStatus ? `
+        <div class="drawer-section">
+          <h3>Estado</h3>
+          <div class="view-toggle" role="group" aria-label="Cambiar estado de la tarea">
+            ${MAINT_STATUS_ORDER.map((s) => `<button type="button" class="statusChangeBtn ${r.status === s ? 'active' : ''}" data-status="${s}" aria-pressed="${r.status === s}">${MAINT_STATUS_LABEL[s]}</button>`).join('')}
+          </div>
+          <p class="note mt-8 mb-0">${r.status === 'finalizada'
+            ? 'Está archivada. Si la volvés a Pendiente o En curso, regresa a las activas y se quita su foto de evidencia de finalización.'
+            : 'Podés finalizarla sin cargar foto. El Staff de Mantenimiento sigue necesitando la foto para finalizar.'}</p>
+          <div class="error-msg" id="dStatusError"></div>
+        </div>
+      ` : ''}
 
       <div class="drawer-section">
         <h3>Descripción</h3>
@@ -856,9 +914,23 @@ async function openDetail(id) {
         </div>
       ` : ''}
 
+      ${(r.status_history && r.status_history.length) ? `
+        <div class="drawer-section">
+          <h3>Historial de estados</h3>
+          <ul class="timeline">
+            ${r.status_history.map((h) => `
+              <li>
+                <div>${h.old_status ? `${escapeHtml(MAINT_STATUS_LABEL[h.old_status] || h.old_status)} → ` : ''}<strong>${escapeHtml(MAINT_STATUS_LABEL[h.new_status] || h.new_status)}</strong></div>
+                ${h.note ? `<div>${escapeHtml(h.note)}</div>` : ''}
+                <div class="tl-meta">${fmtDateTime(h.created_at)}${h.changed_by_name ? ` · ${escapeHtml(h.changed_by_name)}` : ''}</div>
+              </li>`).join('')}
+          </ul>
+        </div>
+      ` : ''}
+
       ${canDelete ? `
         <div class="drawer-section">
-          <button class="btn danger small" id="deleteReportBtn">Eliminar tarea</button>
+          <button class="btn danger secondary small" id="deleteReportBtn">Eliminar tarea</button>
         </div>
       ` : ''}
     </div>
@@ -900,15 +972,58 @@ async function openDetail(id) {
     }));
   }
 
+  if (canChangeStatus) {
+    backdrop.querySelectorAll('.statusChangeBtn').forEach((btn) => {
+      btn.addEventListener('click', withButtonLoading(btn, 'Guardando…', async () => {
+        const status = btn.dataset.status;
+        if (status === r.status) return;
+        const errorEl = backdrop.querySelector('#dStatusError');
+        errorEl.textContent = '';
+        if (r.status === 'finalizada') {
+          const n = completionImages.length;
+          const ok = await confirmDialog({
+            title: `¿Volver la tarea a "${MAINT_STATUS_LABEL[status]}"?`,
+            message: `La tarea vuelve a la lista de activas.${n ? ` Se van a eliminar ${n === 1 ? 'la foto' : `las ${n} fotos`} de evidencia de finalización (las fotos iniciales y el resto de la información se conservan).` : ''}\n\nCuando se vuelva a finalizar, se podrá cargar una foto nueva.`,
+            confirmText: 'Revertir finalización',
+            danger: n > 0,
+          });
+          if (!ok) return;
+        } else if (status === 'finalizada') {
+          const ok = await confirmDialog({
+            title: '¿Marcar la tarea como finalizada?',
+            message: 'Se archiva (sale de la lista de activas). No hace falta cargar foto.',
+            confirmText: 'Finalizar',
+          });
+          if (!ok) return;
+        }
+        try {
+          const result = await Api.setMaintenanceStatus(r.id, status);
+          close();
+          await (currentUser.role === 'staff_mantenimiento' ? loadStaffReports() : loadReports());
+          showToast(result.reverted
+            ? `Tarea reabierta como "${MAINT_STATUS_LABEL[status]}"${result.removed_evidence ? ` (se quitaron ${result.removed_evidence} foto(s) de finalización)` : ''}.`
+            : (status === 'finalizada' ? 'Tarea finalizada y archivada.' : `Estado cambiado a "${MAINT_STATUS_LABEL[status]}".`), 'success');
+        } catch (err) { errorEl.textContent = err.message; }
+      }));
+    });
+  }
+
   if (canDelete) {
     const deleteReportBtnEl = backdrop.querySelector('#deleteReportBtn');
     deleteReportBtnEl.addEventListener('click', withButtonLoading(deleteReportBtnEl, 'Eliminando…', async () => {
-      if (!confirm('¿Eliminar definitivamente esta tarea de mantenimiento? Esta acción no se puede deshacer.')) return;
+      const ok = await confirmDialog({
+        title: '¿Eliminar esta tarea de mantenimiento?',
+        message: 'Se borra definitivamente, con sus fotos y evaluaciones. Esta acción no se puede deshacer.',
+        confirmText: 'Eliminar definitivamente',
+        danger: true,
+      });
+      if (!ok) return;
       try {
         await Api.deleteMaintenanceReport(r.id);
         close();
         await loadReports();
-      } catch (err) { alert(err.message); }
+        showToast('Tarea eliminada.', 'success');
+      } catch (err) { showToast(err.message, 'error'); }
     }));
   }
 
@@ -961,7 +1076,7 @@ function filteredStaffReports() {
 }
 
 async function loadStaffReports() {
-  staffReports = await Api.maintenanceReports();
+  staffReports = await Api.maintenanceReports(maintScope);
   renderStaffCurrentView();
 }
 
@@ -1000,7 +1115,7 @@ function renderStaffList(list) {
   const tbody = document.getElementById('staffListBody');
   tbody.innerHTML = list.map((r) => `
     <tr data-id="${r.id}">
-      <td>${r.status === 'finalizada' ? '<span class="pill">✓ Finalizada</span>' : escapeHtml(MAINT_STATUS_LABEL[r.status])}</td>
+      <td>${maintStatusTag(r.status)}</td>
       <td>${escapeHtml(r.description)}</td>
       <td>${escapeHtml(r.sucursal_name || '—')}</td>
       <td>${escapeHtml(r.area)}</td>
@@ -1228,51 +1343,6 @@ function renderAreaSummary() {
   body.innerHTML = rows || '<tr><td colspan="3" style="color:var(--muted)">Sin evaluaciones todavía</td></tr>';
 }
 
-// -----------------------------------------------------------------------
-// Ronda 6, sección 8: archivo de tareas finalizadas de Mantenimiento.
-// Espejo del archivo de Operaciones (board.html #archivePanel /
-// searchFinishedArchive): busca por rango de fecha de finalización dentro
-// de los reportes ya cargados para ESTE rol (nunca pide ni mezcla nada de
-// Operaciones) — nunca borra nada, "archivar" acá es solo un filtro de
-// vista. Gerencia/Supervisor usa "reports" (ya scopeado por sucursal en el
-// backend); Staff usa "staffReports" (ya scopeado a lo suyo).
-function maintArchiveSource() {
-  return currentUser.role === 'staff_mantenimiento' ? staffReports : reports;
-}
-
-function searchMaintArchive() {
-  const from = document.getElementById('maintArcFrom').value;
-  const to = document.getElementById('maintArcTo').value;
-  const body = document.getElementById('maintArchiveBody');
-  const empty = document.getElementById('maintArchiveEmpty');
-  const finished = maintArchiveSource().filter((r) => {
-    if (r.status !== 'finalizada' || !r.completed_at) return false;
-    const d = String(toJsDate(r.completed_at).toISOString()).slice(0, 10);
-    if (from && d < from) return false;
-    if (to && d > to) return false;
-    return true;
-  }).sort((a, b) => String(b.completed_at).localeCompare(String(a.completed_at)));
-
-  if (finished.length === 0) {
-    empty.style.display = 'block';
-    empty.textContent = (from || to) ? 'No se encontraron observaciones finalizadas en ese rango.' : 'Buscá un rango de fechas para ver observaciones finalizadas.';
-    body.innerHTML = '';
-    return;
-  }
-  empty.style.display = 'none';
-  body.innerHTML = finished.map((r) => `
-    <tr data-id="${r.id}">
-      <td>${escapeHtml(r.description)}</td>
-      <td>${escapeHtml(r.sucursal_name || '—')}</td>
-      <td>${escapeHtml(r.area)}</td>
-      <td>${fmtDateTime(r.completed_at)}</td>
-      <td>${escapeHtml(r.assigned_to_name || '—')}</td>
-    </tr>
-  `).join('');
-  body.querySelectorAll('tr').forEach((row) => {
-    row.addEventListener('click', () => openDetail(Number(row.dataset.id)));
-  });
-}
 </script>
 </body>
 </html>

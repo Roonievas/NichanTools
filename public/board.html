@@ -11,20 +11,34 @@
 <div class="container">
   <div id="alertBanner"></div>
 
-  <div class="sucursal-tabs" id="sucursalTabs"></div>
-  <div class="area-tabs" id="areaTabs"></div>
-
+  <!-- Ronda 21, punto 7: Operaciones > Tareas se elige en dos pasos —
+       primero la sucursal (orden fijo: Alto Verde, Ruta 20, Alta Gracia,
+       Salsipuedes, 60 Cuadras) y después el área (Operaciones /
+       Proyección). Recién con las dos elegidas se muestra el tablero. -->
   <div class="board-toolbar">
-    <h1 id="areaTitle" style="margin:0"></h1>
-    <div style="display:flex; gap:10px; align-items:center;">
-      <div class="view-toggle">
-        <button id="viewBoardBtn" class="active">Tablero</button>
-        <button id="viewListBtn">Lista</button>
-        <button id="viewFiltersBtn">☰ Filtros</button>
+    <h1 id="areaTitle">Tareas</h1>
+    <div class="toolbar-actions" id="boardActions" style="display:none;">
+      <div class="view-toggle" role="group" aria-label="Vista">
+        <button id="viewBoardBtn" class="active" aria-pressed="true">Tablero</button>
+        <button id="viewListBtn" aria-pressed="false">Lista</button>
+        <button id="viewFiltersBtn" aria-pressed="false" aria-controls="filterBar">Filtros</button>
       </div>
       <button class="btn" id="newTaskBtn">+ Nueva tarea</button>
     </div>
   </div>
+
+  <div class="picker" id="opsPicker">
+    <div class="picker-step" id="pickerStepSucursal">
+      <div class="picker-label" id="pickerSucursalLabel"><span class="picker-num">1</span>Sucursal</div>
+      <div class="sucursal-tabs" id="sucursalTabs" role="group" aria-labelledby="pickerSucursalLabel"></div>
+    </div>
+    <div class="picker-step" id="pickerStepArea">
+      <div class="picker-label" id="pickerAreaLabel"><span class="picker-num">2</span>Área</div>
+      <div class="area-tabs" id="areaTabs" role="group" aria-labelledby="pickerAreaLabel"></div>
+    </div>
+  </div>
+  <div class="empty-state" id="pickerHint"><strong>Elegí una sucursal</strong>Después elegí el área para ver sus tareas.</div>
+  <div id="boardContent" style="display:none;">
 
   <div class="filter-bar pill-controlled" id="filterBar">
     <div class="field">
@@ -83,10 +97,7 @@
 
   <div class="card-panel" id="archivePanel" style="margin-top:24px;">
     <h2>Archivo de tareas finalizadas</h2>
-    <p style="color:var(--muted); font-size:13px; margin-top:-6px;">
-      Las tareas completadas se ocultan del tablero. Buscalas acá por rango de fechas de finalización
-      (de esta área y sucursal).
-    </p>
+    <p class="note mt-0">Las tareas completadas no se muestran en el tablero. Buscalas por fecha de finalización (de esta sucursal y área).</p>
     <div class="filter-bar archive-filters" style="margin-bottom:0;">
       <div class="field"><label>Finalizada desde</label><input type="date" id="arcFrom" /></div>
       <div class="field"><label>Finalizada hasta</label><input type="date" id="arcTo" /></div>
@@ -100,6 +111,7 @@
     </div>
     <div class="empty-state" id="archiveEmpty">Buscá un rango de fechas para ver tareas finalizadas.</div>
   </div>
+  </div><!-- /boardContent -->
 </div>
 
 <script src="/js/api.js"></script>
@@ -148,7 +160,7 @@ let currentView = 'board';
 
   sucursales = await Api.sucursales();
   if (sucursales.length === 0) {
-    document.getElementById('board').innerHTML = '<div class="empty-state">Todavía no hay sucursales creadas. Pedile al gerente que cree una en Administración.</div>';
+    document.getElementById('pickerHint').innerHTML = '<strong>Todavía no hay sucursales</strong>Pedile a Administración que cree una.';
     return;
   }
   // Sección 7: recordar la última sucursal elegida en este tablero, por
@@ -162,17 +174,19 @@ let currentView = 'board';
   let savedSucursalId = null;
   try { savedSucursalId = Number(localStorage.getItem(sucursalStorageKey)) || null; } catch { savedSucursalId = null; }
   const savedStillValid = savedSucursalId && sucursales.some((s) => s.id === savedSucursalId);
-  currentSucursalId = savedStillValid ? savedSucursalId : sucursales[0].id;
-  renderSucursalTabs();
+  // Con una sola sucursal disponible no hay nada que elegir.
+  currentSucursalId = savedStillValid ? savedSucursalId : (sucursales.length === 1 ? sucursales[0].id : null);
 
-  areas = await Api.areas();
-  if (areas.length === 0) {
-    document.getElementById('board').innerHTML = '<div class="empty-state">Todavía no hay áreas creadas. Pedile al gerente que cree una en Administración.</div>';
-    return;
-  }
-  currentAreaId = areas[0].id;
+  areas = orderOpsAreas(await Api.areas());
+  let savedAreaId = null;
+  try { savedAreaId = Number(localStorage.getItem(`cg_board_area_${currentUser.id}`)) || null; } catch { savedAreaId = null; }
+  const primaryAreas = areas.filter((a) => a.primary);
+  currentAreaId = currentSucursalId && savedAreaId && areas.some((a) => a.id === savedAreaId)
+    ? savedAreaId
+    : (currentSucursalId && primaryAreas.length === 1 ? primaryAreas[0].id : null);
+  renderSucursalTabs();
   renderAreaTabs();
-  await loadAreaData();
+  if (currentSucursalId && currentAreaId) await loadAreaData();
   await showPriorityAlerts();
 
   ['fPriority', 'fShift', 'fAssignee', 'fProgress', 'fDueFrom', 'fDueTo', 'hideCompleted'].forEach((id) => {
@@ -194,6 +208,7 @@ let currentView = 'board';
   document.getElementById('viewFiltersBtn').addEventListener('click', () => {
     const open = document.getElementById('filterBar').classList.toggle('open');
     document.getElementById('viewFiltersBtn').classList.toggle('active', open);
+    document.getElementById('viewFiltersBtn').setAttribute('aria-pressed', String(open));
   });
   document.getElementById('archiveSearchBtn').addEventListener('click', searchFinishedArchive);
 })();
@@ -222,7 +237,7 @@ async function showPriorityAlerts() {
           ${all.length > 5 ? `<li>y ${all.length - 5} más...</li>` : ''}
         </ul>
       </div>
-      <button class="drawer-close" id="dismissAlertBtn" title="Cerrar">&times;</button>
+      <button class="drawer-close" id="dismissAlertBtn" aria-label="Cerrar aviso">&times;</button>
     </div>
   `;
   document.getElementById('dismissAlertBtn').addEventListener('click', () => {
@@ -235,44 +250,105 @@ function switchView(view) {
   currentView = view;
   document.getElementById('viewBoardBtn').classList.toggle('active', view === 'board');
   document.getElementById('viewListBtn').classList.toggle('active', view === 'list');
+  document.getElementById('viewBoardBtn').setAttribute('aria-pressed', String(view === 'board'));
+  document.getElementById('viewListBtn').setAttribute('aria-pressed', String(view === 'list'));
   document.getElementById('board').style.display = view === 'board' ? 'flex' : 'none';
   document.getElementById('listViewWrap').style.display = view === 'list' ? 'block' : 'none';
   renderCurrentView();
 }
 
+// Ronda 21, punto 7: las áreas de Tareas son OPERACIONES y PROYECCIÓN, en
+// ese orden. Cualquier otra área a la que la persona tenga acceso (p.ej.
+// Mantenimiento o Administración, que existen como áreas de la empresa)
+// se ofrece aparte, detrás de "Otras áreas…", para que ninguna tarea ya
+// cargada quede inaccesible.
+const OPS_AREA_ORDER = ['OPERACIONES', 'PROYECCION'];
+function areaKey(name) { return String(name || '').normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toUpperCase(); }
+function orderOpsAreas(list) {
+  return list.map((a) => ({ ...a, primary: OPS_AREA_ORDER.includes(areaKey(a.name)) }))
+    .sort((a, b) => {
+      const ia = OPS_AREA_ORDER.indexOf(areaKey(a.name));
+      const ib = OPS_AREA_ORDER.indexOf(areaKey(b.name));
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib) || a.name.localeCompare(b.name, 'es');
+    });
+}
+let showOtherAreas = false;
+
+function updatePickerState() {
+  const ready = !!(currentSucursalId && currentAreaId);
+  document.getElementById('pickerStepSucursal').classList.toggle('done', !!currentSucursalId);
+  document.getElementById('pickerStepArea').classList.toggle('done', !!currentAreaId);
+  document.getElementById('boardContent').style.display = ready ? 'block' : 'none';
+  document.getElementById('boardActions').style.display = ready ? 'flex' : 'none';
+  const hint = document.getElementById('pickerHint');
+  hint.style.display = ready ? 'none' : 'block';
+  if (!ready) {
+    hint.innerHTML = currentSucursalId
+      ? '<strong>Elegí el área</strong>Operaciones o Proyección.'
+      : '<strong>Elegí una sucursal</strong>Después elegí el área para ver sus tareas.';
+    document.getElementById('areaTitle').textContent = 'Tareas';
+  }
+}
+
 function renderSucursalTabs() {
   const tabs = document.getElementById('sucursalTabs');
   tabs.innerHTML = sucursales.map((s) =>
-    `<button data-id="${s.id}" class="${s.id === currentSucursalId ? 'active' : ''}">🏢 ${escapeHtml(s.name)}</button>`
+    `<button type="button" data-id="${s.id}" class="${s.id === currentSucursalId ? 'active' : ''}" aria-pressed="${s.id === currentSucursalId}">${escapeHtml(s.name)}</button>`
   ).join('');
   tabs.querySelectorAll('button').forEach((btn) => {
     btn.addEventListener('click', async () => {
       currentSucursalId = Number(btn.dataset.id);
       try { localStorage.setItem(`cg_board_sucursal_${currentUser.id}`, String(currentSucursalId)); } catch {}
       renderSucursalTabs();
-      await loadAreaData();
+      renderAreaTabs();
+      if (currentAreaId) await loadAreaData(); else updatePickerState();
     });
   });
+  updatePickerState();
 }
 
 function renderAreaTabs() {
   const tabs = document.getElementById('areaTabs');
-  tabs.innerHTML = areas.map((a) =>
-    `<button data-id="${a.id}" class="${a.id === currentAreaId ? 'active' : ''}">${escapeHtml(a.name)}</button>`
-  ).join('');
-  tabs.querySelectorAll('button').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      currentAreaId = Number(btn.dataset.id);
+  if (!currentSucursalId) {
+    tabs.innerHTML = '<span class="picker-empty">Primero elegí una sucursal.</span>';
+    updatePickerState();
+    return;
+  }
+  if (areas.length === 0) {
+    tabs.innerHTML = '<span class="picker-empty">No tenés áreas asignadas. Pedile a Administración que te asigne una.</span>';
+    updatePickerState();
+    return;
+  }
+  const primary = areas.filter((a) => a.primary);
+  const others = areas.filter((a) => !a.primary);
+  const currentIsOther = others.some((a) => a.id === currentAreaId);
+  const areaBtn = (a) => `<button type="button" data-id="${a.id}" class="${a.id === currentAreaId ? 'active' : ''}" aria-pressed="${a.id === currentAreaId}">${escapeHtml(a.name)}</button>`;
+  let othersHtml = '';
+  if (others.length) {
+    othersHtml = (showOtherAreas || currentIsOther)
+      ? others.map(areaBtn).join('')
+      : '<button type="button" class="chip-btn" id="showOtherAreasBtn" style="background:transparent; border-style:dashed;">Otras áreas…</button>';
+  }
+  tabs.innerHTML = primary.map(areaBtn).join('') + othersHtml;
+  tabs.querySelectorAll('button[data-id]').forEach((b) => {
+    b.addEventListener('click', async () => {
+      currentAreaId = Number(b.dataset.id);
+      try { localStorage.setItem(`cg_board_area_${currentUser.id}`, String(currentAreaId)); } catch {}
       renderAreaTabs();
       await loadAreaData();
     });
   });
+  const more = document.getElementById('showOtherAreasBtn');
+  if (more) more.addEventListener('click', () => { showOtherAreas = true; renderAreaTabs(); });
+  updatePickerState();
 }
 
 async function loadAreaData() {
+  updatePickerState();
+  if (!currentSucursalId || !currentAreaId) return;
   const area = areas.find((a) => a.id === currentAreaId);
   const sucursal = sucursales.find((s) => s.id === currentSucursalId);
-  document.getElementById('areaTitle').textContent = area && sucursal ? `${sucursal.name} · ${area.name}` : '';
+  document.getElementById('areaTitle').textContent = area && sucursal ? `${sucursal.name} · ${area.name}` : 'Tareas';
   const allUsers = await Api.users();
   people = allUsers.filter((u) => u.active
     && u.areas.some((a) => a.id === currentAreaId)
@@ -390,7 +466,8 @@ function renderBoard(filtered) {
   const nonStaffPeople = withSelfFirst(isManagerRole ? visiblePeople.filter((p) => !isStaffRole(p.role)) : visiblePeople);
   const staffPeople = isManagerRole ? withSelfFirst(visiblePeople.filter((p) => isStaffRole(p.role))) : [];
 
-  board.innerHTML = nonStaffPeople.map((person) => renderColumn(person, filtered)).join('');
+  board.innerHTML = nonStaffPeople.map((person) => renderColumn(person, filtered)).join('')
+    || `<div class="card-panel w-full"><div class="empty-state"><strong>${tasks.length ? 'Ninguna tarea coincide con los filtros' : 'No hay tareas en esta sucursal y área'}</strong>${tasks.length ? 'Probá limpiar los filtros o desmarcar "Ocultar completadas".' : (OPS_MANAGE_ROLES.includes(currentUser.role) ? 'Creá la primera con "+ Nueva tarea".' : 'Cuando te asignen una tarea, aparece acá.')}</div></div>`;
 
   const staffSection = document.getElementById('staffSection');
   const staffBoard = document.getElementById('staffBoard');
@@ -514,7 +591,12 @@ function attachDragAndDrop() {
       const task = tasks.find((t) => t.id === taskId);
       if (!task) return;
       const newIds = personId ? [personId] : [];
-      await Api.updateTask(taskId, { assignee_ids: newIds });
+      try {
+        await Api.updateTask(taskId, { assignee_ids: newIds });
+      } catch (err) {
+        showToast(`No se pudo reasignar la tarea: ${err.message}`, 'error');
+        return;
+      }
       task.assignees = personId ? [people.find((p) => p.id === personId)].map((p) => ({ id: p.id, name: p.name })) : [];
       renderCurrentView();
     });

@@ -820,7 +820,9 @@ async function syncRutinaInstanceFromTask(task, newStatus, actingUser) {
       'UPDATE rutina_instances SET status = ?, completed_at = ?, completed_by = ?, photo_data_url = COALESCE(?, photo_data_url) WHERE id = ?',
       ['terminada', now, actingUser.id, lastPhoto || null, inst.id]
     );
-    await notifyRutinaTerminadaFromTask(inst, actingUser);
+    // Ronda 21, punto 6: Notificaciones queda solo para Newsletter y
+    // Calendario, así que esta sección ya no genera avisos. El estado
+    // "Realizada (falta validar)" se sigue viendo en Rutinas, como siempre.
   }
   await db.run(
     'INSERT INTO rutina_instance_history (instance_id, changed_by, old_status, new_status, note) VALUES (?, ?, ?, ?, ?)',
@@ -837,6 +839,7 @@ async function syncRutinaInstanceFromTask(task, newStatus, actingUser) {
 // teniendo sentido ahí. Duplicada a propósito en vez de requerir
 // routes/rutinas.js desde acá (mismo criterio de "módulos separados" de
 // siempre).
+// eslint-disable-next-line no-unused-vars -- se conserva por si se vuelve a habilitar
 async function notifyRutinaTerminadaFromTask(inst, actingUser) {
   const supervisorRows = await db.all(
     `SELECT DISTINCT u.id FROM users u JOIN user_sucursales us ON us.user_id = u.id

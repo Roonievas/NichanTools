@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Procedimientos · Cine Gestión</title>
+<link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+<div class="topbar" id="topbar"></div>
+<div class="container">
+  <div class="page-head">
+    <h1>Procedimientos</h1>
+    <div class="toolbar-actions">
+      <button class="btn" id="uploadBtn" style="display:none;">+ Cargar procedimiento</button>
+    </div>
+  </div>
+  <p class="page-sub" id="procSub">Documentos internos en PDF, ordenados por área. Tocá un área para ver sus documentos.</p>
+
+  <div class="filter-bar always-open" style="max-width:720px;">
+    <div class="field grow">
+      <label for="procSearch">Buscar por título</label>
+      <input type="search" id="procSearch" placeholder="Ej: apertura de caja" autocomplete="off" />
+    </div>
+    <div class="field">
+      <label>&nbsp;</label>
+      <div class="row tight">
+        <button class="btn secondary small" id="expandAllBtn" type="button">Abrir todas</button>
+        <button class="btn secondary small" id="collapseAllBtn" type="button">Cerrar todas</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="tree" id="procTree"><div class="loading-state">Cargando procedimientos…</div></div>
+</div>
+
+<!-- Modal: cargar / editar procedimiento -->
+<div class="modal-backdrop" id="procModalBackdrop" style="display:none;">
+  <div class="modal" aria-labelledby="procModalTitle">
+    <h3 id="procModalTitle">Cargar procedimiento</h3>
+    <input type="hidden" id="procId" />
+    <div class="field">
+      <label for="procTitle">Título<span class="req" aria-hidden="true">*</span></label>
+      <input type="text" id="procTitle" maxlength="160" autocomplete="off" />
+    </div>
+    <div class="field">
+      <label for="procArea">Área<span class="req" aria-hidden="true">*</span></label>
+      <select id="procArea"></select>
+    </div>
+    <div class="field" id="procFileField">
+      <label for="procFile">Archivo PDF<span class="req" aria-hidden="true">*</span></label>
+      <input type="file" id="procFile" accept="application/pdf,.pdf" />
+      <span class="hint">Solo PDF, hasta 10 MB.</span>
+    </div>
+    <div class="error-msg" id="procError" role="alert"></div>
+    <div class="modal-actions">
+      <button class="btn secondary" id="procCancelBtn">Cancelar</button>
+      <button class="btn" id="procSaveBtn">Guardar</button>
+    </div>
+  </div>
+</div>
+
+<script src="/js/api.js"></script>
+<script src="/js/roles.js"></script>
+<script>
+// Ronda 21, punto 3: Procedimientos. El backend decide qué áreas ve cada
+// rol (Staff: solo OPERACIONES) y valida cada descarga; esta pantalla solo
+// muestra lo que el backend devolvió.
+let currentUser = null;
+let data = { areas: [], can_manage: false, documents: [] };
+const OPEN_KEY = 'cg_proc_open_v1';
+const MAX_PDF_BYTES = 10 * 1024 * 1024;
+let openAreas = new Set();
+try { openAreas = new Set(JSON.parse(localStorage.getItem(OPEN_KEY) || '[]')); } catch { /* vacío */ }
+
+(async () => {
+  currentUser = await requireSession();
+  if (!currentUser) return;
+  document.body.classList.add('ready');
+  renderTopbar(currentUser, '/procedimientos.html');
+
+  document.getElementById('procSearch').addEventListener('input', debounce(renderTree, 120));
+  document.getElementById('expandAllBtn').addEventListener('click', () => { openAreas = new Set(data.areas); saveOpen(); renderTree(); });
+  document.getElementById('collapseAllBtn').addEventListener('click', () => { openAreas = new Set(); saveOpen(); renderTree(); });
+  document.getElementById('uploadBtn').addEventListener('click', () => openModal());
+  document.getElementById('procCancelBtn').addEventListener('click', closeModal);
+  document.getElementById('procSaveBtn').addEventListener('click', withButtonLoading(document.getElementById('procSaveBtn'), 'Guardando…', saveProcedure));
+  await load();
+})();
+
+function saveOpen() { try { localStorage.setItem(OPEN_KEY, JSON.stringify([...openAreas])); } catch { /* no disponible */ } }
+
+async function load() {
+  try {
+    data = await Api.procedures();
+  } catch (err) {
+    document.getElementById('procTree').innerHTML = `<div class="card-panel"><div class="error-msg" role="alert">${escapeHtml(err.message)}</div></div>`;
+    return;
+  }
+  document.getElementById('uploadBtn').style.display = data.can_manage ? 'inline-flex' : 'none';
+  if (data.areas.length === 1) {
+    openAreas.add(data.areas[0]);
+    document.getElementById('procSub').textContent = `Procedimientos del área ${PROC_AREA_LABEL[data.areas[0]] || data.areas[0]}.`;
+  }
+  document.getElementById('procArea').innerHTML = data.areas.map((a) => `<option value="${a}">${escapeHtml(PROC_AREA_LABEL[a] || a)}</option>`).join('');
+  renderTree();
+}
+
+function fmtSize(bytes) {
+  if (!bytes) return '';
+  return bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+function norm(s) { return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); }
+
+function renderTree() {
+  const tree = document.getElementById('procTree');
+  if (data.areas.length === 0) {
+    tree.innerHTML = '<div class="card-panel"><div class="empty-state"><strong>No hay procedimientos disponibles</strong>Tu rol no tiene áreas de procedimientos asignadas.</div></div>';
+    return;
+  }
+  const q = norm(document.getElementById('procSearch').value.trim());
+  tree.innerHTML = data.areas.map((area) => {
+    const docs = data.documents.filter((d) => d.area === area && (!q || norm(d.title).includes(q)));
+    const open = q ? docs.length > 0 : openAreas.has(area);
+    const id = `area-${area}`;
+    return `
+      <div class="tree-area">
+        <button type="button" class="tree-area-btn" data-area="${area}" aria-expanded="${open}" aria-controls="${id}">
+          ${navIcon('chevron', 'sb-chevron')}
+          <span>${escapeHtml(PROC_AREA_LABEL[area] || area)}</span>
+          <span class="tree-area-count">${docs.length} documento${docs.length === 1 ? '' : 's'}</span>
+        </button>
+        <div class="tree-docs" id="${id}" ${open ? '' : 'hidden'}>
+          ${docs.length ? docs.map((d) => `
+            <div class="tree-doc">
+              <span class="tree-doc-icon" aria-hidden="true">PDF</span>
+              <div class="tree-doc-main">
+                <a class="tree-doc-title" href="${Api.procedureFileUrl(d.id)}" target="_blank" rel="noopener">${escapeHtml(d.title)}</a>
+                <div class="tree-doc-meta">Cargado el ${fmtDate(d.created_at)}${d.uploaded_by_name ? ` por ${escapeHtml(d.uploaded_by_name)}` : ''}${d.file_size ? ` · ${fmtSize(d.file_size)}` : ''}</div>
+              </div>
+              <div class="row-actions">
+                <a class="btn secondary small" href="${Api.procedureFileUrl(d.id, true)}">Descargar</a>
+                ${data.can_manage ? `
+                  <button type="button" class="btn secondary small editDocBtn" data-id="${d.id}">Editar</button>
+                  <button type="button" class="btn danger secondary small deleteDocBtn" data-id="${d.id}">Eliminar</button>` : ''}
+              </div>
+            </div>`).join('')
+          : `<div class="tree-empty">${q ? 'Ningún documento de esta área coincide con la búsqueda.' : `Todavía no hay documentos en esta área.${data.can_manage ? ' Cargá uno con "+ Cargar procedimiento".' : ''}`}</div>`}
+        </div>
+      </div>`;
+  }).join('');
+
+  tree.querySelectorAll('.tree-area-btn').forEach((btn) => btn.addEventListener('click', () => {
+    const area = btn.dataset.area;
+    if (openAreas.has(area)) openAreas.delete(area); else openAreas.add(area);
+    saveOpen();
+    const open = openAreas.has(area);
+    btn.setAttribute('aria-expanded', String(open));
+    document.getElementById(`area-${area}`).hidden = !open;
+  }));
+  tree.querySelectorAll('.editDocBtn').forEach((btn) => btn.addEventListener('click', () => openModal(data.documents.find((d) => d.id === Number(btn.dataset.id)))));
+  tree.querySelectorAll('.deleteDocBtn').forEach((btn) => btn.addEventListener('click', async () => {
+    const doc = data.documents.find((d) => d.id === Number(btn.dataset.id));
+    const ok = await confirmDialog({
+      title: `¿Eliminar "${doc.title}"?`,
+      message: 'El PDF se borra definitivamente y deja de estar disponible para todos.',
+      confirmText: 'Eliminar documento', danger: true,
+    });
+    if (!ok) return;
+    try {
+      await Api.deleteProcedure(doc.id);
+      await load();
+      showToast('Documento eliminado.', 'success');
+    } catch (err) { showToast(err.message, 'error'); }
+  }));
+}
+
+function openModal(doc = null) {
+  document.getElementById('procId').value = doc ? doc.id : '';
+  document.getElementById('procModalTitle').textContent = doc ? 'Editar procedimiento' : 'Cargar procedimiento';
+  document.getElementById('procTitle').value = doc ? doc.title : '';
+  document.getElementById('procArea').value = doc ? doc.area : (data.areas.find((a) => openAreas.has(a)) || data.areas[0]);
+  document.getElementById('procFile').value = '';
+  document.getElementById('procFileField').style.display = doc ? 'none' : '';
+  document.getElementById('procError').textContent = '';
+  document.getElementById('procModalBackdrop').dataset.requestToken = genIdempotencyKey();
+  document.getElementById('procModalBackdrop').style.display = 'flex';
+  document.getElementById('procTitle').focus();
+}
+function closeModal() { document.getElementById('procModalBackdrop').style.display = 'none'; }
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('No se pudo leer el archivo'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function saveProcedure() {
+  const errorEl = document.getElementById('procError');
+  errorEl.textContent = '';
+  const id = document.getElementById('procId').value;
+  const title = document.getElementById('procTitle').value.trim();
+  const area = document.getElementById('procArea').value;
+  if (!title) { errorEl.textContent = 'El título es obligatorio.'; document.getElementById('procTitle').focus(); return; }
+  try {
+    if (id) {
+      await Api.updateProcedure(id, { title, area });
+      showToast('Procedimiento actualizado.', 'success');
+    } else {
+      const file = document.getElementById('procFile').files[0];
+      if (!file) { errorEl.textContent = 'Elegí el archivo PDF.'; return; }
+      if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') { errorEl.textContent = 'El archivo tiene que ser un PDF.'; return; }
+      if (file.size > MAX_PDF_BYTES) { errorEl.textContent = 'El PDF supera los 10 MB.'; return; }
+      const file_data = await readFileAsDataUrl(file);
+      await Api.createProcedure({ title, area, file_name: file.name, file_data, request_token: document.getElementById('procModalBackdrop').dataset.requestToken });
+      openAreas.add(area);
+      saveOpen();
+      showToast('Procedimiento cargado.', 'success');
+    }
+    closeModal();
+    await load();
+  } catch (err) { errorEl.textContent = err.message; }
+}
+</script>
+</body>
+</html>

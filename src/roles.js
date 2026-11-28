@@ -244,8 +244,51 @@ const RUTINAS_UNRESTRICTED_ROLES = ['admin_general', 'directora_operaciones', 'g
 // módulo en esta ronda: el pedido solo nombra Staff/Supervisor/Gerencia, y
 // Mantenimiento no tiene un rol "Supervisor" equivalente — se deja
 // documentado como alcance en el informe, no como lo que se pidió.
-const DEVOLUCIONES_GERENCIA_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
-const DEVOLUCIONES_NAV_ROLES = [...DEVOLUCIONES_GERENCIA_ROLES, 'supervisor'];
+// Ronda 21, punto 7: el módulo Devoluciones se eliminó del sistema (ya no
+// hay ruta, pantalla ni navegación). Las tablas people_profiles /
+// feedback_entries se conservan intactas en la base (no se borra
+// información), pero ningún rol tiene acceso a ellas.
+
+// Ronda 21, punto 1: cambio de estado manual de una tarea de Mantenimiento
+// (Pendiente / En curso / Finalizada, incluida la reversión de una
+// finalizada) SIN foto obligatoria. Mismo grupo que ya gestiona el módulo
+// (MAINT_MANAGE_ROLES): Gerente de Mantenimiento + Administrador General
+// (y Directora, que comparte todos los permisos de Admin General). El
+// Staff de Mantenimiento sigue finalizando por su propio endpoint, con la
+// foto obligatoria de siempre.
+const MAINT_STATUS_CHANGE_ROLES = MAINT_MANAGE_ROLES;
+
+// Ronda 21, punto 2: Controles periódicos (Matafuegos, Handys, Maquinarias,
+// Luces de emergencia). Mismo esquema que Mantenimiento:
+//  - CONTROLES_MANAGE_ROLES (= MAINT_MANAGE_ROLES): ver, cargar, editar,
+//    eliminar y administrar catálogos, en todas las sucursales.
+//  - CONTROLES_VIEW_ROLES (= MAINT_CREATE_ROLES): ver y cargar. Gerente de
+//    Operaciones y Supervisor quedan acotados a SUS sucursales
+//    (MAINT_SCOPED_VIEW_ROLES), igual que en Mantenimiento.
+//  - Staff (de Operaciones y de Mantenimiento): sin acceso.
+const CONTROLES_MANAGE_ROLES = MAINT_MANAGE_ROLES;
+const CONTROLES_VIEW_ROLES = MAINT_CREATE_ROLES;
+const CONTROLES_SCOPED_ROLES = MAINT_SCOPED_VIEW_ROLES;
+
+// Ronda 21, punto 3: Procedimientos (PDF por área).
+//  - PROC_MANAGE_ROLES: Administrador General y Gerentes (más Directora,
+//    que comparte los permisos de Admin General) — cargan, titulan,
+//    organizan y eliminan; ven todas las áreas.
+//  - Supervisor: ve todas las áreas (solo lectura).
+//  - Staff (Operaciones y Mantenimiento): SOLO el área OPERACIONES.
+const PROC_AREAS = ['ADMINISTRACION', 'OPERACIONES', 'CONCESIONES', 'MANTENIMIENTO', 'RRHH'];
+const PROC_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_mantenimiento', 'gerente_operaciones'];
+const PROC_FULL_VIEW_ROLES = [...PROC_MANAGE_ROLES, 'supervisor'];
+const PROC_STAFF_AREAS = ['OPERACIONES'];
+function procAreasForRole(role) {
+  if (PROC_FULL_VIEW_ROLES.includes(role)) return PROC_AREAS;
+  if (isStaffRole(role)) return PROC_STAFF_AREAS;
+  return [];
+}
+
+// Ronda 21, punto 4: el Gerente de Mantenimiento ya no ve los reportes de
+// Operaciones ni de Objetivos (sí Mantenimiento, Controles y Mi Tablero).
+const REPORTS_OPS_ROLES = REPORTS_NAV_ROLES.filter((r) => r !== 'gerente_mantenimiento');
 
 // Jerarquía de Notificaciones: quién puede mandarle un mensaje a quién.
 // Entre sí, sin restricción: Admin, Directora de Operaciones, Gerente de
@@ -302,7 +345,10 @@ module.exports = {
   RANKING_VIEW_ROLES, RANKING_MANAGE_ROLES, RANKING_ITEMS_MANAGE_ROLES,
   REPORTS_NAV_ROLES, ADMIN_NAV_ROLES, GERENTE_MANAGEABLE_ROLES,
   RUTINAS_TEMPLATE_MANAGE_ROLES, RUTINAS_NAV_ROLES, RUTINAS_MANAGE_INSTANCE_ROLES, RUTINAS_UNRESTRICTED_ROLES,
-  DEVOLUCIONES_GERENCIA_ROLES, DEVOLUCIONES_NAV_ROLES,
+  MAINT_STATUS_CHANGE_ROLES,
+  CONTROLES_MANAGE_ROLES, CONTROLES_VIEW_ROLES, CONTROLES_SCOPED_ROLES,
+  PROC_AREAS, PROC_MANAGE_ROLES, PROC_FULL_VIEW_ROLES, PROC_STAFF_AREAS, procAreasForRole,
+  REPORTS_OPS_ROLES,
   isAdmin, isSucursalUnrestricted, isOpsUnrestricted, isMaintUnrestricted, isStaffRole, canManageRutinaTemplates, isRutinasUnrestricted,
   isAboveInObjectiveCascade,
 };

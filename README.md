@@ -12,6 +12,18 @@ instalado. Guarda los datos en SQLite (un archivo) por defecto, y también
 puede usar una base PostgreSQL gratuita (Supabase) si querés que los datos
 persistan sí o sí en un hosting gratuito.
 
+## Ronda 21
+
+Navegación nueva con menú lateral (Mi Tablero, Operaciones, Mantenimiento,
+Calendario, Notificaciones, Reportes, Procedimientos, Administración), módulo
+**Controles** (matafuegos, handys, maquinarias, luces de emergencia),
+módulo **Procedimientos** (PDF por área), archivo y reversión de tareas de
+Mantenimiento, nombre/apellido separados en Usuarios, notificaciones solo de
+Newsletter/Calendario y rediseño general. Se eliminó Devoluciones (sus datos
+quedan en la base). Detalle completo, migraciones y pendientes en
+`INFORME_RONDA_21.md`. Importación de los Excel de Controles: ver
+`docs/controles/LEEME.md`.
+
 ## Novedades de esta versión (v9 / Ronda 5)
 
 Ronda de cambios sobre el documento "PROMPT — NUEVAS MODIFICACIONES CINE

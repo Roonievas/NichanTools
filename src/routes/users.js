@@ -3,6 +3,39 @@ const { hashPassword, destroySessionsForUser, validatePasswordStrength } = requi
 const { requireAuth, requireRole } = require('../middleware/auth');
 const roles = require('../roles');
 const audit = require('../audit');
+const { normalizePersonName, buildFullName, personNameKey } = require('../names');
+
+// Ronda 21, punto 5.3: fecha de nacimiento obligatoria y válida (AAAA-MM-DD,
+// no futura, desde 1900). Devuelve un mensaje de error o null.
+function validateBirthDate(value) {
+  if (!value || !String(value).trim()) return 'La fecha de nacimiento es obligatoria';
+  const v = String(value).trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return 'La fecha de nacimiento no es válida';
+  const d = new Date(`${v}T00:00:00Z`);
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== v) return 'La fecha de nacimiento no es válida';
+  if (v < '1900-01-01') return 'La fecha de nacimiento no es válida';
+  if (v > new Date().toISOString().slice(0, 10)) return 'La fecha de nacimiento no puede ser futura';
+  return null;
+}
+
+// Ronda 21, puntos 5.2 y 5.4: nombre y apellido obligatorios, en
+// MAYÚSCULAS. Devuelve { error } o { firstName, lastName, fullName }.
+function readNameFields(body) {
+  const firstName = normalizePersonName(body.first_name);
+  const lastName = normalizePersonName(body.last_name);
+  if (!firstName) return { error: 'El nombre es obligatorio' };
+  if (!lastName) return { error: 'El apellido es obligatorio' };
+  if (firstName.length > 60 || lastName.length > 60) return { error: 'El nombre o el apellido es demasiado largo' };
+  return { firstName, lastName, fullName: buildFullName(firstName, lastName) };
+}
+
+// "No permitir que el formato de escritura genere usuarios duplicados":
+// mismo nombre completo sin importar mayúsculas, tildes ni espacios.
+async function findSameNameUser(fullName, exceptId = null) {
+  const key = personNameKey(fullName);
+  const rows = await db.all('SELECT id, name, username FROM users');
+  return rows.find((r) => r.id !== Number(exceptId) && personNameKey(r.name) === key) || null;
+}
 
 async function userSucursalIds(userId) {
   const rows = await db.all('SELECT sucursal_id FROM user_sucursales WHERE user_id = ?', [userId]);
@@ -66,7 +99,7 @@ function register(router) {
     if (!user) return;
     let users;
     if (roles.isSucursalUnrestricted(user.role) || roles.MAINT_MANAGE_ROLES.includes(user.role)) {
-      users = await db.all('SELECT id, name, username, role, active, birth_date FROM users ORDER BY name');
+      users = await db.all('SELECT id, name, first_name, last_name, name_review, username, role, active, birth_date FROM users ORDER BY name');
     } else if (user.role === 'gerente_operaciones') {
       // El pedido es explícito: "nunca ve usuarios de otra sucursal NI a
       // admin_general/directora_operaciones" — no alcanza con filtrar por
@@ -77,7 +110,7 @@ function register(router) {
       // quién puede crear/editar/dar de baja — ver POST/PATCH abajo.
       const allowedSucursales = await userSucursalIds(user.id);
       users = allowedSucursales.length === 0 ? [] : await db.all(
-        `SELECT DISTINCT u.id, u.name, u.username, u.role, u.active, u.birth_date
+        `SELECT DISTINCT u.id, u.name, u.first_name, u.last_name, u.name_review, u.username, u.role, u.active, u.birth_date
          FROM users u JOIN user_sucursales us ON us.user_id = u.id
          WHERE us.sucursal_id IN (${allowedSucursales.map(() => '?').join(',')})
            AND u.role IN (${roles.GERENTE_MANAGEABLE_ROLES.map(() => '?').join(',')})
@@ -86,7 +119,7 @@ function register(router) {
       );
     } else {
       users = await db.all(
-        `SELECT DISTINCT u.id, u.name, u.username, u.role, u.active, u.birth_date
+        `SELECT DISTINCT u.id, u.name, u.first_name, u.last_name, u.name_review, u.username, u.role, u.active, u.birth_date
          FROM users u
          JOIN user_areas ua ON ua.user_id = u.id
          WHERE u.active = 1 AND ua.area_id IN (
@@ -107,11 +140,22 @@ function register(router) {
     // Directora + Gerente de Operaciones.
     const user = requireRole(req, res, roles.ADMIN_NAV_ROLES);
     if (!user) return;
-    const { name, username, password, role, area_ids = [], sucursal_ids = [], birth_date } = req.body || {};
-    if (!name || !username || !password || !role) {
-      res.json({ error: 'Faltan datos (nombre, usuario, contraseña, rol)' }, 400);
+    const { username, password, role, area_ids = [], sucursal_ids = [], birth_date } = req.body || {};
+    const names = readNameFields(req.body || {});
+    if (names.error) { res.json({ error: names.error }, 400); return; }
+    if (!username || !String(username).trim() || !password || !role) {
+      res.json({ error: 'Faltan datos (usuario, contraseña, rol)' }, 400);
       return;
     }
+    const birthError = validateBirthDate(birth_date);
+    if (birthError) { res.json({ error: birthError }, 400); return; }
+    const sameName = await findSameNameUser(names.fullName);
+    if (sameName) {
+      res.json({ error: `Ya existe un usuario con el nombre ${sameName.name} (usuario "${sameName.username}")` }, 400); return;
+    }
+    // El nombre de usuario tampoco puede repetirse solo por mayúsculas.
+    const sameUsername = await db.get('SELECT id FROM users WHERE LOWER(username) = LOWER(?)', [String(username).trim()]);
+    if (sameUsername) { res.json({ error: 'Ya existe un usuario con ese nombre de usuario' }, 400); return; }
     if (!roles.ROLES.includes(role)) {
       res.json({ error: 'Rol inválido' }, 400);
       return;
@@ -179,8 +223,8 @@ function register(router) {
       // persona aparezca solo en el Calendario, todos los años, sin tener
       // que crear un evento a mano (ver GET /api/calendar-events).
       const result = await db.run(
-        'INSERT INTO users (name, username, password_hash, role, birth_date) VALUES (?, ?, ?, ?, ?)',
-        [name.trim(), username.trim(), hash, role, birth_date || null]
+        'INSERT INTO users (name, first_name, last_name, username, password_hash, role, birth_date) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [names.fullName, names.firstName, names.lastName, username.trim(), hash, role, String(birth_date).trim()]
       );
       userId = result.lastInsertRowid;
     } catch (e) {
@@ -202,8 +246,8 @@ function register(router) {
       res.json({ error: 'No se pudo asignar alguna de las áreas o sucursales elegidas. Volvé a intentar.' }, 400);
       return;
     }
-    await audit.log(req, { action: 'user_create', targetType: 'user', targetId: userId, detail: `creó a "${username.trim()}" (rol: ${role})` });
-    res.json({ id: userId, name, username, role });
+    await audit.log(req, { action: 'user_create', targetType: 'user', targetId: userId, detail: `creó a ${names.fullName} ("${username.trim()}", rol: ${role})` });
+    res.json({ id: userId, name: names.fullName, username, role });
   });
 
   router.patch('/api/users/:id', async (req, res) => {
@@ -211,8 +255,27 @@ function register(router) {
     // puede editar, pero solo a SU gente (ver validaciones debajo).
     const user = requireRole(req, res, roles.ADMIN_NAV_ROLES);
     if (!user) return;
-    const { name, role, active, password, area_ids, sucursal_ids, birth_date } = req.body || {};
+    const { role, active, password, area_ids, sucursal_ids, birth_date } = req.body || {};
     const id = req.params.id;
+    // Ronda 21: el formulario de edición manda siempre nombre + apellido +
+    // fecha de nacimiento juntos, y los tres son obligatorios ahí. Los
+    // cambios sueltos (activar/desactivar, resetear contraseña) no los
+    // mandan y siguen funcionando aunque el usuario todavía no tenga la
+    // fecha cargada — así nadie queda bloqueado por un dato viejo faltante.
+    const editingIdentity = (req.body || {}).first_name !== undefined || (req.body || {}).last_name !== undefined;
+    let names = null;
+    if (editingIdentity) {
+      names = readNameFields(req.body || {});
+      if (names.error) { res.json({ error: names.error }, 400); return; }
+      const sameName = await findSameNameUser(names.fullName, id);
+      if (sameName) {
+        res.json({ error: `Ya existe otro usuario con el nombre ${sameName.name} (usuario "${sameName.username}")` }, 400); return;
+      }
+    }
+    if (editingIdentity || birth_date !== undefined) {
+      const birthError = validateBirthDate(birth_date);
+      if (birthError) { res.json({ error: birthError }, 400); return; }
+    }
     if (role !== undefined && !roles.ROLES.includes(role)) { res.json({ error: 'Rol inválido' }, 400); return; }
 
     // Se busca una sola vez acá (antes solo se buscaba dentro de la rama de
@@ -251,9 +314,14 @@ function register(router) {
       }
     }
 
-    if (name !== undefined) await db.run('UPDATE users SET name = ? WHERE id = ?', [name, id]);
+    if (names) {
+      await db.run(
+        'UPDATE users SET name = ?, first_name = ?, last_name = ?, name_review = 0 WHERE id = ?',
+        [names.fullName, names.firstName, names.lastName, id]
+      );
+    }
     if (role !== undefined) await db.run('UPDATE users SET role = ? WHERE id = ?', [role, id]);
-    if (birth_date !== undefined) await db.run('UPDATE users SET birth_date = ? WHERE id = ?', [birth_date || null, id]);
+    if (birth_date !== undefined) await db.run('UPDATE users SET birth_date = ? WHERE id = ?', [String(birth_date).trim(), id]);
     if (active !== undefined) await db.run('UPDATE users SET active = ? WHERE id = ?', [active ? 1 : 0, id]);
     if (password) await db.run('UPDATE users SET password_hash = ? WHERE id = ?', [hashPassword(password), id]);
     // Ronda 15, puntos 2 y 5: si se le resetea la contraseña o se la
@@ -274,7 +342,8 @@ function register(router) {
       }
     }
     const changedParts = [];
-    if (name !== undefined) changedParts.push('nombre');
+    if (names) changedParts.push(`nombre -> ${names.fullName}`);
+    if (birth_date !== undefined) changedParts.push('fecha de nacimiento');
     if (role !== undefined) changedParts.push(`rol -> ${role}`);
     if (active !== undefined) changedParts.push(active ? 'reactivado' : 'desactivado');
     if (password) changedParts.push('contraseña reseteada');

@@ -5,7 +5,8 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "seed": "node src/seed.js"
+    "seed": "node src/seed.js",
+    "importar-controles": "node scripts/importar-controles.js"
   },
   "optionalDependencies": {
     "pg": "^8.12.0"

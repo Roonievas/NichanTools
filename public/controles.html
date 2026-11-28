@@ -1,0 +1,944 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Controles · Mantenimiento · Cine Gestión</title>
+<link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+<div class="topbar" id="topbar"></div>
+<div class="container">
+  <div class="page-head">
+    <h1>Controles periódicos</h1>
+    <div class="toolbar-actions">
+      <button class="btn secondary" id="catalogBtn" style="display:none;">Listas y configuración</button>
+    </div>
+  </div>
+
+  <!-- Las cuatro subcategorías de Controles -->
+  <div class="ctl-grid" id="ctlCards" role="group" aria-label="Tipo de control"></div>
+
+  <section id="ctlSection" style="display:none;">
+    <div class="panel-head">
+      <h2 id="ctlTitle"></h2>
+      <div class="toolbar-actions">
+        <div class="view-toggle" id="handyViewToggle" style="display:none;" role="group" aria-label="Vista de handys">
+          <button data-hview="items" class="active" aria-pressed="true">Inventario actual</button>
+          <button data-hview="movimientos" aria-pressed="false">Movimientos</button>
+        </div>
+        <button class="btn secondary" id="filtersBtn" aria-controls="ctlFilters" aria-pressed="false">Filtros <span class="filter-count" id="filterCount" style="display:none;"></span></button>
+        <button class="btn secondary" id="rondaBtn" style="display:none;">+ Nuevo control de sucursal</button>
+        <button class="btn" id="newBtn">+ Nuevo registro</button>
+      </div>
+    </div>
+    <p class="note mt-0" id="ctlHelp"></p>
+    <div class="filter-bar pill-controlled" id="ctlFilters"></div>
+    <div class="card-panel has-mobile-cards" id="ctlTablePanel">
+      <div class="table-scroll"><table class="list-table table-sticky-first" id="ctlTable"><thead></thead><tbody></tbody></table></div>
+      <div class="mobile-cards" id="ctlCardsMobile"></div>
+      <div class="empty-state" id="ctlEmpty" style="display:none;"></div>
+      <div id="ctlPager"></div>
+    </div>
+  </section>
+  <div class="empty-state" id="ctlPickHint"><strong>Elegí un control</strong>Matafuegos, handys, maquinarias o luces de emergencia.</div>
+</div>
+
+<!-- Formulario de un registro -->
+<div class="modal-backdrop" id="formModal" style="display:none;">
+  <div class="modal wide" aria-labelledby="formTitle">
+    <h3 id="formTitle"></h3>
+    <div id="formBody"></div>
+    <div class="error-msg" id="formError" role="alert"></div>
+    <div class="modal-actions">
+      <button class="btn secondary" id="formCancelBtn">Cancelar</button>
+      <button class="btn" id="formSaveBtn">Guardar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Nuevo control de sucursal (ronda) -->
+<div class="modal-backdrop" id="rondaModal" style="display:none;">
+  <div class="modal xwide" aria-labelledby="rondaTitle">
+    <h3 id="rondaTitle">Nuevo control de sucursal</h3>
+    <div class="form-grid" style="max-width:640px;">
+      <div class="field"><label for="rondaSucursal">Sucursal<span class="req" aria-hidden="true">*</span></label><select id="rondaSucursal"></select></div>
+      <div class="field"><label for="rondaFecha">Fecha del control<span class="req" aria-hidden="true">*</span></label><input type="date" id="rondaFecha" /></div>
+      <div class="field"><label>&nbsp;</label><button class="btn secondary" id="rondaLoadBtn" type="button">Cargar lista del último control</button></div>
+    </div>
+    <div class="callout info" id="rondaInfo">Elegí la sucursal y tocá "Cargar lista del último control": se precargan los equipos para que solo actualices lo que cambió. No se guarda nada hasta que toques "Guardar control".</div>
+    <div class="table-scroll" style="max-height:52vh; overflow:auto;">
+      <table class="ronda-table" id="rondaTable"><thead></thead><tbody></tbody></table>
+    </div>
+    <button class="btn secondary small mt-8" id="rondaAddRowBtn" type="button">+ Agregar fila</button>
+    <div class="error-msg" id="rondaError" role="alert"></div>
+    <div class="modal-actions">
+      <span class="muted" id="rondaCount"></span>
+      <span class="spacer"></span>
+      <button class="btn secondary" id="rondaCancelBtn">Cancelar</button>
+      <button class="btn" id="rondaSaveBtn">Guardar control</button>
+    </div>
+  </div>
+</div>
+
+<!-- Listas (catálogos) y configuración -->
+<div class="modal-backdrop" id="catalogModal" style="display:none;">
+  <div class="modal wide" aria-labelledby="catalogTitle">
+    <h3 id="catalogTitle">Listas y configuración</h3>
+    <p class="note mt-0">Los valores que se ofrecen en los formularios. Se pueden agregar o desactivar sin tocar código. Un valor desactivado deja de ofrecerse, pero los registros que ya lo usan lo conservan.</p>
+    <div class="form-grid">
+      <div class="field"><label for="catalogSelect">Lista</label><select id="catalogSelect"></select></div>
+      <div class="field" id="catalogSucursalField" style="display:none;"><label for="catalogSucursal">Sucursal</label><select id="catalogSucursal"></select></div>
+    </div>
+    <div class="catalog-list" id="catalogList"></div>
+    <div class="row mt-12">
+      <input id="catalogNewValue" placeholder="Valor nuevo" aria-label="Valor nuevo" class="upper-input" style="flex:1; min-width:180px;" />
+      <button class="btn" id="catalogAddBtn" type="button">Agregar</button>
+    </div>
+    <div id="lucesConfigWrap" style="display:none;">
+      <h3 class="mt-24" style="font-size:16px;">Columnas de Luces de emergencia por sucursal</h3>
+      <p class="note mt-0">Equipos autónomos usan Estado placa y Estado fusibles; un sistema con unidad central usa Estado fuente y Estado relés.</p>
+      <div id="lucesConfigList" class="stack"></div>
+    </div>
+    <div class="error-msg" id="catalogError" role="alert"></div>
+    <div class="modal-actions"><button class="btn secondary" id="catalogCloseBtn">Cerrar</button></div>
+  </div>
+</div>
+
+<script src="/js/api.js"></script>
+<script src="/js/roles.js"></script>
+<script>
+// ---------------------------------------------------------------------
+// Ronda 21, punto 2: Controles periódicos. Toda la persistencia, los
+// permisos y las validaciones están en el backend (src/routes/controles.js);
+// esta pantalla arma tablas, filtros y formularios a partir de una
+// configuración por control.
+// ---------------------------------------------------------------------
+let currentUser = null;
+let meta = null;
+let current = null;          // control actual (objeto de CONTROLS)
+let handyView = 'items';     // 'items' | 'movimientos'
+let page = 1;
+const PAGE_SIZE = 25;
+let lastRows = [];
+let editing = null;          // registro en edición (o null si es nuevo)
+
+const HANDY_TIPO_LABEL = { E: 'Equipo', B: 'Batería', BR: 'Batería adicional', S: 'Soporte de carga' };
+const MOTIVO_LABEL = { PREVENTIVO: 'Preventivo (limpieza y control)', CORRECTIVO: 'Correctivo (reparación / detección de falla)' };
+const SISTEMA_LABEL = { autonomo: 'Equipos autónomos (placa y fusibles)', central: 'Unidad central (fuente y relés)' };
+const LIGHT_FIELDS = { autonomo: [['estado_placa', 'Estado placa'], ['estado_fusibles', 'Estado fusibles']], central: [['estado_fuente', 'Estado fuente'], ['estado_reles', 'Estado relés']] };
+
+// Helpers de opciones
+const sucOptions = () => meta.sucursales.map((s) => ({ value: String(s.id), label: s.name }));
+const cat = (name, sucursalId) => (meta.catalogs[name] || [])
+  .filter((c) => !c.scope_sucursal_id || !sucursalId || String(c.scope_sucursal_id) === String(sucursalId))
+  .map((c) => ({ value: c.value, label: c.value, inactive: !c.active }));
+const en = (name, labels) => meta.enums[name].map((v) => ({ value: v, label: (labels && labels[v]) || v }));
+const sucName = (id) => (meta.sucursales.find((s) => String(s.id) === String(id)) || {}).name || '';
+const sistemaFor = (sucursalId) => meta.luces_config[sucursalId] || null;
+function flagsTag(r) { return r.import_flags && r.import_flags.length ? `<span class="tag flag" title="${escapeHtml(r.import_flags.join(' · '))}">Revisar importación</span>` : ''; }
+function cap(r) { return r.capacidad !== null && r.capacidad !== undefined ? `${String(r.capacidad).replace('.', ',')} ${r.unidad || ''}`.trim() : ''; }
+function dash(v) { return v === null || v === undefined || v === '' ? '<span class="muted">—</span>' : escapeHtml(String(v)); }
+
+// ---------------------------------------------------------------------
+// Configuración de cada control
+// ---------------------------------------------------------------------
+const CONTROLS = {
+  matafuegos: {
+    key: 'matafuegos', api: 'matafuegos', title: 'Control de matafuegos', short: 'Matafuegos',
+    sub: 'Ubicación, cargas, pruebas hidráulicas y vencimientos.',
+    help: 'El estado de carga y de prueba hidráulica se calcula solo: Vencido, Por vencer (próximos 30 días) o Vigente.',
+    ronda: true,
+    filters: () => [
+      { name: 'sucursal_id', label: 'Sucursal', type: 'select', options: sucOptions },
+      { name: 'from', label: 'Control desde', type: 'date' },
+      { name: 'to', label: 'Control hasta', type: 'date' },
+      { name: 'numero', label: 'N° de matafuego', type: 'search' },
+      { name: 'zona', label: 'Zona', type: 'select', options: () => cat('mf_zona') },
+      { name: 'tipo', label: 'Tipo', type: 'select', options: () => cat('mf_tipo') },
+      { name: 'estado_carga', label: 'Estado de carga', type: 'select', options: () => ['VENCIDO', 'POR VENCER', 'VIGENTE', 'SIN DATO'].map((v) => ({ value: v, label: v })) },
+      { name: 'estado_ph', label: 'Prueba hidráulica', type: 'select', options: () => ['VENCIDO', 'POR VENCER', 'VIGENTE', 'SIN DATO'].map((v) => ({ value: v, label: v })) },
+      { name: 'situacion', label: 'Situación', type: 'select', options: () => en('mf_situacion') },
+      { name: 'con_marcas', label: 'Importación', type: 'select', options: () => [{ value: '1', label: 'Solo filas para revisar' }] },
+    ],
+    columns: [
+      ['N° matafuego', (r) => `<strong>${dash(r.numero)}</strong>${flagsTag(r) ? `<div class="mt-8">${flagsTag(r)}</div>` : ''}`],
+      ['Fecha control', (r) => (r.fecha_control ? fmtDate(r.fecha_control) : '<span class="muted">—</span>')],
+      ['Sucursal', (r) => escapeHtml(r.sucursal_name)],
+      ['Zona', (r) => `${dash(r.zona)}${r.descripcion ? `<span class="cell-sub">${escapeHtml(r.descripcion)}</span>` : ''}`],
+      ['Tipo / capacidad', (r) => `${dash(r.tipo)}${cap(r) ? `<span class="cell-sub">${escapeHtml(cap(r))}</span>` : ''}`],
+      ['Carga', (r) => `${statusTag(r.estado_carga)}${r.venc_carga ? `<span class="cell-sub">Vence ${fmtMonth(r.venc_carga)}</span>` : ''}`],
+      ['Prueba hidráulica', (r) => `${statusTag(r.estado_ph)}${r.venc_prueba_hidr ? `<span class="cell-sub">Vence ${fmtMonth(r.venc_prueba_hidr)}</span>` : ''}`],
+      ['Situación', (r) => (r.situacion ? statusTag(r.situacion) : '<span class="muted">—</span>')],
+      ['Presión', (r) => (r.estado_presion ? statusTag(r.estado_presion) : '<span class="muted">—</span>')],
+    ],
+    card: (r) => ({ title: `N° ${r.numero || '—'}`, sub: `${r.sucursal_name} · ${r.fecha_control ? fmtDate(r.fecha_control) : 'sin fecha'}`,
+      tags: [statusTag(r.estado_carga, `Carga: ${r.estado_carga}`), statusTag(r.estado_ph, `P.H.: ${r.estado_ph}`), r.situacion ? statusTag(r.situacion) : '', flagsTag(r)],
+      dl: [['Zona', [r.zona, r.descripcion].filter(Boolean).join(' · ')], ['Tipo', [r.tipo, cap(r)].filter(Boolean).join(' · ')], ['Venc. carga', fmtMonth(r.venc_carga)], ['Venc. P.H.', fmtMonth(r.venc_prueba_hidr)]] }),
+    form: () => [
+      { group: 'Control', fields: [
+        { name: 'sucursal_id', label: 'Sucursal', type: 'select', options: sucOptions, required: true },
+        { name: 'fecha_control', label: 'Fecha de control', type: 'date', required: (v) => v.situacion !== 'FALTANTE', hint: 'Puede quedar vacía si el matafuego está FALTANTE.' },
+        { name: 'situacion', label: 'Situación', type: 'select', options: () => en('mf_situacion') },
+      ] },
+      { group: 'Matafuego', fields: [
+        { name: 'numero', label: 'N° de matafuego', type: 'text', required: true, upper: true },
+        { name: 'tipo', label: 'Tipo de matafuego', type: 'select', options: () => cat('mf_tipo') },
+        { name: 'capacidad', label: 'Capacidad', type: 'number', step: '0.1', min: '0' },
+        { name: 'unidad', label: 'Unidad', type: 'select', options: () => en('mf_unidad') },
+      ] },
+      { group: 'Ubicación', fields: [
+        { name: 'zona', label: 'Zona', type: 'select', options: () => cat('mf_zona') },
+        { name: 'descripcion', label: 'Descripción de la ubicación', type: 'text', upper: true, span2: true },
+      ] },
+      { group: 'Fechas (mes y año)', fields: [
+        { name: 'fecha_prueba_hidr', label: 'Prueba hidráulica', type: 'month' },
+        { name: 'venc_prueba_hidr', label: 'Vencimiento prueba hidráulica', type: 'month', hint: 'Se sugiere prueba + 5 años (editable).' },
+        { name: 'fecha_ultima_carga', label: 'Última carga', type: 'month' },
+        { name: 'venc_carga', label: 'Vencimiento de carga', type: 'month', hint: 'Se sugiere última carga + 1 año (editable).' },
+      ] },
+      { group: 'Estado', fields: [
+        { name: 'estado_presion', label: 'Estado de presión', type: 'select', options: () => en('mf_presion') },
+        { name: 'observaciones', label: 'Observaciones', type: 'textarea', upper: true, span2: true },
+      ] },
+    ],
+    fromRow: (r) => ({ ...r, sucursal_id: String(r.sucursal_id) }),
+    rondaColumns: [
+      { name: 'numero', label: 'N° matafuego', type: 'text', required: true, upper: true },
+      { name: 'zona', label: 'Zona', type: 'select', options: () => cat('mf_zona') },
+      { name: 'descripcion', label: 'Ubicación', type: 'text', upper: true },
+      { name: 'tipo', label: 'Tipo', type: 'select', options: () => cat('mf_tipo') },
+      { name: 'capacidad', label: 'Cap.', type: 'number', step: '0.1' },
+      { name: 'unidad', label: 'Unid.', type: 'select', options: () => en('mf_unidad') },
+      { name: 'fecha_prueba_hidr', label: 'Prueba hidr.', type: 'month' },
+      { name: 'venc_prueba_hidr', label: 'Venc. P.H.', type: 'month' },
+      { name: 'fecha_ultima_carga', label: 'Últ. carga', type: 'month' },
+      { name: 'venc_carga', label: 'Venc. carga', type: 'month' },
+      { name: 'situacion', label: 'Situación', type: 'select', options: () => en('mf_situacion') },
+      { name: 'estado_presion', label: 'Presión', type: 'select', options: () => en('mf_presion') },
+      { name: 'observaciones', label: 'Observaciones', type: 'text', upper: true },
+    ],
+  },
+
+  handys: {
+    key: 'handys', title: 'Control y entrega de handys', short: 'Handys',
+    sub: 'Inventario por código y movimientos: entregas, devoluciones y bajas.',
+    help: 'Cada código (equipo, batería, batería adicional o soporte) es un ítem. Su estado y destino actuales salen de su último movimiento.',
+    api: () => (handyView === 'items' ? 'handys/items' : 'handys/movimientos'),
+    filters: () => [
+      { name: 'destino', label: 'Destino', type: 'select', options: () => cat('hd_destino') },
+      { name: 'responsable_id', label: 'Responsable', type: 'select', options: () => meta.users.map((u) => ({ value: String(u.id), label: u.name })) },
+      { name: 'tipo', label: 'Tipo de ítem', type: 'select', options: () => en('hd_tipo_item', HANDY_TIPO_LABEL) },
+      { name: 'estado', label: handyView === 'items' ? 'Estado actual' : 'Estado', type: 'select', options: () => en('hd_estado') },
+      ...(handyView === 'movimientos' ? [
+        { name: 'tipo_movimiento', label: 'Movimiento', type: 'select', options: () => en('hd_tipo_movimiento') },
+        { name: 'from', label: 'Desde', type: 'date' },
+        { name: 'to', label: 'Hasta', type: 'date' },
+        { name: 'con_marcas', label: 'Importación', type: 'select', options: () => [{ value: '1', label: 'Solo filas para revisar' }] },
+      ] : []),
+      { name: 'codigo', label: 'Código', type: 'search' },
+    ],
+    columns: [
+      ['Código', (r) => `<strong>${escapeHtml(r.codigo)}</strong>${r.codigo_ilegible ? '<span class="cell-sub">Código incompleto/ilegible</span>' : ''}${flagsTag(r) ? `<div class="mt-8">${flagsTag(r)}</div>` : ''}`],
+      ['Tipo', (r) => dash(HANDY_TIPO_LABEL[r.tipo] || r.tipo)],
+      ['Destino', (r) => dash(r.destino)],
+      ['Estado', (r) => statusTag(r.estado)],
+      ['Movimiento', (r) => `${statusTag(r.tipo_movimiento)}${r.fecha ? `<span class="cell-sub">${fmtDate(r.fecha)}</span>` : ''}`],
+      ['Responsable(s)', (r) => dash(r.responsables_label)],
+      ['Accesorios', (r) => ((r.accesorios || []).length ? escapeHtml(r.accesorios.join(', ')) : '<span class="muted">—</span>')],
+    ],
+    card: (r) => ({ title: r.codigo, sub: `${HANDY_TIPO_LABEL[r.tipo] || 'Ítem'} · ${r.destino || 'sin destino'}`,
+      tags: [statusTag(r.estado), statusTag(r.tipo_movimiento), flagsTag(r)],
+      dl: [['Fecha', r.fecha ? fmtDate(r.fecha) : ''], ['Responsable(s)', r.responsables_label], ['Accesorios', (r.accesorios || []).join(', ')]] }),
+    form: () => [
+      { group: 'Ítem', fields: [
+        { name: 'codigo', label: 'Código interno', type: 'text', required: true, upper: true, hint: 'Formato SUCURSAL-TIPO-NN, p.ej. AV-E-01.', list: 'handyCodes' },
+        { name: 'tipo', label: 'Tipo de ítem', type: 'select', options: () => en('hd_tipo_item', HANDY_TIPO_LABEL), hint: 'Si lo dejás vacío se deduce del código.' },
+        { name: 'marca_modelo', label: 'Marca / modelo', type: 'select', options: () => cat('hd_marca') },
+      ] },
+      { group: 'Movimiento', fields: [
+        { name: 'tipo_movimiento', label: 'Tipo de movimiento', type: 'select', options: () => en('hd_tipo_movimiento'), required: true, noEmpty: true },
+        { name: 'fecha', label: 'Fecha', type: 'date', required: true },
+        { name: 'destino', label: 'Destino', type: 'select', options: () => cat('hd_destino'), required: true },
+        { name: 'estado', label: 'Estado del ítem', type: 'select', options: () => en('hd_estado') },
+        { name: 'responsable_ids', label: 'Responsable(s) que reciben', type: 'users', span2: true },
+        { name: 'responsables_texto', label: 'Otros responsables (texto)', type: 'text', upper: true, span2: true, hint: 'Para personas que no tienen usuario en el sistema.' },
+        { name: 'accesorios', label: 'Accesorios entregados', type: 'checks', options: () => cat('hd_accesorio'), span2: true },
+        { name: 'observaciones', label: 'Observaciones', type: 'textarea', upper: true, span2: true },
+      ] },
+    ],
+    fromRow: (r) => ({ ...r, responsable_ids: (r.responsables || []).map((u) => u.id) }),
+  },
+
+  maquinarias: {
+    key: 'maquinarias', api: 'maquinarias', title: 'Control preventivo y correctivo de maquinarias', short: 'Maquinarias',
+    sub: 'Limpiezas, controles y reparaciones de cada máquina.',
+    help: 'Ordenado por fecha, de la más reciente a la más antigua. Tocá una fila para ver la descripción completa.',
+    filters: () => [
+      { name: 'sucursal_id', label: 'Sucursal', type: 'select', options: sucOptions },
+      { name: 'from', label: 'Desde', type: 'date' },
+      { name: 'to', label: 'Hasta', type: 'date' },
+      { name: 'maquina', label: 'Máquina', type: 'select', options: () => cat('mq_maquina') },
+      { name: 'motivo', label: 'Tipo', type: 'select', options: () => en('mq_motivo', { PREVENTIVO: 'Preventivo', CORRECTIVO: 'Correctivo' }) },
+      { name: 'tercerizado', label: 'Tercerizado', type: 'select', options: () => [{ value: 'si', label: 'Sí' }, { value: 'no', label: 'No' }] },
+      { name: 'estado', label: 'Estado', type: 'select', options: () => en('mq_estado') },
+      { name: 'q', label: 'Buscar en la descripción', type: 'search', grow: true },
+    ],
+    columns: [
+      ['Máquina', (r) => `<strong>${dash(r.maquina)}</strong>${r.identificacion_equipo ? `<span class="cell-sub">${escapeHtml(r.identificacion_equipo)}</span>` : ''}${flagsTag(r) ? `<div class="mt-8">${flagsTag(r)}</div>` : ''}`],
+      ['Fecha', (r) => (r.fecha ? fmtDate(r.fecha) : '<span class="muted">—</span>')],
+      ['Sucursal', (r) => escapeHtml(r.sucursal_name)],
+      ['Tipo', (r) => statusTag(r.motivo, r.motivo === 'PREVENTIVO' ? 'Preventivo' : r.motivo === 'CORRECTIVO' ? 'Correctivo' : r.motivo)],
+      ['Descripción', (r) => `<span class="cell-clamp">${dash(r.descripcion)}</span>`],
+      ['Realizado por', (r) => `${dash(r.realizado_por)}${r.tecnico_proveedor ? `<span class="cell-sub">${escapeHtml(r.tecnico_proveedor)}</span>` : ''}`],
+      ['Estado', (r) => (r.estado ? statusTag(r.estado) : '<span class="muted">—</span>')],
+      ['Costo', (r) => (r.costo !== null && r.costo !== undefined ? `$ ${Number(r.costo).toLocaleString('es-AR')}` : '<span class="muted">—</span>')],
+    ],
+    card: (r) => ({ title: r.maquina || 'Máquina', sub: `${r.sucursal_name} · ${r.fecha ? fmtDate(r.fecha) : 'sin fecha'}`,
+      tags: [statusTag(r.motivo), r.estado ? statusTag(r.estado) : '', flagsTag(r)],
+      dl: [['Descripción', r.descripcion], ['Realizado por', [r.realizado_por, r.tecnico_proveedor].filter(Boolean).join(' · ')]] }),
+    form: () => [
+      { group: 'Intervención', fields: [
+        { name: 'sucursal_id', label: 'Sucursal', type: 'select', options: sucOptions, required: true },
+        { name: 'fecha', label: 'Fecha', type: 'date', required: true },
+        { name: 'maquina', label: 'Máquina', type: 'select', options: () => cat('mq_maquina'), required: true },
+        { name: 'motivo', label: 'Motivo', type: 'select', options: () => en('mq_motivo', MOTIVO_LABEL), required: true },
+        { name: 'identificacion_equipo', label: 'Identificación del equipo', type: 'text', upper: true, hint: 'Opcional, p.ej. POPERA 1 (DULCE).' },
+        { name: 'estado', label: 'Estado del trabajo', type: 'select', options: () => en('mq_estado') },
+        { name: 'descripcion', label: 'Descripción completa', type: 'textarea', required: true, upper: true, span2: true },
+      ] },
+      { group: 'Quién lo hizo', fields: [
+        { name: 'realizado_por', label: 'Realizado por', type: 'select', options: () => en('mq_realizado_por') },
+        { name: 'tecnico_proveedor', label: 'Técnico o proveedor', type: 'text', upper: true },
+        { name: 'costo', label: 'Valor total gastado ($)', type: 'number', step: '0.01', min: '0', showIf: (v) => v.realizado_por === 'TERCERIZADO' },
+        { name: 'datos_facturacion', label: 'Datos de facturación', type: 'text', upper: true, showIf: (v) => v.realizado_por === 'TERCERIZADO' },
+      ] },
+    ],
+    fromRow: (r) => ({ ...r, sucursal_id: String(r.sucursal_id) }),
+  },
+
+  luces: {
+    key: 'luces', api: 'luces', title: 'Control de sistemas de luces de emergencia', short: 'Luces de emergencia',
+    sub: 'Estado de baterías, luces y componentes por zona.',
+    help: 'Las columnas de componentes dependen de la sucursal: equipos autónomos (placa y fusibles) o unidad central (fuente y relés).',
+    ronda: true,
+    filters: () => [
+      { name: 'sucursal_id', label: 'Sucursal', type: 'select', options: sucOptions },
+      { name: 'from', label: 'Control desde', type: 'date' },
+      { name: 'to', label: 'Control hasta', type: 'date' },
+      { name: 'zona', label: 'Zona', type: 'select', options: () => cat('le_zona') },
+      { name: 'sala', label: 'Sala', type: 'select', options: () => [...new Set(cat('le_sala').map((c) => c.value))].map((v) => ({ value: v, label: v })) },
+      { name: 'tipo_equipo', label: 'Tipo de equipo', type: 'select', options: () => cat('le_tipo_equipo') },
+      { name: 'solo_fallas', label: 'Fallas', type: 'select', options: () => [{ value: '1', label: 'Solo con fallas' }] },
+      { name: 'con_marcas', label: 'Importación', type: 'select', options: () => [{ value: '1', label: 'Solo filas para revisar' }] },
+    ],
+    columns: [
+      ['Tipo de equipo', (r) => `<strong>${dash(r.tipo_equipo)}</strong>${flagsTag(r) ? `<div class="mt-8">${flagsTag(r)}</div>` : ''}`],
+      ['Fecha', (r) => (r.fecha_control ? fmtDate(r.fecha_control) : '<span class="muted">—</span>')],
+      ['Sucursal', (r) => escapeHtml(r.sucursal_name)],
+      ['Zona / sala', (r) => `${dash(r.zona)}${r.sala ? `<span class="cell-sub">${escapeHtml(r.sala)}</span>` : ''}`],
+      ['Cant.', (r) => `${dash(r.cantidad)}${Number(r.cantidad_falla) > 0 ? `<span class="cell-sub">${r.cantidad_falla} con falla</span>` : ''}`],
+      ['Batería', (r) => statusTag(r.estado_bateria)],
+      ['Luces', (r) => statusTag(r.estado_luces)],
+      ['Componentes', (r) => lightComponents(r)],
+      ['Resultado', (r) => (r.con_falla ? '<span class="tag bad">Con falla</span>' : '<span class="tag ok">Sin fallas</span>')],
+    ],
+    card: (r) => ({ title: r.tipo_equipo || 'Equipo', sub: `${r.sucursal_name} · ${r.zona || ''}${r.sala ? ` · ${r.sala}` : ''}`,
+      tags: [r.con_falla ? '<span class="tag bad">Con falla</span>' : '<span class="tag ok">Sin fallas</span>', flagsTag(r)],
+      dl: [['Fecha', r.fecha_control ? fmtDate(r.fecha_control) : ''], ['Cantidad', r.cantidad], ['Batería', r.estado_bateria], ['Luces', r.estado_luces]] }),
+    form: (v) => {
+      const sistema = sistemaFor(v.sucursal_id);
+      return [
+        { group: 'Control', fields: [
+          { name: 'sucursal_id', label: 'Sucursal', type: 'select', options: sucOptions, required: true, rerender: true },
+          { name: 'fecha_control', label: 'Fecha de control', type: 'date', required: true },
+        ] },
+        { group: 'Equipo', fields: [
+          { name: 'zona', label: 'Zona', type: 'select', options: () => cat('le_zona'), required: true },
+          { name: 'sala', label: 'Sala', type: 'select', options: () => cat('le_sala', v.sucursal_id), hint: 'Cuando la zona es SALA o CABINA.' },
+          { name: 'tipo_equipo', label: 'Tipo de equipo', type: 'select', options: () => cat('le_tipo_equipo'), required: true },
+          { name: 'cantidad', label: 'Cantidad', type: 'number', step: '1', min: '0' },
+          { name: 'cantidad_falla', label: 'Cantidad con falla', type: 'number', step: '1', min: '0', hint: 'Opcional, si fallan solo algunas unidades.' },
+        ] },
+        { group: sistema ? `Estado (${SISTEMA_LABEL[sistema].toLowerCase()})` : 'Estado', fields: [
+          { name: 'estado_bateria', label: 'Estado batería', type: 'select', options: () => en('le_estado') },
+          { name: 'estado_luces', label: 'Estado luces', type: 'select', options: () => en('le_estado') },
+          ...(LIGHT_FIELDS[sistema] || []).map(([name, label]) => ({ name, label, type: 'select', options: () => en('le_estado') })),
+          { name: 'observaciones', label: 'Observaciones', type: 'textarea', upper: true, span2: true },
+        ] },
+      ];
+    },
+    fromRow: (r) => ({ ...r, sucursal_id: String(r.sucursal_id) }),
+    rondaColumns: [
+      { name: 'zona', label: 'Zona', type: 'select', options: () => cat('le_zona'), required: true },
+      { name: 'sala', label: 'Sala', type: 'select', options: (sucId) => cat('le_sala', sucId) },
+      { name: 'tipo_equipo', label: 'Tipo de equipo', type: 'select', options: () => cat('le_tipo_equipo'), required: true },
+      { name: 'cantidad', label: 'Cant.', type: 'number', step: '1' },
+      { name: 'cantidad_falla', label: 'Con falla', type: 'number', step: '1' },
+      { name: 'estado_bateria', label: 'Batería', type: 'select', options: () => en('le_estado') },
+      { name: 'estado_luces', label: 'Luces', type: 'select', options: () => en('le_estado') },
+      { name: '__sys1', label: 'Comp. 1', type: 'select', options: () => en('le_estado'), sys: 0 },
+      { name: '__sys2', label: 'Comp. 2', type: 'select', options: () => en('le_estado'), sys: 1 },
+      { name: 'observaciones', label: 'Observaciones', type: 'text', upper: true },
+    ],
+  },
+};
+
+function lightComponents(r) {
+  const parts = [['estado_placa', 'Placa'], ['estado_fusibles', 'Fusibles'], ['estado_fuente', 'Fuente'], ['estado_reles', 'Relés']]
+    .filter(([f]) => r[f]).map(([f, l]) => statusTag(r[f], `${l}: ${r[f]}`));
+  return parts.length ? `<div class="row tight">${parts.join('')}</div>` : '<span class="muted">—</span>';
+}
+
+// ---------------------------------------------------------------------
+// Arranque
+// ---------------------------------------------------------------------
+(async () => {
+  currentUser = await requireSession();
+  if (!currentUser) return;
+  if (!CONTROLES_VIEW_ROLES.includes(currentUser.role)) { window.location.href = roleHome(currentUser.role); return; }
+  document.body.classList.add('ready');
+  renderTopbar(currentUser, '/controles.html');
+  try {
+    meta = await Api.controlesMeta();
+  } catch (err) {
+    document.getElementById('ctlPickHint').innerHTML = `<strong>No se pudo cargar Controles</strong>${escapeHtml(err.message)}`;
+    return;
+  }
+  document.getElementById('catalogBtn').style.display = meta.can_manage ? 'inline-flex' : 'none';
+  renderControlCards();
+  wireStatic();
+  const requested = new URLSearchParams(location.search).get('control');
+  if (CONTROLS[requested]) selectControl(requested);
+})();
+
+function renderControlCards() {
+  document.getElementById('ctlCards').innerHTML = Object.values(CONTROLS).map((c) => `
+    <button type="button" class="ctl-card" data-control="${c.key}" aria-pressed="false">
+      <span class="ctl-card-title">${escapeHtml(c.short)}</span>
+      <span class="ctl-card-sub">${escapeHtml(c.sub)}</span>
+    </button>`).join('');
+  document.querySelectorAll('.ctl-card').forEach((b) => b.addEventListener('click', () => selectControl(b.dataset.control)));
+}
+
+function wireStatic() {
+  document.getElementById('filtersBtn').addEventListener('click', () => {
+    const open = document.getElementById('ctlFilters').classList.toggle('open');
+    document.getElementById('filtersBtn').setAttribute('aria-pressed', String(open));
+  });
+  document.getElementById('newBtn').addEventListener('click', () => openForm(null));
+  document.getElementById('rondaBtn').addEventListener('click', openRonda);
+  document.getElementById('formCancelBtn').addEventListener('click', closeForm);
+  document.getElementById('formSaveBtn').addEventListener('click', withButtonLoading(document.getElementById('formSaveBtn'), 'Guardando…', saveForm));
+  document.getElementById('rondaCancelBtn').addEventListener('click', closeRonda);
+  document.getElementById('rondaLoadBtn').addEventListener('click', withButtonLoading(document.getElementById('rondaLoadBtn'), 'Cargando…', loadRondaBase));
+  document.getElementById('rondaAddRowBtn').addEventListener('click', () => { addRondaRow({}); updateRondaCount(); });
+  document.getElementById('rondaSaveBtn').addEventListener('click', withButtonLoading(document.getElementById('rondaSaveBtn'), 'Guardando…', saveRonda));
+  document.getElementById('rondaSucursal').addEventListener('change', () => { renderRondaHead(); document.querySelector('#rondaTable tbody').innerHTML = ''; addRondaRow({}); updateRondaCount(); });
+  document.getElementById('catalogBtn').addEventListener('click', openCatalogs);
+  document.getElementById('catalogCloseBtn').addEventListener('click', () => { document.getElementById('catalogModal').style.display = 'none'; });
+  document.getElementById('catalogSelect').addEventListener('change', renderCatalogList);
+  document.getElementById('catalogSucursal').addEventListener('change', renderCatalogList);
+  document.getElementById('catalogAddBtn').addEventListener('click', withButtonLoading(document.getElementById('catalogAddBtn'), 'Agregando…', addCatalogValue));
+  document.querySelectorAll('#handyViewToggle button').forEach((b) => b.addEventListener('click', () => {
+    handyView = b.dataset.hview;
+    document.querySelectorAll('#handyViewToggle button').forEach((x) => { x.classList.toggle('active', x === b); x.setAttribute('aria-pressed', String(x === b)); });
+    renderFilters();
+    page = 1;
+    loadRows();
+  }));
+}
+
+function selectControl(key) {
+  current = CONTROLS[key];
+  page = 1;
+  document.querySelectorAll('.ctl-card').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.control === key)));
+  document.getElementById('ctlSection').style.display = 'block';
+  document.getElementById('ctlPickHint').style.display = 'none';
+  document.getElementById('ctlTitle').textContent = current.title;
+  document.getElementById('ctlHelp').textContent = current.help;
+  document.getElementById('rondaBtn').style.display = current.ronda ? 'inline-flex' : 'none';
+  document.getElementById('handyViewToggle').style.display = key === 'handys' ? 'inline-flex' : 'none';
+  document.getElementById('newBtn').textContent = key === 'handys' ? '+ Nuevo movimiento' : key === 'maquinarias' ? '+ Nueva intervención' : '+ Nuevo registro';
+  document.title = `${current.short} · Controles · Cine Gestión`;
+  history.replaceState(null, '', `/controles.html?control=${key}`);
+  renderFilters();
+  loadRows();
+}
+
+// ---------------------------------------------------------------------
+// Filtros
+// ---------------------------------------------------------------------
+function optionsHtml(options, value, { empty = 'Todos', noEmpty = false } = {}) {
+  const opts = (typeof options === 'function' ? options() : options) || [];
+  return (noEmpty ? '' : `<option value="">${escapeHtml(empty)}</option>`)
+    + opts.map((o) => `<option value="${escapeHtml(o.value)}" ${String(o.value) === String(value ?? '') ? 'selected' : ''}>${escapeHtml(o.label)}${o.inactive ? ' (desactivado)' : ''}</option>`).join('');
+}
+
+function renderFilters() {
+  const bar = document.getElementById('ctlFilters');
+  const defs = current.filters();
+  bar.innerHTML = defs.map((f) => `
+    <div class="field${f.grow ? ' grow' : ''}">
+      <label for="f_${f.name}">${escapeHtml(f.label)}</label>
+      ${f.type === 'select' ? `<select id="f_${f.name}" data-filter="${f.name}">${optionsHtml(f.options, '')}</select>`
+        : `<input id="f_${f.name}" data-filter="${f.name}" type="${f.type === 'search' ? 'search' : f.type}" ${f.type === 'search' ? 'autocomplete="off"' : ''} />`}
+    </div>`).join('') + `
+    <div class="field"><label>&nbsp;</label><button class="btn secondary small" id="clearFiltersBtn" type="button">Limpiar filtros</button></div>`;
+  const reload = () => { page = 1; loadRows(); };
+  bar.querySelectorAll('[data-filter]').forEach((el) => el.addEventListener(el.tagName === 'INPUT' && el.type === 'search' ? 'input' : 'change', el.type === 'search' ? debounce(reload, 300) : reload));
+  document.getElementById('clearFiltersBtn').addEventListener('click', () => { bar.querySelectorAll('[data-filter]').forEach((el) => { el.value = ''; }); reload(); });
+}
+
+function filterValues() {
+  const out = {};
+  document.querySelectorAll('#ctlFilters [data-filter]').forEach((el) => { if (el.value.trim()) out[el.dataset.filter] = el.value.trim(); });
+  return out;
+}
+
+// ---------------------------------------------------------------------
+// Tabla
+// ---------------------------------------------------------------------
+function apiPath() { return typeof current.api === 'function' ? current.api() : current.api; }
+
+async function loadRows() {
+  const tbody = document.querySelector('#ctlTable tbody');
+  document.querySelector('#ctlTable thead').innerHTML = `<tr>${current.columns.map(([h]) => `<th>${escapeHtml(h)}</th>`).join('')}</tr>`;
+  tbody.innerHTML = `<tr><td colspan="${current.columns.length}"><div class="loading-state">Cargando…</div></td></tr>`;
+  const filters = filterValues();
+  const n = Object.keys(filters).length;
+  const fc = document.getElementById('filterCount');
+  fc.textContent = n; fc.style.display = n ? 'inline-flex' : 'none';
+  let data;
+  try {
+    data = await Api.controlList(apiPath(), { ...filters, page, page_size: PAGE_SIZE });
+  } catch (err) {
+    tbody.innerHTML = '';
+    showEmpty(`<strong>No se pudieron cargar los registros</strong>${escapeHtml(err.message)}`);
+    return;
+  }
+  lastRows = data.rows;
+  tbody.innerHTML = data.rows.map((r, i) => `<tr data-id="${r.id || r.item_id}" data-i="${i}">${current.columns.map(([, fn]) => `<td>${fn(r)}</td>`).join('')}</tr>`).join('');
+  document.getElementById('ctlCardsMobile').innerHTML = data.rows.map((r, i) => {
+    const c = current.card(r);
+    return `<div class="m-card" data-id="${r.id || r.item_id}" data-i="${i}">
+      <div class="m-card-head"><div><div class="m-card-title">${escapeHtml(c.title)}</div><div class="muted" style="font-size:12px;">${escapeHtml(c.sub)}</div></div></div>
+      <div class="m-card-tags">${c.tags.filter(Boolean).join('')}</div>
+      <dl>${c.dl.filter(([, v]) => v !== null && v !== undefined && v !== '').map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd>`).join('')}</dl>
+    </div>`;
+  }).join('');
+  if (data.total === 0) {
+    showEmpty(n ? '<strong>Sin resultados</strong>Ningún registro coincide con los filtros.' : `<strong>Todavía no hay registros</strong>Cargá el primero con "${escapeHtml(document.getElementById('newBtn').textContent.replace('+ ', ''))}".`);
+  } else {
+    document.getElementById('ctlEmpty').style.display = 'none';
+  }
+  document.querySelectorAll('#ctlTable tbody tr[data-i], #ctlCardsMobile .m-card').forEach((el) => el.addEventListener('click', () => openDetail(lastRows[Number(el.dataset.i)])));
+  renderPager(document.getElementById('ctlPager'), { page: data.page, pageSize: data.page_size, total: data.total }, (p) => { page = p; loadRows(); window.scrollTo({ top: document.getElementById('ctlSection').offsetTop - 70 }); });
+}
+function showEmpty(html) {
+  const el = document.getElementById('ctlEmpty');
+  el.innerHTML = html;
+  el.style.display = 'block';
+}
+
+// ---------------------------------------------------------------------
+// Detalle (panel lateral)
+// ---------------------------------------------------------------------
+const DETAIL_FIELDS = {
+  matafuegos: [['Sucursal', 'sucursal_name'], ['Fecha de control', (r) => (r.fecha_control ? fmtDate(r.fecha_control) : '')], ['N° de matafuego', 'numero'], ['Tipo', 'tipo'], ['Capacidad', cap],
+    ['Zona', 'zona'], ['Descripción de la ubicación', 'descripcion'], ['Prueba hidráulica', (r) => fmtMonth(r.fecha_prueba_hidr)], ['Vencimiento P.H.', (r) => fmtMonth(r.venc_prueba_hidr)],
+    ['Última carga', (r) => fmtMonth(r.fecha_ultima_carga)], ['Vencimiento de carga', (r) => fmtMonth(r.venc_carga)], ['Situación', 'situacion'], ['Estado de presión', 'estado_presion'], ['Observaciones', 'observaciones']],
+  handys: [['Código', 'codigo'], ['Tipo', (r) => HANDY_TIPO_LABEL[r.tipo] || r.tipo], ['Marca / modelo', 'marca_modelo'], ['Movimiento', 'tipo_movimiento'], ['Fecha', (r) => (r.fecha ? fmtDate(r.fecha) : '')],
+    ['Destino', 'destino'], ['Estado', 'estado'], ['Responsable(s)', 'responsables_label'], ['Accesorios', (r) => (r.accesorios || []).join(', ')], ['Observaciones', 'observaciones']],
+  maquinarias: [['Sucursal', 'sucursal_name'], ['Fecha', (r) => (r.fecha ? fmtDate(r.fecha) : '')], ['Máquina', 'maquina'], ['Identificación del equipo', 'identificacion_equipo'], ['Motivo', (r) => MOTIVO_LABEL[r.motivo] || r.motivo],
+    ['Estado', 'estado'], ['Realizado por', 'realizado_por'], ['Técnico o proveedor', 'tecnico_proveedor'], ['Costo', (r) => (r.costo !== null && r.costo !== undefined ? `$ ${Number(r.costo).toLocaleString('es-AR')}` : '')], ['Datos de facturación', 'datos_facturacion']],
+  luces: [['Sucursal', 'sucursal_name'], ['Fecha de control', (r) => (r.fecha_control ? fmtDate(r.fecha_control) : '')], ['Zona', 'zona'], ['Sala', 'sala'], ['Tipo de equipo', 'tipo_equipo'], ['Cantidad', 'cantidad'], ['Cantidad con falla', 'cantidad_falla'],
+    ['Estado batería', 'estado_bateria'], ['Estado luces', 'estado_luces'], ['Estado placa', 'estado_placa'], ['Estado fusibles', 'estado_fusibles'], ['Estado fuente', 'estado_fuente'], ['Estado relés', 'estado_reles'], ['Observaciones', 'observaciones']],
+};
+
+async function openDetail(row) {
+  const isItems = current.key === 'handys' && handyView === 'items';
+  let full = row;
+  let historyHtml = '';
+  try {
+    if (current.key === 'matafuegos') {
+      full = await Api.controlGet('matafuegos', row.id);
+      const hist = full.historial || [];
+      historyHtml = hist.length > 1 ? `<div class="drawer-section"><h3>Historial de este matafuego</h3><ul class="timeline">${hist.map((h) => `
+        <li><div><strong>${h.fecha_control ? fmtDate(h.fecha_control) : 'Sin fecha'}</strong> · ${escapeHtml(h.zona || '—')}${h.descripcion ? ` · ${escapeHtml(h.descripcion)}` : ''}</div>
+        <div class="row tight mt-8">${statusTag(h.estado_carga, `Carga: ${h.estado_carga}`)} ${h.situacion ? statusTag(h.situacion) : ''}</div></li>`).join('')}</ul></div>` : '';
+    } else if (current.key === 'handys') {
+      const itemId = isItems ? row.item_id : row.item_id;
+      const item = await Api.controlGet('handys/items', itemId);
+      const movs = item.movimientos || [];
+      if (isItems) full = movs[0] ? { ...movs[0] } : row;
+      historyHtml = `<div class="drawer-section"><h3>Movimientos de ${escapeHtml(item.codigo)}</h3>${movs.length ? `<ul class="timeline">${movs.map((m) => `
+        <li><div><strong>${escapeHtml(m.tipo_movimiento)}</strong> · ${m.fecha ? fmtDate(m.fecha) : 'sin fecha'} · ${escapeHtml(m.destino || '—')}</div>
+        <div>${m.estado ? statusTag(m.estado) : ''} ${m.responsables_label ? escapeHtml(m.responsables_label) : ''}</div>
+        ${m.observaciones ? `<div class="tl-meta">${escapeHtml(m.observaciones)}</div>` : ''}</li>`).join('')}</ul>` : '<p class="muted">Sin movimientos.</p>'}</div>`;
+    }
+  } catch (err) { showToast(err.message, 'error'); return; }
+
+  const fields = DETAIL_FIELDS[current.key].map(([label, f]) => [label, typeof f === 'function' ? f(full) : full[f]])
+    .filter(([, v]) => v !== null && v !== undefined && v !== '');
+  const flags = full.import_flags || [];
+  const canEdit = meta.can_manage && !!full.id;
+  const backdrop = document.createElement('div');
+  backdrop.className = 'drawer-backdrop';
+  backdrop.innerHTML = `
+    <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="ctlDrawerTitle">
+      <div class="drawer-header">
+        <h2 id="ctlDrawerTitle">${escapeHtml(current.card(full).title)}</h2>
+        <button class="drawer-close" aria-label="Cerrar detalle">&times;</button>
+      </div>
+      <p class="muted mt-0">${escapeHtml(current.short)}${isItems ? ' · último movimiento' : ''}</p>
+      ${flags.length ? `<div class="callout warn"><strong>Revisar importación:</strong><ul style="margin:6px 0 0; padding-left:18px;">${flags.map((f) => `<li>${escapeHtml(f)}</li>`).join('')}</ul></div>` : ''}
+      <div class="meta-grid">${fields.map(([l, v]) => `<div class="field"><span class="label">${escapeHtml(l)}</span><div class="desc-readonly">${escapeHtml(String(v))}</div></div>`).join('')}</div>
+      ${current.key === 'maquinarias' && full.descripcion ? `<div class="drawer-section"><h3>Descripción completa</h3><div class="desc-readonly">${escapeHtml(full.descripcion)}</div></div>` : ''}
+      ${historyHtml}
+      <div class="drawer-section">
+        <div class="tl-meta muted" style="font-size:12px;">
+          ${full.created_at ? `Cargado ${fmtDateTime(full.created_at)}${full.created_by_name ? ` por ${escapeHtml(full.created_by_name)}` : (full.import_key ? ' (importado del Excel)' : '')}` : ''}
+          ${full.updated_at ? `<br>Modificado ${fmtDateTime(full.updated_at)}${full.updated_by_name ? ` por ${escapeHtml(full.updated_by_name)}` : ''}` : ''}
+        </div>
+        ${canEdit ? `<div class="row mt-12"><button class="btn secondary small" id="ctlEditBtn">Editar</button><button class="btn danger secondary small" id="ctlDeleteBtn">Eliminar</button></div>` : ''}
+      </div>
+    </div>`;
+  document.body.appendChild(backdrop);
+  const close = () => backdrop.remove();
+  backdrop.querySelector('.drawer-close').addEventListener('click', close);
+  backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
+  backdrop.querySelector('.drawer-close').focus();
+  if (canEdit) {
+    backdrop.querySelector('#ctlEditBtn').addEventListener('click', () => { close(); openForm(full); });
+    const delBtn = backdrop.querySelector('#ctlDeleteBtn');
+    delBtn.addEventListener('click', withButtonLoading(delBtn, 'Eliminando…', async () => {
+      const ok = await confirmDialog({ title: '¿Eliminar este registro?', message: 'Se borra definitivamente. Esta acción no se puede deshacer.', confirmText: 'Eliminar', danger: true });
+      if (!ok) return;
+      try {
+        await Api.controlDelete(current.key === 'handys' ? 'handys/movimientos' : current.api, full.id);
+        close();
+        await loadRows();
+        showToast('Registro eliminado.', 'success');
+      } catch (err) { showToast(err.message, 'error'); }
+    }));
+  }
+}
+
+// ---------------------------------------------------------------------
+// Formulario (alta / edición)
+// ---------------------------------------------------------------------
+let formValues = {};
+
+function fieldHtml(f, v, idPrefix = 'ff_') {
+  const id = `${idPrefix}${f.name}`;
+  const required = typeof f.required === 'function' ? f.required(v) : f.required;
+  const label = `<label for="${id}">${escapeHtml(f.label)}${required ? '<span class="req" aria-hidden="true">*</span>' : ''}</label>`;
+  const val = v[f.name];
+  let input = '';
+  if (f.type === 'select') {
+    input = `<select id="${id}" data-name="${f.name}">${optionsHtml(f.options, val, { empty: '—', noEmpty: f.noEmpty })}</select>`;
+  } else if (f.type === 'textarea') {
+    input = `<textarea id="${id}" data-name="${f.name}" class="${f.upper ? 'upper-input' : ''}">${escapeHtml(val || '')}</textarea>`;
+  } else if (f.type === 'month') {
+    input = `<input id="${id}" data-name="${f.name}" type="month" value="${escapeHtml(monthInputValue(val))}" placeholder="AAAA-MM" />`;
+  } else if (f.type === 'users') {
+    const selected = new Set((val || []).map(Number));
+    input = `<select id="${id}" data-name="${f.name}" multiple size="5">${meta.users.map((u) => `<option value="${u.id}" ${selected.has(u.id) ? 'selected' : ''}>${escapeHtml(u.name)}</option>`).join('')}</select>`;
+    return `<div class="field span-2">${label}${input}<span class="hint">Ctrl/Cmd + clic para elegir más de una persona.</span></div>`;
+  } else if (f.type === 'checks') {
+    const selected = new Set(val || []);
+    const opts = f.options();
+    return `<div class="field span-2"><span class="label">${escapeHtml(f.label)}</span><div class="tag-select" data-name="${f.name}" data-type="checks">${opts.map((o) => `<label><input type="checkbox" value="${escapeHtml(o.value)}" ${selected.has(o.value) ? 'checked' : ''} /> ${escapeHtml(o.label)}</label>`).join('')}</div></div>`;
+  } else {
+    input = `<input id="${id}" data-name="${f.name}" type="${f.type}" ${f.step ? `step="${f.step}"` : ''} ${f.min ? `min="${f.min}"` : ''} ${f.list ? `list="${f.list}"` : ''} value="${escapeHtml(val ?? '')}" class="${f.upper ? 'upper-input' : ''}" autocomplete="off" />`;
+  }
+  return `<div class="field${f.span2 ? ' span-2' : ''}">${label}${input}${f.hint ? `<span class="hint">${escapeHtml(f.hint)}</span>` : ''}</div>`;
+}
+
+function readFormValues() {
+  const out = { ...formValues };
+  document.querySelectorAll('#formBody [data-name]').forEach((el) => {
+    const name = el.dataset.name;
+    if (el.dataset.type === 'checks') out[name] = [...el.querySelectorAll('input:checked')].map((c) => c.value);
+    else if (el.multiple) out[name] = [...el.selectedOptions].map((o) => Number(o.value));
+    else out[name] = el.value;
+  });
+  return out;
+}
+
+function renderForm() {
+  const groups = current.form(formValues);
+  document.getElementById('formBody').innerHTML = groups.map((g) => {
+    const fields = g.fields.filter((f) => !f.showIf || f.showIf(formValues));
+    return `<fieldset class="form-group"><legend>${escapeHtml(g.group)}</legend><div class="form-grid">${fields.map((f) => fieldHtml(f, formValues)).join('')}</div></fieldset>`;
+  }).join('') + (current.key === 'handys' ? `<datalist id="handyCodes">${[...new Set(lastRows.map((r) => r.codigo))].map((c) => `<option value="${escapeHtml(c)}"></option>`).join('')}</datalist>` : '');
+  // Campos que cambian otros: re-dibujar conservando lo cargado.
+  const allFields = groups.flatMap((g) => g.fields);
+  document.querySelectorAll('#formBody [data-name]').forEach((el) => {
+    const def = allFields.find((f) => f.name === el.dataset.name);
+    if (!def) return;
+    const dependsOn = allFields.some((f) => f.showIf) || def.rerender;
+    if (el.tagName === 'SELECT' && dependsOn) el.addEventListener('change', () => { formValues = readFormValues(); renderForm(); });
+  });
+  document.querySelectorAll('#formBody .upper-input').forEach((el) => el.addEventListener('blur', () => { el.value = el.value.replace(/\s+/g, ' ').trim().toLocaleUpperCase('es-AR'); }));
+  // Matafuegos: vencimientos sugeridos (editables).
+  if (current.key === 'matafuegos') {
+    suggestOnChange('ff_fecha_prueba_hidr', 'ff_venc_prueba_hidr', 60);
+    suggestOnChange('ff_fecha_ultima_carga', 'ff_venc_carga', 12);
+  }
+}
+
+function addMonthsToMonthInput(v, months) {
+  const m = /^(\d{4})-(\d{2})$/.exec(v || '');
+  if (!m) return '';
+  const total = Number(m[1]) * 12 + Number(m[2]) - 1 + months;
+  return `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, '0')}`;
+}
+function suggestOnChange(baseId, targetId, months, scope = document) {
+  const base = scope.querySelector(`#${baseId}`) || document.getElementById(baseId);
+  const target = scope.querySelector(`#${targetId}`) || document.getElementById(targetId);
+  if (!base || !target) return;
+  let lastSuggested = target.value && addMonthsToMonthInput(base.value, months) === target.value ? target.value : null;
+  base.addEventListener('change', () => {
+    const s = addMonthsToMonthInput(base.value, months);
+    if (!s) return;
+    if (!target.value || target.value === lastSuggested) { target.value = s; lastSuggested = s; }
+  });
+}
+
+function openForm(row) {
+  editing = row;
+  const isEdit = !!(row && row.id);
+  formValues = isEdit ? current.fromRow(row) : defaultValues();
+  const titleNew = { matafuegos: 'Nuevo control de matafuego', handys: 'Nuevo movimiento de handy', maquinarias: 'Nueva intervención', luces: 'Nuevo registro de luces de emergencia' };
+  document.getElementById('formTitle').textContent = isEdit ? `Editar · ${current.short}` : titleNew[current.key];
+  document.getElementById('formError').textContent = '';
+  document.getElementById('formModal').dataset.requestToken = genIdempotencyKey();
+  renderForm();
+  document.getElementById('formModal').style.display = 'flex';
+  document.querySelector('#formBody select, #formBody input')?.focus();
+}
+function defaultValues() {
+  const filters = filterValues();
+  const sucId = filters.sucursal_id || (meta.sucursales.length === 1 ? String(meta.sucursales[0].id) : '');
+  const today = meta.today;
+  return { sucursal_id: sucId, fecha_control: today, fecha: today, tipo_movimiento: 'ENTREGA', accesorios: [], responsable_ids: [] };
+}
+function closeForm() { document.getElementById('formModal').style.display = 'none'; }
+
+async function saveForm() {
+  const v = readFormValues();
+  const errorEl = document.getElementById('formError');
+  errorEl.textContent = '';
+  // Validación de obligatorios (el backend vuelve a validar todo).
+  for (const g of current.form(v)) {
+    for (const f of g.fields) {
+      if (f.showIf && !f.showIf(v)) continue;
+      const required = typeof f.required === 'function' ? f.required(v) : f.required;
+      if (required && (v[f.name] === undefined || String(v[f.name]).trim() === '')) {
+        errorEl.textContent = `${f.label}: es obligatorio.`;
+        const el = document.getElementById(`ff_${f.name}`);
+        if (el) { el.setAttribute('aria-invalid', 'true'); el.focus(); }
+        return;
+      }
+    }
+  }
+  const isEdit = !!(editing && editing.id);
+  const path = current.key === 'handys' ? 'handys/movimientos' : current.api;
+  try {
+    if (isEdit) await Api.controlUpdate(path, editing.id, v);
+    else await Api.controlCreate(path, { ...v, request_token: document.getElementById('formModal').dataset.requestToken });
+    closeForm();
+    await loadRows();
+    showToast(isEdit ? 'Cambios guardados.' : 'Registro guardado.', 'success');
+  } catch (err) { errorEl.textContent = err.message; }
+}
+
+// ---------------------------------------------------------------------
+// Nuevo control de sucursal (ronda)
+// ---------------------------------------------------------------------
+function rondaColumnsFor(sucId) {
+  const sistema = sistemaFor(sucId);
+  return current.rondaColumns.map((c) => {
+    if (c.sys === undefined) return c;
+    const pair = LIGHT_FIELDS[sistema];
+    if (!pair) return null;
+    const label = pair[c.sys][1].replace('Estado ', '');
+    return { ...c, name: pair[c.sys][0], label: label.charAt(0).toUpperCase() + label.slice(1) };
+  }).filter(Boolean);
+}
+function renderRondaHead() {
+  const sucId = document.getElementById('rondaSucursal').value;
+  document.querySelector('#rondaTable thead').innerHTML = `<tr>${rondaColumnsFor(sucId).map((c) => `<th>${escapeHtml(c.label)}${c.required ? '<span class="req" aria-hidden="true">*</span>' : ''}</th>`).join('')}<th class="remove-col"><span class="visually-hidden">Quitar</span></th></tr>`;
+}
+function addRondaRow(values) {
+  const sucId = document.getElementById('rondaSucursal').value;
+  const tr = document.createElement('tr');
+  const n = document.querySelectorAll('#rondaTable tbody tr').length + 1;
+  tr.innerHTML = rondaColumnsFor(sucId).map((c) => {
+    const val = values[c.name];
+    const aria = `aria-label="${escapeHtml(c.label)} fila ${n}"`;
+    if (c.type === 'select') return `<td><select data-name="${c.name}" ${aria}>${optionsHtml(() => c.options(sucId), val, { empty: '—' })}</select></td>`;
+    if (c.type === 'month') return `<td><input type="month" data-name="${c.name}" value="${escapeHtml(monthInputValue(val))}" ${aria} /></td>`;
+    return `<td><input type="${c.type}" data-name="${c.name}" ${c.step ? `step="${c.step}"` : ''} value="${escapeHtml(val ?? '')}" class="${c.upper ? 'upper-input' : ''}" ${aria} /></td>`;
+  }).join('') + '<td class="remove-col"><button type="button" class="icon-btn" aria-label="Quitar esta fila" title="Quitar fila">&times;</button></td>';
+  tr.querySelector('.icon-btn').addEventListener('click', () => { tr.remove(); updateRondaCount(); });
+  tr.querySelectorAll('.upper-input').forEach((el) => el.addEventListener('blur', () => { el.value = el.value.replace(/\s+/g, ' ').trim().toLocaleUpperCase('es-AR'); }));
+  document.querySelector('#rondaTable tbody').appendChild(tr);
+  if (current.key === 'matafuegos') {
+    // Vencimientos sugeridos también en cada fila.
+    const pairs = [['fecha_prueba_hidr', 'venc_prueba_hidr', 60], ['fecha_ultima_carga', 'venc_carga', 12]];
+    for (const [a, b, m] of pairs) {
+      const base = tr.querySelector(`[data-name="${a}"]`);
+      const target = tr.querySelector(`[data-name="${b}"]`);
+      base.addEventListener('change', () => { const s = addMonthsToMonthInput(base.value, m); if (s && !target.value) target.value = s; });
+    }
+  }
+}
+function updateRondaCount() {
+  const n = document.querySelectorAll('#rondaTable tbody tr').length;
+  document.getElementById('rondaCount').textContent = `${n} fila${n === 1 ? '' : 's'}`;
+}
+
+function openRonda() {
+  const sel = document.getElementById('rondaSucursal');
+  sel.innerHTML = optionsHtml(sucOptions, filterValues().sucursal_id || '', { empty: 'Elegí una sucursal' });
+  document.getElementById('rondaFecha').value = meta.today;
+  document.getElementById('rondaTitle').textContent = `Nuevo control de sucursal · ${current.short}`;
+  document.getElementById('rondaError').textContent = '';
+  document.getElementById('rondaInfo').textContent = 'Elegí la sucursal y tocá "Cargar lista del último control": se precargan los equipos para que solo actualices lo que cambió. No se guarda nada hasta que toques "Guardar control".';
+  document.getElementById('rondaModal').dataset.requestToken = genIdempotencyKey();
+  renderRondaHead();
+  document.querySelector('#rondaTable tbody').innerHTML = '';
+  addRondaRow({});
+  updateRondaCount();
+  document.getElementById('rondaModal').style.display = 'flex';
+  sel.focus();
+}
+function closeRonda() { document.getElementById('rondaModal').style.display = 'none'; }
+
+async function loadRondaBase() {
+  const sucId = document.getElementById('rondaSucursal').value;
+  const errorEl = document.getElementById('rondaError');
+  errorEl.textContent = '';
+  if (!sucId) { errorEl.textContent = 'Elegí la sucursal.'; return; }
+  try {
+    const base = await Api.controlRondaBase(current.api, sucId);
+    renderRondaHead();
+    const tbody = document.querySelector('#rondaTable tbody');
+    tbody.innerHTML = '';
+    if (!base.rows.length) {
+      document.getElementById('rondaInfo').textContent = `${sucName(sucId)} todavía no tiene controles cargados: completá las filas a mano.`;
+      addRondaRow({});
+    } else {
+      document.getElementById('rondaInfo').textContent = `Se precargaron ${base.rows.length} fila(s) del control del ${fmtDate(base.fecha_base)}. Actualizá lo que cambió, agregá o quitá filas y guardá.`;
+      base.rows.forEach((r) => addRondaRow(r));
+    }
+    updateRondaCount();
+  } catch (err) { errorEl.textContent = err.message; }
+}
+
+async function saveRonda() {
+  const errorEl = document.getElementById('rondaError');
+  errorEl.textContent = '';
+  const sucursal_id = document.getElementById('rondaSucursal').value;
+  const fecha_control = document.getElementById('rondaFecha').value;
+  if (!sucursal_id) { errorEl.textContent = 'Elegí la sucursal.'; return; }
+  if (!fecha_control) { errorEl.textContent = 'Elegí la fecha del control.'; return; }
+  const cols = rondaColumnsFor(sucursal_id);
+  const rows = [...document.querySelectorAll('#rondaTable tbody tr')].map((tr) => {
+    const o = {};
+    tr.querySelectorAll('[data-name]').forEach((el) => { o[el.dataset.name] = el.value; });
+    return o;
+  }).filter((o) => Object.values(o).some((v) => String(v || '').trim()));
+  if (!rows.length) { errorEl.textContent = 'Agregá al menos una fila.'; return; }
+  for (let i = 0; i < rows.length; i++) {
+    for (const c of cols) {
+      if (c.required && !String(rows[i][c.name] || '').trim()) { errorEl.textContent = `Fila ${i + 1}: ${c.label} es obligatorio.`; return; }
+    }
+  }
+  const ok = await confirmDialog({ title: '¿Guardar el control?', message: `Se van a guardar ${rows.length} registro(s) de ${sucName(sucursal_id)} con fecha ${fmtDate(fecha_control)}.`, confirmText: 'Guardar control' });
+  if (!ok) return;
+  try {
+    const r = await Api.controlRonda(current.api, { sucursal_id, fecha_control, rows, request_token: document.getElementById('rondaModal').dataset.requestToken });
+    closeRonda();
+    await loadRows();
+    showToast(r.idempotent ? 'Ese control ya estaba guardado.' : `Control guardado: ${r.created} registro(s).`, 'success');
+  } catch (err) { errorEl.textContent = err.message; }
+}
+
+// ---------------------------------------------------------------------
+// Listas (catálogos) y configuración
+// ---------------------------------------------------------------------
+function openCatalogs() {
+  const defs = Object.entries(meta.catalog_defs).filter(([, d]) => !current || d.control === current.key);
+  document.getElementById('catalogSelect').innerHTML = defs.map(([k, d]) => `<option value="${k}">${escapeHtml(d.label)}</option>`).join('');
+  document.getElementById('catalogSucursal').innerHTML = optionsHtml(sucOptions, meta.sucursales[0] && String(meta.sucursales[0].id), { noEmpty: true });
+  document.getElementById('catalogError').textContent = '';
+  document.getElementById('catalogNewValue').value = '';
+  renderCatalogList();
+  renderLucesConfig();
+  document.getElementById('catalogModal').style.display = 'flex';
+}
+function renderCatalogList() {
+  const catalog = document.getElementById('catalogSelect').value;
+  const perSuc = meta.catalog_defs[catalog] && meta.catalog_defs[catalog].perSucursal;
+  document.getElementById('catalogSucursalField').style.display = perSuc ? '' : 'none';
+  const sucId = document.getElementById('catalogSucursal').value;
+  const rows = (meta.catalogs[catalog] || []).filter((c) => !perSuc || String(c.scope_sucursal_id) === String(sucId));
+  const list = document.getElementById('catalogList');
+  list.innerHTML = rows.length ? rows.map((c) => `
+    <div class="catalog-row ${c.active ? '' : 'inactive'}">
+      <span>${escapeHtml(c.value)}${c.active ? '' : ' <span class="tag neutral">Desactivado</span>'}</span>
+      <button type="button" class="btn secondary small" data-id="${c.id}" data-active="${c.active ? 1 : 0}">${c.active ? 'Desactivar' : 'Activar'}</button>
+    </div>`).join('') : '<p class="muted">Esta lista está vacía.</p>';
+  list.querySelectorAll('button[data-id]').forEach((b) => b.addEventListener('click', withButtonLoading(b, '…', async () => {
+    try {
+      await Api.setControlCatalogActive(b.dataset.id, b.dataset.active !== '1');
+      meta = await Api.controlesMeta();
+      renderCatalogList();
+      if (current) renderFilters();
+    } catch (err) { document.getElementById('catalogError').textContent = err.message; }
+  })));
+}
+async function addCatalogValue() {
+  const catalog = document.getElementById('catalogSelect').value;
+  const input = document.getElementById('catalogNewValue');
+  const value = input.value.trim();
+  const errorEl = document.getElementById('catalogError');
+  errorEl.textContent = '';
+  if (!value) { input.focus(); return; }
+  try {
+    await Api.addControlCatalogValue({ catalog, value, scope_sucursal_id: document.getElementById('catalogSucursal').value || undefined });
+    input.value = '';
+    meta = await Api.controlesMeta();
+    renderCatalogList();
+    if (current) renderFilters();
+    showToast('Valor agregado a la lista.', 'success');
+  } catch (err) { errorEl.textContent = err.message; }
+}
+function renderLucesConfig() {
+  const wrap = document.getElementById('lucesConfigWrap');
+  const show = !current || current.key === 'luces';
+  wrap.style.display = show ? '' : 'none';
+  if (!show) return;
+  document.getElementById('lucesConfigList').innerHTML = meta.sucursales.map((s) => `
+    <div class="row">
+      <span style="min-width:140px; font-weight:600;">${escapeHtml(s.name)}</span>
+      <select data-suc="${s.id}" aria-label="Sistema de luces de ${escapeHtml(s.name)}" style="flex:1; min-width:220px;">
+        ${optionsHtml(() => meta.enums.le_sistema.map((v) => ({ value: v, label: SISTEMA_LABEL[v] })), meta.luces_config[s.id] || '', { empty: 'Sin definir' })}
+      </select>
+    </div>`).join('');
+  document.querySelectorAll('#lucesConfigList select').forEach((sel) => sel.addEventListener('change', async () => {
+    if (!sel.value) return;
+    try {
+      await Api.setLucesSistema(sel.dataset.suc, sel.value);
+      meta.luces_config[sel.dataset.suc] = sel.value;
+      showToast('Configuración guardada.', 'success');
+    } catch (err) { document.getElementById('catalogError').textContent = err.message; }
+  }));
+}
+</script>
+</body>
+</html>

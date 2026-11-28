@@ -381,6 +381,19 @@ async function init() {
   await migrateObjectiveCommentsTables(isPg);
   await convertPercapObjectiveToPromedioDiario();
   await reportSuspiciousObjectiveTargets();
+
+  // ---------------------------------------------------------------------
+  // Ronda 21: nombre/apellido de usuarios, notificaciones solo de
+  // Newsletter/Calendario, historial de estados de Mantenimiento, áreas de
+  // Operaciones, Controles periódicos y Procedimientos. Todo aditivo, ver
+  // src/schema_ronda21.js.
+  // ---------------------------------------------------------------------
+  await require('./schema_ronda21').run(isPg);
+  // El orden fijo de sucursales se recalcula al final también: en una base
+  // nueva, seed.js crea las sucursales DESPUÉS de la primera llamada a
+  // migrateSucursalDisplayOrder, y quedaban todas con 999 hasta el
+  // siguiente reinicio.
+  await migrateSucursalDisplayOrder(isPg);
 }
 
 // Agrega columnas nuevas a "tasks" si vienen de una versión anterior de la

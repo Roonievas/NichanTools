@@ -21,7 +21,8 @@ const backupRoutes = require('./routes/backup');
 const calendarEventRoutes = require('./routes/calendar_events');
 const reportRoutes = require('./routes/reports');
 const rutinasRoutes = require('./routes/rutinas');
-const devolucionesRoutes = require('./routes/devoluciones');
+const controlesRoutes = require('./routes/controles');
+const procedimientosRoutes = require('./routes/procedimientos');
 const auditRoutes = require('./routes/audit');
 const rankingRoutes = require('./routes/ranking');
 
@@ -90,7 +91,10 @@ async function main() {
   calendarEventRoutes.register(router);
   reportRoutes.register(router);
   rutinasRoutes.register(router);
-  devolucionesRoutes.register(router);
+  // Ronda 21: Devoluciones se eliminó (sus tablas y datos quedan en la
+  // base, ver schema_ronda21.js). Se suman Controles y Procedimientos.
+  controlesRoutes.register(router);
+  procedimientosRoutes.register(router);
   auditRoutes.register(router);
   rankingRoutes.register(router);
 

@@ -120,10 +120,18 @@ const RUTINAS_UNRESTRICTED_ROLES = ['admin_general', 'directora_operaciones', 'g
 // de Operaciones. Mi Tablero vuelve a ser exactamente PERSONAL_TASK_ROLES.
 const MI_TABLERO_ACCESS_ROLES = PERSONAL_TASK_ROLES;
 
-// Devoluciones (Ronda 10, punto 6) — espejo de src/roles.js. Staff nunca
-// entra (ni a la propia ni a la de nadie), ni siquiera a la navegación.
-const DEVOLUCIONES_GERENCIA_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
-const DEVOLUCIONES_NAV_ROLES = [...DEVOLUCIONES_GERENCIA_ROLES, 'supervisor'];
+// Ronda 21 — espejo de src/roles.js (el frontend no puede require-arlo).
+// Devoluciones se eliminó del sistema (sin constantes, pantalla ni link).
+const MAINT_STATUS_CHANGE_ROLES = MAINT_MANAGE_ROLES;
+const CONTROLES_MANAGE_ROLES = MAINT_MANAGE_ROLES;
+const CONTROLES_VIEW_ROLES = MAINT_CREATE_ROLES;
+const CONTROLES_SCOPED_ROLES = MAINT_SCOPED_VIEW_ROLES;
+const PROC_AREAS = ['ADMINISTRACION', 'OPERACIONES', 'CONCESIONES', 'MANTENIMIENTO', 'RRHH'];
+const PROC_AREA_LABEL = { ADMINISTRACION: 'Administración', OPERACIONES: 'Operaciones', CONCESIONES: 'Concesiones', MANTENIMIENTO: 'Mantenimiento', RRHH: 'RRHH' };
+const PROC_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_mantenimiento', 'gerente_operaciones'];
+const PROC_FULL_VIEW_ROLES = [...PROC_MANAGE_ROLES, 'supervisor'];
+const PROC_VIEW_ROLES = ROLES;
+const REPORTS_OPS_ROLES = REPORTS_NAV_ROLES.filter((r) => r !== 'gerente_mantenimiento');
 
 function isAdmin(role) { return ADMIN_ROLES.includes(role); }
 function isOpsUnrestricted(role) { return OPS_UNRESTRICTED_ROLES.includes(role); }

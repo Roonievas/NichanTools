@@ -72,7 +72,9 @@ async function notifyMaintenance(user, event, isEdit) {
   const maintUsers = await db.all(`SELECT id FROM users WHERE active = 1 AND role = 'gerente_mantenimiento'`);
   if (maintUsers.length === 0) return;
   const notif = await db.run(
-    'INSERT INTO notifications (sender_id, title, body, related_event_id) VALUES (?, ?, ?, ?)',
+    // Ronda 21, punto 6: categoría "calendario" (una de las dos que muestra
+    // el módulo Notificaciones).
+    "INSERT INTO notifications (sender_id, title, body, related_event_id, category) VALUES (?, ?, ?, ?, 'calendario')",
     [
       user.id,
       `${isEdit ? 'Evento actualizado, requiere mantenimiento' : 'Evento requiere mantenimiento'}: ${event.title}`,

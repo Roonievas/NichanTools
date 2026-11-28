@@ -46,13 +46,16 @@ function createLimiter({ windowMs, max }) {
 // frenar scraping/automatización agresiva, no para estorbar el uso normal
 // de la app (que hace bastantes pedidos por navegación: tableros, listas,
 // notificaciones, etc. — 300/5min da margen de sobra para eso).
-const apiLimiter = createLimiter({ windowMs: 5 * 60 * 1000, max: 300 });
+// Ronda 21: los topes se pueden cambiar por variable de entorno (p.ej. para
+// pruebas automatizadas); sin la variable quedan exactamente como antes.
+const envInt = (name, def) => (Number(process.env[name]) > 0 ? Number(process.env[name]) : def);
+const apiLimiter = createLimiter({ windowMs: 5 * 60 * 1000, max: envInt('RATE_LIMIT_API_MAX', 300) });
 
 // Límite más estricto solo para /api/login: 20 intentos / 10 minutos por
 // IP, pensado para frenar a alguien que prueba contraseñas contra MUCHOS
 // usuarios distintos (el bloqueo de src/routes/auth.js ya frena los
 // intentos contra UNA cuenta, pero no ve esto).
-const loginLimiter = createLimiter({ windowMs: 10 * 60 * 1000, max: 20 });
+const loginLimiter = createLimiter({ windowMs: 10 * 60 * 1000, max: envInt('RATE_LIMIT_LOGIN_MAX', 20) });
 
 function rateLimitMiddleware(req, res, pathname) {
   const ip = clientIp(req) || 'desconocida';

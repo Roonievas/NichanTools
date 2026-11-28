@@ -11,166 +11,219 @@
 <div class="container">
   <h1>Administración</h1>
 
-  <!-- Ronda 15, punto 2: la barra superior ya no tiene "Cambiar contraseña"
-       — este es el único lugar desde donde Admin/Directora/Gerente de
-       Operaciones pueden cambiar la SUYA. Supervisor/Staff no llegan a
-       esta pantalla (no están en ADMIN_NAV_ROLES), así que no la ven. -->
-  <div class="card-panel">
-    <h2>Mi cuenta</h2>
-    <div class="grid-2">
-      <div class="field">
-        <label>Contraseña actual</label>
-        <input type="password" id="myCurrentPassword" autocomplete="current-password" />
-      </div>
-      <div class="field">
-        <label>Contraseña nueva</label>
-        <input type="password" id="myNewPassword" autocomplete="new-password" minlength="10" />
-      </div>
-    </div>
-    <div class="error-msg" id="myPwError"></div>
-    <button class="btn secondary" id="changeMyPwBtn">Cambiar mi contraseña</button>
+  <!-- Ronda 21: secciones de Administración como pestañas, para no tener
+       todo apilado en una sola pantalla larga. -->
+  <div class="tabs" role="tablist" aria-label="Secciones de Administración" id="adminTabs">
+    <button role="tab" data-tab="usuarios" class="active" aria-selected="true">Usuarios</button>
+    <button role="tab" data-tab="movimientos" class="audit-only-section" style="display:none;" aria-selected="false">Registro de movimientos de usuarios</button>
+    <button role="tab" data-tab="estructura" class="admin-only-section" aria-selected="false">Áreas y sucursales</button>
+    <button role="tab" data-tab="sistema" class="admin-only-section" aria-selected="false">Logo y respaldo</button>
+    <button role="tab" data-tab="cuenta" aria-selected="false">Mi cuenta</button>
   </div>
 
-  <!-- Ronda 15, punto 5: registro de auditoría — "visible solo para
-       admin_general" (pedido literal: ni siquiera directora_operaciones,
-       aunque comparta el resto de los permisos de Administración). Por eso
-       usa su propia clase (audit-only-section), más estricta que
-       admin-only-section (que sí incluye a directora_operaciones). -->
-  <div class="card-panel audit-only-section" style="display:none;">
-    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
-      <h2 style="margin:0">Registro de auditoría</h2>
-      <button class="btn secondary small" id="auditRefreshBtn">↻ Actualizar</button>
-    </div>
-    <p style="color:var(--muted); font-size:13px; margin-top:-6px;">
-      Quién creó, editó o borró usuarios, cambió contraseñas y exportó datos — con fecha e IP. Ver GUIA_SEGURIDAD.md para cómo leer esto.
-    </p>
-    <div class="table-scroll">
-      <table class="list-table">
-        <thead><tr><th>Fecha</th><th>Quién</th><th>Acción</th><th>Detalle</th><th>IP</th></tr></thead>
-        <tbody id="auditLogBody"></tbody>
-      </table>
-    </div>
-    <div class="empty-state" id="auditLogEmpty" style="display:none">Todavía no hay movimientos registrados.</div>
-  </div>
-
-  <div class="grid-2 admin-only-section">
+  <!-- ===================== USUARIOS ===================== -->
+  <section id="tab-usuarios" role="tabpanel">
     <div class="card-panel">
-      <h2>Áreas</h2>
-      <div class="table-scroll"><table id="areasTable"><thead><tr><th>Nombre</th><th></th></tr></thead><tbody></tbody></table></div>
-      <div style="display:flex; gap:8px; margin-top:12px;">
-        <input id="newAreaName" placeholder="Nombre del área (ej: Mantenimiento)" style="flex:1" />
-        <button class="btn" id="addAreaBtn">Agregar</button>
+      <div class="panel-head">
+        <h2>Usuarios</h2>
+        <button class="btn" id="openCreateUserBtn">+ Nuevo usuario</button>
+      </div>
+      <div class="filter-bar always-open" style="margin-bottom:12px;">
+        <div class="field grow">
+          <label for="userSearchInput">Buscar por nombre o apellido</label>
+          <input id="userSearchInput" type="search" placeholder="Ej: PÉREZ" autocomplete="off" />
+        </div>
+        <div class="field">
+          <label for="userRoleFilter">Rol</label>
+          <select id="userRoleFilter"><option value="">Todos</option></select>
+        </div>
+        <div class="field">
+          <label for="userActiveFilter">Estado</label>
+          <select id="userActiveFilter">
+            <option value="">Todos</option>
+            <option value="1">Activos</option>
+            <option value="0">Inactivos</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="userDataFilter">Datos</label>
+          <select id="userDataFilter">
+            <option value="">Todos</option>
+            <option value="revisar">Para completar</option>
+          </select>
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table id="usersTable" class="table-sticky-first">
+          <thead><tr><th>Apellido y nombre</th><th>Usuario</th><th>Rol</th><th>Sucursales</th><th>Áreas</th><th>Estado</th><th class="text-right">Acciones</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="empty-state" id="usersEmpty" style="display:none"></div>
+      <div id="usersPager"></div>
+    </div>
+  </section>
+
+  <!-- ===================== REGISTRO DE MOVIMIENTOS ===================== -->
+  <!-- Ronda 15, punto 5 / Ronda 21, punto 5.1: antes "Registro de
+       auditoría". Lo que registra son movimientos hechos por usuarios
+       sobre cuentas y datos (altas, ediciones, bajas, cambios de contraseña
+       y exportaciones), por eso el nombre nuevo. Solo admin_general (sin
+       cambios). No se borra ni se modifica ningún registro existente. -->
+  <section id="tab-movimientos" role="tabpanel" style="display:none;">
+    <div class="card-panel audit-only-section" style="display:none;">
+      <div class="panel-head">
+        <h2>Registro de movimientos de usuarios</h2>
+        <button class="btn secondary small" id="auditRefreshBtn">Actualizar</button>
+      </div>
+      <p class="note mt-0">Altas, ediciones y bajas de usuarios, cambios de contraseña y exportaciones de datos, con fecha, responsable e IP.</p>
+      <div class="filter-bar always-open">
+        <div class="field">
+          <label for="auditAction">Tipo de movimiento</label>
+          <select id="auditAction"><option value="">Todos</option></select>
+        </div>
+        <div class="field">
+          <label for="auditTarget">Usuario afectado</label>
+          <select id="auditTarget"><option value="">Todos</option></select>
+        </div>
+        <div class="field">
+          <label for="auditActor">Responsable</label>
+          <select id="auditActor"><option value="">Todos</option></select>
+        </div>
+        <div class="field"><label for="auditFrom">Desde</label><input type="date" id="auditFrom" /></div>
+        <div class="field"><label for="auditTo">Hasta</label><input type="date" id="auditTo" /></div>
+        <div class="field grow"><label for="auditQ">Buscar en el detalle</label><input type="search" id="auditQ" placeholder="Usuario, rol, reporte…" /></div>
+        <div class="field"><label>&nbsp;</label><button class="btn secondary small" id="auditClearBtn">Limpiar</button></div>
+      </div>
+      <div class="table-scroll">
+        <table class="list-table">
+          <thead><tr><th>Fecha</th><th>Movimiento</th><th>Usuario afectado</th><th>Responsable</th><th>Detalle</th><th>IP</th></tr></thead>
+          <tbody id="auditLogBody"></tbody>
+        </table>
+      </div>
+      <div class="empty-state" id="auditLogEmpty" style="display:none">No hay movimientos que coincidan con los filtros.</div>
+      <div id="auditPager"></div>
+    </div>
+  </section>
+
+  <!-- ===================== ÁREAS Y SUCURSALES ===================== -->
+  <section id="tab-estructura" role="tabpanel" style="display:none;">
+    <div class="grid-2 admin-only-section">
+      <div class="card-panel">
+        <h2>Áreas</h2>
+        <div class="table-scroll"><table id="areasTable"><thead><tr><th>Nombre</th><th></th></tr></thead><tbody></tbody></table></div>
+        <div class="row mt-12">
+          <input id="newAreaName" placeholder="Nombre del área (ej: Proyección)" aria-label="Nombre del área nueva" style="flex:1" />
+          <button class="btn" id="addAreaBtn">Agregar</button>
+        </div>
+      </div>
+      <div class="card-panel">
+        <h2>Sucursales</h2>
+        <div class="table-scroll"><table id="sucursalesTable"><thead><tr><th>Nombre</th><th></th></tr></thead><tbody></tbody></table></div>
+        <div class="row mt-12">
+          <input id="newSucursalName" placeholder="Nombre de la sucursal (ej: Alto Verde)" aria-label="Nombre de la sucursal nueva" style="flex:1" />
+          <button class="btn" id="addSucursalBtn">Agregar</button>
+        </div>
       </div>
     </div>
+  </section>
 
-    <div class="card-panel">
-      <h2>Sucursales</h2>
-      <div class="table-scroll"><table id="sucursalesTable"><thead><tr><th>Nombre</th><th></th></tr></thead><tbody></tbody></table></div>
-      <div style="display:flex; gap:8px; margin-top:12px;">
-        <input id="newSucursalName" placeholder="Nombre de la sucursal (ej: Alto Verde)" style="flex:1" />
-        <button class="btn" id="addSucursalBtn">Agregar</button>
+  <!-- ===================== LOGO Y RESPALDO ===================== -->
+  <section id="tab-sistema" role="tabpanel" style="display:none;">
+    <div class="grid-2 admin-only-section">
+      <div class="card-panel">
+        <h2>Logo de la empresa</h2>
+        <p class="note">Se muestra en el menú y en la pantalla de ingreso, en lugar de "Cine Gestión".</p>
+        <div id="logoPreviewWrap" class="mb-12"></div>
+        <div class="row">
+          <label for="logoInput" class="btn secondary small file-label">Elegir imagen</label>
+          <input type="file" accept="image/*" id="logoInput" class="visually-hidden" />
+          <button class="btn secondary small" id="removeLogoBtn">Quitar logo</button>
+        </div>
+      </div>
+      <div class="card-panel">
+        <h2>Marca de agua del ingreso</h2>
+        <p class="note">Imagen de fondo, muy tenue, de la pantalla de inicio de sesión.</p>
+        <div id="watermarkPreviewWrap" class="mb-12"></div>
+        <div class="row">
+          <label for="watermarkInput" class="btn secondary small file-label">Elegir imagen</label>
+          <input type="file" accept="image/*" id="watermarkInput" class="visually-hidden" />
+          <button class="btn secondary small" id="removeWatermarkBtn">Quitar marca de agua</button>
+        </div>
       </div>
     </div>
-  </div>
-
-  <div class="grid-2 admin-only-section">
-    <div class="card-panel">
+    <div class="card-panel admin-only-section">
       <h2>Respaldo de datos</h2>
-      <p style="color:var(--muted); font-size:13px;">
-        Descargá una copia completa de todos los datos (tareas, usuarios, objetivos) en un archivo.
-        Recomendado hacerlo cada tanto, sobre todo si la app corre en un hosting gratuito.
-      </p>
+      <p class="note">Descargá una copia completa de los datos en un archivo. Conviene hacerlo cada tanto, sobre todo en un hosting gratuito.</p>
       <button class="btn secondary" id="backupBtn">Descargar respaldo (JSON)</button>
     </div>
+  </section>
 
-    <div class="card-panel">
-      <h2>Logo de la empresa</h2>
-      <p style="color:var(--muted); font-size:13px;">
-        Se muestra arriba de todo, en lugar de "Cine Gestión". Útil si en algún momento ofrecemos
-        esta app a otras empresas.
-      </p>
-      <div id="logoPreviewWrap" style="margin-bottom:12px;"></div>
-      <label for="logoInput" class="btn secondary small file-label">Elegir imagen</label>
-      <input type="file" accept="image/*" id="logoInput" class="visually-hidden" />
-      <button class="btn secondary small" id="removeLogoBtn" style="margin-left:8px;">Quitar logo</button>
-    </div>
-  </div>
-
-  <div class="card-panel admin-only-section">
-    <h2>Marca de agua de la landing</h2>
-    <p style="color:var(--muted); font-size:13px;">
-      Se muestra de fondo, bien tenue, en la pantalla de inicio de sesión (la que ve todo el mundo
-      antes de entrar). Funciona igual que el logo: subís una imagen y listo.
-    </p>
-    <div id="watermarkPreviewWrap" style="margin-bottom:12px;"></div>
-    <label for="watermarkInput" class="btn secondary small file-label">Elegir imagen</label>
-    <input type="file" accept="image/*" id="watermarkInput" class="visually-hidden" />
-    <button class="btn secondary small" id="removeWatermarkBtn" style="margin-left:8px;">Quitar marca de agua</button>
-  </div>
-
-  <div class="card-panel">
-    <h2>Usuarios</h2>
-    <!-- Ronda 7, punto 1: buscador por nombre (sin importar
-         mayúsculas/minúsculas). No reemplaza nada: filtra la misma tabla de
-         siempre, sobre los mismos datos ya cargados. -->
-    <div class="field" style="max-width:320px;">
-      <label>Buscar por nombre</label>
-      <input id="userSearchInput" placeholder="Escribí un nombre..." />
-    </div>
-    <div class="table-scroll">
-    <table id="usersTable">
-      <thead><tr><th>Nombre</th><th>Usuario</th><th>Rol</th><th>Áreas</th><th>Sucursales</th><th>Activo</th><th></th></tr></thead>
-      <tbody></tbody>
-    </table>
-    </div>
-  </div>
-
-  <div class="card-panel">
-    <h2>Nuevo usuario</h2>
-    <div class="grid-2">
-      <div class="field"><label>Nombre completo</label><input id="newUserName" /></div>
-      <div class="field"><label>Usuario (para iniciar sesión)</label><input id="newUserUsername" /></div>
-      <div class="field"><label>Contraseña</label><input id="newUserPassword" type="text" /></div>
-      <div class="field"><label>Rol</label>
-        <select id="newUserRole">
-          <option value="admin_general">Administrador General</option>
-          <option value="directora_operaciones">Directora de Operaciones</option>
-          <option value="gerente_mantenimiento">Gerente de Mantenimiento</option>
-          <option value="gerente_operaciones">Gerente de Operaciones</option>
-          <option value="supervisor">Supervisor</option>
-          <option value="staff_operaciones">Staff de Operaciones</option>
-          <option value="staff_mantenimiento">Staff de Mantenimiento</option>
-        </select>
+  <!-- ===================== MI CUENTA ===================== -->
+  <section id="tab-cuenta" role="tabpanel" style="display:none;">
+    <div class="card-panel" style="max-width:640px;">
+      <h2>Cambiar mi contraseña</h2>
+      <div class="grid-2">
+        <div class="field">
+          <label for="myCurrentPassword">Contraseña actual</label>
+          <input type="password" id="myCurrentPassword" autocomplete="current-password" />
+        </div>
+        <div class="field">
+          <label for="myNewPassword">Contraseña nueva</label>
+          <input type="password" id="myNewPassword" autocomplete="new-password" minlength="10" />
+        </div>
       </div>
-      <div class="field">
-        <label>Fecha de nacimiento (opcional)</label>
-        <input id="newUserBirthDate" type="date" />
-      </div>
+      <div class="error-msg" id="myPwError" role="alert"></div>
+      <button class="btn" id="changeMyPwBtn">Cambiar mi contraseña</button>
     </div>
-    <p style="color:var(--muted); font-size:12px; margin-top:-6px;">
-      Con la fecha de nacimiento, el cumpleaños de la persona aparece solo, todos los años, en el Calendario.
-    </p>
-    <div class="field"><label>Áreas</label><div class="tag-select" id="newUserAreas"></div></div>
-    <div class="field"><label>Sucursales</label><div class="tag-select" id="newUserSucursales"></div></div>
-    <div class="error-msg" id="newUserError"></div>
-    <button class="btn" id="createUserBtn">Crear usuario</button>
+  </section>
+</div>
+
+<!-- Modal: nuevo usuario -->
+<div class="modal-backdrop" id="createUserModalBackdrop" style="display:none;">
+  <div class="modal wide" aria-labelledby="createUserTitle">
+    <h3 id="createUserTitle">Nuevo usuario</h3>
+    <fieldset class="form-group">
+      <legend>Datos personales</legend>
+      <div class="form-grid">
+        <div class="field"><label for="newUserFirstName">Nombre<span class="req" aria-hidden="true">*</span></label><input id="newUserFirstName" class="upper-input" autocomplete="off" required /></div>
+        <div class="field"><label for="newUserLastName">Apellido<span class="req" aria-hidden="true">*</span></label><input id="newUserLastName" class="upper-input" autocomplete="off" required /></div>
+        <div class="field">
+          <label for="newUserBirthDate">Fecha de nacimiento<span class="req" aria-hidden="true">*</span></label>
+          <input id="newUserBirthDate" type="date" required />
+          <span class="hint">El cumpleaños aparece solo en el Calendario.</span>
+        </div>
+      </div>
+    </fieldset>
+    <fieldset class="form-group">
+      <legend>Acceso</legend>
+      <div class="form-grid">
+        <div class="field"><label for="newUserUsername">Usuario (para iniciar sesión)<span class="req" aria-hidden="true">*</span></label><input id="newUserUsername" autocomplete="off" required /></div>
+        <div class="field"><label for="newUserPassword">Contraseña<span class="req" aria-hidden="true">*</span></label><input id="newUserPassword" type="text" autocomplete="off" required /></div>
+        <div class="field"><label for="newUserRole">Rol</label><select id="newUserRole"></select></div>
+      </div>
+    </fieldset>
+    <div class="field"><span class="label">Áreas</span><div class="tag-select" id="newUserAreas"></div></div>
+    <div class="field"><span class="label">Sucursales</span><div class="tag-select" id="newUserSucursales"></div></div>
+    <div class="error-msg" id="newUserError" role="alert"></div>
+    <div class="modal-actions">
+      <button class="btn secondary" id="createUserCancelBtn">Cancelar</button>
+      <button class="btn" id="createUserBtn">Crear usuario</button>
+    </div>
   </div>
 </div>
 
 <!-- Modal: cambiar contraseña -->
 <div class="modal-backdrop" id="pwModalBackdrop" style="display:none;">
-  <div class="modal">
-    <h3>Cambiar contraseña de <span id="pwUserLabel"></span></h3>
+  <div class="modal" aria-labelledby="pwTitle">
+    <h3 id="pwTitle">Cambiar contraseña de <span id="pwUserLabel"></span></h3>
     <input type="hidden" id="pwUserId" />
     <div class="field">
-      <label>Contraseña nueva</label>
-      <input type="text" id="pwNewPassword" />
+      <label for="pwNewPassword">Contraseña nueva</label>
+      <input type="text" id="pwNewPassword" autocomplete="off" />
+      <span class="hint">El sistema no puede mostrar la contraseña actual de nadie. Definí una nueva y avisale a la persona.</span>
     </div>
-    <p style="color:var(--muted); font-size:12px; margin-top:-6px;">
-      Por seguridad, el sistema no puede mostrar la contraseña actual de nadie (se guarda de forma
-      irreversible). Acá podés definir una nueva y avisarle a la persona.
-    </p>
-    <div class="error-msg" id="pwError"></div>
+    <div class="error-msg" id="pwError" role="alert"></div>
     <div class="modal-actions">
       <button class="btn secondary" id="pwCancelBtn">Cancelar</button>
       <button class="btn" id="pwSaveBtn">Guardar</button>
@@ -180,28 +233,25 @@
 
 <!-- Modal: editar usuario -->
 <div class="modal-backdrop" id="editUserModalBackdrop" style="display:none;">
-  <div class="modal">
-    <h3>Editar usuario</h3>
+  <div class="modal wide" aria-labelledby="editUserTitle">
+    <h3 id="editUserTitle">Editar usuario</h3>
     <input type="hidden" id="editUserId" />
-    <div class="field"><label>Nombre completo</label><input id="editUserName" /></div>
-    <div class="field"><label>Rol</label>
-      <select id="editUserRole">
-        <option value="admin_general">Administrador General</option>
-        <option value="directora_operaciones">Directora de Operaciones</option>
-        <option value="gerente_mantenimiento">Gerente de Mantenimiento</option>
-        <option value="gerente_operaciones">Gerente de Operaciones</option>
-        <option value="supervisor">Supervisor</option>
-        <option value="staff_operaciones">Staff de Operaciones</option>
-        <option value="staff_mantenimiento">Staff de Mantenimiento</option>
-      </select>
-    </div>
-    <div class="field"><label>Fecha de nacimiento (opcional)</label><input id="editUserBirthDate" type="date" /></div>
-    <div class="field"><label>Áreas</label><div class="tag-select" id="editUserAreas"></div></div>
-    <div class="field"><label>Sucursales</label><div class="tag-select" id="editUserSucursales"></div></div>
-    <div class="error-msg" id="editUserError"></div>
+    <div class="callout warn" id="editUserReviewNote" style="display:none;"></div>
+    <fieldset class="form-group">
+      <legend>Datos personales</legend>
+      <div class="form-grid">
+        <div class="field"><label for="editUserFirstName">Nombre<span class="req" aria-hidden="true">*</span></label><input id="editUserFirstName" class="upper-input" autocomplete="off" required /></div>
+        <div class="field"><label for="editUserLastName">Apellido<span class="req" aria-hidden="true">*</span></label><input id="editUserLastName" class="upper-input" autocomplete="off" required /></div>
+        <div class="field"><label for="editUserBirthDate">Fecha de nacimiento<span class="req" aria-hidden="true">*</span></label><input id="editUserBirthDate" type="date" required /></div>
+      </div>
+    </fieldset>
+    <div class="field" style="max-width:320px;"><label for="editUserRole">Rol</label><select id="editUserRole"></select></div>
+    <div class="field"><span class="label">Áreas</span><div class="tag-select" id="editUserAreas"></div></div>
+    <div class="field"><span class="label">Sucursales</span><div class="tag-select" id="editUserSucursales"></div></div>
+    <div class="error-msg" id="editUserError" role="alert"></div>
     <div class="modal-actions">
       <button class="btn secondary" id="editUserCancelBtn">Cancelar</button>
-      <button class="btn" id="editUserSaveBtn">Guardar</button>
+      <button class="btn" id="editUserSaveBtn">Guardar cambios</button>
     </div>
   </div>
 </div>
@@ -211,29 +261,46 @@
 <script>
 let areas = [];
 let sucursales = [];
+let currentUser = null;
 let isFullAdmin = true; // admin_general / directora_operaciones; false para gerente_operaciones
+const USERS_PAGE_SIZE = 10;
+let usersPage = 1;
+let auditPage = 1;
+const AUDIT_PAGE_SIZE = 25;
+
 (async () => {
   const user = await requireSession();
   if (!user) return;
-  // Ronda 15, punto 1: Administración ya no es exclusivo de Admin/Directora
-  // — Gerente de Operaciones también entra, pero muy acotado (nunca
-  // Áreas/Sucursales/Logo/Marca de agua/Respaldo, que siguen siendo
-  // exclusivos de Admin/Directora; su lista de Usuarios y lo que puede
-  // crear/editar ya vienen acotados por el backend — ver src/routes/users.js).
+  currentUser = user;
+  // Ronda 15, punto 1: Gerente de Operaciones también entra, acotado (nunca
+  // Áreas/Sucursales/Logo/Marca de agua/Respaldo; su lista de Usuarios y lo
+  // que puede crear/editar ya vienen acotados por el backend).
   if (!ADMIN_NAV_ROLES.includes(user.role)) { window.location.href = roleHome(user.role); return; }
-  isFullAdmin = isSucursalUnrestricted(user.role); // admin_general / directora_operaciones
+  isFullAdmin = isSucursalUnrestricted(user.role);
   document.body.classList.add('ready');
   renderTopbar(user, '/admin.html');
 
+  const manageableRoles = isFullAdmin ? ROLES : GERENTE_MANAGEABLE_ROLES;
+  const roleOrder = ['admin_general', 'directora_operaciones', 'gerente_mantenimiento', 'gerente_operaciones', 'supervisor', 'staff_operaciones', 'staff_mantenimiento'];
+  const roleOptionsHtml = roleOrder.filter((r) => manageableRoles.includes(r)).map((r) => `<option value="${r}">${escapeHtml(ROLE_LABEL[r])}</option>`).join('');
+  document.getElementById('newUserRole').innerHTML = roleOptionsHtml;
+  document.getElementById('editUserRole').innerHTML = roleOptionsHtml;
+  document.getElementById('userRoleFilter').innerHTML += roleOrder.map((r) => `<option value="${r}">${escapeHtml(ROLE_LABEL[r])}</option>`).join('');
+
   if (!isFullAdmin) {
-    // Gerente de Operaciones: oculta por completo las secciones que
-    // siguen siendo exclusivas de Admin/Directora.
     document.querySelectorAll('.admin-only-section').forEach((el) => { el.style.display = 'none'; });
-    // Rol: solo puede crear/editar Supervisor o Staff de Operaciones.
-    const roleOptionsHtml = GERENTE_MANAGEABLE_ROLES.map((r) => `<option value="${r}">${escapeHtml(ROLE_LABEL[r])}</option>`).join('');
-    document.getElementById('newUserRole').innerHTML = roleOptionsHtml;
-    document.getElementById('editUserRole').innerHTML = roleOptionsHtml;
   }
+  // Ronda 15, punto 5: el registro es solo para admin_general (ni
+  // siquiera directora_operaciones).
+  if (user.role === 'admin_general') {
+    document.querySelectorAll('.audit-only-section').forEach((el) => { el.style.display = ''; });
+  }
+
+  document.querySelectorAll('#adminTabs [role="tab"]').forEach((tab) => {
+    tab.addEventListener('click', () => switchTab(tab.dataset.tab));
+  });
+  const requested = (location.hash || '').replace('#', '');
+  if (requested && document.querySelector(`#adminTabs [data-tab="${requested}"]`)?.style.display !== 'none') switchTab(requested);
 
   await loadAreas();
   await loadSucursales();
@@ -242,20 +309,12 @@ let isFullAdmin = true; // admin_general / directora_operaciones; false para ger
     await loadLogo();
     await loadWatermark();
   }
-  // Ronda 15, punto 5: "visible solo para admin_general" -- ni siquiera
-  // directora_operaciones, aunque isFullAdmin sea true para ella también.
-  if (user.role === 'admin_general') {
-    document.querySelector('.audit-only-section').style.display = 'block';
-    await loadAuditLog();
-    document.getElementById('auditRefreshBtn').addEventListener('click', loadAuditLog);
-  }
 
-  // Ronda 18, punto 2: "guardar/crear" con withButtonLoading (función común
-  // de public/js/api.js) para que un doble clic no mande el pedido dos
-  // veces -- mismo criterio que en Ranking, aplicado acá a Administración.
   document.getElementById('changeMyPwBtn').addEventListener('click', withButtonLoading(document.getElementById('changeMyPwBtn'), 'Guardando…', changeMyPassword));
   document.getElementById('addAreaBtn').addEventListener('click', withButtonLoading(document.getElementById('addAreaBtn'), 'Agregando…', addArea));
   document.getElementById('addSucursalBtn').addEventListener('click', withButtonLoading(document.getElementById('addSucursalBtn'), 'Agregando…', addSucursal));
+  document.getElementById('openCreateUserBtn').addEventListener('click', openCreateUserModal);
+  document.getElementById('createUserCancelBtn').addEventListener('click', closeCreateUserModal);
   document.getElementById('createUserBtn').addEventListener('click', withButtonLoading(document.getElementById('createUserBtn'), 'Creando…', createUser));
   document.getElementById('backupBtn').addEventListener('click', () => { window.location.href = '/api/backup'; });
   document.getElementById('logoInput').addEventListener('change', uploadLogo);
@@ -266,8 +325,24 @@ let isFullAdmin = true; // admin_general / directora_operaciones; false para ger
   document.getElementById('pwSaveBtn').addEventListener('click', withButtonLoading(document.getElementById('pwSaveBtn'), 'Guardando…', savePassword));
   document.getElementById('editUserCancelBtn').addEventListener('click', closeEditUserModal);
   document.getElementById('editUserSaveBtn').addEventListener('click', withButtonLoading(document.getElementById('editUserSaveBtn'), 'Guardando…', saveEditUser));
-  document.getElementById('userSearchInput').addEventListener('input', renderUsersTable);
+  document.getElementById('userSearchInput').addEventListener('input', debounce(() => { usersPage = 1; renderUsersTable(); }, 150));
+  ['userRoleFilter', 'userActiveFilter', 'userDataFilter'].forEach((id) => document.getElementById(id).addEventListener('change', () => { usersPage = 1; renderUsersTable(); }));
+  // Nombre y apellido se ven en MAYÚSCULAS mientras se escriben (el
+  // backend los normaliza igual, esto es solo para que se vea cómo queda).
+  document.querySelectorAll('.upper-input').forEach((el) => el.addEventListener('blur', () => { el.value = el.value.replace(/\s+/g, ' ').trim().toLocaleUpperCase('es-AR'); }));
+
+  if (user.role === 'admin_general') await setupAuditLog();
 })();
+
+function switchTab(tab) {
+  document.querySelectorAll('#adminTabs [role="tab"]').forEach((b) => {
+    const on = b.dataset.tab === tab;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', String(on));
+  });
+  document.querySelectorAll('section[role="tabpanel"]').forEach((s) => { s.style.display = s.id === `tab-${tab}` ? '' : 'none'; });
+  history.replaceState(null, '', `#${tab}`);
+}
 
 async function changeMyPassword() {
   const current_password = document.getElementById('myCurrentPassword').value;
@@ -277,61 +352,87 @@ async function changeMyPassword() {
   if (!current_password || !new_password) { errorMsg.textContent = 'Completá tu contraseña actual y la nueva'; return; }
   try {
     await Api.changeMyPassword(current_password, new_password);
-    // Ronda 15, punto 2: cambiar la contraseña cierra todas las sesiones de
-    // esta cuenta (incluida esta misma, ver PATCH /api/me/password) —
-    // volvemos a Login para iniciar sesión con la nueva.
+    // Cambiar la contraseña cierra todas las sesiones de esta cuenta.
     window.location.href = '/login.html?motivo=password_cambiada';
   } catch (err) { errorMsg.textContent = err.message; }
 }
 
+// ---------------------------------------------------------------------
+// Registro de movimientos de usuarios
+// ---------------------------------------------------------------------
 const AUDIT_ACTION_LABEL = {
-  user_create: 'Creó usuario', user_update: 'Editó usuario', user_delete: 'Borró usuario',
-  password_change_self: 'Cambió su contraseña', data_export: 'Exportó datos',
+  user_create: 'Alta de usuario', user_update: 'Edición de usuario', user_delete: 'Baja de usuario',
+  password_change_self: 'Cambio de contraseña propia', data_export: 'Exportación de datos',
 };
+async function setupAuditLog() {
+  try {
+    const opts = await Api.auditLogOptions();
+    document.getElementById('auditAction').innerHTML += opts.actions.map((a) => `<option value="${a}">${escapeHtml(AUDIT_ACTION_LABEL[a] || a)}</option>`).join('');
+    document.getElementById('auditActor').innerHTML += opts.actors.map((a) => `<option value="${a.id}">${escapeHtml(a.name || `#${a.id}`)}</option>`).join('');
+    document.getElementById('auditTarget').innerHTML += opts.targets.map((a) => `<option value="${a.id}">${escapeHtml(a.name || `#${a.id}`)}</option>`).join('');
+  } catch { /* los filtros quedan con "Todos" */ }
+  const reload = () => { auditPage = 1; loadAuditLog(); };
+  ['auditAction', 'auditActor', 'auditTarget', 'auditFrom', 'auditTo'].forEach((id) => document.getElementById(id).addEventListener('change', reload));
+  document.getElementById('auditQ').addEventListener('input', debounce(reload, 300));
+  document.getElementById('auditRefreshBtn').addEventListener('click', () => loadAuditLog());
+  document.getElementById('auditClearBtn').addEventListener('click', () => {
+    ['auditAction', 'auditActor', 'auditTarget', 'auditFrom', 'auditTo', 'auditQ'].forEach((id) => { document.getElementById(id).value = ''; });
+    reload();
+  });
+  await loadAuditLog();
+}
 async function loadAuditLog() {
   const tbody = document.getElementById('auditLogBody');
   const empty = document.getElementById('auditLogEmpty');
-  let rows;
+  tbody.innerHTML = '<tr><td colspan="6"><div class="loading-state">Cargando movimientos…</div></td></tr>';
+  const params = { page: auditPage, page_size: AUDIT_PAGE_SIZE };
+  const map = { action: 'auditAction', actor_id: 'auditActor', target_id: 'auditTarget', from: 'auditFrom', to: 'auditTo', q: 'auditQ' };
+  for (const [k, id] of Object.entries(map)) { const v = document.getElementById(id).value.trim(); if (v) params[k] = v; }
+  let data;
   try {
-    rows = await Api.auditLog({ limit: 200 });
+    data = await Api.auditLog(params);
   } catch (err) {
     tbody.innerHTML = '';
-    empty.textContent = 'No se pudo cargar el registro de auditoría: ' + err.message;
+    empty.textContent = `No se pudo cargar el registro: ${err.message}`;
     empty.style.display = 'block';
     return;
   }
-  empty.style.display = rows.length === 0 ? 'block' : 'none';
-  tbody.innerHTML = rows.map((r) => `
+  empty.textContent = 'No hay movimientos que coincidan con los filtros.';
+  empty.style.display = data.rows.length === 0 ? 'block' : 'none';
+  tbody.innerHTML = data.rows.map((r) => `
     <tr>
-      <td>${fmtDateTime(r.created_at)}</td>
-      <td>${escapeHtml(r.actor_name || '—')}${r.actor_role ? ` <span class="pill">${escapeHtml(ROLE_LABEL[r.actor_role] || r.actor_role)}</span>` : ''}</td>
+      <td class="nowrap">${fmtDateTime(r.created_at)}</td>
       <td>${escapeHtml(AUDIT_ACTION_LABEL[r.action] || r.action)}</td>
-      <td>${escapeHtml(r.detail || '—')}</td>
-      <td>${escapeHtml(r.ip || '—')}</td>
+      <td>${r.target_type === 'user' ? escapeHtml(r.target_name || (r.action === 'user_delete' ? '(usuario eliminado)' : `#${r.target_id}`)) : '<span class="muted">—</span>'}</td>
+      <td>${escapeHtml(r.actor_name || '—')}${r.actor_role ? `<span class="cell-sub">${escapeHtml(ROLE_LABEL[r.actor_role] || r.actor_role)}</span>` : ''}</td>
+      <td><span class="cell-clamp">${escapeHtml(r.detail || '—')}</span></td>
+      <td class="nowrap">${escapeHtml(r.ip || '—')}</td>
     </tr>
   `).join('');
+  renderPager(document.getElementById('auditPager'), { page: data.page, pageSize: data.page_size, total: data.total }, (p) => { auditPage = p; loadAuditLog(); });
 }
 
+// ---------------------------------------------------------------------
+// Áreas y sucursales
+// ---------------------------------------------------------------------
 async function loadAreas() {
   areas = await Api.areas();
   document.querySelector('#areasTable tbody').innerHTML = areas.map((a) => `
     <tr>
       <td>${escapeHtml(a.name)}</td>
-      <td><button class="btn danger small" data-id="${a.id}">Borrar</button></td>
+      <td class="text-right"><button class="btn danger secondary small" data-id="${a.id}" data-name="${escapeHtml(a.name)}">Borrar</button></td>
     </tr>
-  `).join('') || '<tr><td colspan="2" style="color:var(--muted)">Sin áreas</td></tr>';
+  `).join('') || '<tr><td colspan="2" class="muted">Sin áreas</td></tr>';
   document.querySelectorAll('#areasTable button').forEach((btn) => btn.addEventListener('click', async () => {
-    if (!confirm('¿Borrar esta área? Se perderán sus tareas asociadas.')) return;
+    const ok = await confirmDialog({ title: `¿Borrar el área "${btn.dataset.name}"?`, message: 'Se perderán las tareas asociadas a esta área.', confirmText: 'Borrar área', danger: true });
+    if (!ok) return;
     try {
       await Api.deleteArea(btn.dataset.id);
       await loadAreas();
       await loadUsers();
-    } catch (err) { alert(err.message); }
+      showToast('Área borrada.', 'success');
+    } catch (err) { showToast(err.message, 'error'); }
   }));
-  document.getElementById('newUserAreas').innerHTML = areas.map((a) => `
-    <label><input type="checkbox" value="${a.id}" /> ${escapeHtml(a.name)}</label>
-  `).join('');
-  attachSelectAllToCheckboxList(document.getElementById('newUserAreas'));
 }
 
 async function loadSucursales() {
@@ -339,147 +440,249 @@ async function loadSucursales() {
   document.querySelector('#sucursalesTable tbody').innerHTML = sucursales.map((s) => `
     <tr>
       <td>${escapeHtml(s.name)}</td>
-      <td><button class="btn danger small" data-id="${s.id}">Borrar</button></td>
+      <td class="text-right"><button class="btn danger secondary small" data-id="${s.id}" data-name="${escapeHtml(s.name)}">Borrar</button></td>
     </tr>
-  `).join('') || '<tr><td colspan="2" style="color:var(--muted)">Sin sucursales</td></tr>';
+  `).join('') || '<tr><td colspan="2" class="muted">Sin sucursales</td></tr>';
   document.querySelectorAll('#sucursalesTable button').forEach((btn) => btn.addEventListener('click', async () => {
-    if (!confirm('¿Borrar esta sucursal? Se perderán sus tareas asociadas.')) return;
+    const ok = await confirmDialog({ title: `¿Borrar la sucursal "${btn.dataset.name}"?`, message: 'Se perderán las tareas asociadas a esta sucursal.', confirmText: 'Borrar sucursal', danger: true });
+    if (!ok) return;
     try {
       await Api.deleteSucursal(btn.dataset.id);
       await loadSucursales();
       await loadUsers();
-    } catch (err) { alert(err.message); }
+      showToast('Sucursal borrada.', 'success');
+    } catch (err) { showToast(err.message, 'error'); }
   }));
-  document.getElementById('newUserSucursales').innerHTML = sucursales.map((s) => `
-    <label><input type="checkbox" value="${s.id}" /> ${escapeHtml(s.name)}</label>
-  `).join('');
-  attachSelectAllToCheckboxList(document.getElementById('newUserSucursales'));
 }
 
 async function addArea() {
   const input = document.getElementById('newAreaName');
   const name = input.value.trim();
-  if (!name) return;
+  if (!name) { input.focus(); return; }
   try {
     await Api.createArea(name);
     input.value = '';
     await loadAreas();
-  } catch (err) { alert(err.message); }
+    showToast('Área agregada.', 'success');
+  } catch (err) { showToast(err.message, 'error'); }
 }
 
 async function addSucursal() {
   const input = document.getElementById('newSucursalName');
   const name = input.value.trim();
-  if (!name) return;
+  if (!name) { input.focus(); return; }
   try {
     await Api.createSucursal(name);
     input.value = '';
     await loadSucursales();
-  } catch (err) { alert(err.message); }
+    showToast('Sucursal agregada.', 'success');
+  } catch (err) { showToast(err.message, 'error'); }
 }
 
-// Ronda 7, punto 1: se guarda la última lista completa de usuarios para que
-// el buscador pueda filtrar sin tener que pedirle de nuevo la lista al
-// servidor en cada tecla — y para que las acciones de cada fila (Editar,
-// Activar/Desactivar, etc.) sigan encontrando al usuario correcto aunque la
-// tabla esté filtrada.
+function checkboxList(container, items, selectedIds) {
+  container.innerHTML = items.map((it) => `
+    <label><input type="checkbox" value="${it.id}" ${selectedIds.includes(it.id) ? 'checked' : ''} /> ${escapeHtml(it.name)}</label>
+  `).join('');
+  attachSelectAllToCheckboxList(container);
+}
+function checkedIds(selector) {
+  return [...document.querySelectorAll(`${selector} input:checked:not(.ms-select-all-cb)`)].map((el) => Number(el.value));
+}
+
+// ---------------------------------------------------------------------
+// Usuarios (Ronda 21, punto 5.2: máximo 10 por página + búsqueda)
+// ---------------------------------------------------------------------
 let lastLoadedUsers = [];
 
 async function loadUsers() {
+  const tbody = document.querySelector('#usersTable tbody');
+  if (!lastLoadedUsers.length) tbody.innerHTML = '<tr><td colspan="7"><div class="loading-state">Cargando usuarios…</div></td></tr>';
   lastLoadedUsers = await Api.users();
   renderUsersTable();
 }
 
+function normalizeSearch(s) { return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim(); }
+function displayName(u) {
+  return u.last_name && u.first_name ? `${u.last_name}, ${u.first_name}` : u.name;
+}
+
+function filteredUsers() {
+  const q = normalizeSearch(document.getElementById('userSearchInput').value);
+  const role = document.getElementById('userRoleFilter').value;
+  const active = document.getElementById('userActiveFilter').value;
+  const data = document.getElementById('userDataFilter').value;
+  return lastLoadedUsers
+    .filter((u) => !q || q.split(/\s+/).every((w) => normalizeSearch(`${u.name} ${u.first_name || ''} ${u.last_name || ''} ${u.username}`).includes(w)))
+    .filter((u) => !role || u.role === role)
+    .filter((u) => active === '' || String(u.active ? 1 : 0) === active)
+    .filter((u) => data !== 'revisar' || u.name_review || !u.birth_date)
+    .sort((a, b) => displayName(a).localeCompare(displayName(b), 'es'));
+}
+
 function renderUsersTable() {
-  const q = (document.getElementById('userSearchInput').value || '').trim().toLocaleLowerCase();
-  const users = q ? lastLoadedUsers.filter((u) => u.name.toLocaleLowerCase().includes(q)) : lastLoadedUsers;
-  document.querySelector('#usersTable tbody').innerHTML = users.map((u) => `
+  const list = filteredUsers();
+  const pages = Math.max(1, Math.ceil(list.length / USERS_PAGE_SIZE));
+  usersPage = Math.min(usersPage, pages);
+  const pageItems = list.slice((usersPage - 1) * USERS_PAGE_SIZE, usersPage * USERS_PAGE_SIZE);
+  const tbody = document.querySelector('#usersTable tbody');
+  const empty = document.getElementById('usersEmpty');
+  empty.style.display = list.length ? 'none' : 'block';
+  empty.innerHTML = lastLoadedUsers.length ? '<strong>Sin resultados</strong>Ningún usuario coincide con la búsqueda.' : '<strong>Todavía no hay usuarios</strong>Creá el primero con "+ Nuevo usuario".';
+  tbody.innerHTML = pageItems.map((u) => {
+    const flags = [];
+    if (u.name_review) flags.push('<span class="tag flag" title="El nombre no se pudo separar automáticamente en nombre y apellido">Completar nombre y apellido</span>');
+    if (!u.birth_date) flags.push('<span class="tag flag">Falta fecha de nacimiento</span>');
+    return `
     <tr>
-      <td>${escapeHtml(u.name)}</td>
+      <td><strong>${escapeHtml(displayName(u))}</strong>${flags.length ? `<div class="row tight mt-8">${flags.join('')}</div>` : ''}</td>
       <td>${escapeHtml(u.username)}</td>
-      <td><span class="pill">${escapeHtml(ROLE_LABEL[u.role] || u.role)}</span></td>
-      <td>${u.areas.map((a) => `<span class="pill">${escapeHtml(a.name)}</span>`).join(' ') || '—'}</td>
-      <td>${u.sucursales.map((s) => `<span class="pill">${escapeHtml(s.name)}</span>`).join(' ') || '—'}</td>
-      <td>${u.active ? 'Sí' : 'No'}</td>
-      <td style="white-space:nowrap;">
-        <button class="btn secondary small editUserBtn" data-id="${u.id}">Editar</button>
-        <button class="btn secondary small toggleActiveBtn" data-id="${u.id}" data-active="${u.active}" style="margin-left:6px;">${u.active ? 'Desactivar' : 'Activar'}</button>
-        <button class="btn secondary small changePwBtn" data-id="${u.id}" data-name="${escapeHtml(u.name)}" style="margin-left:6px;">Cambiar contraseña</button>
-        ${isFullAdmin ? `<button class="btn danger small deleteUserBtn" data-id="${u.id}" data-name="${escapeHtml(u.name)}" style="margin-left:6px;">Eliminar</button>` : ''}
+      <td>${escapeHtml(ROLE_LABEL[u.role] || u.role)}</td>
+      <td>${u.sucursales.map((s) => escapeHtml(s.name)).join(', ') || '<span class="muted">—</span>'}</td>
+      <td>${u.areas.map((a) => escapeHtml(a.name)).join(', ') || '<span class="muted">—</span>'}</td>
+      <td>${u.active ? '<span class="tag ok">Activo</span>' : '<span class="tag neutral">Inactivo</span>'}</td>
+      <td>
+        <div class="row-actions">
+          <button class="btn secondary small editUserBtn" data-id="${u.id}">Editar</button>
+          <button class="btn secondary small toggleActiveBtn" data-id="${u.id}" data-active="${u.active ? 1 : 0}">${u.active ? 'Desactivar' : 'Activar'}</button>
+          <button class="btn secondary small changePwBtn" data-id="${u.id}" data-name="${escapeHtml(u.name)}">Contraseña</button>
+          ${isFullAdmin ? `<button class="btn danger secondary small deleteUserBtn" data-id="${u.id}" data-name="${escapeHtml(u.name)}">Eliminar</button>` : ''}
+        </div>
       </td>
-    </tr>
-  `).join('');
-  document.querySelectorAll('.editUserBtn').forEach((btn) => btn.addEventListener('click', () => {
+    </tr>`;
+  }).join('');
+  renderPager(document.getElementById('usersPager'), { page: usersPage, pageSize: USERS_PAGE_SIZE, total: list.length }, (p) => { usersPage = p; renderUsersTable(); });
+
+  tbody.querySelectorAll('.editUserBtn').forEach((btn) => btn.addEventListener('click', () => {
     openEditUserModal(lastLoadedUsers.find((u) => u.id === Number(btn.dataset.id)));
   }));
-  document.querySelectorAll('.toggleActiveBtn').forEach((btn) => btn.addEventListener('click', async () => {
-    await Api.updateUser(btn.dataset.id, { active: btn.dataset.active === 'true' ? false : true });
-    await loadUsers();
-  }));
-  document.querySelectorAll('.changePwBtn').forEach((btn) => btn.addEventListener('click', () => {
-    openPasswordModal(btn.dataset.id, btn.dataset.name);
-  }));
-  document.querySelectorAll('.deleteUserBtn').forEach((btn) => btn.addEventListener('click', async () => {
-    // Ronda 10, punto 5: antes esto borraba sin avisar que la persona tenía
-    // tareas activas asignadas o creadas — la base las deja sin asignado
-    // (o sin creador) en silencio (ON DELETE CASCADE/SET NULL) y recién se
-    // notaba después, en el tablero, sin explicación. Se consulta el
-    // impacto ANTES de pedir confirmación, para que quien borra sepa lo que
-    // va a pasar.
-    let impact = null;
+  tbody.querySelectorAll('.toggleActiveBtn').forEach((btn) => btn.addEventListener('click', withButtonLoading(btn, '…', async () => {
+    const activating = btn.dataset.active !== '1';
     try {
-      impact = await Api.userDeletionImpact(btn.dataset.id);
-    } catch (err) { /* si falla la consulta, se sigue con la confirmación genérica */ }
-    let msg = `¿Eliminar a ${btn.dataset.name}? Esta acción no se puede deshacer.`;
-    if (impact && (impact.activeAssignedCount > 0 || impact.activeCreatedCount > 0)) {
-      const parts = [];
-      if (impact.activeAssignedCount > 0) {
-        parts.push(`tiene ${impact.activeAssignedCount} tarea(s) activa(s) asignada(s) — quedarán sin asignar`);
-      }
-      if (impact.activeCreatedCount > 0) {
-        parts.push(`creó ${impact.activeCreatedCount} tarea(s) activa(s) — quedarán sin creador registrado`);
-      }
-      msg = `¿Eliminar a ${btn.dataset.name}?\n\nAtención: ${parts.join('; ')}.\n\nEsta acción no se puede deshacer.`;
-    }
-    if (!confirm(msg)) return;
+      await Api.updateUser(btn.dataset.id, { active: activating });
+      await loadUsers();
+      showToast(activating ? 'Usuario activado.' : 'Usuario desactivado.', 'success');
+    } catch (err) { showToast(err.message, 'error'); }
+  })));
+  tbody.querySelectorAll('.changePwBtn').forEach((btn) => btn.addEventListener('click', () => openPasswordModal(btn.dataset.id, btn.dataset.name)));
+  tbody.querySelectorAll('.deleteUserBtn').forEach((btn) => btn.addEventListener('click', async () => {
+    // Ronda 10, punto 5: se consulta el impacto ANTES de confirmar.
+    let impact = null;
+    try { impact = await Api.userDeletionImpact(btn.dataset.id); } catch { /* confirmación genérica */ }
+    const parts = [];
+    if (impact && impact.activeAssignedCount > 0) parts.push(`Tiene ${impact.activeAssignedCount} tarea(s) activa(s) asignada(s): quedarán sin asignar.`);
+    if (impact && impact.activeCreatedCount > 0) parts.push(`Creó ${impact.activeCreatedCount} tarea(s) activa(s): quedarán sin creador registrado.`);
+    const ok = await confirmDialog({
+      title: `¿Eliminar a ${btn.dataset.name}?`,
+      message: `${parts.join('\n')}${parts.length ? '\n\n' : ''}Esta acción no se puede deshacer. Si solo querés que no entre más, usá "Desactivar".`,
+      confirmText: 'Eliminar usuario', danger: true,
+    });
+    if (!ok) return;
     try {
       await Api.deleteUser(btn.dataset.id);
       await loadUsers();
-    } catch (err) { alert(err.message); }
+      showToast('Usuario eliminado.', 'success');
+    } catch (err) { showToast(err.message, 'error'); }
   }));
+}
+
+function openCreateUserModal() {
+  ['newUserFirstName', 'newUserLastName', 'newUserBirthDate', 'newUserUsername', 'newUserPassword'].forEach((id) => {
+    const el = document.getElementById(id); el.value = ''; el.removeAttribute('aria-invalid');
+  });
+  checkboxList(document.getElementById('newUserAreas'), areas, []);
+  checkboxList(document.getElementById('newUserSucursales'), sucursales, []);
+  document.getElementById('newUserError').textContent = '';
+  document.getElementById('newUserBirthDate').max = new Date().toISOString().slice(0, 10);
+  document.getElementById('createUserModalBackdrop').style.display = 'flex';
+  document.getElementById('newUserFirstName').focus();
+}
+function closeCreateUserModal() { document.getElementById('createUserModalBackdrop').style.display = 'none'; }
+
+// Validación común (el backend vuelve a validar todo).
+function validateRequired(fields, errorEl) {
+  let first = null;
+  for (const [id, label] of fields) {
+    const el = document.getElementById(id);
+    const empty = !el.value.trim();
+    el.setAttribute('aria-invalid', String(empty));
+    if (empty && !first) first = [el, label];
+  }
+  if (first) {
+    errorEl.textContent = `${first[1]} es obligatorio.`;
+    first[0].focus();
+    return false;
+  }
+  return true;
+}
+
+async function createUser() {
+  const errorMsg = document.getElementById('newUserError');
+  errorMsg.textContent = '';
+  if (!validateRequired([
+    ['newUserFirstName', 'El nombre'], ['newUserLastName', 'El apellido'], ['newUserBirthDate', 'La fecha de nacimiento'],
+    ['newUserUsername', 'El usuario'], ['newUserPassword', 'La contraseña'],
+  ], errorMsg)) return;
+  const payload = {
+    first_name: document.getElementById('newUserFirstName').value,
+    last_name: document.getElementById('newUserLastName').value,
+    birth_date: document.getElementById('newUserBirthDate').value,
+    username: document.getElementById('newUserUsername').value.trim(),
+    password: document.getElementById('newUserPassword').value,
+    role: document.getElementById('newUserRole').value,
+    area_ids: checkedIds('#newUserAreas'),
+    sucursal_ids: checkedIds('#newUserSucursales'),
+  };
+  try {
+    const created = await Api.createUser(payload);
+    closeCreateUserModal();
+    await loadUsers();
+    showToast(`Usuario ${created.name} creado.`, 'success');
+  } catch (err) {
+    errorMsg.textContent = err.message;
+  }
 }
 
 function openEditUserModal(user) {
   document.getElementById('editUserId').value = user.id;
-  document.getElementById('editUserName').value = user.name;
+  document.getElementById('editUserFirstName').value = user.first_name || '';
+  document.getElementById('editUserLastName').value = user.last_name || '';
   document.getElementById('editUserRole').value = user.role;
   document.getElementById('editUserBirthDate').value = user.birth_date || '';
-  document.getElementById('editUserAreas').innerHTML = areas.map((a) => `
-    <label><input type="checkbox" value="${a.id}" ${user.areas.some((ua) => ua.id === a.id) ? 'checked' : ''} /> ${escapeHtml(a.name)}</label>
-  `).join('');
-  attachSelectAllToCheckboxList(document.getElementById('editUserAreas'));
-  document.getElementById('editUserSucursales').innerHTML = sucursales.map((s) => `
-    <label><input type="checkbox" value="${s.id}" ${user.sucursales.some((us) => us.id === s.id) ? 'checked' : ''} /> ${escapeHtml(s.name)}</label>
-  `).join('');
-  attachSelectAllToCheckboxList(document.getElementById('editUserSucursales'));
+  document.getElementById('editUserBirthDate').max = new Date().toISOString().slice(0, 10);
+  const note = document.getElementById('editUserReviewNote');
+  const missing = [];
+  if (user.name_review || !user.first_name || !user.last_name) missing.push(`el nombre y el apellido por separado (hoy figura como "${user.name}")`);
+  if (!user.birth_date) missing.push('la fecha de nacimiento');
+  note.style.display = missing.length ? 'block' : 'none';
+  note.textContent = missing.length ? `Para guardar hay que completar ${missing.join(' y ')}.` : '';
+  ['editUserFirstName', 'editUserLastName', 'editUserBirthDate'].forEach((id) => document.getElementById(id).removeAttribute('aria-invalid'));
+  checkboxList(document.getElementById('editUserAreas'), areas, user.areas.map((a) => a.id));
+  checkboxList(document.getElementById('editUserSucursales'), sucursales, user.sucursales.map((s) => s.id));
   document.getElementById('editUserError').textContent = '';
   document.getElementById('editUserModalBackdrop').style.display = 'flex';
+  document.getElementById('editUserFirstName').focus();
 }
 function closeEditUserModal() { document.getElementById('editUserModalBackdrop').style.display = 'none'; }
 
 async function saveEditUser() {
   const id = document.getElementById('editUserId').value;
-  const name = document.getElementById('editUserName').value.trim();
-  const role = document.getElementById('editUserRole').value;
-  const birth_date = document.getElementById('editUserBirthDate').value || null;
-  const area_ids = [...document.querySelectorAll('#editUserAreas input:checked:not(.ms-select-all-cb)')].map((el) => Number(el.value));
-  const sucursal_ids = [...document.querySelectorAll('#editUserSucursales input:checked:not(.ms-select-all-cb)')].map((el) => Number(el.value));
   const errorMsg = document.getElementById('editUserError');
-  if (!name) { errorMsg.textContent = 'El nombre es obligatorio'; return; }
+  errorMsg.textContent = '';
+  if (!validateRequired([
+    ['editUserFirstName', 'El nombre'], ['editUserLastName', 'El apellido'], ['editUserBirthDate', 'La fecha de nacimiento'],
+  ], errorMsg)) return;
   try {
-    await Api.updateUser(id, { name, role, birth_date, area_ids, sucursal_ids });
+    await Api.updateUser(id, {
+      first_name: document.getElementById('editUserFirstName').value,
+      last_name: document.getElementById('editUserLastName').value,
+      birth_date: document.getElementById('editUserBirthDate').value,
+      role: document.getElementById('editUserRole').value,
+      area_ids: checkedIds('#editUserAreas'),
+      sucursal_ids: checkedIds('#editUserSucursales'),
+    });
     closeEditUserModal();
     await loadUsers();
+    showToast('Cambios guardados.', 'success');
   } catch (err) { errorMsg.textContent = err.message; }
 }
 
@@ -489,6 +692,7 @@ function openPasswordModal(userId, userName) {
   document.getElementById('pwNewPassword').value = '';
   document.getElementById('pwError').textContent = '';
   document.getElementById('pwModalBackdrop').style.display = 'flex';
+  document.getElementById('pwNewPassword').focus();
 }
 function closePasswordModal() { document.getElementById('pwModalBackdrop').style.display = 'none'; }
 
@@ -496,45 +700,24 @@ async function savePassword() {
   const userId = document.getElementById('pwUserId').value;
   const password = document.getElementById('pwNewPassword').value;
   const errorMsg = document.getElementById('pwError');
-  if (!password || password.length < 4) { errorMsg.textContent = 'La contraseña debe tener al menos 4 caracteres'; return; }
+  if (!password) { errorMsg.textContent = 'Escribí la contraseña nueva'; return; }
   try {
     await Api.updateUser(userId, { password });
     closePasswordModal();
+    showToast('Contraseña actualizada. La persona tiene que volver a iniciar sesión.', 'success');
   } catch (err) { errorMsg.textContent = err.message; }
 }
 
-async function createUser() {
-  const name = document.getElementById('newUserName').value.trim();
-  const username = document.getElementById('newUserUsername').value.trim();
-  const password = document.getElementById('newUserPassword').value;
-  const role = document.getElementById('newUserRole').value;
-  const birth_date = document.getElementById('newUserBirthDate').value || null;
-  const area_ids = [...document.querySelectorAll('#newUserAreas input:checked:not(.ms-select-all-cb)')].map((el) => Number(el.value));
-  const sucursal_ids = [...document.querySelectorAll('#newUserSucursales input:checked:not(.ms-select-all-cb)')].map((el) => Number(el.value));
-  const errorMsg = document.getElementById('newUserError');
-  errorMsg.textContent = '';
-  if (!name || !username || !password) { errorMsg.textContent = 'Completá nombre, usuario y contraseña'; return; }
-  try {
-    await Api.createUser({ name, username, password, role, birth_date, area_ids, sucursal_ids });
-    document.getElementById('newUserName').value = '';
-    document.getElementById('newUserUsername').value = '';
-    document.getElementById('newUserPassword').value = '';
-    document.getElementById('newUserBirthDate').value = '';
-    document.querySelectorAll('#newUserAreas input, #newUserSucursales input').forEach((el) => el.checked = false);
-    await loadUsers();
-  } catch (err) {
-    errorMsg.textContent = err.message;
-  }
-}
-
+// ---------------------------------------------------------------------
+// Logo y marca de agua
+// ---------------------------------------------------------------------
 async function loadLogo() {
   const { logo_data_url } = await Api.settings();
   const wrap = document.getElementById('logoPreviewWrap');
   wrap.innerHTML = logo_data_url
-    ? `<img src="${logo_data_url}" style="max-height:48px; max-width:220px;" />`
-    : `<span style="color:var(--muted); font-size:13px;">Sin logo configurado (se muestra "🎬 Cine Gestión")</span>`;
+    ? `<img src="${logo_data_url}" alt="Logo actual" style="max-height:48px; max-width:220px;" />`
+    : '<span class="muted">Sin logo configurado (se muestra "Cine Gestión").</span>';
 }
-
 async function uploadLogo(e) {
   const file = e.target.files[0];
   if (!file) return;
@@ -543,36 +726,33 @@ async function uploadLogo(e) {
     await Api.updateSettings({ logo_data_url: dataUrl });
     await loadLogo();
     await applyBrandLogo();
-  } catch (err) { alert(err.message); }
+    showToast('Logo actualizado.', 'success');
+  } catch (err) { showToast(err.message, 'error'); }
   e.target.value = '';
 }
-
 async function removeLogo() {
   await Api.updateSettings({ logo_data_url: null });
   await loadLogo();
   window.location.reload();
 }
-
 async function loadWatermark() {
   const { watermark_data_url } = await Api.settings();
   const wrap = document.getElementById('watermarkPreviewWrap');
   wrap.innerHTML = watermark_data_url
-    ? `<img src="${watermark_data_url}" style="max-height:80px; max-width:260px; border-radius:8px;" />`
-    : `<span style="color:var(--muted); font-size:13px;">Sin marca de agua configurada</span>`;
+    ? `<img src="${watermark_data_url}" alt="Marca de agua actual" style="max-height:80px; max-width:260px; border-radius:8px;" />`
+    : '<span class="muted">Sin marca de agua configurada.</span>';
 }
-
 async function uploadWatermark(e) {
   const file = e.target.files[0];
   if (!file) return;
   try {
-    // Es una imagen de fondo grande, se permite más resolución que el logo.
     const dataUrl = await compressImage(file, 1600, 0.75, { preserveAlpha: true });
     await Api.updateSettings({ watermark_data_url: dataUrl });
     await loadWatermark();
-  } catch (err) { alert(err.message); }
+    showToast('Marca de agua actualizada.', 'success');
+  } catch (err) { showToast(err.message, 'error'); }
   e.target.value = '';
 }
-
 async function removeWatermark() {
   await Api.updateSettings({ watermark_data_url: null });
   await loadWatermark();
