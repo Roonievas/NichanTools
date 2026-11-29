@@ -1283,7 +1283,11 @@
           });
         }
 
-        if (isAssignee) {
+        // Misma condición con la que se dibuja la sección "Seguimiento diario"
+        // (que no existe en "Promedio diario"): si no, querySelector devuelve
+        // null, attachHandlers se corta acá y la carga de valores diarios y los
+        // comentarios quedan sin conectar.
+        if (isAssignee && obj.obj_type !== 'promedio_diario') {
           const noteEl = backdrop.querySelector('#checkinNote');
           const countEl = backdrop.querySelector('#checkinCharCount');
           noteEl.addEventListener('input', () => { countEl.textContent = `${noteEl.value.trim().length} / 30`; });
