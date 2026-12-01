@@ -85,7 +85,8 @@ const CATALOG_DEFS = {
 // Valores cerrados (no son catálogos editables: cambian reglas del sistema).
 const ENUMS = {
   mf_situacion: ['EN UBICACIÓN', 'FALTANTE', 'RETIRADO PARA RECARGA'],
-  mf_presion: ['OK', 'AL LÍMITE', 'SIN MEDIDOR'],
+  // Ronda 22, punto 5.1: se agrega SOBRECARGA.
+  mf_presion: ['OK', 'AL LÍMITE', 'SOBRECARGA', 'SIN MEDIDOR'],
   mf_unidad: ['KG', 'LTS'],
   hd_estado: ['NUEVO', 'USADO', 'FUERA DE USO/ROTO'],
   hd_tipo_movimiento: ['ENTREGA', 'DEVOLUCIÓN', 'REASIGNACIÓN', 'BAJA'],

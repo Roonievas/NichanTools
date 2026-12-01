@@ -12,13 +12,9 @@
   <div class="board-toolbar">
     <h1 id="pageTitle">Tareas de mantenimiento</h1>
     <div class="toolbar-actions">
-      <!-- Sección 28 (ronda 4) / Ronda 21: "Tareas" / "Evaluaciones" son
-           subcategorías de Mantenimiento en el menú lateral; este selector
-           queda como atajo (solo Admin / Gerente de Mantenimiento). -->
-      <div class="view-toggle" id="maintViewToggle" style="display:none;" role="group" aria-label="Sección">
-        <button id="viewMaintBtn" class="active" data-view="mantenimiento" aria-pressed="true">Tareas</button>
-        <button id="viewMaintEvalBtn" data-view="evaluaciones" aria-pressed="false">Evaluaciones</button>
-      </div>
+      <!-- Ronda 22, punto 4.3: se quitaron los tabs internos Tareas /
+           Evaluaciones — ya se eligen desde el menú lateral
+           (Mantenimiento > Tareas / Mantenimiento > Evaluaciones). -->
       <!-- Ronda 21, punto 1.2: las finalizadas se archivan (no se borran):
            salen de la vista de activas y se consultan acá. -->
       <div class="view-toggle" id="scopeToggle" role="group" aria-label="Tareas activas o archivadas">
@@ -33,7 +29,7 @@
       </div>
       <!-- Sección 7: pill "Filtros" para la tabla de Gerencia/Supervisor. -->
       <div class="view-toggle" id="managerFiltersToggle" style="display:none;">
-        <button id="viewManagerFiltersBtn" aria-pressed="false" aria-controls="managerFilterBar">Filtros</button>
+        <button id="viewManagerFiltersBtn" aria-pressed="false" aria-controls="managerFilterBar">Filtros<span class="filter-count" id="managerFilterCount" style="display:none"></span></button>
       </div>
       <!-- Sección 10: filtro de prioridad para Staff de Mantenimiento. -->
       <div class="field" id="staffPriorityFilterWrap" style="display:none; margin:0; min-width:140px;">
@@ -50,6 +46,17 @@
     </div>
   </div>
 
+  <!-- Ronda 22, punto 4.1: paso inicial de selección de sucursal (mismo
+       concepto visual que Operaciones > Tareas). Solo para la vista de
+       gestión (no para Staff de Mantenimiento, que ve lo asignado). -->
+  <div class="picker" id="maintPicker" style="display:none;">
+    <div class="picker-step" id="maintPickerStep">
+      <div class="picker-label" id="maintPickerLabel">Sucursal</div>
+      <div class="sucursal-tabs" id="maintSucursalTabs" role="group" aria-labelledby="maintPickerLabel"></div>
+    </div>
+  </div>
+  <div class="empty-state" id="maintPickerHint" style="display:none;"><strong>Elegí una sucursal</strong>para ver sus tareas de mantenimiento.</div>
+
   <div id="maintPillView">
     <!-- Vista Gerente/Supervisor: tabla -->
     <div class="card-panel" id="managerView" style="display:none;">
@@ -60,7 +67,6 @@
         <div class="field"><label>Prioridad</label>
           <select id="fPriority"><option value="">Todas</option><option value="alta">Alta</option><option value="media">Media</option><option value="baja">Baja</option></select>
         </div>
-        <div class="field"><label>Sucursal</label><select id="fSucursal"><option value="">Todas</option></select></div>
         <div class="field"><label>Área</label><select id="fArea"><option value="">Todas</option></select></div>
         <div class="field"><label>Descripción</label><input type="text" id="fDescription" placeholder="Buscar..." /></div>
         <div class="field"><label>Creador</label><select id="fCreator"><option value="">Todos</option></select></div>
@@ -72,14 +78,19 @@
         <div class="field archived-only" style="display:none;"><label for="fDoneTo">Finalizada hasta</label><input type="date" id="fDoneTo" /></div>
         <div class="field filter-actions-col">
           <label>&nbsp;</label>
-          <button class="btn secondary small" id="clearManagerFiltersBtn">Limpiar filtros</button>
+          <button class="btn secondary small" id="clearManagerFiltersBtn" type="button">Limpiar filtros</button>
         </div>
       </div>
+      <!-- Ronda 22, punto 4.4: resumen de filtros activos SIEMPRE visible
+           (aunque la barra de filtros esté plegada), con su propio "Limpiar".
+           Antes, al plegar la barra los filtros seguían aplicados sin
+           ningún indicio y no había forma visible de volver a ver todo. -->
+      <div class="filter-summary" id="managerFilterSummary" style="display:none;" aria-live="polite"></div>
       <div class="table-scroll">
         <table class="list-table mant-table-fixed">
           <thead>
             <tr>
-              <th style="width:96px;">Lectura</th><th class="resizable-th" id="descTh" style="width:280px;">Descripción<span class="col-resizer" id="descResizer" aria-hidden="true"></span></th><th style="width:110px;">Sucursal</th><th style="width:96px;">Área</th>
+              <th style="width:96px;">Lectura</th><th class="resizable-th" id="descTh" style="width:280px;">Descripción<span class="col-resizer" id="descResizer" aria-hidden="true"></span></th><th style="width:96px;">Área</th>
               <th style="width:60px;" title="Urgente">Urg.</th><th style="width:60px;" title="Peligroso">Pelig.</th><th style="width:66px;" title="A la vista del cliente">Visible</th><th style="width:66px;" title="Impide operar">Impide</th>
               <th style="width:90px;">Prioridad</th><th style="width:62px;">Foto</th><th style="width:132px;">Cargada</th><th style="width:130px;">Por</th><th style="width:130px;">Asignado</th><th style="width:110px;">Estado</th>
             </tr>
@@ -97,7 +108,6 @@
 
     <!-- Vista Staff: tarjetas (Cuadro) o tabla (Lista) de lo asignado -->
     <div id="staffView" style="display:none;">
-      <p style="color:var(--muted); font-size:13px;">Estas son las tareas de mantenimiento que Gerencia te asignó (y las que registraste vos), ordenadas por fecha.</p>
       <!-- Ronda 6, sección 4: selector de sucursal para Staff de Mantenimiento
            asignado a más de una — solo filtra la VISTA, nunca cambia a qué
            sucursal está asignado el reporte ni amplía su acceso (el backend
@@ -241,7 +251,6 @@
 <div class="modal-backdrop" id="selfReportModalBackdrop" style="display:none;">
   <div class="modal">
     <h3>Agregar tarea realizada</h3>
-    <p style="color:var(--muted); font-size:12px; margin-top:-8px;">Para registrar un trabajo que ya hiciste y todavía no estaba cargado en el sistema.</p>
     <div class="field"><label>Sucursal</label><select id="srSucursal"></select></div>
     <div class="field"><label>Área</label><select id="srArea"></select></div>
     <div class="field"><label>Descripción del trabajo realizado</label><textarea id="srDescription" placeholder="Ej: se destapó la rejilla del baño de empleados"></textarea></div>
@@ -304,6 +313,8 @@ let completingId = null;
 let evaluatingReportId = null;
 let addPhotosId = null;
 let staffView = 'cuadro'; // 'cuadro' | 'lista' — sección 11
+let maintSucursalId = null; // Ronda 22, punto 4.1
+let maintSection = 'mantenimiento'; // 'mantenimiento' | 'evaluaciones'
 
 // ---------------------------------------------------------------------
 // Sección 12 (bug de parpadeo al recargar): se decide qué contenedor
@@ -415,11 +426,11 @@ const selfReportPhotos = makePhotoPicker('srPhotoInput', 'srPhotoCamera', 'srPho
   document.getElementById('fArea').innerHTML += maintAreas.map((a) => `<option value="${a}">${a}</option>`).join('');
 
   const isManager = MAINT_MANAGE_ROLES.includes(currentUser.role);
+  // Ronda 22, punto 4.3: la sección sale SOLO de la URL (menú lateral).
+  const vista = new URLSearchParams(window.location.search).get('vista');
+  maintSection = (vista === 'evaluaciones' && isManager) ? 'evaluaciones' : 'mantenimiento';
 
   if (isManager) {
-    document.getElementById('maintViewToggle').style.display = 'flex';
-    document.getElementById('viewMaintBtn').addEventListener('click', () => switchMaintView('mantenimiento'));
-    document.getElementById('viewMaintEvalBtn').addEventListener('click', () => switchMaintView('evaluaciones'));
     maintEvalAreas = await Api.maintenanceEvalAreas();
     document.getElementById('eaArea').innerHTML = maintEvalAreas.map((a) => `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`).join('');
     document.getElementById('eaCriteriaGrid').innerHTML = MAINT_EVAL_CRITERIA.map((key) => `
@@ -470,10 +481,15 @@ const selfReportPhotos = makePhotoPicker('srPhotoInput', 'srPhotoCamera', 'srPho
     sucursales = await Api.sucursales();
     document.getElementById('mSucursal').innerHTML = sucursales.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
     document.getElementById('srSucursal').innerHTML = sucursales.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
-    document.getElementById('fSucursal').innerHTML += sucursales.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
-    await loadReports();
     setupManagerFilters();
     setupDescriptionResizer();
+    // Ronda 22, punto 4.1: se recuerda la última sucursal elegida por esta
+    // persona en este navegador (igual que Operaciones > Tareas).
+    let saved = null;
+    try { saved = Number(localStorage.getItem(`cg_maint_sucursal_${currentUser.id}`)); } catch { /* no disponible */ }
+    maintSucursalId = sucursales.some((x) => x.id === saved) ? saved : (sucursales.length === 1 ? sucursales[0].id : null);
+    renderMaintSucursalTabs();
+    if (maintSection === 'mantenimiento' && maintSucursalId) await loadReports();
   }
 
   document.getElementById('newReportBtn').addEventListener('click', openNewModal);
@@ -495,9 +511,55 @@ const selfReportPhotos = makePhotoPicker('srPhotoInput', 'srPhotoCamera', 'srPho
 
   // Ronda 21, punto 7: "Mantenimiento > Evaluaciones" del menú lateral abre
   // esta misma página con ?vista=evaluaciones.
-  const vista = new URLSearchParams(window.location.search).get('vista');
-  if (vista === 'evaluaciones' && isManager) switchMaintView('evaluaciones', { fromUrl: true });
+  applyMaintSection();
 })();
+
+// Ronda 22, punto 4.1: selección de sucursal (paso inicial).
+function renderMaintSucursalTabs() {
+  const tabs = document.getElementById('maintSucursalTabs');
+  if (!sucursales.length) {
+    tabs.innerHTML = '<span class="picker-empty">No tenés sucursales asignadas. Pedile a Administración que te asigne una.</span>';
+  } else {
+    tabs.innerHTML = sucursales.map((x) =>
+      `<button type="button" data-id="${x.id}" class="${x.id === maintSucursalId ? 'active' : ''}" aria-pressed="${x.id === maintSucursalId}">${escapeHtml(x.name)}</button>`
+    ).join('');
+    tabs.querySelectorAll('button').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = Number(btn.dataset.id);
+        if (id === maintSucursalId) return;
+        maintSucursalId = id;
+        try { localStorage.setItem(`cg_maint_sucursal_${currentUser.id}`, String(id)); } catch { /* no disponible */ }
+        // Ronda 22, punto 4.4: al cambiar de sucursal se reinician los
+        // filtros que dependen de la sucursal anterior (quién la cargó / a
+        // quién se asignó: sus opciones son otras). Los compatibles
+        // (estado, prioridad, área, texto, fechas, lectura) se conservan.
+        document.getElementById('fCreator').value = '';
+        document.getElementById('fAssignedTo').value = '';
+        reports = [];
+        renderMaintSucursalTabs();
+        await loadReports();
+      });
+    });
+  }
+  updateMaintPickerState();
+}
+
+function updateMaintPickerState() {
+  if (currentUser.role === 'staff_mantenimiento') return;
+  const tasksSection = maintSection === 'mantenimiento';
+  const ready = tasksSection && !!maintSucursalId;
+  document.getElementById('maintPicker').style.display = tasksSection ? 'block' : 'none';
+  document.getElementById('maintPickerStep').classList.toggle('done', !!maintSucursalId);
+  document.getElementById('maintPickerHint').style.display = (tasksSection && !maintSucursalId) ? 'block' : 'none';
+  document.getElementById('managerView').style.display = ready ? 'block' : 'none';
+  document.getElementById('managerFiltersToggle').style.display = ready ? 'flex' : 'none';
+  document.getElementById('scopeToggle').style.display = ready ? 'inline-flex' : 'none';
+  const suc = sucursales.find((x) => x.id === maintSucursalId);
+  if (tasksSection) {
+    const base = maintScope === 'archivadas' ? 'Tareas archivadas' : 'Tareas de mantenimiento';
+    document.getElementById('pageTitle').textContent = suc ? `${base} · ${suc.name}` : base;
+  }
+}
 
 // Ronda 21, punto 1.2: Activas (pendientes / en curso) o Archivadas
 // (finalizadas). Se piden al backend por separado.
@@ -507,32 +569,37 @@ async function setMaintScope(scope) {
   document.getElementById('scopeArchivadasBtn').classList.toggle('active', scope === 'archivadas');
   document.getElementById('scopeActivasBtn').setAttribute('aria-pressed', String(scope === 'activas'));
   document.getElementById('scopeArchivadasBtn').setAttribute('aria-pressed', String(scope === 'archivadas'));
-  document.getElementById('pageTitle').textContent = scope === 'archivadas' ? 'Tareas de mantenimiento archivadas' : 'Tareas de mantenimiento';
+  if (currentUser.role === 'staff_mantenimiento') {
+    document.getElementById('pageTitle').textContent = scope === 'archivadas' ? 'Tareas de mantenimiento archivadas' : 'Tareas de mantenimiento';
+  } else {
+    updateMaintPickerState();
+  }
   document.getElementById('fStatusField').style.display = scope === 'archivadas' ? 'none' : '';
   document.querySelectorAll('.archived-only').forEach((el) => { el.style.display = scope === 'archivadas' ? '' : 'none'; });
   if (scope === 'archivadas') document.getElementById('fStatus').value = '';
   if (currentUser.role === 'staff_mantenimiento') await loadStaffReports(); else await loadReports();
 }
 
-function switchMaintView(view, { fromUrl = false } = {}) {
-  document.getElementById('viewMaintBtn').classList.toggle('active', view === 'mantenimiento');
-  document.getElementById('viewMaintEvalBtn').classList.toggle('active', view === 'evaluaciones');
-  document.getElementById('viewMaintBtn').setAttribute('aria-pressed', String(view === 'mantenimiento'));
-  document.getElementById('viewMaintEvalBtn').setAttribute('aria-pressed', String(view === 'evaluaciones'));
+// Ronda 22, punto 4.3: sin tabs internos; la sección la define el menú.
+function applyMaintSection() {
+  const view = maintSection;
   document.getElementById('maintPillView').style.display = view === 'mantenimiento' ? 'block' : 'none';
   document.getElementById('maintEvalPillView').style.display = view === 'evaluaciones' ? 'block' : 'none';
-  document.getElementById('newReportBtn').style.display = (view === 'mantenimiento' && MAINT_CREATE_ROLES.includes(currentUser.role)) ? 'inline-flex' : 'none';
-  document.getElementById('managerFiltersToggle').style.display = view === 'mantenimiento' ? 'flex' : 'none';
-  document.getElementById('scopeToggle').style.display = view === 'mantenimiento' ? 'inline-flex' : 'none';
-  document.getElementById('pageTitle').textContent = view === 'evaluaciones' ? 'Evaluaciones de mantenimiento' : (maintScope === 'archivadas' ? 'Tareas de mantenimiento archivadas' : 'Tareas de mantenimiento');
-  document.title = `${view === 'evaluaciones' ? 'Evaluaciones' : 'Tareas'} · Mantenimiento · Cine Gestión`;
-  // La URL refleja la subsección (para el menú lateral y para recargar).
-  if (!fromUrl) {
-    const url = view === 'evaluaciones' ? '/mantenimiento.html?vista=evaluaciones' : '/mantenimiento.html';
-    history.replaceState(null, '', url);
-    renderTopbar(currentUser, '/mantenimiento.html');
+  if (currentUser.role !== 'staff_mantenimiento') {
+    document.getElementById('newReportBtn').style.display = (view === 'mantenimiento' && MAINT_CREATE_ROLES.includes(currentUser.role)) ? 'inline-flex' : 'none';
   }
-  if (view === 'evaluaciones' && maintEvaluations.length === 0) loadMaintEvaluations();
+  if (view === 'evaluaciones') {
+    document.getElementById('pageTitle').textContent = 'Evaluaciones de mantenimiento';
+    document.title = 'Evaluaciones · Mantenimiento · Cine Gestión';
+    if (maintEvaluations.length === 0) loadMaintEvaluations();
+  } else {
+    document.title = 'Tareas · Mantenimiento · Cine Gestión';
+  }
+  updateMaintPickerState();
+  if (view === 'evaluaciones') {
+    document.getElementById('managerFiltersToggle').style.display = 'none';
+    document.getElementById('scopeToggle').style.display = 'none';
+  }
 }
 
 // -----------------------------------------------------------------------
@@ -543,26 +610,70 @@ function switchMaintView(view, { fromUrl = false } = {}) {
 // Operaciones: la barra existe siempre, el pill solo la muestra/oculta —
 // ningún filtro "desaparece" permanentemente). Sección 8 además pide una
 // columna Descripción más ancha / redimensionable, ver setupDescriptionResizer.
+// Ronda 22, punto 4.4: lista ÚNICA de filtros (antes se repetía en dos
+// lugares). La sucursal ya no es un filtro más: es el paso inicial.
+const MANAGER_FILTERS = [
+  { id: 'fStatus', label: 'Estado' },
+  { id: 'fPriority', label: 'Prioridad' },
+  { id: 'fArea', label: 'Área' },
+  { id: 'fDescription', label: 'Descripción' },
+  { id: 'fCreator', label: 'Creador' },
+  { id: 'fAssignedTo', label: 'Asignado' },
+  { id: 'fReadState', label: 'Lectura' },
+  { id: 'fDateFrom', label: 'Cargada desde', date: true },
+  { id: 'fDateTo', label: 'Cargada hasta', date: true },
+  { id: 'fDoneFrom', label: 'Finalizada desde', date: true, archivedOnly: true },
+  { id: 'fDoneTo', label: 'Finalizada hasta', date: true, archivedOnly: true },
+];
+function activeManagerFilters() {
+  return MANAGER_FILTERS.filter((f) => {
+    if (f.archivedOnly && maintScope !== 'archivadas') return false;
+    if (f.id === 'fStatus' && maintScope === 'archivadas') return false;
+    return document.getElementById(f.id).value.trim() !== '';
+  });
+}
+function clearManagerFilters(ids) {
+  (ids || MANAGER_FILTERS.map((f) => f.id)).forEach((id) => { document.getElementById(id).value = ''; });
+  renderReportsTable();
+}
 function setupManagerFilters() {
   document.getElementById('viewManagerFiltersBtn').addEventListener('click', () => {
     const open = document.getElementById('managerFilterBar').classList.toggle('open');
     document.getElementById('viewManagerFiltersBtn').classList.toggle('active', open);
     document.getElementById('viewManagerFiltersBtn').setAttribute('aria-pressed', String(open));
   });
-  ['fStatus', 'fPriority', 'fSucursal', 'fArea', 'fDescription', 'fCreator', 'fAssignedTo', 'fReadState', 'fDateFrom', 'fDateTo', 'fDoneFrom', 'fDoneTo'].forEach((id) => {
-    document.getElementById(id).addEventListener('input', renderReportsTable);
-    document.getElementById(id).addEventListener('change', renderReportsTable);
+  MANAGER_FILTERS.forEach(({ id }) => {
+    const el = document.getElementById(id);
+    el.setAttribute('autocomplete', 'off');
+    el.addEventListener('input', renderReportsTable);
+    el.addEventListener('change', renderReportsTable);
   });
-  document.getElementById('clearManagerFiltersBtn').addEventListener('click', () => {
-    ['fStatus', 'fPriority', 'fSucursal', 'fArea', 'fDescription', 'fCreator', 'fAssignedTo', 'fReadState', 'fDateFrom', 'fDateTo', 'fDoneFrom', 'fDoneTo'].forEach((id) => { document.getElementById(id).value = ''; });
-    renderReportsTable();
-  });
+  document.getElementById('clearManagerFiltersBtn').addEventListener('click', () => clearManagerFilters());
+}
+function filterValueLabel(f) {
+  const el = document.getElementById(f.id);
+  if (f.date) return fmtDate(el.value);
+  if (el.tagName === 'SELECT') return el.options[el.selectedIndex] ? el.options[el.selectedIndex].text : el.value;
+  return `"${el.value.trim()}"`;
+}
+function renderManagerFilterSummary() {
+  const active = activeManagerFilters();
+  const count = document.getElementById('managerFilterCount');
+  count.style.display = active.length ? 'inline-flex' : 'none';
+  count.textContent = String(active.length);
+  const box = document.getElementById('managerFilterSummary');
+  if (!active.length) { box.style.display = 'none'; box.innerHTML = ''; return; }
+  box.style.display = 'flex';
+  box.innerHTML = `<span class="filter-summary-label">Filtrando por</span>${active.map((f) =>
+    `<span class="filter-chip">${escapeHtml(f.label)}: <strong>${escapeHtml(filterValueLabel(f))}</strong><button type="button" class="filter-chip-x" data-id="${f.id}" aria-label="Quitar filtro ${escapeHtml(f.label)}">&times;</button></span>`
+  ).join('')}<button type="button" class="btn ghost small" id="summaryClearBtn">Limpiar filtros</button>`;
+  box.querySelectorAll('.filter-chip-x').forEach((btn) => btn.addEventListener('click', () => clearManagerFilters([btn.dataset.id])));
+  box.querySelector('#summaryClearBtn').addEventListener('click', () => clearManagerFilters());
 }
 
 function matchesManagerFilters(r) {
   const status = document.getElementById('fStatus').value;
   const priority = document.getElementById('fPriority').value;
-  const sucursalId = document.getElementById('fSucursal').value;
   const area = document.getElementById('fArea').value;
   const description = document.getElementById('fDescription').value.trim().toLowerCase();
   const creator = document.getElementById('fCreator').value;
@@ -573,9 +684,9 @@ function matchesManagerFilters(r) {
 
   if (status && r.status !== status) return false;
   if (priority && r.priority !== priority) return false;
-  if (sucursalId && String(r.sucursal_id) !== sucursalId) return false;
+  if (maintSucursalId && Number(r.sucursal_id) !== maintSucursalId) return false;
   if (area && r.area !== area) return false;
-  if (description && !r.description.toLowerCase().includes(description)) return false;
+  if (description && !String(r.description || '').toLowerCase().includes(description)) return false;
   if (creator && String(r.created_by) !== creator) return false;
   if (assignedTo && String(r.assigned_to || '') !== assignedTo) return false;
   if (readState === 'leida' && !r.is_read) return false;
@@ -618,9 +729,21 @@ function populateManagerFilterPeople() {
 }
 
 async function loadReports() {
+  if (!maintSucursalId) { updateMaintPickerState(); return; }
   const tbody = document.getElementById('reportsBody');
-  if (tbody && !reports.length) tbody.innerHTML = '<tr><td colspan="14"><div class="loading-state">Cargando tareas…</div></td></tr>';
-  reports = await Api.maintenanceReports(maintScope);
+  if (tbody && !reports.length) tbody.innerHTML = '<tr><td colspan="13"><div class="loading-state">Cargando tareas…</div></td></tr>';
+  const requested = maintSucursalId;
+  let data;
+  try {
+    data = await Api.maintenanceReports(maintScope, requested);
+  } catch (err) {
+    if (tbody) tbody.innerHTML = `<tr><td colspan="13"><div class="empty-state">No se pudieron cargar las tareas: ${escapeHtml(err.message)}</div></td></tr>`;
+    return;
+  }
+  // Si mientras tanto se eligió otra sucursal, esta respuesta ya no vale.
+  if (requested !== maintSucursalId) return;
+  reports = data;
+  updateMaintPickerState();
   // Archivadas: las más recientemente finalizadas primero.
   if (maintScope === 'archivadas') reports.sort((a, b) => toJsDate(b.completed_at || b.created_at) - toJsDate(a.completed_at || a.created_at));
   populateManagerFilterPeople();
@@ -631,17 +754,18 @@ function renderReportsTable() {
   const filtered = reports.filter(matchesManagerFilters);
   const tbody = document.getElementById('reportsBody');
   const empty = document.getElementById('reportsEmpty');
+  renderManagerFilterSummary();
   empty.style.display = filtered.length === 0 ? 'block' : 'none';
   empty.innerHTML = reports.length === 0
     ? (maintScope === 'archivadas'
-      ? '<strong>No hay tareas archivadas</strong>Las tareas finalizadas aparecen acá.'
-      : '<strong>No hay tareas activas</strong>Las tareas pendientes y en curso aparecen acá.')
-    : '<strong>Sin resultados</strong>Ninguna tarea coincide con los filtros.';
+      ? '<strong>No hay tareas archivadas</strong>en esta sucursal.'
+      : '<strong>No hay tareas activas</strong>en esta sucursal.')
+    : '<strong>Sin resultados</strong>Ninguna tarea coincide con los filtros.<div class="mt-8"><button type="button" class="btn secondary small" id="emptyClearFiltersBtn">Limpiar filtros</button></div>';
+  document.getElementById('emptyClearFiltersBtn')?.addEventListener('click', () => clearManagerFilters());
   tbody.innerHTML = filtered.map((r) => `
     <tr data-id="${r.id}">
       <td>${readIndicator(r)}</td>
       <td><span class="cell-clamp">${escapeHtml(r.description)}</span></td>
-      <td>${escapeHtml(r.sucursal_name || '—')}</td>
       <td>${escapeHtml(r.area)}</td>
       <td>${r.urgent ? 'Sí' : 'No'}</td>
       <td>${r.dangerous ? 'Sí' : 'No'}</td>
@@ -686,7 +810,7 @@ function renderReportsCards(filtered) {
         ${r.photo_data_url ? `<img src="${r.photo_data_url}" class="maint-card-photo" alt="Foto de la observación" loading="lazy" />` : ''}
         <div class="maint-card-text">
           <p class="maint-card-desc">${escapeHtml(r.description)}</p>
-          <p class="maint-card-meta">${escapeHtml(r.sucursal_name || '—')} · ${escapeHtml(r.area)}</p>
+          <p class="maint-card-meta">${escapeHtml(r.area)}</p>
         </div>
       </div>
       ${flags ? `<div class="maint-card-flags">${flags}</div>` : ''}
@@ -829,6 +953,8 @@ async function openDetail(id) {
   // Ronda 21, punto 1.1: cambio manual de estado (incluida la reversión de
   // una finalizada), sin foto obligatoria. El backend valida el rol igual.
   const canChangeStatus = MAINT_STATUS_CHANGE_ROLES.includes(currentUser.role);
+  // Ronda 22, punto 4.5: solo Gerente de Mantenimiento cambia la lectura.
+  const canChangeRead = MAINT_READ_STATE_ROLES.includes(currentUser.role);
   // Sección 3: agregar más fotos — mismos roles que pueden cargar
   // observaciones (creadores + gerencia).
   const canAddPhotos = roles_maintCreate().includes(currentUser.role);
@@ -841,7 +967,9 @@ async function openDetail(id) {
         <h2 id="maintDrawerTitle">${escapeHtml(r.area)} · ${escapeHtml(r.sucursal_name || '')}</h2>
         <button class="drawer-close" aria-label="Cerrar detalle">&times;</button>
       </div>
-      <div class="row tight mb-8">${maintStatusTag(r.status)} ${readIndicator(r)}</div>
+      <div class="row tight mb-8">${maintStatusTag(r.status)} <span id="dReadIndicator">${readIndicator(r)}</span>
+        ${canChangeRead ? `<button type="button" class="btn ghost small ml-auto" id="dToggleReadBtn">${r.is_read ? 'Marcar como no leída' : 'Marcar como leída'}</button>` : ''}
+      </div>
 
       ${canChangeStatus ? `
         <div class="drawer-section">
@@ -1008,6 +1136,28 @@ async function openDetail(id) {
     });
   }
 
+  if (canChangeRead) {
+    const toggleBtn = backdrop.querySelector('#dToggleReadBtn');
+    let busy = false;
+    toggleBtn.addEventListener('click', async () => {
+      if (busy) return;
+      busy = true;
+      toggleBtn.disabled = true;
+      try {
+        const result = await Api.setMaintenanceRead(r.id, !r.is_read);
+        r.is_read = result.is_read ? 1 : 0;
+        backdrop.querySelector('#dReadIndicator').innerHTML = readIndicator(r);
+        toggleBtn.textContent = r.is_read ? 'Marcar como no leída' : 'Marcar como leída';
+        await loadReports();
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        busy = false;
+        toggleBtn.disabled = false;
+      }
+    });
+  }
+
   if (canDelete) {
     const deleteReportBtnEl = backdrop.querySelector('#deleteReportBtn');
     deleteReportBtnEl.addEventListener('click', withButtonLoading(deleteReportBtnEl, 'Eliminando…', async () => {
@@ -1041,7 +1191,8 @@ async function openDetail(id) {
 
   // Al abrir el detalle, si soy Gerencia y estaba "No leída", ya quedó
   // marcada como "Leída" en el servidor (ver GET /api/maintenance/:id).
-  if (isManager && !r.is_read) await loadReports();
+  // Ronda 22, punto 4.5: solo Gerente de Mantenimiento la marca al abrir.
+  if (canChangeRead && !r.is_read) await loadReports();
 }
 
 // Helper chico para no repetir el array de roles en el drawer (coincide

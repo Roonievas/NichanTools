@@ -72,9 +72,11 @@ function parseDbDate(v) {
 }
 async function cleanupOldConversations() {
   const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+  // Ronda 22, punto 5.7: los avisos de vencimiento quedan como registro
+  // (no son conversaciones) y no entran en esta limpieza.
   const rows = await db.all(
     `SELECT n.id, n.created_at FROM notifications n
-     WHERE n.id NOT IN (
+     WHERE (n.category IS NULL OR n.category != 'vencimientos') AND n.id NOT IN (
        SELECT nr.notification_id FROM notification_recipients nr
        JOIN users u ON u.id = nr.user_id WHERE u.role IN (?, ?)
      )`,
@@ -92,8 +94,35 @@ async function cleanupOldConversations() {
 // (mensajes que manda Gerencia/Supervisión desde acá) y de Calendario
 // (avisos generados por eventos). Las de otras secciones que hayan quedado
 // guardadas de antes (rutinas, tareas) no se borran, solo dejan de listarse.
-const VISIBLE_CATEGORIES = ['newsletter', 'calendario'];
+// Ronda 22, punto 5.7: se amplía EXPLÍCITAMENTE con una tercera categoría,
+// 'vencimientos' (avisos automáticos de vencimiento de matafuegos, ver
+// src/controles_alerts.js). Se muestran con su propia etiqueta, separados
+// de Newsletter y Calendario, y respetan los permisos de Controles (solo
+// llegan a quienes pueden ver los Controles de esa sucursal).
+const VISIBLE_CATEGORIES = ['newsletter', 'calendario', 'vencimientos'];
 const CATEGORY_SQL = `n.category IN (${VISIBLE_CATEGORIES.map((c) => `'${c}'`).join(',')})`;
+
+// Ronda 22, punto 6: las notificaciones de cumpleaños no admiten
+// respuestas. Se reconocen por su categoría, por el tipo del evento de
+// Calendario asociado (cumpleanos_cliente / cumpleanos_usuario) o por el
+// título.
+function isBirthdayNotification(n) {
+  if (!n) return false;
+  if (n.category === 'cumpleanos') return true;
+  if (n.event_type && String(n.event_type).startsWith('cumpleanos')) return true;
+  return /cumplea[ñn]os/i.test(String(n.title || ''));
+}
+function canReplyTo(user, n) {
+  return roles.NOTIF_CHAT_ROLES.includes(user.role) && !isBirthdayNotification(n);
+}
+async function loadNotification(id) {
+  return db.get(
+    `SELECT n.*, ce.event_type FROM notifications n
+     LEFT JOIN calendar_events ce ON ce.id = n.related_event_id
+     WHERE n.id = ?`,
+    [id]
+  );
+}
 
 function register(router) {
   // Notificaciones que ME llegaron, con si las leí o no, mi reacción (si
@@ -109,17 +138,26 @@ function register(router) {
     const vista = req.query.vista;
     const readClause = vista === 'pendientes' ? ' AND nr.read_at IS NULL' : vista === 'leidas' ? ' AND nr.read_at IS NOT NULL' : '';
     const rows = await db.all(
-      `SELECT n.id, n.title, n.body, n.created_at, n.sender_id, n.related_event_id, n.category, u.name AS sender_name, nr.read_at, nr.reaction
+      `SELECT n.id, n.title, n.body, n.created_at, n.sender_id, n.related_event_id, n.category, n.link_url,
+              ce.event_type, u.name AS sender_name, nr.read_at, nr.reaction,
+              (SELECT COUNT(*) FROM notification_replies r
+                 WHERE r.notification_id = n.id AND (r.thread_user_id = nr.user_id OR r.thread_user_id IS NULL)) AS reply_count,
+              (SELECT COUNT(*) FROM notification_replies r
+                 WHERE r.notification_id = n.id AND r.thread_user_id = nr.user_id AND r.user_id != nr.user_id AND r.seen_at IS NULL) AS unseen_replies
        FROM notification_recipients nr
        JOIN notifications n ON n.id = nr.notification_id
        LEFT JOIN users u ON u.id = n.sender_id
+       LEFT JOIN calendar_events ce ON ce.id = n.related_event_id
        WHERE nr.user_id = ? AND ${CATEGORY_SQL}${readClause}
        ORDER BY ${vista === 'leidas' ? 'nr.read_at DESC, ' : ''}n.created_at DESC, n.id DESC`,
       [user.id]
     );
     for (const n of rows) {
-      n.can_reply = roles.NOTIF_CHAT_ROLES.includes(user.role);
+      n.is_birthday = isBirthdayNotification(n);
+      n.can_reply = canReplyTo(user, n);
       n.can_react = roles.NOTIF_REACT_ROLES.includes(user.role);
+      n.reply_count = Number(n.reply_count) || 0;
+      n.unseen_replies = Number(n.unseen_replies) || 0;
     }
     res.json(rows);
   });
@@ -155,61 +193,110 @@ function register(router) {
     res.json({ ok: true });
   });
 
-  // Hilo de respuestas de una conversación Gerencia<->Supervisor. Solo
-  // puede verlo/usarlo quien la mandó o algún destinatario (y solo si no
-  // es Staff: el Staff reacciona, no conversa por texto).
-  async function isParticipant(user, notification) {
-    if (roles.isStaffRole(user.role)) return false;
-    if (notification.sender_id === user.id) return true;
-    const recipient = await db.get(
-      'SELECT 1 FROM notification_recipients WHERE notification_id = ? AND user_id = ?',
-      [notification.id, user.id]
-    );
-    return !!recipient;
+  // ---------------------------------------------------------------------
+  // Ronda 22, punto 6: respuestas a notificaciones.
+  //
+  // Pueden responder Supervisores, Gerentes, Directora y Admin General
+  // (NOTIF_CHAT_ROLES) en cualquier notificación que reciban, salvo las de
+  // cumpleaños. Staff sigue reaccionando con 👍/👎 (sin cambios).
+  //
+  // Cada respuesta va al hilo PRIVADO entre quien envió la notificación y
+  // ESE destinatario (notification_replies.thread_user_id): si la
+  // notificación se mandó a 10 personas, cada una conversa por separado
+  // con el remitente y nadie ve las respuestas de los otros. Responder no
+  // cambia la lectura de ningún otro destinatario (antes, cada respuesta
+  // volvía a marcar "no leída" la notificación para TODOS).
+  //
+  // Las respuestas anteriores a este cambio (thread_user_id NULL) eran un
+  // hilo compartido: se conservan y se muestran como "conversación
+  // anterior" a quienes ya participaban de ella.
+  // ---------------------------------------------------------------------
+  async function recipientRow(notificationId, userId) {
+    return db.get('SELECT * FROM notification_recipients WHERE notification_id = ? AND user_id = ?', [notificationId, userId]);
   }
 
   router.get('/api/notifications/:id/replies', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
-    const notification = await db.get('SELECT * FROM notifications WHERE id = ?', [req.params.id]);
+    if (roles.isStaffRole(user.role)) { res.json({ error: 'No tenés acceso a esta conversación' }, 403); return; }
+    const notification = await loadNotification(req.params.id);
     if (!notification) { res.json({ error: 'No encontrada' }, 404); return; }
-    if (!(await isParticipant(user, notification))) { res.json({ error: 'No tenés acceso a esta conversación' }, 403); return; }
+    const isSender = notification.sender_id === user.id;
+    const isRecipient = !!(await recipientRow(notification.id, user.id));
+    if (!isSender && !isRecipient) { res.json({ error: 'No tenés acceso a esta conversación' }, 403); return; }
+
+    const params = [notification.id];
+    let threadSql;
+    if (isSender) {
+      // El remitente ve todos los hilos (uno por destinatario) o uno solo.
+      const thread = Number(req.query.thread_user_id);
+      if (thread > 0) { threadSql = '(r.thread_user_id = ? OR r.thread_user_id IS NULL)'; params.push(thread); } else threadSql = '1 = 1';
+    } else {
+      threadSql = '(r.thread_user_id = ? OR r.thread_user_id IS NULL)';
+      params.push(user.id);
+    }
     const replies = await db.all(
-      `SELECT r.*, u.name AS user_name FROM notification_replies r
+      `SELECT r.id, r.notification_id, r.user_id, r.body, r.created_at, r.thread_user_id, r.seen_at,
+              u.name AS user_name, tu.name AS thread_user_name
+       FROM notification_replies r
        LEFT JOIN users u ON u.id = r.user_id
-       WHERE r.notification_id = ? ORDER BY r.id`,
-      [req.params.id]
+       LEFT JOIN users tu ON tu.id = r.thread_user_id
+       WHERE r.notification_id = ? AND ${threadSql} ORDER BY r.id`,
+      params
     );
+    // Lo que me escribió la otra parte queda como visto (solo en MI hilo).
+    const now = new Date().toISOString();
+    const unseenIds = replies.filter((r) => r.user_id !== user.id && !r.seen_at && r.thread_user_id !== null
+      && (isSender || r.thread_user_id === user.id)).map((r) => r.id);
+    if (unseenIds.length) {
+      await db.run(`UPDATE notification_replies SET seen_at = ? WHERE id IN (${unseenIds.map(() => '?').join(',')})`, [now, ...unseenIds]);
+    }
     res.json(replies);
   });
 
   router.post('/api/notifications/:id/replies', async (req, res) => {
     const user = requireRole(req, res, roles.NOTIF_CHAT_ROLES);
     if (!user) return;
-    const notification = await db.get('SELECT * FROM notifications WHERE id = ?', [req.params.id]);
+    const notification = await loadNotification(req.params.id);
     if (!notification) { res.json({ error: 'No encontrada' }, 404); return; }
-    if (!(await isParticipant(user, notification))) { res.json({ error: 'No tenés acceso a esta conversación' }, 403); return; }
-    const { body } = req.body || {};
-    if (!body || !body.trim()) { res.json({ error: 'El mensaje no puede estar vacío' }, 400); return; }
+    if (isBirthdayNotification(notification)) { res.json({ error: 'Las notificaciones de cumpleaños no admiten respuestas' }, 403); return; }
+    const isSender = notification.sender_id === user.id;
+    const myRecipientRow = await recipientRow(notification.id, user.id);
+    if (!isSender && !myRecipientRow) { res.json({ error: 'No tenés acceso a esta conversación' }, 403); return; }
+    const text = String((req.body || {}).body || '').trim();
+    if (!text) { res.json({ error: 'La respuesta no puede estar vacía' }, 400); return; }
+    if (text.length > 2000) { res.json({ error: 'La respuesta es demasiado larga (máximo 2000 caracteres)' }, 400); return; }
+
+    let threadUserId;
+    if (myRecipientRow) {
+      threadUserId = user.id;
+    } else {
+      // Responde el remitente: tiene que elegir a qué destinatario.
+      threadUserId = Number((req.body || {}).thread_user_id);
+      if (!threadUserId || !(await recipientRow(notification.id, threadUserId))) {
+        res.json({ error: 'Elegí a qué destinatario le respondés' }, 400); return;
+      }
+    }
+    const now = new Date().toISOString();
     const result = await db.run(
-      'INSERT INTO notification_replies (notification_id, user_id, body) VALUES (?, ?, ?)',
-      [req.params.id, user.id, body.trim()]
+      'INSERT INTO notification_replies (notification_id, user_id, body, thread_user_id) VALUES (?, ?, ?, ?)',
+      [notification.id, user.id, text, threadUserId]
     );
-    // Si el que responde es un destinatario, se marca como leída para él;
-    // si es quien la mandó, no cambia nada.
-    await db.run(
-      'UPDATE notification_recipients SET read_at = COALESCE(read_at, ?) WHERE notification_id = ? AND user_id = ?',
-      [new Date().toISOString(), req.params.id, user.id]
-    );
-    // Por cada respuesta hay que avisar a los demás involucrados que entró
-    // un mensaje nuevo: a los destinatarios (que no sean quien acaba de
-    // responder) se les vuelve a marcar como "no leída" esa notificación,
-    // así el aviso (🔵 / "no leída") reaparece en su bandeja de Recibidas.
-    await db.run(
-      'UPDATE notification_recipients SET read_at = NULL WHERE notification_id = ? AND user_id != ?',
-      [req.params.id, user.id]
-    );
-    res.json({ id: result.lastInsertRowid });
+    if (myRecipientRow) {
+      // Responder cuenta como leerla, solo para mí.
+      await db.run(
+        'UPDATE notification_recipients SET read_at = COALESCE(read_at, ?) WHERE notification_id = ? AND user_id = ?',
+        [now, notification.id, user.id]
+      );
+    } else {
+      // El remitente contestó en el hilo de UN destinatario: solo a esa
+      // persona se le vuelve a mostrar como pendiente (tiene algo nuevo).
+      await db.run(
+        'UPDATE notification_recipients SET read_at = NULL WHERE notification_id = ? AND user_id = ?',
+        [notification.id, threadUserId]
+      );
+    }
+    res.json({ id: result.lastInsertRowid, thread_user_id: threadUserId, created_at: now });
   });
 
   // Notificaciones que YO mandé, con quién las leyó y quién no (solo
@@ -224,10 +311,18 @@ function register(router) {
     );
     for (const n of sent) {
       n.recipients = await db.all(
-        `SELECT u.id, u.name, u.role, nr.read_at, nr.reaction FROM notification_recipients nr
+        `SELECT u.id, u.name, u.role, nr.read_at, nr.reaction,
+                (SELECT COUNT(*) FROM notification_replies r WHERE r.notification_id = nr.notification_id AND r.thread_user_id = u.id) AS reply_count,
+                (SELECT COUNT(*) FROM notification_replies r WHERE r.notification_id = nr.notification_id AND r.thread_user_id = u.id
+                   AND r.user_id = u.id AND r.seen_at IS NULL) AS unseen_replies
+         FROM notification_recipients nr
          JOIN users u ON u.id = nr.user_id WHERE nr.notification_id = ? ORDER BY u.name`,
         [n.id]
       );
+      for (const r of n.recipients) { r.reply_count = Number(r.reply_count) || 0; r.unseen_replies = Number(r.unseen_replies) || 0; }
+      const legacy = await db.get('SELECT COUNT(*) AS c FROM notification_replies WHERE notification_id = ? AND thread_user_id IS NULL', [n.id]);
+      n.legacy_reply_count = Number(legacy && legacy.c) || 0;
+      n.unseen_replies = n.recipients.reduce((acc, r) => acc + r.unseen_replies, 0);
       n.can_reply = true;
     }
     res.json(sent);

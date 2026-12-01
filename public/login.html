@@ -59,6 +59,10 @@
   // Sección 16-17: avisar por qué volvió a Login, cuando vino de un cierre
   // automático (inactividad) o de una sesión que el backend ya no aceptaba.
   const motivo = new URLSearchParams(window.location.search).get('motivo');
+  // Ronda 22, punto 1.1: llegar a Login (por cualquier camino de cierre)
+  // reinicia el estado del menú lateral. Si hay una sesión activa, más
+  // abajo se redirige al sistema sin tocar nada más.
+  if (motivo) clearNavSessionState();
   if (motivo === 'inactividad') {
     document.getElementById('errorMsg').textContent = 'Tu sesión se cerró automáticamente por 120 minutos de inactividad.';
   } else if (motivo === 'sesion') {
@@ -124,8 +128,15 @@ document.getElementById('loginForm').addEventListener('submit', async (e) => {
   const password = document.getElementById('password').value;
   const errorMsg = document.getElementById('errorMsg');
   errorMsg.textContent = '';
+  const submitBtn = e.submitter || document.querySelector('#loginForm button[type="submit"]');
+  if (submitBtn.disabled) return;
+  submitBtn.disabled = true;
   try {
     const result = await Api.login(username, password);
+    // Ronda 22, punto 1.1: sesión nueva -> menú lateral con todos los
+    // grupos cerrados, sin arrastrar nada de la sesión anterior.
+    clearNavSessionState();
+    try { sessionStorage.setItem(NAV_FRESH_LOGIN_KEY, '1'); } catch { /* no disponible */ }
     if (document.getElementById('rememberMe').checked) {
       localStorage.setItem(REMEMBER_KEY, username);
     } else {
@@ -136,6 +147,7 @@ document.getElementById('loginForm').addEventListener('submit', async (e) => {
     window.location.href = result.must_change_password ? '/cambiar-password.html?forzado=1' : '/board.html';
   } catch (err) {
     errorMsg.textContent = err.message;
+    submitBtn.disabled = false;
   }
 });
 </script>

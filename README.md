@@ -12,6 +12,19 @@ instalado. Guarda los datos en SQLite (un archivo) por defecto, y también
 puede usar una base PostgreSQL gratuita (Supabase) si querés que los datos
 persistan sí o sí en un hosting gratuito.
 
+## Ronda 22
+
+Sesiones persistidas en la base (los reinicios de Render ya no desconectan
+a nadie antes de los 120 minutos), menú lateral que arranca cerrado en cada
+sesión, Mantenimiento con selección de sucursal y filtros visibles, lectura
+de tareas solo por Gerente de Mantenimiento, Controles de matafuegos con un
+único flujo de carga, sin duplicados, fecha de fabricación y avisos
+automáticos de vencimiento, respuestas a notificaciones por destinatario,
+Rutinas con día operativo hasta las 02:00 (hora Argentina) y
+reprogramación corregida, reporte de Rutinas en Reportes, y rediseño visual
+y responsive. Detalle, causas, migraciones y pendientes en
+`INFORME_RONDA_22.md`.
+
 ## Ronda 21
 
 Navegación nueva con menú lateral (Mi Tablero, Operaciones, Mantenimiento,

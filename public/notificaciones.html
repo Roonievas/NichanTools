@@ -10,18 +10,17 @@
 <div class="topbar" id="topbar"></div>
 <div class="container">
   <h1>Notificaciones</h1>
-  <p class="page-sub">Newsletters de Gerencia y avisos del Calendario. Al leer una notificación pasa a "Leídas"; no se borra.</p>
 
   <!-- Ronda 21, punto 6.1: Pendientes (sin leer) y Leídas (archivo). -->
   <div class="tabs" role="tablist" id="notifTabs" aria-label="Notificaciones">
     <button role="tab" data-tab="pendientes" class="active" aria-selected="true">Pendientes <span class="filter-count" id="pendCount" style="display:none;"></span></button>
     <button role="tab" data-tab="leidas" aria-selected="false">Leídas</button>
     <button role="tab" data-tab="enviar" id="tabEnviarBtn" style="display:none;" aria-selected="false">Enviar newsletter</button>
-    <button role="tab" data-tab="enviadas" id="tabEnviadasBtn" style="display:none;" aria-selected="false">Enviadas</button>
+    <button role="tab" data-tab="enviadas" id="tabEnviadasBtn" style="display:none;" aria-selected="false">Enviadas <span class="filter-count" id="sentUnseenCount" style="display:none;"></span></button>
   </div>
 
   <div id="panelRecibidas" role="tabpanel">
-    <div id="receivedList"></div>
+    <div id="receivedList" class="notif-list"></div>
     <div class="empty-state" id="receivedEmpty" style="display:none"></div>
   </div>
 
@@ -39,7 +38,7 @@
   </div>
 
   <div id="panelEnviadas" style="display:none;">
-    <div id="sentList"></div>
+    <div id="sentList" class="notif-list"></div>
     <div class="empty-state" id="sentEmpty" style="display:none">Todavía no enviaste ninguna notificación.</div>
   </div>
 </div>
@@ -62,11 +61,16 @@ let recipientsMs = null;
   if (canSend) {
     document.getElementById('tabEnviarBtn').style.display = 'inline-block';
     document.getElementById('tabEnviadasBtn').style.display = 'inline-block';
-    const options = await Api.notificationRecipientOptions();
-    recipientsMs = renderMultiSelect(document.getElementById('recipientsWrap'), options.map((o) => ({ id: o.id, name: o.name, role: o.role })), [], { placeholder: 'Elegí destinatarios', groupByRole: true });
+    try {
+      const options = await Api.notificationRecipientOptions();
+      recipientsMs = renderMultiSelect(document.getElementById('recipientsWrap'), options.map((o) => ({ id: o.id, name: o.name, role: o.role })), [], { placeholder: 'Elegí destinatarios', groupByRole: true });
+    } catch (err) {
+      document.getElementById('recipientsWrap').innerHTML = `<p class="muted">No se pudo cargar la lista de destinatarios: ${escapeHtml(err.message)}</p>`;
+    }
     // Ronda 18, punto 2: withButtonLoading evita mandar el mismo aviso dos
     // veces por doble clic (mismo criterio que en Ranking/Administración).
     document.getElementById('sendNotifBtn').addEventListener('click', withButtonLoading(document.getElementById('sendNotifBtn'), 'Enviando…', sendNotif));
+    refreshSentUnseen();
   }
 
   document.querySelectorAll('#notifTabs [role="tab"]').forEach((btn) => {
@@ -90,7 +94,9 @@ function switchTab(tab) {
   if (tab === 'enviadas') loadSent();
 }
 
-const NOTIF_CATEGORY_LABEL = { newsletter: 'Newsletter', calendario: 'Calendario' };
+// Ronda 22, punto 5.7: tercera categoría, "Vencimientos".
+const NOTIF_CATEGORY_LABEL = { newsletter: 'Newsletter', calendario: 'Calendario', vencimientos: 'Vencimientos' };
+const NOTIF_CATEGORY_TAG = { newsletter: 'neutral', calendario: 'info', vencimientos: 'warn' };
 
 // Marca como leída (pasa al archivo "Leídas" de esta persona).
 async function archiveNotification(id) {
@@ -106,80 +112,106 @@ async function updatePendingCount() {
     el.style.display = n ? 'inline-flex' : 'none';
   } catch { /* silencioso */ }
 }
+async function refreshSentUnseen() {
+  try {
+    const list = await Api.sentNotifications();
+    const n = list.reduce((acc, x) => acc + (x.unseen_replies || 0), 0);
+    const el = document.getElementById('sentUnseenCount');
+    el.textContent = n;
+    el.style.display = n ? 'inline-flex' : 'none';
+    el.title = n ? `${n} respuesta(s) nueva(s)` : '';
+  } catch { /* silencioso */ }
+}
+
+function replyHtml(r) {
+  const mine = r.user_id === currentUser.id;
+  return `<div class="reply ${mine ? 'mine' : ''}">
+    <div class="reply-meta">${escapeHtml(mine ? 'Vos' : (r.user_name || 'Usuario'))} · ${fmtDateTime(r.created_at)}</div>
+    <div class="reply-body">${escapeHtml(r.body)}</div>
+  </div>`;
+}
+function threadHtml(replies, emptyText) {
+  const legacy = replies.filter((r) => r.thread_user_id === null || r.thread_user_id === undefined);
+  const own = replies.filter((r) => !(r.thread_user_id === null || r.thread_user_id === undefined));
+  return `${legacy.length ? `<details class="legacy-thread"><summary>Conversación anterior (${legacy.length})</summary>${legacy.map(replyHtml).join('')}</details>` : ''}
+    ${own.map(replyHtml).join('') || `<div class="muted reply-empty">${escapeHtml(emptyText)}</div>`}`;
+}
 
 async function loadReceived() {
   const wrap = document.getElementById('receivedList');
   wrap.innerHTML = '<div class="loading-state">Cargando…</div>';
-  const list = await Api.notifications({ vista: receivedVista });
+  let list;
+  try {
+    list = await Api.notifications({ vista: receivedVista });
+  } catch (err) {
+    wrap.innerHTML = `<div class="empty-state"><strong>No se pudieron cargar las notificaciones</strong>${escapeHtml(err.message)}</div>`;
+    return;
+  }
   updatePendingCount();
   const empty = document.getElementById('receivedEmpty');
   empty.style.display = list.length === 0 ? 'block' : 'none';
   empty.innerHTML = receivedVista === 'pendientes'
-    ? '<strong>Estás al día</strong>No tenés notificaciones sin leer. Las que ya leíste están en "Leídas".'
+    ? '<strong>Estás al día</strong>No tenés notificaciones sin leer.'
     : '<strong>Todavía no hay notificaciones leídas</strong>Cuando leas una, queda guardada acá.';
   wrap.innerHTML = list.map((n) => `
-    <div class="card-panel notif-item ${n.read_at ? '' : 'unread'}" data-id="${n.id}">
-      <div class="notif-head" style="display:flex; justify-content:space-between; gap:10px; cursor:${n.can_reply ? 'pointer' : 'default'};" ${n.can_reply ? 'tabindex="0" role="button" aria-label="Ver conversación"' : ''}>
+    <article class="card-panel notif-item cat-${escapeHtml(n.category || 'otro')} ${n.read_at ? '' : 'unread'}" data-id="${n.id}">
+      <div class="notif-head">
         <span class="notif-title">${escapeHtml(n.title)}</span>
-        <span class="muted nowrap" style="font-size:12px;">${fmtDateTime(n.created_at)}</span>
+        <span class="muted nowrap notif-date">${fmtDateTime(n.created_at)}</span>
       </div>
-      ${n.body ? `<div class="desc-readonly" style="margin-top:6px;">${linkifyHtml(n.body)}</div>` : ''}
+      ${n.body ? `<div class="desc-readonly notif-body">${linkifyHtml(n.body)}</div>` : ''}
       <div class="notif-meta">
-        <span class="tag ${n.category === 'calendario' ? 'info' : 'neutral'}">${NOTIF_CATEGORY_LABEL[n.category] || 'Aviso'}</span>
+        <span class="tag ${NOTIF_CATEGORY_TAG[n.category] || 'neutral'}">${NOTIF_CATEGORY_LABEL[n.category] || 'Aviso'}</span>
         <span>De: ${escapeHtml(n.sender_name || 'Sistema')}</span>
         ${n.read_at ? `<span>Leída el ${fmtDateTime(n.read_at)}</span>` : ''}
+        ${n.unseen_replies ? `<span class="tag info">${n.unseen_replies} respuesta(s) nueva(s)</span>` : ''}
       </div>
 
       <div class="notif-actions">
         ${n.related_event_id ? `<button class="btn secondary small viewEventBtn" data-event-id="${n.related_event_id}">Ver evento</button>` : ''}
+        ${n.link_url && /^\/[a-z]/i.test(n.link_url) ? `<a class="btn secondary small" href="${escapeHtml(n.link_url)}">Ver registro</a>` : ''}
         ${n.can_react ? `
           <button class="btn secondary small reactBtn ${n.reaction === 'up' ? 'active' : ''}" data-id="${n.id}" data-reaction="up" aria-label="Me gusta" aria-pressed="${n.reaction === 'up'}">👍</button>
           <button class="btn secondary small reactBtn ${n.reaction === 'down' ? 'active' : ''}" data-id="${n.id}" data-reaction="down" aria-label="No me gusta" aria-pressed="${n.reaction === 'down'}">👎</button>
           ${n.reaction ? '<span class="muted" style="font-size:12px;">Ya respondiste</span>' : ''}
         ` : ''}
+        ${n.can_reply ? `<button class="btn secondary small toggleThreadBtn" data-id="${n.id}" aria-expanded="false" aria-controls="thread-${n.id}">Responder${n.reply_count ? ` · ${n.reply_count}` : ''}</button>` : ''}
         ${!n.read_at ? `<button class="btn small markReadBtn ml-auto" data-id="${n.id}">Marcar como leída</button>` : ''}
       </div>
 
       ${n.can_reply ? `
-        <div class="notif-thread" id="thread-${n.id}" style="display:none; margin-top:12px; padding-top:10px; border-top:1px solid var(--border);">
+        <div class="notif-thread" id="thread-${n.id}" hidden>
           <div class="notif-replies" id="replies-${n.id}"></div>
-          <div style="display:flex; gap:8px; margin-top:8px;">
-            <input type="text" class="replyInput" data-id="${n.id}" placeholder="Responder..." style="flex:1" />
-            <button class="btn small sendReplyBtn" data-id="${n.id}">Enviar</button>
-          </div>
+          <form class="reply-form" data-id="${n.id}">
+            <label class="visually-hidden" for="replyInput-${n.id}">Tu respuesta</label>
+            <textarea id="replyInput-${n.id}" class="replyInput" rows="2" maxlength="2000" placeholder="${n.sender_name ? `Respuesta para ${escapeHtml(n.sender_name)}…` : 'Escribí tu respuesta…'}"></textarea>
+            <button class="btn small sendReplyBtn" type="submit">Enviar</button>
+          </form>
         </div>
       ` : ''}
-    </div>
+    </article>
   `).join('');
 
-  wrap.querySelectorAll('.notif-head').forEach((head) => {
-    head.addEventListener('click', async () => {
-      const item = head.closest('.notif-item');
-      const id = item.dataset.id;
+  wrap.querySelectorAll('.toggleThreadBtn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.id;
       const n = list.find((x) => String(x.id) === id);
-      if (!n.can_reply) return;
-      // Abrir la conversación cuenta como leerla: se archiva (queda
-      // visible acá hasta recargar, para poder responder).
-      if (n.read_at === null || n.read_at === undefined) {
-        await archiveNotification(id);
-        n.read_at = new Date().toISOString();
-        item.classList.remove('unread');
-      }
       const thread = document.getElementById(`thread-${id}`);
-      const opening = thread.style.display === 'none';
-      thread.style.display = opening ? 'block' : 'none';
-      if (opening) await loadThread(id);
+      const opening = thread.hidden;
+      thread.hidden = !opening;
+      btn.setAttribute('aria-expanded', String(opening));
+      if (!opening) return;
+      await loadThread(id, n);
+      document.getElementById(`replyInput-${id}`)?.focus();
     });
   });
   wrap.querySelectorAll('.viewEventBtn').forEach((btn) => {
-    btn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      try { await showEventDetail(btn.dataset.eventId); } catch (err) { alert(err.message); }
+    btn.addEventListener('click', async () => {
+      try { await showEventDetail(btn.dataset.eventId); } catch (err) { showToast(err.message, 'error'); }
     });
   });
   wrap.querySelectorAll('.markReadBtn').forEach((btn) => {
-    btn.addEventListener('click', withButtonLoading(btn, 'Guardando…', async (e) => {
-      e.stopPropagation();
+    btn.addEventListener('click', withButtonLoading(btn, 'Guardando…', async () => {
       try {
         await archiveNotification(btn.dataset.id);
         btn.closest('.notif-item').remove();
@@ -189,8 +221,7 @@ async function loadReceived() {
     }));
   });
   wrap.querySelectorAll('.reactBtn').forEach((btn) => {
-    btn.addEventListener('click', async (e) => {
-      e.stopPropagation();
+    btn.addEventListener('click', async () => {
       try {
         // Reaccionar cuenta como lectura: también pasa a "Leídas".
         await Api.reactToNotification(btn.dataset.id, btn.dataset.reaction);
@@ -200,116 +231,137 @@ async function loadReceived() {
       } catch (err) { showToast(err.message, 'error'); }
     });
   });
-  wrap.querySelectorAll('.sendReplyBtn').forEach((btn) => {
-    btn.addEventListener('click', withButtonLoading(btn, 'Enviando…', async (e) => {
-      e.stopPropagation();
-      const id = btn.dataset.id;
-      const input = wrap.querySelector(`.replyInput[data-id="${id}"]`);
+  wrap.querySelectorAll('.reply-form').forEach((form) => {
+    const btn = form.querySelector('.sendReplyBtn');
+    const input = form.querySelector('.replyInput');
+    const send = withButtonLoading(btn, 'Enviando…', async () => {
+      const id = form.dataset.id;
       const body = input.value.trim();
-      if (!body) return;
+      if (!body) { input.focus(); return; }
       try {
         await Api.replyToNotification(id, body);
         input.value = '';
-        await loadThread(id);
-      } catch (err) { alert(err.message); }
-    }));
-  });
-  wrap.querySelectorAll('.notif-thread, .replyInput, .sendReplyBtn, .reactBtn, .viewEventBtn, .markReadBtn').forEach((el) => {
-    el.addEventListener('click', (e) => e.stopPropagation());
+        await loadThread(id, list.find((x) => String(x.id) === id));
+        await refreshNotifBadge();
+        updatePendingCount();
+        showToast('Respuesta enviada.', 'success');
+      } catch (err) { showToast(err.message, 'error'); }
+    });
+    form.addEventListener('submit', (e) => { e.preventDefault(); send(); });
+    // Ctrl/Cmd + Enter envía; Enter solo hace salto de línea.
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } });
   });
 }
 
-async function loadThread(id) {
+async function loadThread(id, n) {
   const repliesWrap = document.getElementById(`replies-${id}`);
   if (!repliesWrap) return;
-  const replies = await Api.notificationReplies(id);
-  repliesWrap.innerHTML = replies.map((r) => `
-    <div class="comment">
-      <div class="comment-meta">${escapeHtml(r.user_name || 'Usuario')} · ${fmtDateTime(r.created_at)}</div>
-      <div>${escapeHtml(r.body)}</div>
-    </div>
-  `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin respuestas todavía.</div>';
+  repliesWrap.innerHTML = '<div class="loading-state">Cargando…</div>';
+  try {
+    const replies = await Api.notificationReplies(id);
+    repliesWrap.innerHTML = threadHtml(replies, n && n.sender_name
+      ? `Todavía no hay respuestas. Lo que escribas lo ve ${n.sender_name} (no el resto de los destinatarios).`
+      : 'Todavía no hay respuestas. Tu respuesta queda registrada con tu nombre, fecha y hora.');
+  } catch (err) {
+    repliesWrap.innerHTML = `<div class="error-msg">${escapeHtml(err.message)}</div>`;
+  }
 }
 
 async function loadSent() {
-  const list = await Api.sentNotifications();
   const wrap = document.getElementById('sentList');
+  wrap.innerHTML = '<div class="loading-state">Cargando…</div>';
+  let list;
+  try { list = await Api.sentNotifications(); } catch (err) {
+    wrap.innerHTML = `<div class="empty-state"><strong>No se pudieron cargar</strong>${escapeHtml(err.message)}</div>`;
+    return;
+  }
   document.getElementById('sentEmpty').style.display = list.length === 0 ? 'block' : 'none';
   wrap.innerHTML = list.map((n) => {
     const staffRecipients = n.recipients.filter((r) => NOTIF_REACT_ROLES.includes(r.role));
     const chatRecipients = n.recipients.filter((r) => !NOTIF_REACT_ROLES.includes(r.role));
     return `
-    <div class="card-panel" data-id="${n.id}">
-      <div style="display:flex; justify-content:space-between; gap:10px;">
-        <strong>${escapeHtml(n.title)}</strong>
-        <span style="color:var(--muted); font-size:12px; white-space:nowrap;">${fmtDateTime(n.created_at)}</span>
+    <article class="card-panel notif-item" data-id="${n.id}">
+      <div class="notif-head">
+        <span class="notif-title">${escapeHtml(n.title)}</span>
+        <span class="muted nowrap notif-date">${fmtDateTime(n.created_at)}</span>
       </div>
-      ${n.body ? `<div style="margin-top:6px; font-size:14px;">${escapeHtml(n.body)}</div>` : ''}
+      ${n.body ? `<div class="desc-readonly notif-body">${linkifyHtml(n.body)}</div>` : ''}
       ${chatRecipients.length ? `
-        <div style="margin-top:10px;">
-          <div style="font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; margin-bottom:6px;">Quién la leyó</div>
+        <div class="notif-section">
+          <div class="notif-section-label">Lectura y respuestas</div>
           <div class="assignee-list">
-            ${chatRecipients.map((r) => `<span class="pill ${r.read_at ? '' : 'pill-pending'}">${r.read_at ? '✓' : '○'} ${escapeHtml(r.name)}</span>`).join('')}
+            ${chatRecipients.map((r) => `<button type="button" class="pill recipient-pill ${r.read_at ? '' : 'pill-pending'}" data-id="${n.id}" data-user="${r.id}" data-name="${escapeHtml(r.name)}" aria-label="Ver conversación con ${escapeHtml(r.name)}">
+              ${r.read_at ? '✓' : '○'} ${escapeHtml(r.name)}${r.reply_count ? ` · 💬 ${r.reply_count}` : ''}${r.unseen_replies ? ' <span class="dot-new" aria-label="respuesta nueva"></span>' : ''}
+            </button>`).join('')}
           </div>
         </div>
       ` : ''}
       ${staffRecipients.length ? `
-        <div style="margin-top:10px;">
-          <div style="font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; margin-bottom:6px;">Reacciones del Staff</div>
+        <div class="notif-section">
+          <div class="notif-section-label">Reacciones del Staff</div>
           <div class="assignee-list">
             ${staffRecipients.map((r) => `<span class="pill">${r.reaction === 'up' ? '👍' : r.reaction === 'down' ? '👎' : '⏳'} ${escapeHtml(r.name)}</span>`).join('')}
           </div>
         </div>
       ` : ''}
-      ${chatRecipients.length ? `
-        <div class="notif-thread" id="sentThread-${n.id}" style="display:none; margin-top:12px; padding-top:10px; border-top:1px solid var(--border);">
-          <div class="notif-replies" id="sentReplies-${n.id}"></div>
-          <div style="display:flex; gap:8px; margin-top:8px;">
-            <input type="text" class="sentReplyInput" data-id="${n.id}" placeholder="Responder..." style="flex:1" />
-            <button class="btn small sendSentReplyBtn" data-id="${n.id}">Enviar</button>
-          </div>
-        </div>
-        <button class="btn secondary small toggleSentThreadBtn" data-id="${n.id}" style="margin-top:10px;">Ver conversación</button>
-      ` : ''}
-    </div>
+      <div class="notif-thread" id="sentThread-${n.id}" hidden>
+        <div class="notif-thread-title" id="sentThreadTitle-${n.id}"></div>
+        <div class="notif-replies" id="sentReplies-${n.id}"></div>
+        <form class="reply-form sent-reply-form" data-id="${n.id}">
+          <label class="visually-hidden" for="sentReplyInput-${n.id}">Tu respuesta</label>
+          <textarea id="sentReplyInput-${n.id}" class="replyInput" rows="2" maxlength="2000" placeholder="Responder…"></textarea>
+          <button class="btn small" type="submit">Enviar</button>
+        </form>
+      </div>
+      ${n.legacy_reply_count ? `<p class="muted mt-8" style="font-size:12px;">Esta notificación tiene ${n.legacy_reply_count} respuesta(s) de la conversación anterior (compartida); se ven dentro de cada conversación.</p>` : ''}
+    </article>
   `;
   }).join('');
 
-  wrap.querySelectorAll('.toggleSentThreadBtn').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const id = btn.dataset.id;
+  const openThread = {};
+  async function renderSentThread(id) {
+    const userId = openThread[id];
+    const name = document.querySelector(`.recipient-pill[data-id="${id}"][data-user="${userId}"]`)?.dataset.name || '';
+    document.getElementById(`sentThreadTitle-${id}`).textContent = `Conversación con ${name}`;
+    const box = document.getElementById(`sentReplies-${id}`);
+    box.innerHTML = '<div class="loading-state">Cargando…</div>';
+    try {
+      const replies = await Api.notificationReplies(id, userId);
+      box.innerHTML = threadHtml(replies, `${name} todavía no respondió.`);
+    } catch (err) { box.innerHTML = `<div class="error-msg">${escapeHtml(err.message)}</div>`; }
+    document.getElementById(`sentReplyInput-${id}`).placeholder = `Responder a ${name}…`;
+  }
+  wrap.querySelectorAll('.recipient-pill').forEach((pill) => {
+    pill.addEventListener('click', async () => {
+      const id = pill.dataset.id;
+      const userId = Number(pill.dataset.user);
       const thread = document.getElementById(`sentThread-${id}`);
-      const opening = thread.style.display === 'none';
-      thread.style.display = opening ? 'block' : 'none';
-      if (opening) {
-        const replies = await Api.notificationReplies(id);
-        document.getElementById(`sentReplies-${id}`).innerHTML = replies.map((r) => `
-          <div class="comment">
-            <div class="comment-meta">${escapeHtml(r.user_name || 'Usuario')} · ${fmtDateTime(r.created_at)}</div>
-            <div>${escapeHtml(r.body)}</div>
-          </div>
-        `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin respuestas todavía.</div>';
-      }
+      const same = openThread[id] === userId && !thread.hidden;
+      wrap.querySelectorAll(`.recipient-pill[data-id="${id}"]`).forEach((p) => p.classList.toggle('active', !same && p === pill));
+      if (same) { thread.hidden = true; openThread[id] = null; return; }
+      openThread[id] = userId;
+      thread.hidden = false;
+      pill.querySelector('.dot-new')?.remove();
+      await renderSentThread(id);
+      refreshSentUnseen();
     });
   });
-  wrap.querySelectorAll('.sendSentReplyBtn').forEach((btn) => {
-    btn.addEventListener('click', withButtonLoading(btn, 'Enviando…', async () => {
-      const id = btn.dataset.id;
-      const input = wrap.querySelector(`.sentReplyInput[data-id="${id}"]`);
+  wrap.querySelectorAll('.sent-reply-form').forEach((form) => {
+    const btn = form.querySelector('button');
+    const input = form.querySelector('.replyInput');
+    const send = withButtonLoading(btn, 'Enviando…', async () => {
+      const id = form.dataset.id;
       const body = input.value.trim();
-      if (!body) return;
+      if (!body || !openThread[id]) return;
       try {
-        await Api.replyToNotification(id, body);
+        await Api.replyToNotification(id, body, openThread[id]);
         input.value = '';
-        const replies = await Api.notificationReplies(id);
-        document.getElementById(`sentReplies-${id}`).innerHTML = replies.map((r) => `
-          <div class="comment">
-            <div class="comment-meta">${escapeHtml(r.user_name || 'Usuario')} · ${fmtDateTime(r.created_at)}</div>
-            <div>${escapeHtml(r.body)}</div>
-          </div>
-        `).join('');
-      } catch (err) { alert(err.message); }
-    }));
+        await renderSentThread(id);
+        showToast('Respuesta enviada.', 'success');
+      } catch (err) { showToast(err.message, 'error'); }
+    });
+    form.addEventListener('submit', (e) => { e.preventDefault(); send(); });
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } });
   });
 }
 
@@ -326,8 +378,8 @@ async function showEventDetail(eventId) {
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-backdrop';
   backdrop.innerHTML = `
-    <div class="modal">
-      <h3>${escapeHtml(ev.title)}</h3>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="evDetailTitle">
+      <h3 id="evDetailTitle">${escapeHtml(ev.title)}</h3>
       <div class="meta-grid" style="margin-bottom:12px;">
         <div class="field"><label>Fecha</label><div>${fmtDate(ev.event_date)}</div></div>
         <div class="field"><label>Tipo</label><div>${EVENT_TYPE_LABEL_SHORT[ev.event_type] || ev.event_type}</div></div>
@@ -352,7 +404,7 @@ async function showEventDetail(eventId) {
 async function sendNotif() {
   const title = document.getElementById('nTitle').value.trim();
   const errorMsg = document.getElementById('nError');
-  const recipient_ids = recipientsMs.getSelected();
+  const recipient_ids = recipientsMs ? recipientsMs.getSelected() : [];
   if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
   if (recipient_ids.length === 0) { errorMsg.textContent = 'Elegí al menos un destinatario'; return; }
   try {

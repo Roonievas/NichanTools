@@ -11,7 +11,7 @@
 <div class="container">
   <div id="personalTasksSection">
     <div class="board-toolbar">
-      <h1 style="margin:0">Mis tareas personales</h1>
+      <h1>Mis tareas personales</h1>
       <div style="display:flex; gap:10px; align-items:center;">
         <!-- Sección 14: "Completadas" es una pestaña que SIEMPRE está
              visible (nunca se oculta) — no es un botón que a veces aparece y
@@ -24,17 +24,9 @@
         <button class="btn" id="newPersonalBtn">+ Nueva tarea personal</button>
       </div>
     </div>
-    <p style="color:var(--muted); font-size:13px; margin-top:-10px;">
-      Son privadas: solo vos las ves, para organizarte el día a día. Tienen las mismas opciones que las
-      tareas de los tableros (descripción, foto, subtareas, etc.), pero no son tareas delegadas ni las ve nadie más.
-    </p>
 
     <div class="board" id="personalBoard"></div>
     <div class="card-panel" id="personalCompletedPanel" style="display:none;">
-      <p style="color:var(--muted); font-size:13px; margin-top:0;">
-        Historial completo de tareas personales completadas (no se borran de la base; una tarea completada
-        deja de listarse en "Pendientes" al otro día, pero siempre se puede consultar acá).
-      </p>
       <div class="table-scroll">
         <table class="list-table">
           <thead><tr><th>Tarea</th><th>Completada</th><th>Vencimiento</th></tr></thead>
@@ -44,10 +36,7 @@
       <div class="empty-state" id="personalCompletedEmpty" style="display:none">Todavía no completaste ninguna tarea personal.</div>
     </div>
 
-    <h2 style="margin:36px 0 4px; font-size:22px;">Asignadas a mí (todas las sucursales)</h2>
-    <p style="color:var(--muted); font-size:13px; margin-top:0;">
-      Tareas del tablero general en las que estás como asignado, sin importar la sucursal o el área.
-    </p>
+    <h2 class="section-title">Asignadas a mí <span class="muted section-title-sub">todas las sucursales</span></h2>
     <div class="card-panel">
       <div class="table-scroll">
         <table class="list-table">
@@ -78,14 +67,36 @@ const P_STATUS_CYCLE = { pendiente: 'en_progreso', en_progreso: 'completada', co
   document.body.classList.add('ready');
   renderTopbar(currentUser, '/mi-tablero.html');
 
-  await loadPersonal();
-  await loadAssigned();
-
-  document.getElementById('newPersonalBtn').addEventListener('click', () => {
-    TaskForm.open({ mode: 'personal', onSaved: loadPersonal });
-  });
+  // Ronda 22, punto 3.1: los botones se conectan ANTES de cargar datos.
+  // Antes se conectaban después de `await loadPersonal(); await
+  // loadAssigned();` y, si cualquiera de esas cargas fallaba, "Nueva tarea
+  // personal" quedaba sin evento (no respondía).
+  const newBtn = document.getElementById('newPersonalBtn');
+  newBtn.addEventListener('click', withButtonLoading(newBtn, 'Abriendo…', async () => {
+    try {
+      await TaskForm.open({
+        mode: 'personal',
+        onSaved: async () => {
+          // La tarea nueva nace "Pendiente": se vuelve a la vista donde se ve.
+          if (personalView !== 'pendientes') setPersonalView('pendientes');
+          await loadPersonal();
+        },
+      });
+    } catch (err) {
+      showToast(`No se pudo abrir el formulario: ${err.message}`, 'error');
+    }
+  }));
   document.getElementById('personalPendientesBtn').addEventListener('click', () => setPersonalView('pendientes'));
   document.getElementById('personalCompletadasBtn').addEventListener('click', () => setPersonalView('completadas'));
+
+  await Promise.all([
+    loadPersonal().catch((err) => {
+      document.getElementById('personalBoard').innerHTML = `<div class="empty-state">No se pudieron cargar tus tareas personales: ${escapeHtml(err.message)}</div>`;
+    }),
+    loadAssigned().catch((err) => {
+      document.getElementById('assignedBody').innerHTML = `<tr><td colspan="6" class="empty-state">No se pudieron cargar las tareas asignadas: ${escapeHtml(err.message)}</td></tr>`;
+    }),
+  ]);
 })();
 
 function setPersonalView(view) {

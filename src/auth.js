@@ -34,11 +34,64 @@ const INACTIVITY_TTL_MS = Number(process.env.INACTIVITY_TTL_MS) > 0 ? Number(pro
 // sid -> timestamp y no había forma de encontrar "todas las sesiones de
 // este usuario" para cerrarlas de una (lo que pide el punto 2 al cambiar o
 // resetear una contraseña, y el punto 5 al desactivar una cuenta).
-const activeSessions = new Map(); // sid -> { userId, ts: última actividad }
+const activeSessions = new Map(); // sid -> { userId, ts: última actividad, persistedTs }
+
+// ---------------------------------------------------------------------
+// Ronda 22, punto 1.2: las sesiones ahora se PERSISTEN en la base
+// (tabla auth_sessions, ver schema_ronda22.js).
+//
+// Causa real de los cierres anticipados: el mapa de arriba vivía SOLO en
+// memoria. En Render (plan gratuito) el servicio se duerme tras ~15 min
+// sin tráfico y cada redeploy/reinicio arranca un proceso nuevo con el mapa
+// vacío -> TODAS las sesiones pasaban a ser inválidas aunque no hubieran
+// pasado 120 minutos (la persona veía "sesión cerrada" a los 20-30 min).
+//
+// Diseño: el mapa en memoria sigue siendo la fuente de verdad en caliente
+// (requireAuth es síncrono y se usa en ~170 lugares, no conviene volverlo
+// async), pero ahora:
+//  - al arrancar el servidor se recargan las sesiones vigentes desde la base
+//    (loadPersistedSessions, llamado desde server.js);
+//  - crear / cerrar sesión escribe en la base;
+//  - la última actividad se guarda en la base como mucho 1 vez por minuto
+//    por sesión (PERSIST_EVERY_MS) para no escribir en cada request.
+// La política NO cambia: 120 minutos sin actividad -> la sesión vence en el
+// servidor (y se borra también de la base). El tope absoluto de 30 días del
+// token firmado también se mantiene.
+// ---------------------------------------------------------------------
+const PERSIST_EVERY_MS = 60 * 1000;
+let _db = null;
+function sessionDb() {
+  if (!_db) _db = require('./db');
+  return _db;
+}
+function persist(sql, params) {
+  try {
+    return Promise.resolve(sessionDb().run(sql, params)).catch((err) => {
+      console.error('[sesiones] no se pudo persistir:', err.message);
+    });
+  } catch (err) {
+    console.error('[sesiones] no se pudo persistir:', err.message);
+    return Promise.resolve();
+  }
+}
+
+async function loadPersistedSessions() {
+  const db = sessionDb();
+  const cutoff = Date.now() - INACTIVITY_TTL_MS;
+  await db.run('DELETE FROM auth_sessions WHERE last_activity_ms < ?', [cutoff]);
+  const rows = await db.all('SELECT sid, user_id, last_activity_ms FROM auth_sessions');
+  for (const r of rows) {
+    const ts = Number(r.last_activity_ms);
+    activeSessions.set(r.sid, { userId: Number(r.user_id), ts, persistedTs: ts });
+  }
+  return rows.length;
+}
 
 function createSession(userId) {
   const sid = crypto.randomBytes(16).toString('hex');
-  activeSessions.set(sid, { userId, ts: Date.now() });
+  const now = Date.now();
+  activeSessions.set(sid, { userId, ts: now, persistedTs: now });
+  persist('INSERT INTO auth_sessions (sid, user_id, last_activity_ms) VALUES (?, ?, ?)', [sid, userId, now]);
   return sid;
 }
 
@@ -46,6 +99,10 @@ function touchSession(sid) {
   const entry = sid && activeSessions.get(sid);
   if (!entry) return false;
   entry.ts = Date.now();
+  if (entry.ts - (entry.persistedTs || 0) >= PERSIST_EVERY_MS) {
+    entry.persistedTs = entry.ts;
+    persist('UPDATE auth_sessions SET last_activity_ms = ? WHERE sid = ?', [entry.ts, sid]);
+  }
   return true;
 }
 
@@ -54,14 +111,24 @@ function isSessionActive(sid) {
   const entry = activeSessions.get(sid);
   if (entry === undefined) return false;
   if (Date.now() - entry.ts > INACTIVITY_TTL_MS) {
-    activeSessions.delete(sid);
+    destroySession(sid);
     return false;
   }
   return true;
 }
 
+// Para que el frontend sepa cuánto le queda REALMENTE a la sesión según el
+// servidor (y no dependa solo del reloj de cada pestaña).
+function sessionRemainingMs(sid) {
+  const entry = sid && activeSessions.get(sid);
+  if (!entry) return 0;
+  return Math.max(0, INACTIVITY_TTL_MS - (Date.now() - entry.ts));
+}
+
 function destroySession(sid) {
-  if (sid) activeSessions.delete(sid);
+  if (!sid) return;
+  activeSessions.delete(sid);
+  persist('DELETE FROM auth_sessions WHERE sid = ?', [sid]);
 }
 
 // Cierra TODAS las sesiones activas de un usuario (cualquier dispositivo/
@@ -72,6 +139,7 @@ function destroySessionsForUser(userId) {
   for (const [sid, entry] of activeSessions) {
     if (entry.userId === userId) activeSessions.delete(sid);
   }
+  persist('DELETE FROM auth_sessions WHERE user_id = ?', [userId]);
 }
 
 function hashPassword(password) {
@@ -167,5 +235,6 @@ function validatePasswordStrength(password, username) {
 module.exports = {
   hashPassword, verifyPassword, makeToken, verify,
   createSession, touchSession, isSessionActive, destroySession, destroySessionsForUser, INACTIVITY_TTL_MS,
+  loadPersistedSessions, sessionRemainingMs,
   validatePasswordStrength,
 };

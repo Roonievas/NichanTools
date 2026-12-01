@@ -455,6 +455,19 @@ const MODULES = {
   ctl_handys: { multi: controlesReports.handys, roles: roles.CONTROLES_VIEW_ROLES, label: 'Control y entrega de handys' },
   ctl_maquinarias: { multi: controlesReports.maquinarias, roles: roles.CONTROLES_VIEW_ROLES, label: 'Control preventivo y correctivo de maquinarias' },
   ctl_luces: { multi: controlesReports.luces, roles: roles.CONTROLES_VIEW_ROLES, label: 'Control de sistemas de luces de emergencia' },
+  // Ronda 22, punto 7.3: el reporte de Rutinas (antes "Exportar resumen
+  // semanal" dentro de Rutinas) se genera desde acá. Mismo alcance que la
+  // sección Rutinas; si no se elige período, toma la semana actual
+  // (jueves a miércoles).
+  rutinas: {
+    multi: async (user, filters) => {
+      const r = await require('./rutinas').buildRutinasReport(user, filters);
+      if (r.error) return [{ name: 'Rutinas', rows: [['Aviso'], [r.error]] }];
+      return r.sheets;
+    },
+    roles: roles.RUTINAS_MANAGE_INSTANCE_ROLES,
+    label: 'Rutinas',
+  },
 };
 
 function readFilters(req) {

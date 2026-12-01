@@ -20,7 +20,7 @@ function requireAuth(req, res) {
   }
   // Cierre de sesión por inactividad (ronda 5, secciones 16-17): se valida
   // en CADA request autenticada, no solo al loguearse, para que ningún
-  // endpoint protegido siga siendo usable después de 10 minutos reales sin
+  // endpoint protegido siga siendo usable después de 120 minutos reales sin
   // actividad, aunque la firma/expiración del token todavía sean válidas.
   if (!auth.isSessionActive(user.sid)) {
     auth.destroySession(user.sid);

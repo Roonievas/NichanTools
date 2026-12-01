@@ -26,16 +26,25 @@ const TaskForm = (() => {
 
     // Mi Tablero (personal): no elige área ni asignados (es privada), pero
     // sí puede elegir la sucursal a la que corresponde la tarea.
-    const personalSucursales = mode === 'personal' ? await Api.sucursales() : [];
+    // Ronda 22, punto 3.1: si esta carga fallaba, la excepción quedaba sin
+    // capturar y el botón "Nueva tarea personal" parecía no hacer nada.
+    // Ahora el formulario se abre igual (la sucursal es opcional).
+    let personalSucursales = [];
+    if (mode === 'personal') {
+      try { personalSucursales = await Api.sucursales(); } catch { personalSucursales = []; }
+    }
+    // Clave de idempotencia de ESTE formulario (ver POST /api/tasks): un
+    // doble clic o un reintento manda la misma y nunca duplica la tarea.
+    const requestToken = genIdempotencyKey();
 
     backdrop.innerHTML = `
-      <div class="drawer">
+      <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="tfHeading">
         <div class="drawer-header">
-          <h2>${mode === 'personal' ? 'Nueva tarea personal' : 'Nueva tarea'}</h2>
-          <button class="drawer-close">&times;</button>
+          <h2 id="tfHeading">${mode === 'personal' ? 'Nueva tarea personal' : 'Nueva tarea'}</h2>
+          <button class="drawer-close" type="button" aria-label="Cerrar">&times;</button>
         </div>
 
-        <div class="field"><label>Título</label><input type="text" id="tfTitle" /></div>
+        <div class="field"><label for="tfTitle">Título <span class="req" aria-hidden="true">*</span></label><input type="text" id="tfTitle" maxlength="200" required /></div>
         <div class="field"><label>Descripción</label><textarea id="tfDesc"></textarea></div>
 
         ${mode === 'personal' ? `
@@ -52,7 +61,7 @@ const TaskForm = (() => {
           <div class="field"><label>Prioridad</label><select id="tfPriority"></select></div>
           <div class="field"><label>Turno</label><select id="tfShift"><option value="">Sin turno</option></select></div>
         </div>
-        <div class="field"><label>Fecha límite</label><input type="date" id="tfDue" /></div>
+        <div class="field"><label for="tfDue">Fecha límite</label><input type="date" id="tfDue" /></div>
 
         ${mode === 'board' ? `
           <div class="field">
@@ -117,7 +126,10 @@ const TaskForm = (() => {
       assigneesMs = renderMultiSelect(backdrop.querySelector('#tfAssigneesWrap'), people, [], { placeholder: 'Elegí una o más personas', groupByRole: true });
     }
 
-    function close() { backdrop.remove(); }
+    function close() { backdrop.remove(); document.removeEventListener('keydown', onKey); }
+    function onKey(e) { if (e.key === 'Escape') close(); }
+    document.addEventListener('keydown', onKey);
+    setTimeout(() => backdrop.querySelector('#tfTitle')?.focus(), 30);
     backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
     backdrop.querySelector('.drawer-close').addEventListener('click', close);
     backdrop.querySelector('#tfCancelBtn').addEventListener('click', close);
@@ -145,8 +157,14 @@ const TaskForm = (() => {
     tfSaveBtnEl.addEventListener('click', withButtonLoading(tfSaveBtnEl, 'Guardando…', async () => {
       const errorMsg = backdrop.querySelector('#tfError');
       const title = backdrop.querySelector('#tfTitle').value.trim();
-      if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
+      if (!title) { errorMsg.textContent = 'El título es obligatorio'; backdrop.querySelector('#tfTitle').focus(); return; }
+      errorMsg.textContent = '';
       const recurEnabled = backdrop.querySelector('#tfRecurEnabled').checked;
+      if (recurEnabled && !backdrop.querySelector('#tfDue').value) {
+        errorMsg.textContent = 'Una tarea recurrente necesita una fecha límite inicial';
+        backdrop.querySelector('#tfDue').focus();
+        return;
+      }
       const recurFreq = recurEnabled ? backdrop.querySelector('#tfRecurFreq').value : null;
       const recurMonthMode = recurFreq === 'mensual' ? backdrop.querySelector('#tfRecurMonthMode').value : 'dia';
       const copyAssigneesCb = backdrop.querySelector('#tfRecurCopyAssignees');
@@ -166,6 +184,7 @@ const TaskForm = (() => {
         recurrence_weekday: (recurFreq === 'mensual' && recurMonthMode === 'nth_weekday') ? Number(backdrop.querySelector('#tfRecurWeekday').value) : null,
         recurrence_week_ordinal: (recurFreq === 'mensual' && recurMonthMode === 'nth_weekday') ? Number(backdrop.querySelector('#tfRecurWeekOrdinal').value) : null,
         recurrence_copy_assignees: recurEnabled && copyAssigneesCb ? copyAssigneesCb.checked : false,
+        request_token: requestToken,
       };
       if (mode === 'personal') {
         payload.is_personal = true;
@@ -176,12 +195,17 @@ const TaskForm = (() => {
         payload.sucursal_id = sucursalId;
         payload.assignee_ids = assigneesMs ? assigneesMs.getSelected() : [];
       }
+      let created;
       try {
-        await Api.createTask(payload);
-        close();
-        if (onSaved) await onSaved();
+        created = await Api.createTask(payload);
       } catch (err) {
         errorMsg.textContent = err.message;
+        return;
+      }
+      close();
+      showToast(mode === 'personal' ? 'Tarea personal creada' : 'Tarea creada', 'success', 2500);
+      if (onSaved) {
+        try { await onSaved(created); } catch (err) { showToast(`La tarea se creó, pero no se pudo actualizar la vista: ${err.message}`, 'error'); }
       }
     }));
   }

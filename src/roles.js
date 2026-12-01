@@ -257,6 +257,11 @@ const RUTINAS_UNRESTRICTED_ROLES = ['admin_general', 'directora_operaciones', 'g
 // Staff de Mantenimiento sigue finalizando por su propio endpoint, con la
 // foto obligatoria de siempre.
 const MAINT_STATUS_CHANGE_ROLES = MAINT_MANAGE_ROLES;
+// Ronda 22, punto 4.5: el estado de LECTURA (Leída / No leída) de las tareas
+// de Mantenimiento lo cambia ÚNICAMENTE Gerente de Mantenimiento — ni Admin
+// General ni Directora (que siguen gestionando todo lo demás). Aplica tanto
+// al marcado automático al abrir el detalle como al cambio manual.
+const MAINT_READ_STATE_ROLES = ['gerente_mantenimiento'];
 
 // Ronda 21, punto 2: Controles periódicos (Matafuegos, Handys, Maquinarias,
 // Luces de emergencia). Mismo esquema que Mantenimiento:
@@ -345,7 +350,7 @@ module.exports = {
   RANKING_VIEW_ROLES, RANKING_MANAGE_ROLES, RANKING_ITEMS_MANAGE_ROLES,
   REPORTS_NAV_ROLES, ADMIN_NAV_ROLES, GERENTE_MANAGEABLE_ROLES,
   RUTINAS_TEMPLATE_MANAGE_ROLES, RUTINAS_NAV_ROLES, RUTINAS_MANAGE_INSTANCE_ROLES, RUTINAS_UNRESTRICTED_ROLES,
-  MAINT_STATUS_CHANGE_ROLES,
+  MAINT_STATUS_CHANGE_ROLES, MAINT_READ_STATE_ROLES,
   CONTROLES_MANAGE_ROLES, CONTROLES_VIEW_ROLES, CONTROLES_SCOPED_ROLES,
   PROC_AREAS, PROC_MANAGE_ROLES, PROC_FULL_VIEW_ROLES, PROC_STAFF_AREAS, procAreasForRole,
   REPORTS_OPS_ROLES,

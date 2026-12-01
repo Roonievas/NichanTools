@@ -228,6 +228,16 @@ async function canAccessSucursal(user, sucursalId) {
   return allowed.includes(Number(sucursalId));
 }
 
+// Ronda 22, punto 3.1: misma regla que GET /api/sucursales (la lista que
+// ofrece el formulario de tarea personal).
+async function canPickPersonalSucursal(user, sucursalId) {
+  const suc = await db.get('SELECT id, is_system FROM sucursales WHERE id = ?', [sucursalId]);
+  if (!suc || suc.is_system) return false;
+  if (roles.isSucursalUnrestricted(user.role) || roles.MAINT_MANAGE_ROLES.includes(user.role)) return true;
+  const allowed = await userSucursalIds(user.id);
+  return allowed.includes(Number(sucursalId));
+}
+
 // Una tarea es accesible si el usuario tiene acceso a su área Y a su
 // sucursal (así los tableros de cada sucursal quedan realmente separados).
 // Las tareas personales (Mi Tablero) son 100% privadas de su dueño: ni
@@ -809,7 +819,17 @@ async function syncRutinaInstanceFromTask(task, newStatus, actingUser) {
   // estado que esta tarea no controla (validada, rehacer, parcial,
   // reprogramada, no_hecha) — la sincronización solo acompaña el avance
   // normal (pendiente/asignada -> en_curso -> terminada).
-  if (!inst || newInstStatus === inst.status || !['pendiente', 'asignada', 'en_curso'].includes(inst.status)) return;
+  // Ronda 22, punto 7.5: 'reprogramada' también acompaña el avance de la
+  // tarea vinculada (antes, si Staff completaba la tarea de una rutina
+  // reprogramada, la rutina no se enteraba y terminaba como "No hecha").
+  if (!inst || newInstStatus === inst.status || !['pendiente', 'asignada', 'en_curso', 'reprogramada'].includes(inst.status)) return;
+  // Ronda 22, punto 7.7: mismo cierre de día operativo que Rutinas (hasta
+  // las 02:00 del día siguiente, hora Argentina). Pasado ese plazo la
+  // instancia ya no se da por realizada desde la tarea (la tarea sí se
+  // completa normalmente); queda como "No hecha" al cerrarse el día.
+  const opToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' })
+    .format(new Date(Date.now() - 2 * 60 * 60 * 1000));
+  if (inst.scheduled_date && inst.scheduled_date < opToday) return;
   const now = new Date().toISOString();
   if (newInstStatus === 'en_curso') {
     await db.run('UPDATE rutina_instances SET status = ?, started_at = COALESCE(started_at, ?) WHERE id = ?', ['en_curso', now, inst.id]);
@@ -1004,7 +1024,15 @@ function register(router) {
       area_id, sucursal_id, title, description, source, due_date, priority, shift, assignee_ids,
       recurrence_freq, recurrence_weekdays, recurrence_until, is_personal, objective_id,
       recurrence_month_mode, recurrence_weekday, recurrence_week_ordinal, recurrence_copy_assignees,
+      request_token,
     } = req.body || {};
+    // Ronda 22, punto 3.1: idempotencia. Si este mismo envío ya se procesó
+    // (doble clic, reintento por red), se devuelve la tarea ya creada.
+    const requestToken = request_token ? String(request_token).slice(0, 80) : null;
+    if (requestToken) {
+      const already = await db.get('SELECT id, created_by FROM tasks WHERE request_token = ?', [requestToken]);
+      if (already && already.created_by === user.id) { res.json({ id: already.id, duplicate: true }); return; }
+    }
     // Mi Tablero (is_personal) y las tareas de Operaciones tienen distintos
     // roles habilitados para crearlas (Gerente de Mantenimiento puede tener
     // Mi Tablero pero no crea tareas de Operaciones).
@@ -1029,7 +1057,14 @@ function register(router) {
       const placeholder = await getPersonalPlaceholderIds();
       finalAreaId = placeholder.areaId;
       ownerId = user.id;
-      if (finalSucursalId && !(await canAccessSucursal(user, finalSucursalId))) {
+      // Ronda 22, punto 3.1: la sucursal de una tarea PERSONAL es solo un
+      // dato de referencia (la tarea es privada y no entra en ningún
+      // tablero de sucursal). Antes se validaba con canAccessSucursal, que
+      // no coincide con la lista que el formulario ofrece (/api/sucursales):
+      // p.ej. el Gerente de Mantenimiento veía todas las sucursales pero
+      // cualquier elección le devolvía 403 y la tarea no se creaba. Ahora se
+      // valida contra exactamente la misma regla que arma esa lista.
+      if (finalSucursalId && !(await canPickPersonalSucursal(user, finalSucursalId))) {
         res.json({ error: 'No podés elegir una sucursal fuera de tu acceso' }, 403); return;
       }
     } else {
@@ -1061,11 +1096,14 @@ function register(router) {
       finalObjectiveId = objective.id;
     }
 
-    const result = await db.run(
+    if (!finalAreaId) { res.json({ error: 'No se pudo determinar el área de la tarea' }, 500); return; }
+    let result;
+    try {
+    result = await db.run(
       `INSERT INTO tasks (area_id, sucursal_id, title, description, source, due_date, priority, shift, created_by,
          recurrence_freq, recurrence_weekdays, recurrence_until, is_personal, owner_id, objective_id,
-         recurrence_month_mode, recurrence_weekday, recurrence_week_ordinal, recurrence_copy_assignees)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         recurrence_month_mode, recurrence_weekday, recurrence_week_ordinal, recurrence_copy_assignees, request_token)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         finalAreaId, finalSucursalId, title.trim(), description || null, source || null, due_date || null, priority || 'media',
         shift || null, user.id,
@@ -1075,8 +1113,18 @@ function register(router) {
         recurrence_freq && recurrence_weekday !== undefined && recurrence_weekday !== null ? Number(recurrence_weekday) : null,
         recurrence_freq && recurrence_week_ordinal !== undefined && recurrence_week_ordinal !== null ? Number(recurrence_week_ordinal) : null,
         recurrence_freq && recurrence_copy_assignees ? 1 : 0,
+        requestToken,
       ]
     );
+    } catch (err) {
+      // Dos requests simultáneas con el mismo token: la segunda choca con
+      // el índice UNIQUE -> se devuelve la que ganó.
+      if (requestToken && /unique|duplicate/i.test(String(err && err.message))) {
+        const again = await db.get('SELECT id FROM tasks WHERE request_token = ?', [requestToken]);
+        if (again) { res.json({ id: again.id, duplicate: true }); return; }
+      }
+      throw err;
+    }
     const taskId = result.lastInsertRowid;
     if (!is_personal) await setAssignees(taskId, assignee_ids);
     // Ronda 8, punto A2: quien crea la tarea ya "la conoce" — no hace falta

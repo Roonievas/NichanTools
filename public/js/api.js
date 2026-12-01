@@ -17,6 +17,7 @@ async function api(path, options = {}) {
   // no una sesión vencida) y la propia login.html.
   if (res.status === 401 && path !== '/api/login' && !/\/login\.html/.test(window.location.pathname)) {
     stopSessionWatch();
+    clearNavSessionState();
     window.location.href = '/login.html?motivo=sesion';
     throw new Error((data && data.error) || 'Sesión expirada');
   }
@@ -214,8 +215,9 @@ const Api = {
   notificationRecipientOptions: () => api('/api/notifications/recipients-options'),
   sendNotification: (n) => api('/api/notifications', { method: 'POST', body: JSON.stringify(n) }),
   reactToNotification: (id, reaction) => api(`/api/notifications/${id}/reaction`, { method: 'POST', body: JSON.stringify({ reaction }) }),
-  notificationReplies: (id) => api(`/api/notifications/${id}/replies`),
-  replyToNotification: (id, body) => api(`/api/notifications/${id}/replies`, { method: 'POST', body: JSON.stringify({ body }) }),
+  notificationReplies: (id, threadUserId) => api(`/api/notifications/${id}/replies${threadUserId ? `?thread_user_id=${threadUserId}` : ''}`),
+  // Ronda 22, punto 6: threadUserId solo lo usa el remitente (a qué destinatario responde).
+  replyToNotification: (id, body, threadUserId) => api(`/api/notifications/${id}/replies`, { method: 'POST', body: JSON.stringify({ body, thread_user_id: threadUserId || undefined }) }),
 
   settings: () => api('/api/settings'),
   updateSettings: (s) => api('/api/settings', { method: 'PATCH', body: JSON.stringify(s) }),
@@ -228,7 +230,15 @@ const Api = {
 
   maintenanceAreas: () => api('/api/maintenance/areas'),
   // Ronda 21, punto 1.2: estado = 'activas' | 'archivadas' (sin parámetro: todas).
-  maintenanceReports: (estado) => api(`/api/maintenance${estado ? `?estado=${encodeURIComponent(estado)}` : ''}`),
+  maintenanceReports: (estado, sucursalId) => {
+    const q = new URLSearchParams();
+    if (estado) q.set('estado', estado);
+    if (sucursalId) q.set('sucursal_id', String(sucursalId));
+    const qs = q.toString();
+    return api(`/api/maintenance${qs ? `?${qs}` : ''}`);
+  },
+  // Ronda 22, punto 4.5: solo Gerente de Mantenimiento (validado en backend).
+  setMaintenanceRead: (id, isRead) => api(`/api/maintenance/${id}/read`, { method: 'PATCH', body: JSON.stringify({ is_read: !!isRead }) }),
   setMaintenanceStatus: (id, status, note) => api(`/api/maintenance/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status, note }) }),
   maintenanceReport: (id) => api(`/api/maintenance/${id}`),
   createMaintenanceReport: (m) => api('/api/maintenance', { method: 'POST', body: JSON.stringify(m) }),
@@ -534,33 +544,68 @@ async function requireSession() {
 // ---------------------------------------------------------------------
 const SESSION_IDLE_LIMIT_MS = 120 * 60 * 1000; // 120 minutos (2 horas)
 const SESSION_TOUCH_MIN_INTERVAL_MS = 60 * 1000; // no más de 1 ping/minuto
+// Ronda 22, punto 1.2: la última actividad se comparte entre TODAS las
+// pestañas abiertas (localStorage). Antes cada pestaña tenía su propio
+// reloj: una pestaña olvidada en segundo plano llegaba a los 120 minutos y
+// llamaba a /api/logout, cerrando la sesión (que es UNA sola, compartida)
+// aunque la persona estuviera trabajando en otra pestaña.
+const SESSION_SHARED_ACTIVITY_KEY = 'cg_last_activity_v1';
 let _sessionWatchStarted = false;
 let _sessionLastActivity = Date.now();
 let _sessionLastTouch = 0;
 let _sessionIdleInterval = null;
+let _sessionCheckingIdle = false;
 const SESSION_ACTIVITY_EVENTS = ['click', 'keydown', 'mousemove', 'wheel', 'scroll', 'touchstart'];
+
+function _sharedLastActivity() {
+  let shared = 0;
+  try { shared = Number(localStorage.getItem(SESSION_SHARED_ACTIVITY_KEY)) || 0; } catch { /* no disponible */ }
+  return Math.max(shared, _sessionLastActivity);
+}
 
 function _onSessionActivity() {
   _sessionLastActivity = Date.now();
   if (_sessionLastActivity - _sessionLastTouch >= SESSION_TOUCH_MIN_INTERVAL_MS) {
     _sessionLastTouch = _sessionLastActivity;
+    try { localStorage.setItem(SESSION_SHARED_ACTIVITY_KEY, String(_sessionLastActivity)); } catch { /* no disponible */ }
     Api.touch().catch(() => { /* si falla, el chequeo de abajo o la próxima request ya lo detectan */ });
   }
 }
 
 async function _onSessionIdleTimeout() {
-  stopSessionWatch();
-  try { await Api.logout(); } catch { /* igual redirigimos */ }
-  window.location.href = '/login.html?motivo=inactividad';
+  if (_sessionCheckingIdle) return;
+  _sessionCheckingIdle = true;
+  try {
+    // El servidor es quien decide: si la sesión sigue viva (actividad en
+    // otra pestaña o dispositivo), NO se cierra; solo se resincroniza el
+    // reloj local con lo que le queda realmente.
+    let status = null;
+    try {
+      const res = await fetch('/api/auth/status', { credentials: 'same-origin' });
+      if (res.ok) status = await res.json();
+    } catch { /* sin conexión: no se cierra por un error de red */ }
+    if (!status) return; // error de red/servidor: se reintenta en el próximo chequeo
+    if (status.active && status.remaining_ms > 0) {
+      _sessionLastActivity = Date.now() - (SESSION_IDLE_LIMIT_MS - status.remaining_ms);
+      return;
+    }
+    stopSessionWatch();
+    clearNavSessionState();
+    try { await Api.logout(); } catch { /* igual redirigimos */ }
+    window.location.href = '/login.html?motivo=inactividad';
+  } finally {
+    _sessionCheckingIdle = false;
+  }
 }
 
 function startSessionWatch() {
   if (_sessionWatchStarted) return;
   _sessionWatchStarted = true;
   _sessionLastActivity = Date.now();
+  try { localStorage.setItem(SESSION_SHARED_ACTIVITY_KEY, String(_sessionLastActivity)); } catch { /* no disponible */ }
   SESSION_ACTIVITY_EVENTS.forEach((evt) => document.addEventListener(evt, _onSessionActivity, { passive: true }));
   _sessionIdleInterval = setInterval(() => {
-    if (Date.now() - _sessionLastActivity >= SESSION_IDLE_LIMIT_MS) _onSessionIdleTimeout();
+    if (Date.now() - _sharedLastActivity() >= SESSION_IDLE_LIMIT_MS) _onSessionIdleTimeout();
   }, 15 * 1000);
 }
 
@@ -936,9 +981,25 @@ function isActiveNavHref(href) {
   return wanted === current;
 }
 
-const NAV_GROUP_STATE_KEY = 'cg_nav_groups_v1';
+// Ronda 22, punto 1.1: el estado abierto/cerrado de los grupos del menú
+// lateral ahora es POR SESIÓN. Antes se guardaba en localStorage y
+// sobrevivía al logout: al volver a entrar (incluso otra persona en la misma
+// PC) los grupos aparecían abiertos como los dejó la sesión anterior.
+// Ahora vive en sessionStorage y se borra en TODOS los caminos de salida
+// (botón Salir, cierre por inactividad, sesión vencida/401) y al cargar
+// login.html. Además, la primera pantalla después de iniciar sesión arranca
+// con todos los grupos cerrados (marca NAV_FRESH_LOGIN_KEY, que pone
+// login.html). No toca ninguna otra preferencia (logo, etc.).
+const NAV_GROUP_STATE_KEY = 'cg_nav_groups_v2';
+const NAV_FRESH_LOGIN_KEY = 'cg_nav_fresh_login';
 function readNavGroupState() {
-  try { return JSON.parse(localStorage.getItem(NAV_GROUP_STATE_KEY) || '{}') || {}; } catch { return {}; }
+  try { return JSON.parse(sessionStorage.getItem(NAV_GROUP_STATE_KEY) || '{}') || {}; } catch { return {}; }
+}
+function clearNavSessionState() {
+  try {
+    sessionStorage.removeItem(NAV_GROUP_STATE_KEY);
+    localStorage.removeItem('cg_nav_groups_v1'); // clave vieja (rondas anteriores)
+  } catch { /* no disponible */ }
 }
 
 function renderTopbar(user, activePage) {
@@ -953,6 +1014,11 @@ function renderTopbar(user, activePage) {
   const anyExact = groups.some((g) => (g.children || [g]).some((l) => isActiveNavHref(l.href)));
   const isActive = (href) => (anyExact ? isActiveNavHref(href) : href.split('?')[0] === activePage);
   const groupState = readNavGroupState();
+  let freshLogin = false;
+  try {
+    freshLogin = sessionStorage.getItem(NAV_FRESH_LOGIN_KEY) === '1';
+    sessionStorage.removeItem(NAV_FRESH_LOGIN_KEY);
+  } catch { /* no disponible */ }
 
   const navHtml = groups.map((g) => {
     if (!g.children) {
@@ -962,7 +1028,7 @@ function renderTopbar(user, activePage) {
       </a>`;
     }
     const hasActive = g.children.some((c) => isActive(c.href));
-    const open = hasActive || groupState[g.label] === true;
+    const open = freshLogin ? false : (groupState[g.label] === true || (hasActive && groupState[g.label] !== false));
     const id = `sbg-${g.label.normalize('NFD').replace(/[^\w]/g, '')}`;
     return `<div class="sb-group${open ? ' open' : ''}${hasActive ? ' has-active' : ''}" data-group="${escapeHtml(g.label)}">
       <button type="button" class="sb-group-btn" aria-expanded="${open}" aria-controls="${id}">
@@ -1034,6 +1100,8 @@ function renderTopbar(user, activePage) {
   }
 
   document.getElementById('logoutBtn').addEventListener('click', async () => {
+    stopSessionWatch();
+    clearNavSessionState();
     try { await Api.logout(); } catch { /* igual se sale */ }
     window.location.href = '/login.html';
   });
@@ -1046,7 +1114,7 @@ function renderTopbar(user, activePage) {
       btn.setAttribute('aria-expanded', String(open));
       const state = readNavGroupState();
       state[group.dataset.group] = open;
-      try { localStorage.setItem(NAV_GROUP_STATE_KEY, JSON.stringify(state)); } catch { /* no disponible */ }
+      try { sessionStorage.setItem(NAV_GROUP_STATE_KEY, JSON.stringify(state)); } catch { /* no disponible */ }
     });
   });
 
@@ -1061,6 +1129,20 @@ function renderTopbar(user, activePage) {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && document.body.classList.contains('sb-open')) { setDrawer(false); hamburger?.focus(); }
   });
+
+  // Ronda 22, punto 9: el título de cada pantalla lleva el ícono de su
+  // módulo (el mismo del menú lateral), para reconocer de un vistazo dónde
+  // se está. Se agrega una sola vez y no cambia el texto del título.
+  const activeGroup = groups.find((g) => (g.children || [g]).some((l) => isActive(l.href)));
+  const h1 = document.querySelector('.container h1');
+  // Se dibuja con CSS (::before/::after + máscara SVG) y no como un nodo
+  // dentro del <h1>: varias pantallas reescriben el texto del título
+  // (textContent) y así el ícono nunca se pierde.
+  if (activeGroup && h1 && NAV_ICONS[activeGroup.icon]) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${NAV_ICONS[activeGroup.icon]}</svg>`;
+    h1.classList.add('has-module-icon');
+    h1.style.setProperty('--module-icon', `url("data:image/svg+xml,${encodeURIComponent(svg)}")`);
+  }
 
   applyBrandLogo();
   refreshNotifBadge();
@@ -1263,7 +1345,7 @@ function monthInputValue(iso) { return iso ? String(iso).slice(0, 7) : ''; }
 // Texto de una etiqueta de estado, con su clase de color.
 const STATUS_TAG_CLASS = {
   VIGENTE: 'ok', 'POR VENCER': 'warn', VENCIDO: 'bad', 'SIN DATO': 'neutral',
-  OK: 'ok', 'NO FUNCIONA': 'bad', 'NO APLICA': 'neutral', 'AL LÍMITE': 'warn', 'SIN MEDIDOR': 'neutral',
+  OK: 'ok', 'NO FUNCIONA': 'bad', 'NO APLICA': 'neutral', 'AL LÍMITE': 'warn', 'SIN MEDIDOR': 'neutral', SOBRECARGA: 'bad',
   NUEVO: 'ok', USADO: 'info', 'FUERA DE USO/ROTO': 'bad',
   'EN UBICACIÓN': 'ok', FALTANTE: 'bad', 'RETIRADO PARA RECARGA': 'warn',
   RESUELTO: 'ok', PENDIENTE: 'warn', PREVENTIVO: 'info', CORRECTIVO: 'warn',

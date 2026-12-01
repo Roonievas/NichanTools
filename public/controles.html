@@ -32,7 +32,6 @@
         <button class="btn" id="newBtn">+ Nuevo registro</button>
       </div>
     </div>
-    <p class="note mt-0" id="ctlHelp"></p>
     <div class="filter-bar pill-controlled" id="ctlFilters"></div>
     <div class="card-panel has-mobile-cards" id="ctlTablePanel">
       <div class="table-scroll"><table class="list-table table-sticky-first" id="ctlTable"><thead></thead><tbody></tbody></table></div>
@@ -66,11 +65,12 @@
       <div class="field"><label for="rondaFecha">Fecha del control<span class="req" aria-hidden="true">*</span></label><input type="date" id="rondaFecha" /></div>
       <div class="field"><label>&nbsp;</label><button class="btn secondary" id="rondaLoadBtn" type="button">Cargar lista del último control</button></div>
     </div>
-    <div class="callout info" id="rondaInfo">Elegí la sucursal y tocá "Cargar lista del último control": se precargan los equipos para que solo actualices lo que cambió. No se guarda nada hasta que toques "Guardar control".</div>
+    <div class="callout info" id="rondaInfo"></div>
     <div class="table-scroll" style="max-height:52vh; overflow:auto;">
       <table class="ronda-table" id="rondaTable"><thead></thead><tbody></tbody></table>
     </div>
     <button class="btn secondary small mt-8" id="rondaAddRowBtn" type="button">+ Agregar fila</button>
+    <span class="muted ronda-kbd-hint" id="rondaKbdHint">Tip: Enter en la última fila agrega otra.</span>
     <div class="error-msg" id="rondaError" role="alert"></div>
     <div class="modal-actions">
       <span class="muted" id="rondaCount"></span>
@@ -85,7 +85,6 @@
 <div class="modal-backdrop" id="catalogModal" style="display:none;">
   <div class="modal wide" aria-labelledby="catalogTitle">
     <h3 id="catalogTitle">Listas y configuración</h3>
-    <p class="note mt-0">Los valores que se ofrecen en los formularios. Se pueden agregar o desactivar sin tocar código. Un valor desactivado deja de ofrecerse, pero los registros que ya lo usan lo conservan.</p>
     <div class="form-grid">
       <div class="field"><label for="catalogSelect">Lista</label><select id="catalogSelect"></select></div>
       <div class="field" id="catalogSucursalField" style="display:none;"><label for="catalogSucursal">Sucursal</label><select id="catalogSucursal"></select></div>
@@ -97,7 +96,6 @@
     </div>
     <div id="lucesConfigWrap" style="display:none;">
       <h3 class="mt-24" style="font-size:16px;">Columnas de Luces de emergencia por sucursal</h3>
-      <p class="note mt-0">Equipos autónomos usan Estado placa y Estado fusibles; un sistema con unidad central usa Estado fuente y Estado relés.</p>
       <div id="lucesConfigList" class="stack"></div>
     </div>
     <div class="error-msg" id="catalogError" role="alert"></div>
@@ -149,6 +147,10 @@ const CONTROLS = {
     sub: 'Ubicación, cargas, pruebas hidráulicas y vencimientos.',
     help: 'El estado de carga y de prueba hidráulica se calcula solo: Vencido, Por vencer (próximos 30 días) o Vigente.',
     ronda: true,
+    // Ronda 22, punto 5.2: un solo flujo de carga ("Nuevo control de
+    // sucursal"). Ya no existe "Nuevo registro" para matafuegos; editar un
+    // registro existente sigue usando el formulario individual.
+    rondaOnly: true,
     filters: () => [
       { name: 'sucursal_id', label: 'Sucursal', type: 'select', options: sucOptions },
       { name: 'from', label: 'Control desde', type: 'date' },
@@ -159,6 +161,10 @@ const CONTROLS = {
       { name: 'estado_carga', label: 'Estado de carga', type: 'select', options: () => ['VENCIDO', 'POR VENCER', 'VIGENTE', 'SIN DATO'].map((v) => ({ value: v, label: v })) },
       { name: 'estado_ph', label: 'Prueba hidráulica', type: 'select', options: () => ['VENCIDO', 'POR VENCER', 'VIGENTE', 'SIN DATO'].map((v) => ({ value: v, label: v })) },
       { name: 'situacion', label: 'Situación', type: 'select', options: () => en('mf_situacion') },
+      { name: 'presion', label: 'Presión', type: 'select', options: () => en('mf_presion') },
+      { name: 'fab_from', label: 'Fabricado desde', type: 'month' },
+      { name: 'fab_to', label: 'Fabricado hasta', type: 'month' },
+      { name: 'sin_fabricacion', label: 'Fecha de fabricación', type: 'select', options: () => [{ value: '1', label: 'Sin cargar' }] },
       { name: 'con_marcas', label: 'Importación', type: 'select', options: () => [{ value: '1', label: 'Solo filas para revisar' }] },
     ],
     columns: [
@@ -167,6 +173,7 @@ const CONTROLS = {
       ['Sucursal', (r) => escapeHtml(r.sucursal_name)],
       ['Zona', (r) => `${dash(r.zona)}${r.descripcion ? `<span class="cell-sub">${escapeHtml(r.descripcion)}</span>` : ''}`],
       ['Tipo / capacidad', (r) => `${dash(r.tipo)}${cap(r) ? `<span class="cell-sub">${escapeHtml(cap(r))}</span>` : ''}`],
+      ['Fabricación', (r) => (r.fecha_fabricacion ? fmtMonth(r.fecha_fabricacion) : '<span class="muted">—</span>')],
       ['Carga', (r) => `${statusTag(r.estado_carga)}${r.venc_carga ? `<span class="cell-sub">Vence ${fmtMonth(r.venc_carga)}</span>` : ''}`],
       ['Prueba hidráulica', (r) => `${statusTag(r.estado_ph)}${r.venc_prueba_hidr ? `<span class="cell-sub">Vence ${fmtMonth(r.venc_prueba_hidr)}</span>` : ''}`],
       ['Situación', (r) => (r.situacion ? statusTag(r.situacion) : '<span class="muted">—</span>')],
@@ -174,7 +181,7 @@ const CONTROLS = {
     ],
     card: (r) => ({ title: `N° ${r.numero || '—'}`, sub: `${r.sucursal_name} · ${r.fecha_control ? fmtDate(r.fecha_control) : 'sin fecha'}`,
       tags: [statusTag(r.estado_carga, `Carga: ${r.estado_carga}`), statusTag(r.estado_ph, `P.H.: ${r.estado_ph}`), r.situacion ? statusTag(r.situacion) : '', flagsTag(r)],
-      dl: [['Zona', [r.zona, r.descripcion].filter(Boolean).join(' · ')], ['Tipo', [r.tipo, cap(r)].filter(Boolean).join(' · ')], ['Venc. carga', fmtMonth(r.venc_carga)], ['Venc. P.H.', fmtMonth(r.venc_prueba_hidr)]] }),
+      dl: [['Zona', [r.zona, r.descripcion].filter(Boolean).join(' · ')], ['Tipo', [r.tipo, cap(r)].filter(Boolean).join(' · ')], ['Fabricación', fmtMonth(r.fecha_fabricacion)], ['Venc. carga', fmtMonth(r.venc_carga)], ['Venc. P.H.', fmtMonth(r.venc_prueba_hidr)], ['Presión', r.estado_presion]] }),
     form: () => [
       { group: 'Control', fields: [
         { name: 'sucursal_id', label: 'Sucursal', type: 'select', options: sucOptions, required: true },
@@ -186,6 +193,7 @@ const CONTROLS = {
         { name: 'tipo', label: 'Tipo de matafuego', type: 'select', options: () => cat('mf_tipo') },
         { name: 'capacidad', label: 'Capacidad', type: 'number', step: '0.1', min: '0' },
         { name: 'unidad', label: 'Unidad', type: 'select', options: () => en('mf_unidad') },
+        { name: 'fecha_fabricacion', label: 'Fecha de fabricación', type: 'month', hint: 'Dato del equipo (no del control). Mes y año.' },
       ] },
       { group: 'Ubicación', fields: [
         { name: 'zona', label: 'Zona', type: 'select', options: () => cat('mf_zona') },
@@ -210,6 +218,7 @@ const CONTROLS = {
       { name: 'tipo', label: 'Tipo', type: 'select', options: () => cat('mf_tipo') },
       { name: 'capacidad', label: 'Cap.', type: 'number', step: '0.1' },
       { name: 'unidad', label: 'Unid.', type: 'select', options: () => en('mf_unidad') },
+      { name: 'fecha_fabricacion', label: 'Fabricación', type: 'month' },
       { name: 'fecha_prueba_hidr', label: 'Prueba hidr.', type: 'month' },
       { name: 'venc_prueba_hidr', label: 'Venc. P.H.', type: 'month' },
       { name: 'fecha_ultima_carga', label: 'Últ. carga', type: 'month' },
@@ -408,15 +417,34 @@ function lightComponents(r) {
   document.getElementById('catalogBtn').style.display = meta.can_manage ? 'inline-flex' : 'none';
   renderControlCards();
   wireStatic();
-  const requested = new URLSearchParams(location.search).get('control');
-  if (CONTROLS[requested]) selectControl(requested);
+  const qs = new URLSearchParams(location.search);
+  const requested = qs.get('control');
+  if (CONTROLS[requested]) {
+    for (const [k, v] of qs.entries()) if (k !== 'control' && v) initialFilters[k] = v;
+    selectControl(requested);
+    initialFilters = {};
+    if (Object.keys(filterValues()).length) {
+      document.getElementById('ctlFilters').classList.add('open');
+      document.getElementById('filtersBtn').setAttribute('aria-pressed', 'true');
+    }
+  }
 })();
+
+// Ronda 22, puntos 8 y 9: las tarjetas muestran un ícono de cada control en
+// lugar del texto descriptivo debajo del título.
+const CTL_SVG = (d) => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const CTL_ICONS = {
+  matafuegos: CTL_SVG('<path d="M9 7h6v13a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1V7z"/><path d="M10 7V4h4v3"/><path d="M14 4h3l2 2"/><path d="M9 12h6"/>'),
+  handys: CTL_SVG('<rect x="7" y="7" width="10" height="14" rx="2"/><path d="M10 7V2"/><path d="M10 11h4M10 14h4"/><circle cx="12" cy="18" r=".6"/>'),
+  maquinarias: CTL_SVG('<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>'),
+  luces: CTL_SVG('<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.4 1 1.1 1 1.8V16h5v-.3c0-.7.4-1.4 1-1.8A6 6 0 0 0 12 3z"/>'),
+};
 
 function renderControlCards() {
   document.getElementById('ctlCards').innerHTML = Object.values(CONTROLS).map((c) => `
     <button type="button" class="ctl-card" data-control="${c.key}" aria-pressed="false">
       <span class="ctl-card-title">${escapeHtml(c.short)}</span>
-      <span class="ctl-card-sub">${escapeHtml(c.sub)}</span>
+      <span class="ctl-card-icon" aria-hidden="true">${CTL_ICONS[c.key] || ''}</span>
     </button>`).join('');
   document.querySelectorAll('.ctl-card').forEach((b) => b.addEventListener('click', () => selectControl(b.dataset.control)));
 }
@@ -432,7 +460,7 @@ function wireStatic() {
   document.getElementById('formSaveBtn').addEventListener('click', withButtonLoading(document.getElementById('formSaveBtn'), 'Guardando…', saveForm));
   document.getElementById('rondaCancelBtn').addEventListener('click', closeRonda);
   document.getElementById('rondaLoadBtn').addEventListener('click', withButtonLoading(document.getElementById('rondaLoadBtn'), 'Cargando…', loadRondaBase));
-  document.getElementById('rondaAddRowBtn').addEventListener('click', () => { addRondaRow({}); updateRondaCount(); });
+  document.getElementById('rondaAddRowBtn').addEventListener('click', () => { addRondaRow({}, { focus: true }); updateRondaCount(); });
   document.getElementById('rondaSaveBtn').addEventListener('click', withButtonLoading(document.getElementById('rondaSaveBtn'), 'Guardando…', saveRonda));
   document.getElementById('rondaSucursal').addEventListener('change', () => { renderRondaHead(); document.querySelector('#rondaTable tbody').innerHTML = ''; addRondaRow({}); updateRondaCount(); });
   document.getElementById('catalogBtn').addEventListener('click', openCatalogs);
@@ -456,8 +484,11 @@ function selectControl(key) {
   document.getElementById('ctlSection').style.display = 'block';
   document.getElementById('ctlPickHint').style.display = 'none';
   document.getElementById('ctlTitle').textContent = current.title;
-  document.getElementById('ctlHelp').textContent = current.help;
   document.getElementById('rondaBtn').style.display = current.ronda ? 'inline-flex' : 'none';
+  // Ronda 22, punto 5.2: en Matafuegos el único botón de carga es
+  // "Nuevo control de sucursal" (y pasa a ser el principal).
+  document.getElementById('newBtn').style.display = current.rondaOnly ? 'none' : 'inline-flex';
+  document.getElementById('rondaBtn').classList.toggle('secondary', !current.rondaOnly);
   document.getElementById('handyViewToggle').style.display = key === 'handys' ? 'inline-flex' : 'none';
   document.getElementById('newBtn').textContent = key === 'handys' ? '+ Nuevo movimiento' : key === 'maquinarias' ? '+ Nueva intervención' : '+ Nuevo registro';
   document.title = `${current.short} · Controles · Cine Gestión`;
@@ -469,20 +500,31 @@ function selectControl(key) {
 // ---------------------------------------------------------------------
 // Filtros
 // ---------------------------------------------------------------------
-function optionsHtml(options, value, { empty = 'Todos', noEmpty = false } = {}) {
-  const opts = (typeof options === 'function' ? options() : options) || [];
+// Ronda 22, punto 5.3: en los formularios solo se ofrecen los valores
+// ACTIVOS de cada lista. Un valor desactivado aparece únicamente si es el
+// que YA tiene el registro que se está editando (para no perderlo); en un
+// registro nuevo no se puede elegir. Los filtros (búsqueda de históricos)
+// sí siguen mostrando los desactivados (forFilter).
+function optionsHtml(options, value, { empty = 'Todos', noEmpty = false, forFilter = false } = {}) {
+  const all = (typeof options === 'function' ? options() : options) || [];
+  const cur = String(value ?? '');
+  const opts = all.filter((o) => !o.inactive || forFilter || (cur !== '' && String(o.value) === cur));
   return (noEmpty ? '' : `<option value="">${escapeHtml(empty)}</option>`)
-    + opts.map((o) => `<option value="${escapeHtml(o.value)}" ${String(o.value) === String(value ?? '') ? 'selected' : ''}>${escapeHtml(o.label)}${o.inactive ? ' (desactivado)' : ''}</option>`).join('');
+    + opts.map((o) => `<option value="${escapeHtml(o.value)}" ${String(o.value) === cur ? 'selected' : ''}>${escapeHtml(o.label)}${o.inactive ? ' (desactivado)' : ''}</option>`).join('');
 }
 
+// Ronda 22, punto 5.7: un aviso de vencimiento abre Controles ya filtrado
+// (?control=matafuegos&sucursal_id=…&numero=… / estado_carga=…). Se usan
+// una sola vez, al entrar; después los filtros se manejan como siempre.
+let initialFilters = {};
 function renderFilters() {
   const bar = document.getElementById('ctlFilters');
   const defs = current.filters();
   bar.innerHTML = defs.map((f) => `
     <div class="field${f.grow ? ' grow' : ''}">
       <label for="f_${f.name}">${escapeHtml(f.label)}</label>
-      ${f.type === 'select' ? `<select id="f_${f.name}" data-filter="${f.name}">${optionsHtml(f.options, '')}</select>`
-        : `<input id="f_${f.name}" data-filter="${f.name}" type="${f.type === 'search' ? 'search' : f.type}" ${f.type === 'search' ? 'autocomplete="off"' : ''} />`}
+      ${f.type === 'select' ? `<select id="f_${f.name}" data-filter="${f.name}">${optionsHtml(f.options, initialFilters[f.name] || '', { forFilter: true })}</select>`
+        : `<input id="f_${f.name}" data-filter="${f.name}" type="${f.type === 'search' ? 'search' : f.type}" value="${escapeHtml(initialFilters[f.name] || '')}" autocomplete="off" />`}
     </div>`).join('') + `
     <div class="field"><label>&nbsp;</label><button class="btn secondary small" id="clearFiltersBtn" type="button">Limpiar filtros</button></div>`;
   const reload = () => { page = 1; loadRows(); };
@@ -528,7 +570,8 @@ async function loadRows() {
     </div>`;
   }).join('');
   if (data.total === 0) {
-    showEmpty(n ? '<strong>Sin resultados</strong>Ningún registro coincide con los filtros.' : `<strong>Todavía no hay registros</strong>Cargá el primero con "${escapeHtml(document.getElementById('newBtn').textContent.replace('+ ', ''))}".`);
+    showEmpty(n ? '<strong>Sin resultados</strong>Ningún registro coincide con los filtros.<div class="mt-8"><button type="button" class="btn secondary small" id="emptyClearFiltersBtn">Limpiar filtros</button></div>' : `<strong>Todavía no hay registros</strong>Cargá el primero con "${escapeHtml((current.rondaOnly ? document.getElementById('rondaBtn') : document.getElementById('newBtn')).textContent.replace('+ ', ''))}".`);
+    document.getElementById('emptyClearFiltersBtn')?.addEventListener('click', () => document.getElementById('clearFiltersBtn').click());
   } else {
     document.getElementById('ctlEmpty').style.display = 'none';
   }
@@ -545,7 +588,7 @@ function showEmpty(html) {
 // Detalle (panel lateral)
 // ---------------------------------------------------------------------
 const DETAIL_FIELDS = {
-  matafuegos: [['Sucursal', 'sucursal_name'], ['Fecha de control', (r) => (r.fecha_control ? fmtDate(r.fecha_control) : '')], ['N° de matafuego', 'numero'], ['Tipo', 'tipo'], ['Capacidad', cap],
+  matafuegos: [['Sucursal', 'sucursal_name'], ['Fecha de control', (r) => (r.fecha_control ? fmtDate(r.fecha_control) : '')], ['N° de matafuego', 'numero'], ['Tipo', 'tipo'], ['Capacidad', cap], ['Fecha de fabricación', (r) => fmtMonth(r.fecha_fabricacion)],
     ['Zona', 'zona'], ['Descripción de la ubicación', 'descripcion'], ['Prueba hidráulica', (r) => fmtMonth(r.fecha_prueba_hidr)], ['Vencimiento P.H.', (r) => fmtMonth(r.venc_prueba_hidr)],
     ['Última carga', (r) => fmtMonth(r.fecha_ultima_carga)], ['Vencimiento de carga', (r) => fmtMonth(r.venc_carga)], ['Situación', 'situacion'], ['Estado de presión', 'estado_presion'], ['Observaciones', 'observaciones']],
   handys: [['Código', 'codigo'], ['Tipo', (r) => HANDY_TIPO_LABEL[r.tipo] || r.tipo], ['Marca / modelo', 'marca_modelo'], ['Movimiento', 'tipo_movimiento'], ['Fecha', (r) => (r.fecha ? fmtDate(r.fecha) : '')],
@@ -772,7 +815,10 @@ function renderRondaHead() {
   const sucId = document.getElementById('rondaSucursal').value;
   document.querySelector('#rondaTable thead').innerHTML = `<tr>${rondaColumnsFor(sucId).map((c) => `<th>${escapeHtml(c.label)}${c.required ? '<span class="req" aria-hidden="true">*</span>' : ''}</th>`).join('')}<th class="remove-col"><span class="visually-hidden">Quitar</span></th></tr>`;
 }
-function addRondaRow(values) {
+// Ronda 22, punto 5.4: al agregar una fila, el cursor va directo al
+// N° de matafuego de ESA fila (la nueva, nunca una anterior). Enter en
+// cualquier campo de la última fila agrega otra y sigue la carga.
+function addRondaRow(values, { focus = false } = {}) {
   const sucId = document.getElementById('rondaSucursal').value;
   const tr = document.createElement('tr');
   const n = document.querySelectorAll('#rondaTable tbody tr').length + 1;
@@ -786,6 +832,25 @@ function addRondaRow(values) {
   tr.querySelector('.icon-btn').addEventListener('click', () => { tr.remove(); updateRondaCount(); });
   tr.querySelectorAll('.upper-input').forEach((el) => el.addEventListener('blur', () => { el.value = el.value.replace(/\s+/g, ' ').trim().toLocaleUpperCase('es-AR'); }));
   document.querySelector('#rondaTable tbody').appendChild(tr);
+  tr.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.target.tagName === 'BUTTON') return;
+    e.preventDefault();
+    const rows = document.querySelectorAll('#rondaTable tbody tr');
+    if (rows[rows.length - 1] === tr) { addRondaRow({}, { focus: true }); updateRondaCount(); }
+    else {
+      const next = tr.nextElementSibling && tr.nextElementSibling.querySelector('input, select');
+      if (next) next.focus();
+    }
+  });
+  if (current.key === 'matafuegos') {
+    const num = tr.querySelector('[data-name="numero"]');
+    num.addEventListener('input', markRondaDuplicates);
+    num.addEventListener('blur', markRondaDuplicates);
+  }
+  if (focus) {
+    const first = tr.querySelector('[data-name="numero"]') || tr.querySelector('input, select');
+    if (first) { first.focus(); first.scrollIntoView({ block: 'nearest' }); }
+  }
   if (current.key === 'matafuegos') {
     // Vencimientos sugeridos también en cada fila.
     const pairs = [['fecha_prueba_hidr', 'venc_prueba_hidr', 60], ['fecha_ultima_carga', 'venc_carga', 12]];
@@ -795,6 +860,23 @@ function addRondaRow(values) {
       base.addEventListener('change', () => { const s = addMonthsToMonthInput(base.value, m); if (s && !target.value) target.value = s; });
     }
   }
+}
+// Ronda 22, punto 5.5: el mismo N° de matafuego no puede repetirse en un
+// mismo control (se marca en rojo mientras se carga). Lo ya guardado para
+// esa fecha y sucursal lo controla el servidor al guardar.
+function normNumero(v) { return String(v || '').replace(/\s+/g, ' ').trim().toLocaleUpperCase('es-AR'); }
+function markRondaDuplicates() {
+  if (!current || current.key !== 'matafuegos') return [];
+  const inputs = [...document.querySelectorAll('#rondaTable tbody [data-name="numero"]')];
+  const count = new Map();
+  inputs.forEach((el) => { const k = normNumero(el.value); if (k) count.set(k, (count.get(k) || 0) + 1); });
+  const dups = new Set([...count].filter(([, c]) => c > 1).map(([k]) => k));
+  inputs.forEach((el) => {
+    const isDup = dups.has(normNumero(el.value));
+    el.setAttribute('aria-invalid', String(isDup));
+    el.title = isDup ? 'Este N° de matafuego está repetido en este control' : '';
+  });
+  return [...dups];
 }
 function updateRondaCount() {
   const n = document.querySelectorAll('#rondaTable tbody tr').length;
@@ -807,7 +889,10 @@ function openRonda() {
   document.getElementById('rondaFecha').value = meta.today;
   document.getElementById('rondaTitle').textContent = `Nuevo control de sucursal · ${current.short}`;
   document.getElementById('rondaError').textContent = '';
-  document.getElementById('rondaInfo').textContent = 'Elegí la sucursal y tocá "Cargar lista del último control": se precargan los equipos para que solo actualices lo que cambió. No se guarda nada hasta que toques "Guardar control".';
+  document.getElementById('rondaInfo').textContent = current.key === 'matafuegos'
+    ? 'Cargá uno o varios matafuegos. Para revisar toda la sucursal, tocá "Cargar lista del último control" y actualizá solo lo que cambió.'
+    : 'Tocá "Cargar lista del último control" para precargar los equipos y actualizá solo lo que cambió.';
+  document.getElementById('rondaKbdHint').style.display = '';
   document.getElementById('rondaModal').dataset.requestToken = genIdempotencyKey();
   renderRondaHead();
   document.querySelector('#rondaTable tbody').innerHTML = '';
@@ -832,8 +917,22 @@ async function loadRondaBase() {
       document.getElementById('rondaInfo').textContent = `${sucName(sucId)} todavía no tiene controles cargados: completá las filas a mano.`;
       addRondaRow({});
     } else {
-      document.getElementById('rondaInfo').textContent = `Se precargaron ${base.rows.length} fila(s) del control del ${fmtDate(base.fecha_base)}. Actualizá lo que cambió, agregá o quitá filas y guardá.`;
-      base.rows.forEach((r) => addRondaRow(r));
+      // Ronda 22, punto 5.3: si el control anterior usaba un valor que hoy
+      // está desactivado en la lista, no se arrastra al control nuevo.
+      const cols = rondaColumnsFor(sucId).filter((c) => c.type === 'select');
+      let cleared = 0;
+      const rows = base.rows.map((r) => {
+        const o = { ...r };
+        for (const c of cols) {
+          if (o[c.name] === null || o[c.name] === undefined || o[c.name] === '') continue;
+          const opt = (c.options(sucId) || []).find((x) => String(x.value) === String(o[c.name]));
+          if (opt && opt.inactive) { o[c.name] = ''; cleared += 1; }
+        }
+        return o;
+      });
+      document.getElementById('rondaInfo').textContent = `Se precargaron ${rows.length} fila(s) del control del ${fmtDate(base.fecha_base)}. Actualizá lo que cambió, agregá o quitá filas y guardá.`
+        + (cleared ? ` ${cleared} valor(es) que hoy están desactivados en las listas quedaron vacíos: completalos.` : '');
+      rows.forEach((r) => addRondaRow(r));
     }
     updateRondaCount();
   } catch (err) { errorEl.textContent = err.message; }
@@ -853,6 +952,12 @@ async function saveRonda() {
     return o;
   }).filter((o) => Object.values(o).some((v) => String(v || '').trim()));
   if (!rows.length) { errorEl.textContent = 'Agregá al menos una fila.'; return; }
+  const dupNums = markRondaDuplicates();
+  if (dupNums.length) {
+    errorEl.textContent = `El matafuego N° ${dupNums.join(', ')} está cargado más de una vez en este control. Dejá una sola fila por matafuego.`;
+    document.querySelector('#rondaTable tbody [aria-invalid="true"]')?.focus();
+    return;
+  }
   for (let i = 0; i < rows.length; i++) {
     for (const c of cols) {
       if (c.required && !String(rows[i][c.name] || '').trim()) { errorEl.textContent = `Fila ${i + 1}: ${c.label} es obligatorio.`; return; }

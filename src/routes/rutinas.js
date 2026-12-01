@@ -91,6 +91,33 @@ function addDaysUTC(d, n) {
   copy.setUTCDate(copy.getUTCDate() + n);
   return copy;
 }
+// ---------------------------------------------------------------------
+// Ronda 22, punto 7.7: "día operativo" de Rutinas.
+//
+// El turno noche termina a las 02:00, así que una rutina del lunes se puede
+// completar hasta las 02:00 del martes y sigue contando como del LUNES
+// operativo. Además, "hoy" se calcula en hora de ARGENTINA: antes se usaba
+// la fecha UTC del servidor, que cambia de día a las 21:00 de Argentina —
+// a partir de esa hora las rutinas del día ya se daban por vencidas (no
+// hechas / pasadas al día de respaldo) aunque el turno siguiera abierto.
+//
+// Se usa en todo lo que en Rutinas significa "hoy": generación y cierre
+// de instancias vencidas (settleStaleInstances), qué semana es "esta
+// semana", y la validación de las acciones de campo. No afecta a otros
+// módulos.
+// ---------------------------------------------------------------------
+const RUTINA_DAY_CLOSE_HOUR = 2;
+const RUTINA_TZ = 'America/Argentina/Buenos_Aires';
+function operationalTodayStr(now = new Date()) {
+  const shifted = new Date(now.getTime() - RUTINA_DAY_CLOSE_HOUR * 60 * 60 * 1000);
+  return new Intl.DateTimeFormat('en-CA', { timeZone: RUTINA_TZ }).format(shifted);
+}
+function isIsoDate(str) {
+  if (typeof str !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(str)) return false;
+  const d = parseDateUTC(str);
+  return !!d && toDateStr(d) === str;
+}
+
 // Jueves (weekday 4) de la semana que contiene `d`. La semana de Rutinas
 // va de jueves a miércoles.
 function startOfRutinaWeekUTC(d) {
@@ -328,7 +355,7 @@ async function ensureInstancesForTemplate(tpl, toStr, fromStrOverride) {
 const FUTURE_UNFINISHED_STATUSES = ['pendiente', 'asignada', 'en_curso', 'reprogramada', 'rehacer'];
 
 async function propagateTemplateEditToFutureInstances(templateId, tpl) {
-  const todayStr = toDateStr(new Date());
+  const todayStr = operationalTodayStr();
   const placeholders = FUTURE_UNFINISHED_STATUSES.map(() => '?').join(',');
   const futureInstances = await db.all(
     `SELECT * FROM rutina_instances WHERE template_id = ? AND scheduled_date >= ? AND status IN (${placeholders})`,
@@ -409,6 +436,27 @@ async function batchInsertHistory(rows) {
     const params = rowsChunk.flatMap((r) => [r.instanceId, r.changedBy ?? null, r.oldStatus ?? null, r.newStatus, r.note ?? null]);
     await db.run(`INSERT INTO rutina_instance_history (instance_id, changed_by, old_status, new_status, note) VALUES ${valuesSql}`, params);
   }
+}
+
+// Ronda 22, punto 7.5: estados en los que una instancia sigue "abierta" para
+// el trabajo de campo. 'reprogramada' faltaba en iniciar/terminar/checklist:
+// una rutina reprogramada a otro día no se podía marcar como realizada en
+// el día de destino.
+const FIELD_ACTIVE_STATUSES = ['pendiente', 'asignada', 'en_curso', 'rehacer', 'reprogramada'];
+
+// Antes de una acción de campo se aplica el cierre del día operativo (una
+// sola vez por día, ver ensureRutinasUpToDate) y se vuelve a leer la
+// instancia: así, pasadas las 02:00, una rutina del día anterior que nadie
+// terminó ya está "no hecha" (o pasada a su día de respaldo) y no se puede
+// marcar como realizada fuera de horario.
+async function refreshInstanceForFieldAction(instId) {
+  await ensureRutinasUpToDate(operationalTodayStr());
+  return db.get('SELECT * FROM rutina_instances WHERE id = ?', [instId]);
+}
+function closedDayMessage(inst) {
+  return inst.status === 'no_hecha'
+    ? 'El plazo para esta rutina venció (se podía completar hasta las 02:00 del día siguiente). Quedó como "No hecha"; si hace falta, reprogramala.'
+    : 'Esta rutina no se puede modificar en su estado actual';
 }
 
 // Punto B2: una instancia vencida (scheduled_date ya pasó) sin terminar se
@@ -509,7 +557,7 @@ async function settleStaleInstances(todayStr) {
 // en el calendario sin esperar a mañana.
 async function triggerInstanceGenerationForTemplate(tpl) {
   if (!tpl.active) return;
-  const todayStr = toDateStr(new Date());
+  const todayStr = operationalTodayStr();
   const state = await db.get('SELECT * FROM rutina_generation_state WHERE id = 1');
   const defaultHorizon = toDateStr(addDaysUTC(parseDateUTC(todayStr), 60));
   const horizon = state && state.horizon_to && state.horizon_to > defaultHorizon ? state.horizon_to : defaultHorizon;
@@ -538,7 +586,7 @@ async function triggerInstanceGenerationForTemplate(tpl) {
 // dispare una generación de años hacia adelante.
 const MAX_HORIZON_DAYS = 400;
 async function ensureRutinasUpToDate(toStrAtLeast) {
-  const todayStr = toDateStr(new Date());
+  const todayStr = operationalTodayStr();
   const maxAllowed = toDateStr(addDaysUTC(parseDateUTC(todayStr), MAX_HORIZON_DAYS));
   const requestedTo = toStrAtLeast && toStrAtLeast > todayStr ? toStrAtLeast : todayStr;
   const boundedTo = requestedTo > maxAllowed ? maxAllowed : requestedTo;
@@ -1095,7 +1143,7 @@ function register(router) {
       await db.run('DELETE FROM rutina_template_items WHERE template_id = ? AND version = ?', [tpl.id, 'B']);
     }
     const savedTpl = await db.get('SELECT * FROM rutina_templates WHERE id = ?', [tpl.id]);
-    const todayStr = toDateStr(new Date());
+    const todayStr = operationalTodayStr();
     // Ronda 13, punto 4: ORDEN importa --
     //  1) recalcular primero: borra las instancias futuras no terminadas
     //     que la plantilla GUARDADA (frecuencia/días/paridad/fecha de
@@ -1238,7 +1286,7 @@ function register(router) {
     const tpl = await db.get('SELECT * FROM rutina_templates WHERE id = ?', [req.params.id]);
     if (!tpl) { res.json({ error: 'Plantilla no encontrada' }, 404); return; }
     if (!(await sucursalAllowedForTemplates(user, tpl.sucursal_id))) { res.json({ error: 'No tenés acceso a esta plantilla' }, 403); return; }
-    const todayStr = toDateStr(new Date());
+    const todayStr = operationalTodayStr();
     const toRemove = await futureUnfinishedInstancesFor(tpl.id, todayStr);
     const ids = toRemove.map((r) => r.id);
     const linkedTasks = await linkedTasksForInstances(ids);
@@ -1254,7 +1302,7 @@ function register(router) {
     if (!(await sucursalAllowedForTemplates(user, tpl.sucursal_id))) { res.json({ error: 'No tenés acceso a esta plantilla' }, 403); return; }
     // Ronda 10, punto 2: mismo criterio que PATCH, más arriba.
     if (!canEditTemplate(tpl, user)) { res.json({ error: 'Solo quien creó esta rutina (o Administración General) puede eliminarla' }, 403); return; }
-    const todayStr = toDateStr(new Date());
+    const todayStr = operationalTodayStr();
     const { removedInstances, removedLinkedTasks } = await removeFutureUnfinishedInstances(tpl.id, todayStr);
     await db.run('UPDATE rutina_templates SET deleted = 1, active = 0 WHERE id = ?', [tpl.id]);
     res.json({ ok: true, removed_future_instances: removedInstances, removed_linked_tasks: removedLinkedTasks });
@@ -1287,8 +1335,8 @@ function register(router) {
     const user = requireAuth(req, res);
     if (!user) return;
     if (!isManager(user.role)) { res.json({ error: 'No tenés acceso a Rutinas' }, 403); return; }
-    const todayStr = toDateStr(new Date());
-    const from = req.query.from || toDateStr(startOfRutinaWeekUTC(new Date()));
+    const todayStr = operationalTodayStr();
+    const from = req.query.from || toDateStr(startOfRutinaWeekUTC(parseDateUTC(operationalTodayStr())));
     const to = req.query.to || toDateStr(addDaysUTC(parseDateUTC(from), 6));
     await ensureRutinasUpToDate(to > todayStr ? to : todayStr);
 
@@ -1343,7 +1391,7 @@ function register(router) {
     const user = requireAuth(req, res);
     if (!user) return;
     if (!isManager(user.role)) { res.json({ error: 'No tenés acceso a Rutinas' }, 403); return; }
-    const todayStr = toDateStr(new Date());
+    const todayStr = operationalTodayStr();
     await ensureRutinasUpToDate(todayStr);
     // Ronda 11, punto 1: mismo filtro que GET /instances, ver comentario ahí.
     const clauses = ['scheduled_date = ?', 'template_id NOT IN (SELECT id FROM rutina_templates WHERE deleted = 1)'];
@@ -1534,7 +1582,9 @@ function register(router) {
     const inst = await db.get('SELECT * FROM rutina_instances WHERE id = ?', [req.params.id]);
     if (!inst) { res.json({ error: 'Instancia no encontrada' }, 404); return; }
     if (!(await canDoFieldWork(user, inst))) { res.json({ error: 'No tenés acceso a esta rutina' }, 403); return; }
-    if (!['asignada', 'rehacer', 'pendiente'].includes(inst.status)) { res.json({ error: 'Esta rutina no se puede empezar en su estado actual' }, 400); return; }
+    const fresh = await refreshInstanceForFieldAction(inst.id);
+    if (!['asignada', 'rehacer', 'pendiente', 'reprogramada'].includes(fresh.status)) { res.json({ error: fresh.status === 'no_hecha' ? closedDayMessage(fresh) : 'Esta rutina no se puede empezar en su estado actual' }, 400); return; }
+    Object.assign(inst, fresh);
     await db.run('UPDATE rutina_instances SET status = ?, started_at = ? WHERE id = ?', ['en_curso', new Date().toISOString(), inst.id]);
     await logHistory(inst.id, user.id, inst.status, 'en_curso', null);
     res.json({ ok: true });
@@ -1601,7 +1651,9 @@ function register(router) {
     const inst = await db.get('SELECT * FROM rutina_instances WHERE id = ?', [req.params.id]);
     if (!inst) { res.json({ error: 'Instancia no encontrada' }, 404); return; }
     if (!(await canDoFieldWork(user, inst))) { res.json({ error: 'No tenés acceso a esta rutina' }, 403); return; }
-    if (!['asignada', 'en_curso', 'rehacer', 'pendiente'].includes(inst.status)) { res.json({ error: 'Esta rutina no se puede marcar como realizada en su estado actual' }, 400); return; }
+    const fresh = await refreshInstanceForFieldAction(inst.id);
+    if (!FIELD_ACTIVE_STATUSES.includes(fresh.status)) { res.json({ error: fresh.status === 'no_hecha' ? closedDayMessage(fresh) : 'Esta rutina no se puede marcar como realizada en su estado actual' }, 400); return; }
+    Object.assign(inst, fresh);
     const { photo_data_url, comment } = req.body || {};
     const result = await marcarInstanciaRealizada(inst, user, { photoDataUrl: photo_data_url, comment });
     if (result.error) { res.json({ error: result.error }, 400); return; }
@@ -1671,23 +1723,15 @@ function register(router) {
     res.json({ ok: true });
   });
 
-  // Parcial (quien hace el trabajo de campo, o Gerencia/Supervisor) — se
-  // hizo una parte, no se puede terminar hoy; requiere nota.
+  // Ronda 22, punto 7.6: se ELIMINA la opción "Parcial con nota". El
+  // endpoint queda respondiendo 410 para que ningún cliente viejo (o una
+  // llamada directa a la API) pueda volver a usarla. Las instancias que ya
+  // quedaron en estado 'parcial' se conservan tal cual (historial) y se
+  // siguen mostrando y contando como antes.
   router.patch('/api/rutinas/instances/:id/parcial', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
-    const inst = await db.get('SELECT * FROM rutina_instances WHERE id = ?', [req.params.id]);
-    if (!inst) { res.json({ error: 'Instancia no encontrada' }, 404); return; }
-    const canManage = isManager(user.role) && (await canManagerAccessSucursal(user, inst.sucursal_id));
-    if (!canManage && !(await canDoFieldWork(user, inst))) { res.json({ error: 'No tenés acceso a esta rutina' }, 403); return; }
-    const { note } = req.body || {};
-    if (!note || !note.trim()) { res.json({ error: 'Contá qué parte quedó pendiente' }, 400); return; }
-    await db.run('UPDATE rutina_instances SET status = ?, partial_note = ? WHERE id = ?', ['parcial', note.trim(), inst.id]);
-    await logHistory(inst.id, user.id, inst.status, 'parcial', note.trim());
-    // Ronda 14, punto 3: mismo criterio que "rehacer" más arriba -- la nota
-    // de "parcial" también queda en la lista de comentarios, marcada como tal.
-    await db.run('INSERT INTO rutina_instance_comments (instance_id, user_id, body, kind) VALUES (?, ?, ?, ?)', [inst.id, user.id, note.trim(), 'parcial']);
-    res.json({ ok: true });
+    res.json({ error: 'La opción "Parcial con nota" ya no existe. Marcala como realizada (con un comentario si quedó algo pendiente) o reprogramala.' }, 410);
   });
 
   // Reprogramar manualmente (Gerencia/Supervisor) — además de la
@@ -1699,9 +1743,22 @@ function register(router) {
     if (!inst) { res.json({ error: 'Instancia no encontrada' }, 404); return; }
     if (!isManager(user.role) || !(await canManagerAccessSucursal(user, inst.sucursal_id))) { res.json({ error: 'No tenés acceso a esta rutina' }, 403); return; }
     const { new_date, note } = req.body || {};
+    // Ronda 22, punto 7.5: la fecha se valida (antes se guardaba cualquier
+    // texto, p.ej. "15/12/2026", y la rutina desaparecía del calendario
+    // porque ninguna celda coincidía con esa "fecha").
     if (!new_date) { res.json({ error: 'Elegí la nueva fecha' }, 400); return; }
+    if (!isIsoDate(new_date)) { res.json({ error: 'La nueva fecha no es válida' }, 400); return; }
+    const todayOp = operationalTodayStr();
+    if (new_date < todayOp) { res.json({ error: 'No se puede reprogramar a una fecha que ya pasó' }, 400); return; }
+    if (new_date === inst.scheduled_date) { res.json({ error: 'La rutina ya está programada para ese día' }, 400); return; }
+    const REPROGRAMMABLE = ['pendiente', 'asignada', 'en_curso', 'rehacer', 'reprogramada', 'no_hecha'];
+    if (!REPROGRAMMABLE.includes(inst.status)) { res.json({ error: 'Esta rutina ya fue completada: no se puede reprogramar' }, 400); return; }
+    // Se actualiza la MISMA instancia (no se duplica): conserva su id,
+    // plantilla, checklist, asignación, comentarios e historial. La fecha
+    // original sigue guardada en original_scheduled_date.
     await db.run('UPDATE rutina_instances SET status = ?, scheduled_date = ? WHERE id = ?', ['reprogramada', new_date, inst.id]);
-    await logHistory(inst.id, user.id, inst.status, 'reprogramada', note || null);
+    const moveNote = `Reprogramada del ${inst.scheduled_date} al ${new_date}${note && String(note).trim() ? ` — ${String(note).trim()}` : ''}`;
+    await logHistory(inst.id, user.id, inst.status, 'reprogramada', moveNote);
     // Ronda 9, punto 2: reprogramar actualiza la fecha de vencimiento de la
     // tarea vinculada (si tiene una) — nunca crea ni borra la tarea.
     const linkedTask = await getLinkedTask(inst.id);
@@ -1719,7 +1776,9 @@ function register(router) {
     if (!item) { res.json({ error: 'Ítem no encontrado' }, 404); return; }
     const inst = await db.get('SELECT * FROM rutina_instances WHERE id = ?', [item.instance_id]);
     if (!(await canDoFieldWork(user, inst))) { res.json({ error: 'No tenés acceso a esta rutina' }, 403); return; }
-    if (!['asignada', 'en_curso', 'rehacer', 'pendiente'].includes(inst.status)) { res.json({ error: 'Esta rutina ya no se puede modificar' }, 400); return; }
+    const fresh = await refreshInstanceForFieldAction(inst.id);
+    if (!FIELD_ACTIVE_STATUSES.includes(fresh.status)) { res.json({ error: closedDayMessage(fresh) }, 400); return; }
+    Object.assign(inst, fresh);
     const { completed } = req.body || {};
     await db.run('UPDATE rutina_instance_items SET completed = ? WHERE id = ?', [completed ? 1 : 0, item.id]);
 
@@ -1772,79 +1831,107 @@ function register(router) {
   // =====================================================================
   // Exportar resumen semanal a Excel (punto B3, reutiliza xlsx-writer.js).
   // =====================================================================
+  // Ronda 22, punto 7.3: la descarga se centralizó en Reportes (módulo
+  // "rutinas", ver routes/reports.js). Este endpoint se conserva por
+  // compatibilidad y usa exactamente el mismo armado de hojas.
   router.get('/api/rutinas/export', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
     if (!isManager(user.role)) { res.json({ error: 'No tenés acceso a Rutinas' }, 403); return; }
-    const from = req.query.from || toDateStr(startOfRutinaWeekUTC(new Date()));
-    const to = req.query.to || toDateStr(addDaysUTC(parseDateUTC(from), 6));
-    await ensureRutinasUpToDate(to);
-    const clauses = ['scheduled_date >= ?', 'scheduled_date <= ?'];
-    const params = [from, to];
-    // Ronda 15, punto 1: isSucursalUnrestricted() en vez de isUnrestricted()
-    // -- Gerente de Operaciones exporta solo sus sucursales.
-    if (!roles.isSucursalUnrestricted(user.role)) {
-      const allowed = await userSucursalIds(user.id);
-      if (allowed.length === 0) { res.json({ error: 'No tenés sucursales asignadas' }, 400); return; }
-      clauses.push(`sucursal_id IN (${allowed.map(() => '?').join(',')})`);
-      params.push(...allowed);
-    } else if (req.query.sucursal_id) {
-      clauses.push('sucursal_id = ?'); params.push(Number(req.query.sucursal_id));
-    }
-    const instances = await db.all(`SELECT ${INSTANCE_LIST_COLUMNS} FROM rutina_instances WHERE ${clauses.join(' AND ')} ORDER BY scheduled_date, sucursal_id`, params);
-    await attachExtrasToInstances(instances, user.id);
-    // Ronda 11, punto 1: a diferencia del calendario (GET /instances y
-    // /today, que ocultan toda instancia de una rutina eliminada), el
-    // Excel de resumen semanal SIGUE mostrando las de semanas pasadas tal
-    // cual ya lo hacía -- es el historial de cumplimiento. El único cambio
-    // es marcar con "(eliminada)" el título de las que vienen de una
-    // plantilla ya borrada, para que no parezca que esa rutina sigue vigente.
-    const templateIds = [...new Set(instances.map((i) => i.template_id))];
-    const deletedTemplateIds = new Set();
-    if (templateIds.length > 0) {
-      const deletedRows = await db.all(
-        `SELECT id FROM rutina_templates WHERE deleted = 1 AND id IN (${templateIds.map(() => '?').join(',')})`,
-        templateIds
-      );
-      for (const r of deletedRows) deletedTemplateIds.add(r.id);
-    }
-    // Ronda 14, punto 1: columna "Supervisor a cargo" + una segunda hoja con
-    // el cumplimiento (% validadas) agrupado por ese mismo supervisor --
-    // "Sin asignar" agrupa las instancias sin supervisor a cargo, para que
-    // no se pierdan del resumen.
-    const header = ['Fecha', 'Sucursal', 'Sector', 'Título', 'Responsable', 'Supervisor a cargo', 'Asignado a', 'Estado', 'Checklist', 'Validado por', 'Nota'];
-    const rows = [header, ...instances.map((i) => [
-      i.scheduled_date, i.sucursal_name || '', i.sector,
-      deletedTemplateIds.has(i.template_id) ? `${i.title} (eliminada)` : i.title,
-      i.responsible_type === 'staff' ? 'Staff' : 'Supervisor',
-      i.supervisor_name || '',
-      i.assigned_to_name || '', i.status, `${i.items_done}/${i.items_total}`,
-      i.validated_by_name || '', i.partial_note || '',
-    ])];
-    const bySupervisor = new Map(); // nombre -> { total, validadas }
-    for (const i of instances) {
-      const key = i.supervisor_name || 'Sin asignar';
-      if (!bySupervisor.has(key)) bySupervisor.set(key, { total: 0, validadas: 0 });
-      const entry = bySupervisor.get(key);
-      entry.total += 1;
-      if (i.status === 'validada') entry.validadas += 1;
-    }
-    const complianceHeader = ['Supervisor a cargo', 'Total', 'Validadas', 'Cumplimiento %'];
-    const complianceRows = [complianceHeader, ...[...bySupervisor.entries()]
-      .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([name, entry]) => [
-        name, entry.total, entry.validadas,
-        entry.total > 0 ? Math.round((entry.validadas / entry.total) * 100) : 0,
-      ])];
-    const buf = buildXlsxBuffer([{ name: 'Rutinas', rows }, { name: 'Cumplimiento por supervisor', rows: complianceRows }]);
-    await audit.log(req, { action: 'data_export', targetType: 'rutinas', detail: `exportó Rutinas a Excel (${from} a ${to})` });
+    const result = await buildRutinasReport(user, { from: req.query.from, to: req.query.to, sucursal_id: req.query.sucursal_id });
+    if (result.error) { res.json({ error: result.error }, 400); return; }
+    const buf = buildXlsxBuffer(result.sheets);
+    await audit.log(req, { action: 'data_export', targetType: 'rutinas', detail: `exportó Rutinas a Excel (${result.from} a ${result.to})` });
     res.writeHead(200, {
       'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'Content-Disposition': `attachment; filename="rutinas-${from}-a-${to}.xlsx"`,
+      'Content-Disposition': `attachment; filename="rutinas-${result.from}-a-${result.to}.xlsx"`,
       'Content-Length': buf.length,
     });
     res.end(buf);
   });
 }
 
-module.exports = { register };
+const RUTINA_STATUS_LABEL_ES = {
+  pendiente: 'Sin asignar', asignada: 'Asignada', en_curso: 'En curso', terminada: 'Realizada (falta validar)',
+  validada: 'Validada', rehacer: 'Rehacer', parcial: 'Parcial (histórico)', reprogramada: 'Reprogramada', no_hecha: 'No hecha',
+};
+
+// Hojas del reporte de Rutinas (detalle + cumplimiento por supervisor).
+// Lo usan Reportes (vista en pantalla y Excel) y el endpoint de arriba.
+// Mismo alcance por sucursal que el calendario de Rutinas.
+async function buildRutinasReport(user, { from: fromIn, to: toIn, sucursal_id } = {}) {
+  const valid = (v) => (typeof v === 'string' && isIsoDate(v) ? v : null);
+  const from = valid(fromIn) || toDateStr(startOfRutinaWeekUTC(parseDateUTC(operationalTodayStr())));
+  const to = valid(toIn) || toDateStr(addDaysUTC(parseDateUTC(from), 6));
+  if (to < from) return { error: 'La fecha "hasta" es anterior a "desde"' };
+  await ensureRutinasUpToDate(to);
+  const clauses = ['scheduled_date >= ?', 'scheduled_date <= ?'];
+  const params = [from, to];
+  // Ronda 15, punto 1: isSucursalUnrestricted() en vez de isUnrestricted()
+  // -- Gerente de Operaciones exporta solo sus sucursales.
+  if (!roles.isSucursalUnrestricted(user.role)) {
+    const allowed = await userSucursalIds(user.id);
+    if (allowed.length === 0) return { error: 'No tenés sucursales asignadas' };
+    clauses.push(`sucursal_id IN (${allowed.map(() => '?').join(',')})`);
+    params.push(...allowed);
+    if (sucursal_id && allowed.includes(Number(sucursal_id))) { clauses.push('sucursal_id = ?'); params.push(Number(sucursal_id)); }
+  } else if (sucursal_id) {
+    clauses.push('sucursal_id = ?'); params.push(Number(sucursal_id));
+  }
+  const instances = await db.all(`SELECT ${INSTANCE_LIST_COLUMNS} FROM rutina_instances WHERE ${clauses.join(' AND ')} ORDER BY scheduled_date, sucursal_id`, params);
+  await attachExtrasToInstances(instances, user.id);
+  // Ronda 11, punto 1: a diferencia del calendario (GET /instances y
+  // /today, que ocultan toda instancia de una rutina eliminada), el
+  // Excel de resumen semanal SIGUE mostrando las de semanas pasadas tal
+  // cual ya lo hacía -- es el historial de cumplimiento. El único cambio
+  // es marcar con "(eliminada)" el título de las que vienen de una
+  // plantilla ya borrada, para que no parezca que esa rutina sigue vigente.
+  const templateIds = [...new Set(instances.map((i) => i.template_id))];
+  const deletedTemplateIds = new Set();
+  if (templateIds.length > 0) {
+    const deletedRows = await db.all(
+      `SELECT id FROM rutina_templates WHERE deleted = 1 AND id IN (${templateIds.map(() => '?').join(',')})`,
+      templateIds
+    );
+    for (const r of deletedRows) deletedTemplateIds.add(r.id);
+  }
+  // Ronda 14, punto 1: columna "Supervisor a cargo" + una segunda hoja con
+  // el cumplimiento (% validadas) agrupado por ese mismo supervisor.
+  // Ronda 22: + "Fecha original" (trazabilidad de las reprogramadas) y el
+  // estado en palabras.
+  const header = ['Fecha', 'Fecha original', 'Sucursal', 'Sector', 'Título', 'Responsable', 'Supervisor a cargo', 'Asignado a', 'Estado', 'Checklist', 'Validado por', 'Nota'];
+  const rows = [header, ...instances.map((i) => [
+    i.scheduled_date, i.original_scheduled_date && i.original_scheduled_date !== i.scheduled_date ? i.original_scheduled_date : '',
+    i.sucursal_name || '', i.sector,
+    deletedTemplateIds.has(i.template_id) ? `${i.title} (eliminada)` : i.title,
+    i.responsible_type === 'staff' ? 'Staff' : 'Supervisor',
+    i.supervisor_name || '',
+    i.assigned_to_name || '', RUTINA_STATUS_LABEL_ES[i.status] || i.status, `${i.items_done}/${i.items_total}`,
+    i.validated_by_name || '', i.partial_note || '',
+  ])];
+  const bySupervisor = new Map(); // nombre -> { total, validadas }
+  for (const i of instances) {
+    const key = i.supervisor_name || 'Sin asignar';
+    if (!bySupervisor.has(key)) bySupervisor.set(key, { total: 0, validadas: 0 });
+    const entry = bySupervisor.get(key);
+    entry.total += 1;
+    if (i.status === 'validada') entry.validadas += 1;
+  }
+  const complianceHeader = ['Supervisor a cargo', 'Total', 'Validadas', 'Cumplimiento %'];
+  const complianceRows = [complianceHeader, ...[...bySupervisor.entries()]
+    .sort((x, y) => x[0].localeCompare(y[0]))
+    .map(([name, entry]) => [
+      name, entry.total, entry.validadas,
+      entry.total > 0 ? Math.round((entry.validadas / entry.total) * 100) : 0,
+    ])];
+  return {
+    from, to,
+    sheets: [
+      { name: 'Rutinas', rows, empty: 'No hay rutinas en ese período.' },
+      { name: 'Cumplimiento por supervisor', rows: complianceRows, empty: 'Sin datos de cumplimiento.' },
+    ],
+  };
+}
+
+module.exports = { register, buildRutinasReport, operationalTodayStr };
+

@@ -1,5 +1,5 @@
 const db = require('../db');
-const { verifyPassword, hashPassword, makeToken, createSession, destroySession, destroySessionsForUser, verify, validatePasswordStrength } = require('../auth');
+const { verifyPassword, hashPassword, makeToken, createSession, destroySession, destroySessionsForUser, verify, validatePasswordStrength, isSessionActive, sessionRemainingMs } = require('../auth');
 const { requireAuth } = require('../middleware/auth');
 const roles = require('../roles');
 const audit = require('../audit');
@@ -75,7 +75,20 @@ function register(router) {
   router.post('/api/auth/touch', async (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
-    res.json({ ok: true });
+    res.json({ ok: true, remaining_ms: sessionRemainingMs(user.sid) });
+  });
+
+  // Ronda 22, punto 1.2: estado de la sesión SIN renovarla (no pasa por
+  // requireAuth, que la tocaría). La usa el frontend antes de cerrar por
+  // inactividad, para no desloguear a alguien que sigue activo en otra
+  // pestaña/dispositivo con la misma sesión.
+  router.get('/api/auth/status', async (req, res) => {
+    const current = verify(req.cookies.session);
+    if (!current || !isSessionActive(current.sid)) {
+      res.json({ active: false, remaining_ms: 0 });
+      return;
+    }
+    res.json({ active: true, remaining_ms: sessionRemainingMs(current.sid) });
   });
 
   router.get('/api/me', async (req, res) => {

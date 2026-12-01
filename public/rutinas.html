@@ -10,80 +10,93 @@
 <div class="topbar" id="topbar"></div>
 <div class="container">
   <div class="board-toolbar">
-    <h1 style="margin:0">Rutinas</h1>
-    <div style="display:flex; gap:10px; align-items:center;">
-      <div class="view-toggle" id="rutinasTabs">
-        <button class="active" data-tab="calendario">Calendario</button>
-        <button data-tab="hoy">Rutinas de hoy</button>
-        <button data-tab="plantillas" id="plantillasTabBtn" style="display:none;">Editar rutinas</button>
-      </div>
+    <h1>Rutinas</h1>
+    <!-- Ronda 22, punto 7.4: quedan solo Calendario y Editar rutinas (se
+         quitó "Rutinas de hoy": el día actual se resalta en el calendario). -->
+    <div class="view-toggle" id="rutinasTabs" role="group" aria-label="Sección de Rutinas">
+      <button class="active" data-tab="calendario" aria-pressed="true">Calendario</button>
+      <button data-tab="plantillas" id="plantillasTabBtn" style="display:none;" aria-pressed="false">Editar rutinas</button>
     </div>
   </div>
-  <p style="color:var(--muted); font-size:13px; margin-top:-10px;">
-    Obligaciones fijas de limpieza/control (no son tareas ni eventos del Calendario). La semana va de jueves a miércoles.
-  </p>
-
-  <div class="sucursal-tabs" id="rutSucursalTabs"></div>
 
   <!-- ===================== CALENDARIO ===================== -->
   <div id="tabCalendario">
-    <div class="board-toolbar">
-      <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-        <button class="btn secondary small" id="rutPrevWeekBtn">&larr; Semana anterior</button>
-        <button class="btn secondary small" id="rutTodayBtn">Esta semana</button>
-        <button class="btn secondary small" id="rutNextWeekBtn">Semana siguiente &rarr;</button>
-        <strong id="rutWeekLabel" style="font-size:13px;"></strong>
+    <!-- Ronda 22, punto 7.1: la sucursal se elige con un filtro (junto con
+         el resto de los filtros), sin una fila de botones aparte. -->
+    <div class="rut-toolbar">
+      <div class="week-nav" role="group" aria-label="Navegación por semanas">
+        <button type="button" class="icon-btn nav-arrow" id="rutPrevWeekBtn" aria-label="Semana anterior" title="Semana anterior">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <div class="week-label">
+          <strong id="rutWeekLabel"></strong>
+          <span class="muted" id="rutWeekSub">jue. a mié.</span>
+        </div>
+        <button type="button" class="icon-btn nav-arrow" id="rutNextWeekBtn" aria-label="Semana siguiente" title="Semana siguiente">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+        </button>
+        <button type="button" class="btn ghost small" id="rutTodayBtn">Esta semana</button>
       </div>
-      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-        <select id="rutFilterResp" style="font-size:12px;">
-          <option value="">Todas</option>
-          <option value="staff">Limpieza (Staff)</option>
-          <option value="supervisor">Supervisor</option>
-        </select>
-        <select id="rutFilterSector" style="font-size:12px;">
-          <option value="">Todos los sectores</option>
-        </select>
-        <select id="rutFilterSupervisor" style="font-size:12px; display:none;">
-          <option value="">Todos los supervisores a cargo</option>
-        </select>
-        <button class="btn secondary small" id="rutExportBtn">⬇ Exportar resumen semanal</button>
-        <button class="btn secondary small" id="rutSelectModeBtn" style="display:none;">Asignar supervisor a cargo...</button>
+      <div class="rut-filters">
+        <div class="field compact" id="rutSucursalField">
+          <label for="rutSucursalSelect">Sucursal</label>
+          <select id="rutSucursalSelect"></select>
+        </div>
+        <div class="field compact">
+          <label for="rutFilterResp">Responsable</label>
+          <select id="rutFilterResp">
+            <option value="">Todos</option>
+            <option value="staff">Limpieza (Staff)</option>
+            <option value="supervisor">Supervisor</option>
+          </select>
+        </div>
+        <div class="field compact">
+          <label for="rutFilterSector">Sector</label>
+          <select id="rutFilterSector"><option value="">Todos</option></select>
+        </div>
+        <div class="field compact" id="rutFilterSupervisorField">
+          <label for="rutFilterSupervisor">Supervisor a cargo</label>
+          <select id="rutFilterSupervisor"><option value="">Todos</option></select>
+        </div>
+      </div>
+      <div class="toolbar-actions rut-actions">
+        <button class="btn secondary small" id="rutSelectModeBtn" style="display:none;">Asignar supervisor a cargo…</button>
         <button class="btn small" id="rutAddFromCalendarBtn" style="display:none;">+ Agregar rutina</button>
       </div>
     </div>
-    <div class="rutina-summary-tiles" id="rutSummaryTiles"></div>
+
+    <!-- Ronda 22, punto 7.8: estadísticas plegadas detrás de un enlace. -->
+    <div class="rut-stats-bar">
+      <button type="button" class="link-toggle" id="rutStatsToggle" aria-expanded="false" aria-controls="rutSummaryTiles">
+        Ver estadísticas de la semana
+      </button>
+      <span class="rut-stats-peek" id="rutStatsPeek"></span>
+    </div>
+    <div class="rutina-summary-tiles" id="rutSummaryTiles" hidden></div>
     <div id="rutBulkBarCalendario"></div>
     <div class="rutina-week-grid" id="rutWeekGrid"></div>
 
     <div class="card-panel" style="margin-top:24px;">
-      <div class="board-toolbar" style="margin-bottom:10px;">
-        <h3 style="margin:0;">Vista mensual (todas las rutinas del mes, incluidas mensuales/quincenales)</h3>
-        <div style="display:flex; gap:8px; align-items:center;">
-          <button class="btn secondary small" id="rutPrevMonthBtn">&larr;</button>
-          <strong id="rutMonthLabel" style="font-size:13px;"></strong>
-          <button class="btn secondary small" id="rutNextMonthBtn">&rarr;</button>
+      <div class="panel-head">
+        <h2>Vista mensual</h2>
+        <div class="week-nav" role="group" aria-label="Navegación por meses">
+          <button type="button" class="icon-btn nav-arrow" id="rutPrevMonthBtn" aria-label="Mes anterior" title="Mes anterior">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+          </button>
+          <strong id="rutMonthLabel" class="month-label"></strong>
+          <button type="button" class="icon-btn nav-arrow" id="rutNextMonthBtn" aria-label="Mes siguiente" title="Mes siguiente">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+          </button>
         </div>
       </div>
       <div class="table-scroll">
         <table class="list-table">
-          <thead><tr><th>Fecha</th><th>Sucursal</th><th>Sector</th><th>Título</th><th>Responsable</th><th>Asignado a</th><th>Estado</th></tr></thead>
+          <thead><tr><th>Fecha</th><th>Sector</th><th>Título</th><th>Responsable</th><th>Asignado a</th><th>Estado</th></tr></thead>
           <tbody id="rutMonthBody"></tbody>
         </table>
       </div>
       <div class="empty-state" id="rutMonthEmpty" style="display:none">Sin rutinas este mes.</div>
     </div>
-  </div>
-
-  <!-- ===================== RUTINAS DE HOY ===================== -->
-  <div id="tabHoy" style="display:none;">
-    <div class="board-toolbar" style="margin-bottom:10px;">
-      <div></div>
-      <button class="btn secondary small" id="rutSelectModeHoyBtn" style="display:none;">Asignar supervisor a cargo...</button>
-    </div>
-    <div id="rutBulkBarHoy"></div>
-    <div id="rutHoyAMiCargo"></div>
-    <div id="rutHoyList" class="board"></div>
-    <div class="empty-state" id="rutHoyEmpty" style="display:none">No hay rutinas programadas hoy.</div>
   </div>
 
   <!-- ===================== PLANTILLAS ===================== -->
@@ -136,8 +149,6 @@ let supervisoresCache = []; // activos de la sucursal actual, para los <select>
   // deja visible para cualquiera (le sirve a un Supervisor para ver rápido
   // "lo mío" en medio de todo lo de la sucursal).
   document.getElementById('rutSelectModeBtn').style.display = unrestricted ? '' : 'none';
-  document.getElementById('rutSelectModeHoyBtn').style.display = unrestricted ? '' : 'none';
-  document.getElementById('rutFilterSupervisor').style.display = '';
 
   document.getElementById('rutFilterSector').innerHTML += RUTINA_SECTORS.map((s) => `<option value="${s}">${RUTINA_SECTOR_LABEL[s]}</option>`).join('');
 
@@ -147,29 +158,32 @@ let supervisoresCache = []; // activos de la sucursal actual, para los <select>
     const mine = (currentUser.sucursales || []).map((s) => s.id);
     visibleSucursales = sucursalesCache.filter((s) => mine.includes(s.id));
   }
-  renderSucursalTabs(visibleSucursales);
-  currentSucursalId = visibleSucursales[0] ? visibleSucursales[0].id : null;
+  // Ronda 22, punto 7.1: filtro de sucursal (se recuerda la última elegida).
+  let savedSuc = null;
+  try { savedSuc = Number(localStorage.getItem(`cg_rut_sucursal_${currentUser.id}`)); } catch { /* no disponible */ }
+  currentSucursalId = visibleSucursales.some((x) => x.id === savedSuc) ? savedSuc : (visibleSucursales[0] ? visibleSucursales[0].id : null);
+  renderSucursalFilter(visibleSucursales);
   await loadSupervisoresCache();
 
-  weekStart = startOfRutinaWeekUTC(new Date());
+  weekStart = startOfRutinaWeekUTC(rutinaOperationalTodayDate());
   monthViewDate = new Date();
 
   document.querySelectorAll('#rutinasTabs button').forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
+  document.getElementById('rutStatsToggle').addEventListener('click', () => setStatsOpen(document.getElementById('rutSummaryTiles').hidden));
+  try { if (sessionStorage.getItem('cg_rut_stats_open') === '1') setStatsOpen(true); } catch { /* no disponible */ }
   document.getElementById('rutPrevWeekBtn').addEventListener('click', () => { weekStart = addDaysUTC(weekStart, -7); loadCalendar(); });
   document.getElementById('rutNextWeekBtn').addEventListener('click', () => { weekStart = addDaysUTC(weekStart, 7); loadCalendar(); });
-  document.getElementById('rutTodayBtn').addEventListener('click', () => { weekStart = startOfRutinaWeekUTC(new Date()); loadCalendar(); });
+  document.getElementById('rutTodayBtn').addEventListener('click', () => { weekStart = startOfRutinaWeekUTC(rutinaOperationalTodayDate()); loadCalendar(); });
   document.getElementById('rutFilterResp').addEventListener('change', loadCalendar);
   document.getElementById('rutFilterSector').addEventListener('change', loadCalendar);
   document.getElementById('rutFilterSupervisor').addEventListener('change', loadCalendar);
-  document.getElementById('rutExportBtn').addEventListener('click', exportWeek);
   document.getElementById('rutPrevMonthBtn').addEventListener('click', () => { monthViewDate.setMonth(monthViewDate.getMonth() - 1); loadMonthView(); });
   document.getElementById('rutNextMonthBtn').addEventListener('click', () => { monthViewDate.setMonth(monthViewDate.getMonth() + 1); loadMonthView(); });
   if (canManageTemplates) document.getElementById('newTemplateBtn').addEventListener('click', () => openTemplateForm());
   if (canManageTemplates) document.getElementById('rutAddFromCalendarBtn').addEventListener('click', () => openTemplateForm());
   document.getElementById('rutSelectModeBtn').addEventListener('click', () => toggleSelectMode('rutBulkBarCalendario', () => weekInstances.map((i) => i.id)));
-  document.getElementById('rutSelectModeHoyBtn').addEventListener('click', () => toggleSelectMode('rutBulkBarHoy', () => hoyInstances.map((i) => i.id)));
 
   await loadCalendar();
   await loadMonthView();
@@ -178,14 +192,14 @@ let supervisoresCache = []; // activos de la sucursal actual, para los <select>
 // Ronda 14, punto 1: supervisores activos de la sucursal actual -- para el
 // <select> de "Asignar supervisor a cargo" (en la tarjeta de detalle, en la
 // barra de selección múltiple y en el filtro de la vista semanal). Se
-// recarga cada vez que cambia la sucursal (ver renderSucursalTabs).
+// recarga cada vez que cambia la sucursal (ver renderSucursalFilter).
 async function loadSupervisoresCache() {
   if (!currentSucursalId) { supervisoresCache = []; return; }
   const users = await Api.users();
   supervisoresCache = users.filter((u) => u.active && u.role === 'supervisor' && (u.sucursales || []).some((s) => s.id === currentSucursalId));
   const sel = document.getElementById('rutFilterSupervisor');
   const current = sel.value;
-  sel.innerHTML = '<option value="">Todos los supervisores a cargo</option>'
+  sel.innerHTML = '<option value="">Todos</option>'
     + supervisoresCache.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
   sel.value = current;
 }
@@ -196,15 +210,16 @@ function switchTab(tab) {
   // pestaña -- empezar de nuevo evita arrastrar ids de una lista distinta.
   rutSelectMode = false;
   rutSelectedIds.clear();
-  document.querySelectorAll('#rutinasTabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  document.querySelectorAll('#rutinasTabs button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tab === tab);
+    b.setAttribute('aria-pressed', String(b.dataset.tab === tab));
+  });
   document.getElementById('tabCalendario').style.display = tab === 'calendario' ? 'block' : 'none';
-  document.getElementById('tabHoy').style.display = tab === 'hoy' ? 'block' : 'none';
   document.getElementById('tabPlantillas').style.display = tab === 'plantillas' ? 'block' : 'none';
   // Volver a Calendario (p.ej. después de crear/editar una plantilla) debe
   // refrescar también — si no, se sigue viendo el estado de antes de ese
   // cambio hasta que se toque "Semana anterior/siguiente/Esta semana".
   if (tab === 'calendario') { loadCalendar(); loadMonthView(); }
-  if (tab === 'hoy') loadHoy();
   if (tab === 'plantillas') loadTemplates();
 }
 
@@ -218,8 +233,7 @@ function toggleSelectMode(containerId, allIdsFn) {
   rutSelectMode = !rutSelectMode;
   rutSelectedIds.clear();
   renderBulkBar(containerId, allIdsFn);
-  if (currentTab === 'calendario') renderWeekGrid(dstr(weekStart));
-  else renderHoyList();
+  renderWeekGrid(dstr(weekStart));
 }
 
 function renderBulkBar(containerId, allIdsFn) {
@@ -241,8 +255,7 @@ function renderBulkBar(containerId, allIdsFn) {
   el.querySelector(`#${containerId}SelectAllBtn`).addEventListener('click', () => {
     allIdsFn().forEach((id) => rutSelectedIds.add(id));
     renderBulkBar(containerId, allIdsFn);
-    if (currentTab === 'calendario') renderWeekGrid(dstr(weekStart));
-    else renderHoyList();
+    renderWeekGrid(dstr(weekStart));
   });
   el.querySelector(`#${containerId}CancelBtn`).addEventListener('click', () => toggleSelectMode(containerId, allIdsFn));
   const applyBtnEl = el.querySelector(`#${containerId}ApplyBtn`);
@@ -272,18 +285,18 @@ function wireSelectCheckboxes(root, containerId, allIdsFn) {
   });
 }
 
-function renderSucursalTabs(list) {
-  const wrap = document.getElementById('rutSucursalTabs');
-  if (list.length <= 1) { wrap.innerHTML = ''; return; }
-  wrap.innerHTML = list.map((s) => `<button data-id="${s.id}" class="${s.id === currentSucursalId ? 'active' : ''}">🏢 ${escapeHtml(s.name)}</button>`).join('');
-  wrap.querySelectorAll('button').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      currentSucursalId = Number(btn.dataset.id);
-      wrap.querySelectorAll('button').forEach((b) => b.classList.toggle('active', Number(b.dataset.id) === currentSucursalId));
-      loadSupervisoresCache();
-      loadCalendar(); loadMonthView();
-      if (currentTab === 'hoy') loadHoy();
-    });
+function renderSucursalFilter(list) {
+  const sel = document.getElementById('rutSucursalSelect');
+  sel.innerHTML = list.map((x) => `<option value="${x.id}" ${x.id === currentSucursalId ? 'selected' : ''}>${escapeHtml(x.name)}</option>`).join('')
+    || '<option value="">Sin sucursales asignadas</option>';
+  sel.disabled = list.length <= 1;
+  sel.addEventListener('change', async () => {
+    currentSucursalId = Number(sel.value) || null;
+    try { localStorage.setItem(`cg_rut_sucursal_${currentUser.id}`, String(currentSucursalId)); } catch { /* no disponible */ }
+    // El filtro de supervisor depende de la sucursal: se reinicia.
+    document.getElementById('rutFilterSupervisor').value = '';
+    await loadSupervisoresCache();
+    await Promise.all([loadCalendar(), loadMonthView()]);
   });
 }
 
@@ -299,11 +312,30 @@ function startOfRutinaWeekUTC(d) {
   return addDaysUTC(d, -diff);
 }
 function dstr(d) { return d.toISOString().slice(0, 10); }
+// Ronda 22, punto 7.7: mismo "día operativo" que el backend — hora de
+// Argentina y cierre a las 02:00 (una rutina del lunes sigue siendo "de
+// hoy" hasta las 02:00 del martes).
+function rutinaOperationalToday() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' })
+    .format(new Date(Date.now() - 2 * 60 * 60 * 1000));
+}
+function rutinaOperationalTodayDate() { return new Date(`${rutinaOperationalToday()}T00:00:00Z`); }
+function setStatsOpen(open) {
+  const tiles = document.getElementById('rutSummaryTiles');
+  const btn = document.getElementById('rutStatsToggle');
+  tiles.hidden = !open;
+  btn.setAttribute('aria-expanded', String(open));
+  btn.textContent = open ? 'Ocultar estadísticas' : 'Ver estadísticas de la semana';
+  try { sessionStorage.setItem('cg_rut_stats_open', open ? '1' : '0'); } catch { /* no disponible */ }
+}
 
 async function loadCalendar() {
   const from = dstr(weekStart);
   const to = dstr(addDaysUTC(weekStart, 6));
-  document.getElementById('rutWeekLabel').textContent = `${fmtDate(from)} — ${fmtDate(to)} (jue. a mié.)`;
+  document.getElementById('rutWeekLabel').textContent = `${fmtDate(from)} — ${fmtDate(to)}`;
+  const isCurrentWeek = from === dstr(startOfRutinaWeekUTC(rutinaOperationalTodayDate()));
+  document.getElementById('rutTodayBtn').disabled = isCurrentWeek;
+  document.getElementById('rutWeekGrid').innerHTML = '<div class="loading-state" style="grid-column:1/-1">Cargando…</div>';
   const params = { from, to };
   if (currentSucursalId) params.sucursal_id = currentSucursalId;
   const respFilter = document.getElementById('rutFilterResp').value;
@@ -312,7 +344,12 @@ async function loadCalendar() {
   if (respFilter) params.responsible_type = respFilter;
   if (sectorFilter) params.sector = sectorFilter;
   if (supervisorFilter) params.supervisor_id = supervisorFilter;
-  weekInstances = await Api.rutinaInstances(params);
+  try {
+    weekInstances = await Api.rutinaInstances(params);
+  } catch (err) {
+    document.getElementById('rutWeekGrid').innerHTML = `<div class="empty-state" style="grid-column:1/-1"><strong>No se pudieron cargar las rutinas</strong>${escapeHtml(err.message)}</div>`;
+    return;
+  }
   renderSummaryTiles();
   renderWeekGrid(from);
   renderBulkBar('rutBulkBarCalendario', () => weekInstances.map((i) => i.id));
@@ -324,19 +361,24 @@ function renderSummaryTiles() {
   const noHechas = weekInstances.filter((i) => i.status === 'no_hecha').length;
   const pendientesAsignar = weekInstances.filter((i) => i.status === 'pendiente').length;
   const porValidar = weekInstances.filter((i) => i.status === 'terminada').length;
+  const reprogramadas = weekInstances.filter((i) => i.status === 'reprogramada').length;
   const pct = total > 0 ? Math.round((validadas / total) * 100) : 0;
+  // Mismos cálculos de siempre; ahora detrás de "Ver estadísticas".
+  document.getElementById('rutStatsPeek').textContent = total ? `Cumplimiento ${pct}% · ${total} rutina(s)` : '';
   document.getElementById('rutSummaryTiles').innerHTML = `
+    <div class="rutina-summary-tile tile-accent"><div class="num">${pct}%</div><div class="lbl">Cumplimiento (validadas)</div>
+      <div class="tile-meter" role="img" aria-label="${pct}% de cumplimiento"><span style="width:${pct}%"></span></div></div>
     <div class="rutina-summary-tile"><div class="num">${total}</div><div class="lbl">Total semana</div></div>
-    <div class="rutina-summary-tile"><div class="num">${pct}%</div><div class="lbl">Cumplimiento (validadas)</div></div>
     <div class="rutina-summary-tile"><div class="num">${porValidar}</div><div class="lbl">Por validar</div></div>
     <div class="rutina-summary-tile"><div class="num">${pendientesAsignar}</div><div class="lbl">Sin asignar</div></div>
-    <div class="rutina-summary-tile"><div class="num">${noHechas}</div><div class="lbl">No hechas</div></div>
+    <div class="rutina-summary-tile"><div class="num">${reprogramadas}</div><div class="lbl">Reprogramadas</div></div>
+    <div class="rutina-summary-tile tile-bad"><div class="num">${noHechas}</div><div class="lbl">No hechas</div></div>
   `;
 }
 
 function renderWeekGrid(fromStr) {
   const grid = document.getElementById('rutWeekGrid');
-  const todayStr = dstr(new Date());
+  const todayStr = rutinaOperationalToday();
   let html = '';
   for (let i = 0; i < 7; i++) {
     const d = addDaysUTC(weekStart, i);
@@ -344,8 +386,8 @@ function renderWeekGrid(fromStr) {
     const items = weekInstances.filter((it) => it.scheduled_date === ds);
     const isToday = ds === todayStr;
     html += `
-      <div class="rutina-day-col">
-        <div class="day-head ${isToday ? 'today' : ''}">${WEEKDAY_LABEL_FULL[d.getUTCDay()]}<br>${fmtDate(ds)}</div>
+      <div class="rutina-day-col ${isToday ? 'is-today' : ''}">
+        <div class="day-head ${isToday ? 'today' : ''}">${WEEKDAY_LABEL_FULL[d.getUTCDay()]}<br>${fmtDate(ds)}${isToday ? '<span class="today-chip">Hoy</span>' : ''}</div>
         ${items.map(renderInstanceCard).join('') || '<div class="empty-state" style="padding:8px; font-size:11px;">Sin rutinas</div>'}
       </div>
     `;
@@ -412,6 +454,7 @@ function renderInstanceCard(i) {
         <span>${escapeHtml(RUTINA_SECTOR_LABEL[i.sector] || i.sector)}</span>
         <span class="rutina-status ${color}">${RUTINA_STATUS_LABEL[i.status]}</span>
       </div>
+      ${i.original_scheduled_date && i.scheduled_date !== i.original_scheduled_date ? `<div class="meta moved-from" title="Fecha original">↪ desde ${fmtDate(i.original_scheduled_date)}</div>` : ''}
       <div class="meta" style="margin-top:4px;">
         <span>${escapeHtml(rutinaResponsibleDisplay(i))}</span>
         <span>${i.items_total > 0 ? `${i.items_done}/${i.items_total}` : ''}</span>
@@ -432,13 +475,13 @@ async function loadMonthView() {
   const to = dstr(new Date(Date.UTC(y, m + 1, 0)));
   const params = { from, to };
   if (currentSucursalId) params.sucursal_id = currentSucursalId;
-  const instances = await Api.rutinaInstances(params);
+  let instances = [];
+  try { instances = await Api.rutinaInstances(params); } catch (err) { showToast(err.message, 'error'); }
   const tbody = document.getElementById('rutMonthBody');
   document.getElementById('rutMonthEmpty').style.display = instances.length === 0 ? 'block' : 'none';
   tbody.innerHTML = instances.map((i) => `
     <tr data-id="${i.id}">
-      <td>${fmtDate(i.scheduled_date)}</td>
-      <td>${escapeHtml(i.sucursal_name || '')}</td>
+      <td class="nowrap">${fmtDate(i.scheduled_date)}${i.original_scheduled_date && i.scheduled_date !== i.original_scheduled_date ? `<span class="cell-sub">antes ${fmtDate(i.original_scheduled_date)}</span>` : ''}</td>
       <td>${escapeHtml(RUTINA_SECTOR_LABEL[i.sector] || i.sector)}</td>
       <td>${escapeHtml(i.title)}</td>
       <td>${RUTINA_RESPONSIBLE_LABEL[i.responsible_type]}</td>
@@ -449,74 +492,9 @@ async function loadMonthView() {
   tbody.querySelectorAll('tr').forEach((row) => row.addEventListener('click', () => openInstanceDetail(Number(row.dataset.id))));
 }
 
-function exportWeek() {
-  const params = { from: dstr(weekStart), to: dstr(addDaysUTC(weekStart, 6)) };
-  if (currentSucursalId) params.sucursal_id = currentSucursalId;
-  window.location.href = Api.rutinaExportUrl(params);
-}
-
-// ---------------------------------------------------------------------
-// "Rutinas de hoy" — cronograma a hacer cumplir (Gerencia/Supervisor).
-// Ronda 14, punto 1: para un Supervisor, se separa primero un bloque
-// "A mi cargo" (lo que Gerencia le asignó a ÉL) y después el resto del día
-// — Gerencia sigue viendo todo junto (no tiene un "a mi cargo" propio, ella
-// es quien asigna). Punto 2: esto no cambia qué puede VER cada supervisor
-// (ya veía todo el día de su sucursal) — solo reordena para que lo suyo
-// salte primero.
-// ---------------------------------------------------------------------
-let hoyInstances = [];
-async function loadHoy() {
-  const params = {};
-  if (currentSucursalId) params.sucursal_id = currentSucursalId;
-  hoyInstances = await Api.rutinaToday(params);
-  document.getElementById('rutHoyEmpty').style.display = hoyInstances.length === 0 ? 'block' : 'none';
-  renderHoyList();
-}
-
-function renderHoyList() {
-  const amiCargoEl = document.getElementById('rutHoyAMiCargo');
-  const list = document.getElementById('rutHoyList');
-  let resto = hoyInstances;
-  if (currentUser.role === 'supervisor') {
-    const mias = hoyInstances.filter((i) => i.supervisor_id === currentUser.id);
-    resto = hoyInstances.filter((i) => i.supervisor_id !== currentUser.id);
-    amiCargoEl.innerHTML = mias.length === 0 ? '' : `
-      <div class="card-panel" style="margin-bottom:16px;">
-        <h3 style="margin:0 0 8px;">A mi cargo (${mias.length})</h3>
-        <div class="board">
-          ${mias.map((i) => `
-            <div class="column" style="min-width:260px;">
-              <div class="column-header"><span>${escapeHtml(i.sucursal_name || '')} · ${escapeHtml(RUTINA_SECTOR_LABEL[i.sector] || i.sector)}</span></div>
-              <div class="column-body">${renderInstanceCard(i)}</div>
-            </div>
-          `).join('')}
-        </div>
-      </div>
-    `;
-  } else {
-    amiCargoEl.innerHTML = '';
-  }
-  list.innerHTML = resto.map((i) => `
-    <div class="column" style="min-width:260px;">
-      <div class="column-header"><span>${escapeHtml(i.sucursal_name || '')} · ${escapeHtml(RUTINA_SECTOR_LABEL[i.sector] || i.sector)}</span></div>
-      <div class="column-body">${renderInstanceCard(i)}</div>
-    </div>
-  `).join('');
-  [amiCargoEl, list].forEach((root) => {
-    root.querySelectorAll('.rutina-card').forEach((card) => {
-      card.addEventListener('click', () => {
-        if (rutSelectMode) {
-          const cb = card.querySelector('.rutina-select-cb');
-          if (cb) { cb.checked = !cb.checked; cb.dispatchEvent(new Event('change')); }
-          return;
-        }
-        openInstanceDetail(Number(card.dataset.id));
-      });
-    });
-    wireSelectCheckboxes(root, 'rutBulkBarHoy', () => hoyInstances.map((i) => i.id));
-  });
-  renderBulkBar('rutBulkBarHoy', () => hoyInstances.map((i) => i.id));
-}
+// Ronda 22, puntos 7.3 y 7.4: la descarga del Excel de Rutinas se movió a
+// Reportes (un solo lugar para todos los reportes) y se quitó la subsección
+// "Rutinas de hoy" (el día actual queda resaltado en el calendario).
 
 // ---------------------------------------------------------------------
 // Detalle de una instancia — asignar/iniciar/terminar/validar/rehacer/
@@ -526,6 +504,47 @@ function renderHoyList() {
 // Ronda 14, punto 3: una nota de "parcial"/"rehacer" (kind != 'comentario')
 // se muestra en la lista de comentarios marcada como tal, en vez de como un
 // comentario común.
+// Ronda 22, punto 7.5: estados "abiertos" para el trabajo de campo (incluye
+// 'reprogramada', igual que el backend).
+const RUT_FIELD_ACTIVE = ['pendiente', 'asignada', 'en_curso', 'rehacer', 'reprogramada'];
+const RUT_REPROGRAMMABLE = ['pendiente', 'asignada', 'en_curso', 'rehacer', 'reprogramada', 'no_hecha'];
+
+function openReprogramDialog(inst) {
+  return new Promise((resolve) => {
+    const today = rutinaOperationalToday();
+    const bd = document.createElement('div');
+    bd.className = 'modal-backdrop';
+    bd.innerHTML = `
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="reprogTitle">
+        <h3 id="reprogTitle">Reprogramar rutina</h3>
+        <p class="muted mt-0">${escapeHtml(inst.title)} · hoy programada para el ${fmtDate(inst.scheduled_date)}</p>
+        <div class="field"><label for="reprogDate">Nueva fecha<span class="req" aria-hidden="true">*</span></label>
+          <input type="date" id="reprogDate" min="${today}" value="${inst.scheduled_date >= today ? '' : today}" required /></div>
+        <div class="field"><label for="reprogNote">Motivo (opcional)</label><textarea id="reprogNote" rows="2" maxlength="500"></textarea></div>
+        <div class="error-msg" id="reprogError" role="alert"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn secondary" id="reprogCancel">Cancelar</button>
+          <button type="button" class="btn" id="reprogOk">Reprogramar</button>
+        </div>
+      </div>`;
+    document.body.appendChild(bd);
+    const done = (v) => { bd.remove(); document.removeEventListener('keydown', onKey); resolve(v); };
+    const onKey = (e) => { if (e.key === 'Escape') done(null); };
+    document.addEventListener('keydown', onKey);
+    bd.addEventListener('click', (e) => { if (e.target === bd) done(null); });
+    bd.querySelector('#reprogCancel').addEventListener('click', () => done(null));
+    bd.querySelector('#reprogOk').addEventListener('click', () => {
+      const date = bd.querySelector('#reprogDate').value;
+      const err = bd.querySelector('#reprogError');
+      if (!date) { err.textContent = 'Elegí la nueva fecha.'; return; }
+      if (date < today) { err.textContent = 'No se puede reprogramar a una fecha que ya pasó.'; return; }
+      if (date === inst.scheduled_date) { err.textContent = 'La rutina ya está programada para ese día.'; return; }
+      done({ date, note: bd.querySelector('#reprogNote').value.trim() });
+    });
+    setTimeout(() => bd.querySelector('#reprogDate').focus(), 30);
+  });
+}
+
 function rutinaCommentKindLabel(kind) {
   if (kind === 'parcial') return 'Nota de "Parcial"';
   if (kind === 'rehacer') return 'Nota de "Rehacer"';
@@ -604,7 +623,7 @@ async function openInstanceDetail(id) {
         <div class="meta-grid" style="margin-top:12px;">
           <div class="field"><label>Sucursal</label><div>${escapeHtml(inst.sucursal_name || '—')}</div></div>
           <div class="field"><label>Sector</label><div>${escapeHtml(RUTINA_SECTOR_LABEL[inst.sector] || inst.sector)}</div></div>
-          <div class="field"><label>Fecha</label><div>${fmtDate(inst.scheduled_date)}${inst.scheduled_date !== inst.original_scheduled_date ? ` (original: ${fmtDate(inst.original_scheduled_date)})` : ''}</div></div>
+          <div class="field"><label>Fecha</label><div>${fmtDate(inst.scheduled_date)}${inst.original_scheduled_date && inst.scheduled_date !== inst.original_scheduled_date ? ` <span class="muted">(original: ${fmtDate(inst.original_scheduled_date)})</span>` : ''}</div></div>
           <div class="field"><label>Responsable</label><div>${RUTINA_RESPONSIBLE_LABEL[inst.responsible_type]}</div></div>
           ${inst.responsible_type === 'staff' ? `<div class="field"><label>Staff que la hace</label><div>${escapeHtml(rutinaResponsibleDisplay(inst))}</div></div>` : ''}
           ${inst.version ? `<div class="field"><label>Versión</label><div>${inst.version}</div></div>` : ''}
@@ -646,12 +665,11 @@ async function openInstanceDetail(id) {
 
         <div class="modal-actions" style="flex-wrap:wrap;">
           ${inst.linked_task_id ? `<button class="btn secondary" id="btnVerTarea">✓ Ver tarea vinculada</button>` : ''}
-          ${canFieldWork && ['asignada', 'pendiente', 'rehacer'].includes(inst.status) ? '<button class="btn secondary" id="btnIniciar">Empezar</button>' : ''}
-          ${canFieldWork && ['asignada', 'en_curso', 'rehacer', 'pendiente'].includes(inst.status) ? '<button class="btn" id="btnTerminar">Marcar como realizada</button>' : ''}
-          ${canManageHere && !['validada'].includes(inst.status) ? '<button class="btn secondary" id="btnParcial">Parcial (con nota)</button>' : ''}
+          ${canFieldWork && ['asignada', 'pendiente', 'rehacer', 'reprogramada'].includes(inst.status) ? '<button class="btn secondary" id="btnIniciar">Empezar</button>' : ''}
+          ${canFieldWork && RUT_FIELD_ACTIVE.includes(inst.status) ? '<button class="btn" id="btnTerminar">Marcar como realizada</button>' : ''}
           ${canManageHere && inst.status === 'terminada' ? '<button class="btn" id="btnValidar">Validar</button>' : ''}
           ${canManageHere && inst.status === 'terminada' ? '<button class="btn danger" id="btnRehacer">Pedir que la rehagan</button>' : ''}
-          ${canManageHere && !['validada'].includes(inst.status) ? '<button class="btn secondary" id="btnReprogramar">Reprogramar</button>' : ''}
+          ${canManageHere && RUT_REPROGRAMMABLE.includes(inst.status) ? '<button class="btn secondary" id="btnReprogramar">Reprogramar</button>' : ''}
         </div>
         <div class="error-msg" id="rutDetailError"></div>
 
@@ -688,7 +706,7 @@ async function openInstanceDetail(id) {
     const el = backdrop.querySelector('#rutItemsList');
     el.innerHTML = (inst.items || []).map((it) => `
       <div class="subtask-row ${it.completed ? 'completed' : ''}" data-id="${it.id}">
-        <input type="checkbox" ${it.completed ? 'checked' : ''} ${canFieldWork && ['asignada', 'en_curso', 'rehacer', 'pendiente'].includes(inst.status) ? '' : 'disabled'} />
+        <input type="checkbox" ${it.completed ? 'checked' : ''} ${canFieldWork && RUT_FIELD_ACTIVE.includes(inst.status) ? '' : 'disabled'} />
         <span class="subtask-title">${escapeHtml(it.title)}</span>
       </div>
     `).join('') || '<div style="color:var(--muted); font-size:13px;">Esta rutina no tiene checklist</div>';
@@ -825,19 +843,19 @@ async function openInstanceDetail(id) {
       const note = prompt('¿Qué hay que corregir? (opcional)') || '';
       try { await Api.rutinaRehacer(id, note); await renderDetail(); await refreshCurrentView(); } catch (err) { errorMsg.textContent = err.message; }
     }));
-    const btnParcial = backdrop.querySelector('#btnParcial');
-    if (btnParcial) btnParcial.addEventListener('click', withButtonLoading(btnParcial, 'Guardando…', async () => {
-      const note = prompt('¿Qué parte quedó pendiente?');
-      if (!note || !note.trim()) return;
-      try { await Api.rutinaParcial(id, note.trim()); await renderDetail(); await refreshCurrentView(); } catch (err) { errorMsg.textContent = err.message; }
-    }));
     const btnReprogramar = backdrop.querySelector('#btnReprogramar');
-    if (btnReprogramar) btnReprogramar.addEventListener('click', withButtonLoading(btnReprogramar, 'Guardando…', async () => {
-      const newDate = prompt('Nueva fecha (YYYY-MM-DD):', inst.scheduled_date);
-      if (!newDate) return;
-      const note = prompt('Motivo (opcional):') || '';
-      try { await Api.rutinaReprogramar(id, newDate, note); await renderDetail(); await refreshCurrentView(); } catch (err) { errorMsg.textContent = err.message; }
-    }));
+    // Ronda 22, punto 7.5: selector de fecha real (antes era un prompt de
+    // texto libre que aceptaba cualquier formato).
+    if (btnReprogramar) btnReprogramar.addEventListener('click', async () => {
+      const result = await openReprogramDialog(inst);
+      if (!result) return;
+      try {
+        await Api.rutinaReprogramar(id, result.date, result.note);
+        showToast(`Rutina reprogramada al ${fmtDate(result.date)}.`, 'success');
+        await renderDetail();
+        await refreshCurrentView();
+      } catch (err) { errorMsg.textContent = err.message; }
+    });
 
     // Ronda 14, punto 3: comentar (sin notificación de panel -- ver backend).
     let newCommentPhotoDataUrl = null;
@@ -875,7 +893,6 @@ async function openInstanceDetail(id) {
 
 async function refreshCurrentView() {
   if (currentTab === 'calendario') { await loadCalendar(); await loadMonthView(); }
-  else if (currentTab === 'hoy') await loadHoy();
 }
 
 // ---------------------------------------------------------------------

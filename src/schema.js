@@ -389,6 +389,10 @@ async function init() {
   // src/schema_ronda21.js.
   // ---------------------------------------------------------------------
   await require('./schema_ronda21').run(isPg);
+  // Ronda 22: sesiones persistidas, Controles (fecha de fabricación,
+  // duplicados, vencimientos), respuestas a notificaciones y Rutinas
+  // reprogramadas. Ver src/schema_ronda22.js.
+  await require('./schema_ronda22').run(isPg);
   // El orden fijo de sucursales se recalcula al final también: en una base
   // nueva, seed.js crea las sucursales DESPUÉS de la primera llamada a
   // migrateSucursalDisplayOrder, y quedaban todas con 999 hasta el

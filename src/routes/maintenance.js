@@ -185,6 +185,10 @@ function register(router) {
     const clauses = [];
     const params = [];
     if (estadoSql) clauses.push(estadoSql);
+    // Ronda 22, punto 4.1: filtro opcional por la sucursal elegida en el
+    // paso inicial. Se suma al alcance del rol (nunca lo amplía).
+    const sucursalFilter = Number(req.query.sucursal_id);
+    if (sucursalFilter > 0) { clauses.push('m.sucursal_id = ?'); params.push(sucursalFilter); }
     if (roles.MAINT_SCOPED_VIEW_ROLES.includes(user.role)) {
       const allowed = await userSucursalIds(user.id);
       if (allowed.length === 0) { res.json([]); return; }
@@ -232,9 +236,10 @@ function register(router) {
     if (!(await canAccessReport(user, report))) { res.json({ error: 'No tenés acceso a esta observación' }, 403); return; }
 
     // Regla clave: pasa a "Leída" únicamente cuando Gerente de Mantenimiento
-    // (o Admin) abre el detalle (no por aparecer en la tabla, ni si la abre
-    // un Gerente de Operaciones o Supervisor).
-    if (roles.MAINT_MANAGE_ROLES.includes(user.role) && !report.is_read) {
+    // abre el detalle (no por aparecer en la tabla, ni si la abre cualquier
+    // otro rol). Ronda 22, punto 4.5: antes también la marcaban Admin
+    // General y Directora; ahora es exclusivo de Gerente de Mantenimiento.
+    if (roles.MAINT_READ_STATE_ROLES.includes(user.role) && !report.is_read) {
       const now = new Date().toISOString();
       await db.run('UPDATE maintenance_reports SET is_read = 1, read_at = ?, read_by = ? WHERE id = ?', [now, user.id, report.id]);
       report.is_read = 1;
@@ -322,6 +327,24 @@ function register(router) {
   // Gestión (solo Admin General / Gerente de Mantenimiento): materiales,
   // fechas, observaciones y asignación a Staff de Mantenimiento. Recién al
   // asignar, la tarea aparece para ese Staff.
+  // Ronda 22, punto 4.5: cambio MANUAL del estado de lectura (marcar como
+  // leída / no leída). Exclusivo de Gerente de Mantenimiento, validado acá:
+  // cualquier otro rol recibe 403 aunque llame a la API directamente.
+  router.patch('/api/maintenance/:id/read', async (req, res) => {
+    const user = requireRole(req, res, roles.MAINT_READ_STATE_ROLES);
+    if (!user) return;
+    const report = await db.get('SELECT id, is_read FROM maintenance_reports WHERE id = ?', [req.params.id]);
+    if (!report) { res.json({ error: 'No encontrada' }, 404); return; }
+    const body = req.body || {};
+    if (typeof body.is_read !== 'boolean') { res.json({ error: 'Indicá is_read (true/false)' }, 400); return; }
+    if (body.is_read) {
+      await db.run('UPDATE maintenance_reports SET is_read = 1, read_at = ?, read_by = ? WHERE id = ?', [new Date().toISOString(), user.id, report.id]);
+    } else {
+      await db.run('UPDATE maintenance_reports SET is_read = 0, read_at = NULL, read_by = NULL WHERE id = ?', [report.id]);
+    }
+    res.json({ ok: true, is_read: body.is_read });
+  });
+
   router.patch('/api/maintenance/:id', async (req, res) => {
     const user = requireRole(req, res, roles.MAINT_MANAGE_ROLES);
     if (!user) return;

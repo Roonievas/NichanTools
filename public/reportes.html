@@ -10,7 +10,6 @@
 <div class="topbar" id="topbar"></div>
 <div class="container">
   <h1>Reportes</h1>
-  <p class="page-sub">Elegí un reporte, ajustá los filtros y tocá "Ver reporte". Todos se pueden exportar a Excel.</p>
 
   <!-- Ronda 21, punto 4: las pestañas salen de /api/reports/modules (lo que
        el backend habilita para este rol). Gerente de Mantenimiento no ve
@@ -24,6 +23,7 @@
       <select id="rSucursal"><option value="">Todas</option></select>
     </div>
     <div class="field"><label for="rFrom">Desde</label><input type="date" id="rFrom" /></div>
+    <span class="hint field-hint-inline" id="rutinasHint" style="display:none;">Sin fechas: semana actual (jue. a mié.)</span>
     <div class="field"><label for="rTo">Hasta</label><input type="date" id="rTo" /></div>
     <div class="field" id="fStatusField">
       <span class="label">Estado</span>
@@ -67,8 +67,11 @@ let currentModule = null;
 const MODULE_LABEL = {
   operaciones: 'Operaciones', mitablero: 'Mi Tablero', mantenimiento: 'Mantenimiento', objetivos: 'Objetivos',
   ctl_matafuegos: 'Matafuegos', ctl_handys: 'Handys', ctl_maquinarias: 'Maquinarias', ctl_luces: 'Luces de emergencia',
+  rutinas: 'Rutinas',
 };
-const MODULE_ORDER = ['operaciones', 'mitablero', 'objetivos', 'mantenimiento', 'ctl_matafuegos', 'ctl_handys', 'ctl_maquinarias', 'ctl_luces'];
+const MODULE_ORDER = ['operaciones', 'mitablero', 'objetivos', 'rutinas', 'mantenimiento', 'ctl_matafuegos', 'ctl_handys', 'ctl_maquinarias', 'ctl_luces'];
+// Módulos que filtran por sucursal (Controles y, desde la Ronda 22, Rutinas).
+const SUCURSAL_MODULES = (m) => !!m && (m.startsWith('ctl_') || m === 'rutinas');
 const STATUS_MODULES = ['operaciones', 'mitablero', 'mantenimiento'];
 
 (async () => {
@@ -84,12 +87,20 @@ const STATUS_MODULES = ['operaciones', 'mitablero', 'mantenimiento'];
   tabs.innerHTML = modules.map((m) => `<button role="tab" data-module="${m}" aria-selected="false">${escapeHtml(MODULE_LABEL[m])}</button>`).join('');
   tabs.querySelectorAll('[role="tab"]').forEach((btn) => btn.addEventListener('click', () => selectModule(btn.dataset.module)));
 
+  let sucursalesLoaded = false;
   if (modules.some((m) => m.startsWith('ctl_'))) {
     try {
       const meta = await Api.controlesMeta();
       document.getElementById('rSucursal').innerHTML += meta.sucursales.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
       document.getElementById('rMaquina').innerHTML += (meta.catalogs.mq_maquina || []).map((c) => `<option value="${escapeHtml(c.value)}">${escapeHtml(c.value)}</option>`).join('');
+      sucursalesLoaded = true;
     } catch { /* sin sucursales: el filtro queda en "Todas" */ }
+  }
+  if (!sucursalesLoaded && modules.includes('rutinas')) {
+    try {
+      const list = await Api.sucursales();
+      document.getElementById('rSucursal').innerHTML += list.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
+    } catch { /* idem */ }
   }
   const requested = new URLSearchParams(location.search).get('reporte');
   selectModule(modules.includes(requested) ? requested : modules[0]);
@@ -105,8 +116,8 @@ function selectModule(mod) {
     b.classList.toggle('active', b.dataset.module === mod);
     b.setAttribute('aria-selected', String(b.dataset.module === mod));
   });
-  const isCtl = mod && mod.startsWith('ctl_');
-  document.getElementById('fSucursalField').style.display = isCtl ? '' : 'none';
+  document.getElementById('fSucursalField').style.display = SUCURSAL_MODULES(mod) ? '' : 'none';
+  document.getElementById('rutinasHint').style.display = mod === 'rutinas' ? '' : 'none';
   document.getElementById('fStatusField').style.display = STATUS_MODULES.includes(mod) ? '' : 'none';
   document.getElementById('fNumeroField').style.display = mod === 'ctl_matafuegos' ? '' : 'none';
   document.getElementById('fCodigoField').style.display = mod === 'ctl_handys' ? '' : 'none';
@@ -122,7 +133,7 @@ function currentFilters() {
   add('from', document.getElementById('rFrom').value);
   add('to', document.getElementById('rTo').value);
   if (STATUS_MODULES.includes(currentModule)) add('status', [...document.querySelectorAll('.statusCb:checked')].map((cb) => cb.value).join(','));
-  if (currentModule.startsWith('ctl_')) add('sucursal_id', document.getElementById('rSucursal').value);
+  if (SUCURSAL_MODULES(currentModule)) add('sucursal_id', document.getElementById('rSucursal').value);
   if (currentModule === 'ctl_matafuegos') add('numero', document.getElementById('rNumero').value.trim());
   if (currentModule === 'ctl_handys') add('codigo', document.getElementById('rCodigo').value.trim());
   if (currentModule === 'ctl_maquinarias') add('maquina', document.getElementById('rMaquina').value);

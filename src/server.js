@@ -73,6 +73,11 @@ async function main() {
   }
 
   await schema.init();
+  // Ronda 22, punto 1.2: recupera las sesiones vigentes guardadas en la
+  // base, para que un reinicio/redeploy (o que Render "despierte" el
+  // servicio) no deje afuera a todo el mundo antes de los 120 minutos.
+  const restored = await require('./auth').loadPersistedSessions();
+  if (restored) console.log(`Sesiones restauradas: ${restored}`);
 
   const staticDir = path.join(__dirname, '..', 'public');
   const { server, router } = createApp({ staticDir });
@@ -99,6 +104,10 @@ async function main() {
   rankingRoutes.register(router);
 
   const port = process.env.PORT || 3000;
+  // Ronda 22, punto 5.7: detección periódica de vencimientos de matafuegos
+  // (no depende de que alguien navegue a Controles).
+  require('./controles_alerts').startExpiryAlertsJob();
+
   server.listen(port, () => {
     console.log(`Cine Gestion escuchando en http://localhost:${port}`);
   });

@@ -177,7 +177,7 @@ async function findByToken(table, token) {
 // MATAFUEGOS
 // =====================================================================
 const MF_SELECT = `
-  SELECT c.*, e.numero, e.tipo, e.capacidad, e.unidad, e.capacidad_original, s.name AS sucursal_name,
+  SELECT c.*, e.numero, e.tipo, e.capacidad, e.unidad, e.capacidad_original, e.fecha_fabricacion, s.name AS sucursal_name,
          cu.name AS created_by_name, uu.name AS updated_by_name
   FROM ctl_extinguisher_checks c
   JOIN ctl_extinguishers e ON e.id = c.extinguisher_id
@@ -206,6 +206,11 @@ async function queryMatafuegos(user, q = {}) {
   if (q.situacion) { clauses.push('c.situacion = ?'); params.push(q.situacion); }
   if (q.numero) { clauses.push('UPPER(e.numero) LIKE ?'); params.push(`%${String(q.numero).trim().toUpperCase()}%`); }
   if (q.extinguisher_id) { clauses.push('c.extinguisher_id = ?'); params.push(Number(q.extinguisher_id)); }
+  // Ronda 22, punto 5.6: filtro por fecha de fabricación (mes/año).
+  if (q.fab_from && R.monthDate(q.fab_from)) { clauses.push('e.fecha_fabricacion >= ?'); params.push(R.monthDate(q.fab_from)); }
+  if (q.fab_to && R.monthDate(q.fab_to)) { clauses.push('e.fecha_fabricacion <= ?'); params.push(R.monthDate(q.fab_to)); }
+  if (q.sin_fabricacion === '1') clauses.push('e.fecha_fabricacion IS NULL');
+  if (q.presion) { clauses.push('c.estado_presion = ?'); params.push(q.presion); }
   if (q.con_marcas === '1') clauses.push("c.import_flags IS NOT NULL AND c.import_flags != '[]'");
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
   const today = R.todayAR();
@@ -240,7 +245,30 @@ async function readMfPayload(body, sucursalId, current = null) {
     situacion,
     estado_presion: resolveEnum('mf_presion', body.estado_presion, { label: 'Estado de presión' }),
     observaciones: R.textOrNull(body.observaciones),
+    // Ronda 22, punto 5.6: dato del EQUIPO (no del control). Mes/año, igual
+    // que el resto de las fechas de matafuegos. Vacío = no se modifica.
+    fecha_fabricacion: resolveMonth(body.fecha_fabricacion, { label: 'Fecha de fabricación' }),
   };
+}
+
+// Ronda 22, punto 5.5: un mismo matafuego (número) no se puede controlar
+// dos veces en la misma fecha y sucursal. Se valida contra lo YA guardado
+// (además de dentro de una misma carga). `excludeCheckId` = el registro que
+// se está editando. Devuelve los números repetidos.
+async function findSavedDuplicates(q, sucursalId, fecha, numeros, excludeCheckId = null) {
+  if (!fecha || numeros.length === 0) return [];
+  const params = [sucursalId, fecha, ...numeros];
+  let sql = `SELECT DISTINCT e.numero FROM ctl_extinguisher_checks c JOIN ctl_extinguishers e ON e.id = c.extinguisher_id
+             WHERE c.sucursal_id = ? AND c.fecha_control = ? AND e.numero IN (${numeros.map(() => '?').join(',')})`;
+  if (excludeCheckId) { sql += ' AND c.id != ?'; params.push(excludeCheckId); }
+  return (await q.all(sql, params)).map((r) => r.numero);
+}
+function duplicateMessage(nums, sucName, fecha) {
+  const [y, m, d] = String(fecha).split('-');
+  const f = d ? `${d}/${m}/${y}` : fecha;
+  return nums.length === 1
+    ? `El matafuego N° ${nums[0]} ya fue registrado para ${sucName} el ${f}.`
+    : `Los matafuegos N° ${nums.join(', ')} ya fueron registrados para ${sucName} el ${f}.`;
 }
 
 // Busca el matafuego por (sucursal, número) o lo crea. Tipo/capacidad del
@@ -254,6 +282,9 @@ async function upsertExtinguisher(q, sucursalId, p, userId) {
     if (p.capacidad !== null && (p.capacidad !== Number(existing.capacidad) || p.unidad !== existing.unidad)) {
       fields.push('capacidad = ?', 'unidad = ?'); params.push(p.capacidad, p.unidad);
     }
+    if (p.fecha_fabricacion && p.fecha_fabricacion !== existing.fecha_fabricacion) {
+      fields.push('fecha_fabricacion = ?'); params.push(p.fecha_fabricacion);
+    }
     if (fields.length) {
       fields.push('updated_by = ?', 'updated_at = ?');
       params.push(userId, nowIso(), existing.id);
@@ -262,8 +293,8 @@ async function upsertExtinguisher(q, sucursalId, p, userId) {
     return existing.id;
   }
   const r = await q.run(
-    'INSERT INTO ctl_extinguishers (sucursal_id, numero, tipo, capacidad, unidad, created_by) VALUES (?, ?, ?, ?, ?, ?)',
-    [sucursalId, p.numero, p.tipo, p.capacidad, p.unidad, userId]
+    'INSERT INTO ctl_extinguishers (sucursal_id, numero, tipo, capacidad, unidad, fecha_fabricacion, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [sucursalId, p.numero, p.tipo, p.capacidad, p.unidad, p.fecha_fabricacion || null, userId]
   );
   return r.lastInsertRowid;
 }
@@ -710,6 +741,8 @@ function register(router) {
     const p = await readMfPayload(body, suc.id);
     const existing = await findByToken('ctl_extinguisher_checks', body.request_token);
     if (existing) { res.json({ id: existing.id, idempotent: true }); return; }
+    const dups = await findSavedDuplicates(db, suc.id, p.fecha_control, [p.numero]);
+    if (dups.length) fail(duplicateMessage(dups, suc.name, p.fecha_control), 409);
     try {
       const id = await db.transaction((tx) => insertMfCheck(tx, suc.id, p, user.id, body.request_token));
       res.json({ id });
@@ -718,6 +751,7 @@ function register(router) {
         const again = await findByToken('ctl_extinguisher_checks', body.request_token);
         if (again) { res.json({ id: again.id, idempotent: true }); return; }
       }
+      if (isUniqueViolation(e)) fail(duplicateMessage([p.numero], suc.name, p.fecha_control), 409);
       throw e;
     }
   }));
@@ -743,7 +777,7 @@ function register(router) {
         // Todas las filas de la ronda llevan la fecha del control (incluido
         // un matafuego que en esta ronda se encontró FALTANTE).
         const p = await readMfPayload({ ...rowsIn[i], fecha_control: fecha }, suc.id);
-        if (seen.has(p.numero)) fail(`El matafuego ${p.numero} está repetido`);
+        if (seen.has(p.numero)) fail(`El matafuego N° ${p.numero} está cargado más de una vez en este control`);
         seen.add(p.numero);
         parsed.push(p);
       } catch (e) {
@@ -751,12 +785,20 @@ function register(router) {
         throw e;
       }
     }
+    const dups = await findSavedDuplicates(db, suc.id, fecha, parsed.map((p) => p.numero));
+    if (dups.length) fail(duplicateMessage(dups, suc.name, fecha), 409);
     try {
       await db.transaction(async (tx) => {
         for (let i = 0; i < parsed.length; i++) await insertMfCheck(tx, suc.id, parsed[i], user.id, token ? `${token}:${i}` : null);
       });
     } catch (e) {
       if (token && isUniqueViolation(e) && (await findByToken('ctl_extinguisher_checks', `${token}:0`))) { res.json({ ok: true, idempotent: true }); return; }
+      // Índice único (extinguisher_id, fecha_control): otro usuario guardó
+      // el mismo matafuego para esa fecha mientras tanto.
+      if (isUniqueViolation(e)) {
+        const again = await findSavedDuplicates(db, suc.id, fecha, parsed.map((p) => p.numero));
+        fail(duplicateMessage(again.length ? again : ['(uno de los cargados)'], suc.name, fecha), 409);
+      }
       throw e;
     }
     res.json({ ok: true, created: parsed.length });
@@ -772,6 +814,8 @@ function register(router) {
     if (!current) fail('Registro no encontrado', 404);
     const suc = await requireSucursal(user, current.sucursal_id);
     const p = await readMfPayload(req.body || {}, suc.id, current);
+    const dups = await findSavedDuplicates(db, suc.id, p.fecha_control, [p.numero], current.id);
+    if (dups.length) fail(duplicateMessage(dups, suc.name, p.fecha_control), 409);
     await db.transaction(async (tx) => {
       // Si cambió el número, el control pasa al matafuego con ese número
       // (se crea si no existe). El matafuego anterior se conserva si tiene
