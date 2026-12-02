@@ -2,177 +2,138 @@
 <html lang="es">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>Ranking Mensual · Cine Gestión</title>
 <link rel="stylesheet" href="/css/style.css" />
 </head>
 <body>
 <div class="topbar" id="topbar"></div>
 <div class="container">
-  <!-- Ronda 17, punto 1 + Ronda 19: Ranking Mensual. Ahora con 4 pestañas
-       dentro de la misma pantalla (mismo patrón que Rutinas: view-toggle +
-       sucursal-tabs) -- "Ranking" (podio/tabla, igual que antes), "Evaluar"
-       (checklist nuevo), "Reportes" (nuevo) e "Ítems" (admin del catálogo,
-       solo quien puede gestionarlo). El selector de Complejo es COMPARTIDO
-       entre Ranking/Evaluar/Reportes (punto 5 del pedido). -->
-  <div class="board-toolbar">
-    <h1 style="margin:0">Ranking Mensual</h1>
-    <div class="view-toggle" id="rankTabs">
-      <button class="active" data-tab="ranking">Ranking</button>
-      <button data-tab="evaluar" id="evalTabBtn" style="display:none;">Evaluar</button>
-      <button data-tab="reportes" id="reportesTabBtn" style="display:none;">Reportes</button>
-      <button data-tab="items" id="itemsTabBtn" style="display:none;">Ítems</button>
+  <!-- Ronda 23, punto 1: rediseño completo. Pestañas Ranking / Evaluar /
+       Ítems (Reportes se mudó a Reportes > Ranking), selector de complejo
+       nuevo y, para quien ve los dos, selector "Staff | Supervisores". -->
+  <div class="r23-head">
+    <div>
+      <h1>Ranking Mensual</h1>
+      <p class="page-sub" id="rkSub">Puntaje del mes del equipo de Operaciones.</p>
+    </div>
+    <div class="seg" id="rkTypeSeg" role="group" aria-label="Qué ranking ver" hidden>
+      <button type="button" data-type="staff" aria-pressed="true">Staff</button>
+      <button type="button" data-type="supervisores" aria-pressed="false">Supervisores</button>
     </div>
   </div>
 
-  <div class="sucursal-tabs" id="rankSucursalTabs"></div>
+  <div class="r23-subnav">
+    <div class="tabs" role="tablist" id="rkTabs" aria-label="Secciones del ranking" style="margin:0; border-bottom:0;">
+      <button role="tab" data-tab="ranking" aria-selected="true" class="active">Ranking</button>
+      <button role="tab" data-tab="evaluar" aria-selected="false" hidden>Evaluar</button>
+      <button role="tab" data-tab="items" aria-selected="false" hidden>Ítems</button>
+    </div>
+    <div class="r23-controls">
+      <div id="rkComplejo"></div>
+      <div id="rkMonth"></div>
+    </div>
+  </div>
 
   <!-- ===================== RANKING ===================== -->
-  <div id="tabRanking">
-    <div class="board-toolbar">
-      <div></div>
-      <div class="view-toggle" id="viewToggle" style="gap:10px; align-items:center;">
-        <input type="month" id="rankMonth" />
+  <section id="tabRanking" aria-live="polite">
+    <div class="rk-monthbar">
+      <div class="rk-month-title"><strong id="rkMonthTitle">—</strong><span id="rkMonthCaption"></span></div>
+      <div class="r23-controls">
+        <span class="rk-initial-pill" id="rkInitialPill">Arranque del mes <b id="rkInitial">—</b> pts</span>
+        <button class="btn secondary small" id="rankSettingsBtn" hidden>Cambiar puntos iniciales</button>
       </div>
     </div>
-
-    <div class="card-panel" id="podiumPanel">
-      <h2 style="margin:0 0 12px;">Podio del mes</h2>
-      <div id="podiumWrap" style="display:flex; gap:20px; flex-wrap:wrap; justify-content:center; align-items:flex-end;"></div>
+    <div id="rkPodium"></div>
+    <div class="card-panel" id="rkListPanel">
+      <div class="panel-head"><h2>Posiciones</h2><span class="muted" id="rkCount" style="font-size:13px;"></span></div>
+      <ol class="rk-list" id="rkList"></ol>
+      <div class="empty-state" id="rkEmpty" hidden><strong>Todavía no hay nadie en este ranking</strong>Cuando haya personal asignado a este complejo, aparece acá con los puntos iniciales del mes.</div>
     </div>
+  </section>
 
+  <!-- Supervisor mirando el ranking de supervisores: solo su puntaje. -->
+  <section id="tabSelf" hidden>
+    <div class="card-panel my-score">
+      <span id="selfAvatar"></span>
+      <div>
+        <div class="muted" style="font-size:13px; font-weight:600;">Tu puntaje de <span id="selfMonth"></span></div>
+        <div class="big" id="selfPoints">—</div>
+      </div>
+      <div class="pos-chip" id="selfPos" hidden>Puesto <b id="selfPosN"></b> <span id="selfPosOf"></span></div>
+    </div>
+    <p class="note">Ves solo tu propio puntaje y tu posición. Si querés saber por qué se te sumaron o restaron puntos, pedíselo a tu Gerente de Operaciones.</p>
+  </section>
+
+  <!-- ===================== EVALUAR ===================== -->
+  <section id="tabEvaluar" hidden>
     <div class="card-panel">
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
-        <h2 style="margin:0">Posiciones</h2>
-        <button class="btn secondary small" id="rankSettingsBtn" style="display:none;">⚙ Puntos iniciales del mes</button>
-      </div>
-      <div class="table-scroll">
-        <table class="list-table" id="rankTable">
-          <thead>
-            <tr>
-              <th>#</th>
-              <th>Nombre</th>
-              <th>Puntos</th>
-              <th id="rankActionsHead" style="display:none;"></th>
-            </tr>
-          </thead>
-          <tbody id="rankTableBody"></tbody>
-        </table>
-      </div>
-      <div class="empty-state" id="rankEmpty" style="display:none;">No hay personal en tu alcance para este mes.</div>
+      <label class="field" style="margin:0;"><span class="label" id="evWhoLabel">¿A quién evaluás?</span>
+        <div class="ev-person">
+          <select id="evStaffSelect"><option value="">Elegí a quién evaluar…</option></select>
+          <button class="btn secondary" id="evOtroMotivoBtn" hidden>Otro motivo (carga manual)</button>
+        </div>
+      </label>
+      <div id="evStaffInfo" class="muted" style="font-size:13px; margin-top:8px;"></div>
     </div>
-  </div>
-
-  <!-- ===================== EVALUAR (Ronda 19, punto 2) ===================== -->
-  <div id="tabEvaluar" style="display:none; padding-bottom:110px;">
-    <div class="card-panel">
-      <div class="field" style="margin-bottom:4px;"><label>¿A quién evaluás?</label>
-        <select id="evStaffSelect"><option value="">Elegí a quién evaluar…</option></select>
-      </div>
-      <div id="evStaffInfo" style="color:var(--muted); font-size:13px;"></div>
-      <div style="margin-top:10px;">
-        <button class="btn secondary small" id="evOtroMotivoBtn" style="display:none;">+ Otro motivo (carga manual)</button>
-      </div>
-    </div>
-
-    <div id="evCategoriesWrap" class="card-panel" style="display:none;">
-      <h3 style="margin:0 0 10px;">Categoría</h3>
-      <div id="evCategoryButtons" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:18px;"></div>
+    <div id="evCategoriesWrap" class="card-panel" hidden>
+      <div class="ev-cats" id="evCategoryButtons" role="group" aria-label="Categorías"></div>
       <div id="evItemsWrap"></div>
-      <div class="field" style="margin-top:18px;"><label>Comentario general (opcional)</label><textarea id="evComment" placeholder="Algo más para agregar sobre esta evaluación..."></textarea></div>
-      <div class="error-msg" id="evError"></div>
+      <div class="field" style="margin-top:10px;"><label for="evComment">Comentario general (opcional)</label><textarea id="evComment" placeholder="Algo más para agregar sobre esta evaluación"></textarea></div>
+      <div class="error-msg" id="evError" role="alert"></div>
     </div>
-  </div>
-  <div id="evBottomBar" style="display:none; position:fixed; left:0; right:0; bottom:0; background:var(--panel); border-top:1px solid var(--border); padding:10px 20px; display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; z-index:50;">
-    <div style="font-size:13px;">
-      <span style="color:var(--success,#2e7d32); font-weight:600;" id="evTotPos">Positivos +0</span>
-      &nbsp;·&nbsp;
-      <span style="color:var(--danger,#c0392b); font-weight:600;" id="evTotNeg">Negativos −0</span>
-      &nbsp;·&nbsp;
-      <strong id="evTotTotal">Total +0</strong>
-      <div id="evStaffPreview" style="color:var(--muted);"></div>
+    <div class="empty-state card-panel" id="evNoCatalog" hidden><strong>Todavía no hay ítems para evaluar</strong>Gerencia puede cargarlos desde la pestaña Ítems.</div>
+    <div class="ev-pad" aria-hidden="true"></div>
+  </section>
+  <div class="ev-bar" id="evBottomBar" hidden>
+    <div>
+      <div class="ev-tot"><span class="p" id="evTotPos">Positivos +0</span><span class="n" id="evTotNeg">Negativos −0</span><span class="t" id="evTotTotal">Total +0</span></div>
+      <div class="ev-preview" id="evStaffPreview"></div>
     </div>
     <button class="btn" id="evSaveBtn">Guardar evaluación</button>
   </div>
 
-  <!-- ===================== REPORTES (Ronda 19, punto 4) ===================== -->
-  <div id="tabReportes" style="display:none;">
+  <!-- ===================== ÍTEMS ===================== -->
+  <section id="tabItems" hidden>
     <div class="card-panel">
-      <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end;">
-        <div class="field" style="margin:0;"><label>Mes</label><input type="month" id="repMonth" /></div>
-        <div class="field" style="margin:0;"><label>o desde</label><input type="date" id="repFrom" /></div>
-        <div class="field" style="margin:0;"><label>hasta</label><input type="date" id="repTo" /></div>
-        <div class="field" style="margin:0;"><label>Staff</label><select id="repStaff"><option value="">Todos</option></select></div>
-        <div class="field" style="margin:0;"><label>Categoría</label><select id="repCategoria"><option value="">Todas</option></select></div>
-        <div class="field" style="margin:0;"><label>Tipo</label><select id="repTipo"><option value="">Positivos y negativos</option><option value="positivo">Positivos</option><option value="negativo">Negativos</option></select></div>
-        <div class="field" style="margin:0;"><label>Supervisor</label><select id="repSupervisor"><option value="">Todos</option></select></div>
-        <button class="btn small" id="repFilterBtn">Filtrar</button>
-        <button class="btn secondary small" id="repExportBtn">⬇ Exportar a Excel</button>
+      <div class="panel-head">
+        <h2 id="itTitle">Categorías e ítems de evaluación</h2>
+        <button class="btn secondary small" id="itNewCategoryBtn">Nueva categoría</button>
       </div>
-    </div>
-
-    <div class="card-panel">
-      <h3 style="margin:0 0 10px;">Por staff</h3>
-      <div class="table-scroll">
-        <table class="list-table"><thead><tr><th>Staff</th><th>Positivos</th><th>Negativos</th><th>Total</th></tr></thead><tbody id="repStaffBody"></tbody></table>
-      </div>
-    </div>
-    <div class="card-panel">
-      <h3 style="margin:0 0 10px;">Por ítem</h3>
-      <div class="table-scroll">
-        <table class="list-table"><thead><tr><th>Ítem</th><th>Tipo</th><th>Categoría</th><th>Veces</th><th>Puntos totales</th></tr></thead><tbody id="repItemBody"></tbody></table>
-      </div>
-    </div>
-    <div class="card-panel">
-      <h3 style="margin:0 0 10px;">Por categoría</h3>
-      <div class="table-scroll">
-        <table class="list-table"><thead><tr><th>Categoría</th><th>Positivos</th><th>Negativos</th></tr></thead><tbody id="repCategoriaBody"></tbody></table>
-      </div>
-    </div>
-    <div class="card-panel">
-      <h3 style="margin:0 0 10px;">Por supervisor</h3>
-      <div class="table-scroll">
-        <table class="list-table"><thead><tr><th>Supervisor</th><th>Evaluaciones cargadas</th></tr></thead><tbody id="repSupervisorBody"></tbody></table>
-      </div>
-    </div>
-    <div class="card-panel" id="repEvolucionPanel" style="display:none;">
-      <h3 style="margin:0 0 10px;">Evolución mensual</h3>
-      <div class="table-scroll">
-        <table class="list-table"><thead><tr><th>Mes</th><th>Puntos</th></tr></thead><tbody id="repEvolucionBody"></tbody></table>
-      </div>
-    </div>
-  </div>
-
-  <!-- ===================== ÍTEMS (Ronda 19, punto 1 -- admin catálogo) ===================== -->
-  <div id="tabItems" style="display:none;">
-    <div class="card-panel">
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
-        <h2 style="margin:0;">Categorías e ítems de evaluación</h2>
-        <button class="btn secondary small" id="itNewCategoryBtn">+ Nueva categoría</button>
-      </div>
-      <p style="color:var(--muted); font-size:12px;">Un ítem sin puntos asignados no se puede activar. Editar texto o puntos de un ítem nunca cambia evaluaciones ya guardadas -- solo afecta a las que se carguen de ahora en más.</p>
+      <p class="note" id="itNote">Un ítem sin puntos no se puede activar. Editar el texto o los puntos de un ítem nunca cambia evaluaciones ya guardadas: solo afecta a las que se carguen de ahora en más.</p>
       <div id="itCategoriesList"></div>
     </div>
-  </div>
+  </section>
 </div>
 
 <script src="/js/api.js"></script>
 <script src="/js/roles.js"></script>
+<script src="/js/ui-kit.js"></script>
 <script>
 let currentUser;
-let currentData; // última respuesta de GET /api/ranking
-let canManage = false;
-let canManageItems = false;
+let currentData = null;           // última respuesta de GET /api/ranking
+let types = { rankings: ['staff'], manage: [], items: [] };
+let rkType = 'staff';             // 'staff' | 'supervisores'
 let currentTab = 'ranking';
-let currentSucursalId = null; // número, o 'all'
-let catalogCache = null; // GET /api/ranking/catalog (categorías activas + ítems activos)
-let itemsAdminCache = null; // GET /api/ranking/items (todo, para la pestaña Ítems)
-
-// Estado de la evaluación en curso (Ronda 19, punto 2) -- sobrevive al
-// cambiar de categoría (se pueden tildar ítems de varias categorías antes
-// de guardar), se reinicia al cambiar de staff o al guardar con éxito.
+let currentSucursalId = null;     // número o 'all'
+let preferredComplejo = null;     // último complejo elegido (se valida en el backend)
+let complejoPicker = null;
+let monthPicker = null;
+let catalogCache = {};            // por tipo
+let itemsAdminCache = null;
 let evalState = { staffId: null, ticks: new Map(), activeCategoryId: null };
 let evalIdempotencyKey = null;
+
+const TYPE_TEXT = {
+  staff: { who: 'staff', sub: 'Puntaje del mes del staff de Operaciones.', evalWho: '¿A quién del staff evaluás?' },
+  supervisores: { who: 'supervisor', sub: 'Puntaje del mes de los supervisores. Lo evalúa Gerencia.', evalWho: '¿A qué supervisor evaluás?' },
+};
+function rq(path, params = {}) {
+  const q = new URLSearchParams({ ...params, ranking: rkType });
+  return `${path}${path.includes('?') ? '&' : '?'}${q.toString()}`;
+}
+function ymNow() { return new Date().toISOString().slice(0, 7); }
+function monthValue() { return monthPicker ? monthPicker.getValue() : ymNow(); }
 
 (async () => {
   currentUser = await requireSession();
@@ -181,793 +142,550 @@ let evalIdempotencyKey = null;
   document.body.classList.add('ready');
   renderTopbar(currentUser, '/ranking.html');
 
-  canManage = RANKING_MANAGE_ROLES.includes(currentUser.role);
-  canManageItems = RANKING_ITEMS_MANAGE_ROLES.includes(currentUser.role);
-  document.getElementById('evalTabBtn').style.display = canManage ? '' : 'none';
-  document.getElementById('reportesTabBtn').style.display = canManage ? '' : 'none';
-  document.getElementById('itemsTabBtn').style.display = canManageItems ? '' : 'none';
-
-  document.querySelectorAll('#rankTabs button').forEach((btn) => {
-    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
-  });
-
-  const monthInput = document.getElementById('rankMonth');
-  monthInput.value = new Date().toISOString().slice(0, 7);
-  monthInput.addEventListener('change', load);
+  try { types = await api('/api/ranking/types'); } catch { /* queda solo staff */ }
+  const seg = document.getElementById('rkTypeSeg');
+  if (types.rankings.length > 1) {
+    seg.hidden = false;
+    seg.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => switchType(b.dataset.type)));
+  }
+  document.querySelectorAll('#rkTabs [role="tab"]').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
+  monthPicker = renderMonthPicker(document.getElementById('rkMonth'), { value: ymNow(), max: ymNow(), label: 'Período', onChange: () => loadRanking() });
   document.getElementById('rankSettingsBtn').addEventListener('click', openSettingsDrawer);
+  document.getElementById('evOtroMotivoBtn').addEventListener('click', () => {
+    const row = currentData.ranking.find((r) => r.user_id === evalState.staffId);
+    if (row) openPointsDrawer(row.user_id, row.name);
+  });
+  document.getElementById('evStaffSelect').addEventListener('change', onEvalStaffChange);
+  const saveBtn = document.getElementById('evSaveBtn');
+  saveBtn.addEventListener('click', withButtonLoading(saveBtn, 'Guardando…', saveEvaluation));
+  document.getElementById('itNewCategoryBtn').addEventListener('click', openCategoryForm);
 
-  if (canManage) {
-    document.getElementById('evOtroMotivoBtn').addEventListener('click', () => {
-      if (!evalState.staffId) return;
-      const row = currentData.ranking.find((r) => r.user_id === evalState.staffId);
-      openPointsDrawer(evalState.staffId, row ? row.name : '');
-    });
-    document.getElementById('evStaffSelect').addEventListener('change', onEvalStaffChange);
-    document.getElementById('evSaveBtn').addEventListener('click', withButtonLoading(document.getElementById('evSaveBtn'), 'Guardando…', saveEvaluation));
-    document.getElementById('repFilterBtn').addEventListener('click', loadReportes);
-    document.getElementById('repExportBtn').addEventListener('click', exportReportes);
-  }
-  if (canManageItems) {
-    document.getElementById('itNewCategoryBtn').addEventListener('click', openCategoryForm);
-  }
-
-  await load();
+  preferredComplejo = await getPreferredComplejo(currentUser.id);
+  applyTypeUi();
+  await loadRanking();
 })();
 
-function currentMonthValue() {
-  return document.getElementById('rankMonth').value || new Date().toISOString().slice(0, 7);
+function canManage() { return types.manage.includes(rkType); }
+function canItems() { return types.items.includes(rkType); }
+function isSelfOnly() { return rkType === 'supervisores' && !canManage(); }
+
+function applyTypeUi() {
+  document.querySelectorAll('#rkTypeSeg button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.type === rkType)));
+  document.getElementById('rkSub').textContent = TYPE_TEXT[rkType].sub;
+  document.getElementById('evWhoLabel').textContent = TYPE_TEXT[rkType].evalWho;
+  document.querySelector('#rkTabs [data-tab="evaluar"]').hidden = !canManage();
+  document.querySelector('#rkTabs [data-tab="items"]').hidden = !canItems();
+  document.getElementById('rkTabs').hidden = isSelfOnly();
+  if ((currentTab === 'evaluar' && !canManage()) || (currentTab === 'items' && !canItems()) || isSelfOnly()) currentTab = 'ranking';
+  showTabPanels();
 }
 
-// ---------------------------------------------------------------------
-// Ronda 19, punto 5: selector de Complejo, compartido entre Ranking,
-// Evaluar y Reportes (misma idea que #rutSucursalTabs en rutinas.html,
-// pero acá las OPCIONES y el "Todos los complejos" vienen resueltas por
-// el propio backend en GET /api/ranking -- sucursales/allow_all_sucursales
-// -- en vez de filtrarse a mano en el frontend).
-// ---------------------------------------------------------------------
-function renderSucursalSelector() {
-  const wrap = document.getElementById('rankSucursalTabs');
-  const options = (currentData && currentData.sucursales) || [];
-  const allowAll = !!(currentData && currentData.allow_all_sucursales);
-  if (options.length <= 1 && !allowAll) { wrap.innerHTML = ''; return; }
-  if (currentTab === 'items') { wrap.innerHTML = ''; return; } // el catálogo es global, no por sucursal
-  const buttons = [];
-  if (allowAll) buttons.push(`<button data-id="all" class="${currentSucursalId === 'all' ? 'active' : ''}">🏢🏢 Todos los complejos</button>`);
-  options.forEach((s) => buttons.push(`<button data-id="${s.id}" class="${currentSucursalId === s.id ? 'active' : ''}">🏢 ${escapeHtml(s.name)}</button>`));
-  wrap.innerHTML = buttons.join('');
-  wrap.querySelectorAll('button').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const v = btn.dataset.id === 'all' ? 'all' : Number(btn.dataset.id);
-      if (v === currentSucursalId) return;
-      currentSucursalId = v;
-      loadForCurrentTab();
-    });
+async function switchType(t) {
+  if (t === rkType) return;
+  if (evalState.ticks.size > 0) {
+    const ok = await confirmDialog({ title: 'Tenés ítems sin guardar', message: 'Si cambiás de ranking se pierden los ítems tildados.', confirmText: 'Cambiar igual' });
+    if (!ok) return;
+  }
+  rkType = t;
+  resetEvalState();
+  itemsAdminCache = null;
+  applyTypeUi();
+  await loadForCurrentTab();
+}
+
+function showTabPanels() {
+  document.querySelectorAll('#rkTabs [role="tab"]').forEach((b) => {
+    const on = b.dataset.tab === currentTab;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', String(on));
   });
+  const self = isSelfOnly();
+  document.getElementById('tabRanking').hidden = self || currentTab !== 'ranking';
+  document.getElementById('tabSelf').hidden = !self;
+  document.getElementById('tabEvaluar').hidden = currentTab !== 'evaluar';
+  document.getElementById('tabItems').hidden = currentTab !== 'items';
+  document.getElementById('rkMonth').hidden = currentTab !== 'ranking';
+  document.getElementById('rkComplejo').hidden = currentTab === 'items' || self;
+  document.getElementById('evBottomBar').hidden = !(currentTab === 'evaluar' && evalState.staffId);
 }
 
 function switchTab(tab) {
   currentTab = tab;
-  document.querySelectorAll('#rankTabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
-  document.getElementById('tabRanking').style.display = tab === 'ranking' ? 'block' : 'none';
-  document.getElementById('tabEvaluar').style.display = tab === 'evaluar' ? 'block' : 'none';
-  document.getElementById('tabReportes').style.display = tab === 'reportes' ? 'block' : 'none';
-  document.getElementById('tabItems').style.display = tab === 'items' ? 'block' : 'none';
-  document.getElementById('evBottomBar').style.display = tab === 'evaluar' && evalState.staffId ? 'flex' : 'none';
-  renderSucursalSelector();
+  showTabPanels();
   loadForCurrentTab();
 }
 
 async function loadForCurrentTab() {
-  if (currentTab === 'ranking') { await load(); return; }
-  if (currentTab === 'evaluar') { await load(); await ensureCatalogLoaded(); renderEvaluarStaffOptions(); return; }
-  if (currentTab === 'reportes') { await load(); await ensureCatalogLoaded(); await loadReportes(); return; }
   if (currentTab === 'items') { await loadItemsAdmin(); return; }
+  await loadRanking();
+  if (currentTab === 'evaluar') { await ensureCatalogLoaded(); renderEvaluarStaffOptions(); }
 }
 
 // ===================== RANKING =====================
-async function load() {
-  currentData = await Api.ranking(currentMonthValue(), currentSucursalId === null ? undefined : currentSucursalId);
+async function fetchRanking(month, suc) {
+  const params = { month };
+  if (suc !== null && suc !== undefined) params.sucursal_id = suc;
+  else if (preferredComplejo) params.sucursal_pref = preferredComplejo;
+  return api(rq('/api/ranking', params));
+}
+async function loadRanking() {
+  const month = currentTab === 'ranking' ? monthValue() : ymNow();
+  try {
+    currentData = await fetchRanking(month, currentSucursalId);
+  } catch (err) {
+    // Un complejo recordado que ya no corresponde: se vuelve al de defecto.
+    if (currentSucursalId !== null) { currentSucursalId = null; currentData = await fetchRanking(month, null); } else { showToast(err.message, 'error'); return; }
+  }
+  if (currentData.self_only) { renderSelf(); return; }
   currentSucursalId = currentData.sucursal_id;
-  document.getElementById('rankSettingsBtn').style.display = currentData.can_manage ? 'inline-block' : 'none';
-  document.getElementById('rankActionsHead').style.display = currentData.can_manage ? '' : 'none';
-  renderSucursalSelector();
-  if (currentTab === 'ranking') { renderPodium(); renderTable(); }
+  renderComplejo();
+  document.getElementById('rankSettingsBtn').hidden = !currentData.can_manage;
+  if (currentTab === 'ranking') renderRanking();
 }
 
-function renderPodium() {
-  const top3 = currentData.ranking.slice(0, 3);
-  const medals = ['🥇', '🥈', '🥉'];
-  const heights = [96, 72, 56];
-  document.getElementById('podiumWrap').innerHTML = top3.length ? top3.map((r, i) => `
-    <div style="text-align:center; min-width:120px;">
-      <div style="font-size:34px;">${medals[i] || ''}</div>
-      <div style="font-weight:700; margin-top:4px;">${escapeHtml(r.name)}</div>
-      <div style="color:var(--muted); font-size:13px; margin-bottom:6px;">${r.points} pts</div>
-      <div style="background:var(--panel-2); border:1px solid var(--border); border-radius:8px 8px 0 0; height:${heights[i]}px;"></div>
-    </div>
-  `).join('') : '<div class="empty-state">Todavía no hay nadie en el ranking de este mes.</div>';
+function renderComplejo() {
+  const host = document.getElementById('rkComplejo');
+  const opts = { options: currentData.sucursales || [], allowAll: !!currentData.allow_all_sucursales, value: currentSucursalId, userId: currentUser.id, onChange: (v) => { currentSucursalId = v; resetEvalState(); loadForCurrentTab(); } };
+  if (!complejoPicker) complejoPicker = renderComplejoPicker(host, opts);
+  else { complejoPicker.setOptions(opts.options, opts.allowAll); complejoPicker.setValue(currentSucursalId); }
 }
 
-function renderTable() {
-  const body = document.getElementById('rankTableBody');
-  const empty = document.getElementById('rankEmpty');
+function renderSelf() {
+  const me = currentData.me;
+  document.getElementById('selfAvatar').innerHTML = avatarHtml(me.name, me.user_id, 'lg');
+  document.getElementById('selfMonth').textContent = fmtMonthLong(currentData.month);
+  document.getElementById('selfPoints').textContent = me.points === null ? '—' : `${me.points} pts`;
+  const pos = document.getElementById('selfPos');
+  pos.hidden = !me.position;
+  document.getElementById('selfPosN').textContent = me.position ? `${me.position}º` : '';
+  document.getElementById('selfPosOf').textContent = me.total ? `de ${me.total}` : '';
+}
+
+function renderRanking() {
   const rows = currentData.ranking;
-  const isCurrentMonth = currentMonthValue() === new Date().toISOString().slice(0, 7);
-  empty.style.display = rows.length === 0 ? 'block' : 'none';
-  document.getElementById('rankTable').style.display = rows.length === 0 ? 'none' : '';
-  body.innerHTML = rows.map((r) => `
-    <tr data-id="${r.user_id}" data-name="${escapeHtml(r.name)}">
-      <td>${r.position}º</td>
-      <td>${escapeHtml(r.name)}</td>
-      <td>${r.points}</td>
-      <td>${currentData.can_manage ? `
-        ${isCurrentMonth ? '<button class="btn secondary small" data-action="points">+/- Puntos</button>' : ''}
-        <button class="btn secondary small" data-action="history">Historial</button>
-      ` : ''}</td>
-    </tr>
-  `).join('');
-  body.querySelectorAll('button[data-action="points"]').forEach((btn) => {
+  const isCurrent = currentData.month === ymNow();
+  document.getElementById('rkMonthTitle').textContent = fmtMonthLong(currentData.month);
+  document.getElementById('rkMonthCaption').textContent = isCurrent ? 'Mes en curso: los puntos se actualizan con cada evaluación.' : 'Mes cerrado.';
+  document.getElementById('rkInitial').textContent = currentData.initial_points;
+  document.getElementById('rkCount').textContent = rows.length ? `${rows.length} ${rows.length === 1 ? 'persona' : 'personas'}` : '';
+  const empty = rows.length === 0;
+  document.getElementById('rkEmpty').hidden = !empty;
+  renderPodium(rows.slice(0, 3), isCurrent);
+  const rest = rows.length > 3 ? rows.slice(3) : [];
+  document.getElementById('rkListPanel').hidden = empty ? false : rest.length === 0;
+  const max = Math.max(1, ...rows.map((r) => r.points));
+  const tieCount = new Map();
+  rows.forEach((r) => tieCount.set(r.position, (tieCount.get(r.position) || 0) + 1));
+  document.getElementById('rkList').innerHTML = rest.map((r) => `
+    <li class="rk-row" data-id="${r.user_id}" data-name="${escapeHtml(r.name)}">
+      <span class="rk-pos${tieCount.get(r.position) > 1 ? ' tie' : ''}" aria-label="Posición ${r.position}${tieCount.get(r.position) > 1 ? ', empatado' : ''}">${r.position}</span>
+      ${avatarHtml(r.name, r.user_id)}
+      <span class="rk-name">${escapeHtml(r.name)}</span>
+      <span class="rk-bar" aria-hidden="true"><span style="width:${Math.max(2, Math.round((Math.max(0, r.points) / max) * 100))}%"></span></span>
+      <span class="rk-pts">${r.points}<small>pts</small></span>
+      <span class="rk-actions">${actionsHtml(isCurrent)}</span>
+    </li>`).join('');
+  wireRowActions(document.getElementById('rkList'));
+}
+
+function actionsHtml(isCurrent) {
+  if (!currentData.can_manage) return '';
+  return `${isCurrent ? '<button class="btn secondary tiny" data-action="points">Sumar o restar</button>' : ''}<button class="btn ghost tiny" data-action="history">Historial</button>`;
+}
+function wireRowActions(root) {
+  root.querySelectorAll('[data-action]').forEach((btn) => {
+    const host = btn.closest('[data-id]');
     btn.addEventListener('click', () => {
-      const tr = btn.closest('tr');
-      openPointsDrawer(Number(tr.dataset.id), tr.dataset.name);
-    });
-  });
-  body.querySelectorAll('button[data-action="history"]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const tr = btn.closest('tr');
-      openHistoryDrawer(Number(tr.dataset.id), tr.dataset.name);
+      if (btn.dataset.action === 'points') openPointsDrawer(Number(host.dataset.id), host.dataset.name);
+      else openHistoryDrawer(Number(host.dataset.id), host.dataset.name);
     });
   });
 }
 
-// ---------------------------------------------------------------------
-// Sumar/restar puntos a mano ("Otro motivo") — se conserva igual que en
-// la Ronda 18, con el agregado de sucursal_id (Ronda 19, punto 5).
-// ---------------------------------------------------------------------
-function openPointsDrawer(userId, name) {
+function renderPodium(top, isCurrent) {
+  const wrap = document.getElementById('rkPodium');
+  if (!top.length) { wrap.innerHTML = ''; return; }
+  const posLabel = { 1: 'primer puesto', 2: 'segundo puesto', 3: 'tercer puesto' };
+  wrap.innerHTML = `<div class="podium count-${top.length}" role="list" aria-label="Podio del mes">${top.map((r) => {
+    const tone = Math.min(3, r.position);
+    return `
+    <article class="ticket p${tone}" role="listitem" data-id="${r.user_id}" data-name="${escapeHtml(r.name)}" aria-label="${escapeHtml(r.name)}, ${posLabel[r.position] || `puesto ${r.position}`}, ${r.points} puntos">
+      <div class="ticket-stub"><span class="ticket-pos"><b>${r.position}</b></span><span class="ticket-medal" aria-hidden="true"></span></div>
+      <div class="ticket-body">
+        ${avatarHtml(r.name, r.user_id, 'lg')}
+        <div class="ticket-main">
+          <span class="ticket-name">${escapeHtml(r.name)}</span>
+          <span class="ticket-points"><b>${r.points}</b><span>pts</span></span>
+        </div>
+        ${currentData.can_manage ? `<div class="ticket-actions">${actionsHtml(isCurrent)}</div>` : ''}
+      </div>
+    </article>`;
+  }).join('')}</div>`;
+  // Las muescas del troquel se alinean con la altura real del talón.
+  wrap.querySelectorAll('.ticket').forEach((t) => { const stub = t.querySelector('.ticket-stub'); t.style.setProperty('--stub-h', `${stub.offsetHeight}px`); });
+  wireRowActions(wrap);
+}
+
+// Diálogo para pedir un motivo (reemplaza al prompt() del navegador).
+function askReason(title, label = 'Motivo') {
+  return new Promise((resolve) => {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop';
+    backdrop.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="arT">
+      <h3 id="arT"></h3>
+      <div class="field"><label for="arIn"></label><textarea id="arIn"></textarea></div>
+      <div class="error-msg" id="arErr" role="alert"></div>
+      <div class="modal-actions"><button class="btn secondary" data-act="cancel">Cancelar</button><button class="btn" data-act="ok">Confirmar</button></div></div>`;
+    backdrop.querySelector('#arT').textContent = title;
+    backdrop.querySelector('label').textContent = label;
+    const done = (v) => { backdrop.remove(); resolve(v); };
+    backdrop.querySelector('[data-act="cancel"]').addEventListener('click', () => done(null));
+    backdrop.querySelector('[data-act="ok"]').addEventListener('click', () => {
+      const v = backdrop.querySelector('#arIn').value.trim();
+      if (!v) { backdrop.querySelector('#arErr').textContent = 'Hace falta un motivo.'; return; }
+      done(v);
+    });
+    backdrop.addEventListener('click', (e) => { if (e.target === backdrop) done(null); });
+    document.body.appendChild(backdrop);
+    backdrop.querySelector('#arIn').focus();
+  });
+}
+
+function drawerShell(title, width = 440) {
   const backdrop = document.createElement('div');
   backdrop.className = 'drawer-backdrop';
+  backdrop.innerHTML = `<div class="drawer" style="width:min(${width}px, 100vw);"><div class="drawer-header"><h2 style="font-size:20px;"></h2><button class="drawer-close" aria-label="Cerrar">&times;</button></div><div class="drawer-content"></div></div>`;
+  backdrop.querySelector('h2').textContent = title;
   document.body.appendChild(backdrop);
-  function close() { backdrop.remove(); }
-  backdrop.innerHTML = `
-    <div class="drawer" style="width:420px; min-width:0;">
-      <div class="drawer-header">
-        <h2 style="margin:0; font-size:18px;">Otro motivo — Puntos de ${escapeHtml(name)}</h2>
-        <button class="drawer-close">&times;</button>
-      </div>
-      <div class="field"><label>Cantidad (sumá un negativo para restar, ej. -10)</label><input type="number" id="rpDelta" step="1" /></div>
-      <div class="field"><label>Motivo</label><textarea id="rpReason" placeholder="Ej.: llegó tarde dos veces esta semana / superó la meta de combos"></textarea></div>
-      <div class="error-msg" id="rpError"></div>
-      <div class="modal-actions">
-        <button class="btn secondary" id="rpCancelBtn">Cancelar</button>
-        <button class="btn" id="rpSaveBtn">Guardar</button>
-      </div>
-    </div>
-  `;
+  const close = () => backdrop.remove();
   backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
   backdrop.querySelector('.drawer-close').addEventListener('click', close);
-  backdrop.querySelector('#rpCancelBtn').addEventListener('click', close);
-  const idempotencyKey = genIdempotencyKey();
-  const saveBtn = backdrop.querySelector('#rpSaveBtn');
-  saveBtn.addEventListener('click', withButtonLoading(saveBtn, 'Guardando…', async () => {
-    const errorMsg = backdrop.querySelector('#rpError');
-    const delta = Number(backdrop.querySelector('#rpDelta').value);
-    const reason = backdrop.querySelector('#rpReason').value.trim();
-    if (!Number.isInteger(delta) || delta === 0) { errorMsg.textContent = 'La cantidad tiene que ser un número entero distinto de cero'; return; }
-    if (!reason) { errorMsg.textContent = 'Contá el motivo de este cambio'; return; }
-    try {
-      const sucId = typeof currentSucursalId === 'number' ? currentSucursalId : undefined;
-      await Api.addRankingMovement(userId, currentMonthValue(), delta, reason, idempotencyKey, sucId);
-      close();
-      await loadForCurrentTab();
-    } catch (err) { errorMsg.textContent = err.message; }
-  }));
+  return { backdrop, body: backdrop.querySelector('.drawer-content'), close };
 }
 
-// ---------------------------------------------------------------------
-// Historial: ahora puede incluir tanto movimientos manuales como
-// evaluaciones por checklist (Ronda 19) -- un movimiento con
-// evaluation_id se muestra "desplegable" para ver los ítems tildados.
-// ---------------------------------------------------------------------
+// Carga manual ("Otro motivo"), igual que antes.
+function openPointsDrawer(userId, name) {
+  const { backdrop, body, close } = drawerShell(`Otro motivo: ${name}`, 420);
+  body.innerHTML = `
+    <div class="field"><label for="rpDelta">Puntos (negativo para restar, por ejemplo -10)</label><input type="number" id="rpDelta" step="1" inputmode="numeric" /></div>
+    <div class="field"><label for="rpReason">Motivo</label><textarea id="rpReason" placeholder="Ej.: superó la meta de combos del fin de semana"></textarea></div>
+    <div class="error-msg" id="rpError" role="alert"></div>
+    <div class="modal-actions"><button class="btn secondary" id="rpCancelBtn">Cancelar</button><button class="btn" id="rpSaveBtn">Guardar</button></div>`;
+  body.querySelector('#rpCancelBtn').addEventListener('click', close);
+  const idempotencyKey = genIdempotencyKey();
+  const saveBtn = body.querySelector('#rpSaveBtn');
+  saveBtn.addEventListener('click', withButtonLoading(saveBtn, 'Guardando…', async () => {
+    const err = body.querySelector('#rpError');
+    const delta = Number(body.querySelector('#rpDelta').value);
+    const reason = body.querySelector('#rpReason').value.trim();
+    if (!Number.isInteger(delta) || delta === 0) { err.textContent = 'Los puntos tienen que ser un número entero distinto de cero'; return; }
+    if (!reason) { err.textContent = 'Contá el motivo de este cambio'; return; }
+    try {
+      await api('/api/ranking/movements', { method: 'POST', body: JSON.stringify({ ranking_type: rkType, user_id: userId, month: ymNow(), delta, reason, idempotency_key: idempotencyKey, sucursal_id: typeof currentSucursalId === 'number' ? currentSucursalId : undefined }) });
+      close();
+      showToast('Puntos guardados', 'success');
+      await loadForCurrentTab();
+    } catch (e) { err.textContent = e.message; }
+  }));
+  body.querySelector('#rpDelta').focus();
+}
+
 function movementRowHtml(m) {
   const isVoid = !!m.voids_movement_id;
   const canVoid = !m.voided_at && !isVoid;
-  const color = m.delta > 0 ? 'var(--success, #2e7d32)' : 'var(--danger, #c0392b)';
+  const pos = m.delta > 0;
   return `
-    <div class="comment" data-movement-id="${m.id}" style="${m.voided_at ? 'opacity:.6;' : ''}">
-      <div class="comment-meta">${escapeHtml(m.created_by_name || 'Sistema')} · ${fmtDateTime(m.created_at)}</div>
-      <div style="${m.voided_at ? 'text-decoration:line-through;' : ''}">
-        <strong style="color:${color}">${m.delta > 0 ? '+' : ''}${m.delta} pts</strong> — ${escapeHtml(m.reason || '')}
-      </div>
-      ${m.voided_at ? `
-        <div style="color:var(--muted); font-size:12px; margin-top:4px;">
-          Anulado por ${escapeHtml(m.voided_by_name || 'alguien')} · ${fmtDateTime(m.voided_at)} — ${escapeHtml(m.void_reason || '')}
+    <div class="pt-row${m.voided_at ? ' voided' : ''}" style="grid-template-columns: 1fr auto;">
+      <div class="pt-what"><span class="pt-text">${escapeHtml(m.reason || '')}</span><small>${escapeHtml(m.created_by_name || 'Sistema')}, ${fmtDateTime(m.created_at)}</small>
+        ${m.voided_at ? `<small class="void-note">Anulado por ${escapeHtml(m.voided_by_name || 'alguien')}: ${escapeHtml(m.void_reason || '')}</small>` : ''}
+        <div style="display:flex; gap:6px; margin-top:6px; flex-wrap:wrap;">
+          ${m.evaluation_id ? `<button class="btn ghost tiny evalDetailBtn" data-eval-id="${m.evaluation_id}">Ver ítems tildados</button>` : ''}
+          ${canVoid && !m.evaluation_id ? `<button class="btn danger secondary tiny voidMovementBtn" data-id="${m.id}">Anular</button>` : ''}
         </div>
-      ` : ''}
-      <div style="margin-top:8px; display:flex; gap:8px; flex-wrap:wrap;">
-        ${m.evaluation_id ? `<button class="btn secondary small evalDetailBtn" data-eval-id="${m.evaluation_id}">Ver ítems tildados</button>` : ''}
-        ${canVoid ? `<button class="btn secondary small voidMovementBtn" data-id="${m.id}">Anular</button>` : ''}
       </div>
-    </div>
-  `;
+      <span class="pt-pts" style="color:${pos ? 'var(--pos)' : 'var(--neg)'}">${pos ? '+' : ''}${m.delta}</span>
+    </div>`;
 }
 
 async function openHistoryDrawer(userId, name) {
+  const month = currentTab === 'ranking' ? monthValue() : ymNow();
   let movements;
-  try { movements = await Api.rankingMovements(userId, currentMonthValue()); } catch (err) { alert(err.message); return; }
-  const backdrop = document.createElement('div');
-  backdrop.className = 'drawer-backdrop';
-  document.body.appendChild(backdrop);
-  function close() { backdrop.remove(); }
+  try { movements = await api(rq('/api/ranking/movements', { user_id: userId, month })); } catch (err) { showToast(err.message, 'error'); return; }
+  const { body } = drawerShell(`Historial de ${name}`, 480);
+  const reload = async () => { movements = await api(rq('/api/ranking/movements', { user_id: userId, month })); renderList(); loadForCurrentTab(); };
   function renderList() {
-    backdrop.querySelector('#rhList').innerHTML = movements.length
-      ? movements.map(movementRowHtml).join('')
-      : '<div class="empty-state">Sin movimientos este mes.</div>';
-    backdrop.querySelectorAll('.voidMovementBtn').forEach((btn) => {
-      btn.addEventListener('click', withButtonLoading(btn, 'Anulando…', async () => {
-        const reason = prompt('Contá por qué se anula este movimiento (obligatorio):');
-        if (reason === null) return;
-        if (!reason.trim()) { alert('Hace falta un motivo para anular un movimiento.'); return; }
-        try {
-          await Api.voidRankingMovement(Number(btn.dataset.id), reason.trim());
-          movements = await Api.rankingMovements(userId, currentMonthValue());
-          renderList();
-          await loadForCurrentTab();
-        } catch (err) { alert(err.message); }
-      }));
-    });
-    backdrop.querySelectorAll('.evalDetailBtn').forEach((btn) => {
-      btn.addEventListener('click', () => openEvaluationDetailDrawer(Number(btn.dataset.evalId), name, () => {
-        Api.rankingMovements(userId, currentMonthValue()).then((m) => { movements = m; renderList(); });
-        loadForCurrentTab();
-      }));
-    });
+    body.innerHTML = `<p class="muted" style="margin-top:0; text-transform:capitalize;">${escapeHtml(fmtMonthLong(month))}</p>
+      ${movements.length ? movements.map(movementRowHtml).join('') : '<div class="empty-state">Sin movimientos este mes.</div>'}`;
+    body.querySelectorAll('.voidMovementBtn').forEach((btn) => btn.addEventListener('click', async () => {
+      const reason = await askReason('Anular movimiento', 'Por qué se anula (obligatorio)');
+      if (!reason) return;
+      try { await api(`/api/ranking/movements/${btn.dataset.id}/void`, { method: 'POST', body: JSON.stringify({ reason }) }); await reload(); } catch (e) { showToast(e.message, 'error'); }
+    }));
+    body.querySelectorAll('.evalDetailBtn').forEach((btn) => btn.addEventListener('click', () => openEvaluationDetailDrawer(Number(btn.dataset.evalId), name, reload)));
   }
-  backdrop.innerHTML = `
-    <div class="drawer" style="width:460px; min-width:0;">
-      <div class="drawer-header">
-        <h2 style="margin:0; font-size:18px;">Historial de ${escapeHtml(name)}</h2>
-        <button class="drawer-close">&times;</button>
-      </div>
-      <div style="color:var(--muted); font-size:13px; margin-bottom:12px;">${fmtMonthLabel(currentMonthValue())}</div>
-      <div id="rhList"></div>
-    </div>
-  `;
   renderList();
-  backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
-  backdrop.querySelector('.drawer-close').addEventListener('click', close);
 }
 
-// Detalle "desplegable" de una evaluación por checklist: ítems tildados,
-// cada uno con su propio "Anular" (punto 3 -- se puede anular toda la
-// evaluación o un ítem puntual), más "Anular evaluación completa".
 async function openEvaluationDetailDrawer(evaluationId, staffName, onChange) {
   let ev;
-  try { ev = await Api.rankingEvaluation(evaluationId); } catch (err) { alert(err.message); return; }
-  const backdrop = document.createElement('div');
-  backdrop.className = 'drawer-backdrop';
-  document.body.appendChild(backdrop);
-  function close() { backdrop.remove(); }
+  try { ev = await api(`/api/ranking/evaluations/${evaluationId}`); } catch (err) { showToast(err.message, 'error'); return; }
+  const { body, close } = drawerShell(`Evaluación de ${staffName}`, 480);
   function render() {
-    const canVoidWhole = !ev.voided_at;
-    backdrop.querySelector('.drawer').innerHTML = `
-      <div class="drawer-header">
-        <h2 style="margin:0; font-size:18px;">Evaluación de ${escapeHtml(staffName)}</h2>
-        <button class="drawer-close">&times;</button>
-      </div>
-      <div style="color:var(--muted); font-size:13px; margin-bottom:10px;">
-        ${fmtDateTime(ev.created_at)} · cargada por ${escapeHtml(ev.created_by_name || '—')}${ev.sucursal_name ? ` · ${escapeHtml(ev.sucursal_name)}` : ''}
-        ${ev.voided_at ? `<br><span style="color:var(--danger,#c0392b);">Anulada por ${escapeHtml(ev.voided_by_name || 'alguien')} · ${fmtDateTime(ev.voided_at)} — ${escapeHtml(ev.void_reason || '')}</span>` : ''}
-      </div>
-      ${ev.comment ? `<p style="font-size:13px;"><em>${escapeHtml(ev.comment)}</em></p>` : ''}
-      <div id="evdItems"></div>
-      ${canVoidWhole ? '<div class="modal-actions"><button class="btn secondary" id="evdVoidAllBtn">Anular evaluación completa</button></div>' : ''}
-    `;
-    backdrop.querySelector('.drawer-close').addEventListener('click', close);
-    backdrop.querySelector('#evdItems').innerHTML = ev.items.map((it) => {
-      const color = it.item_type === 'positivo' ? 'var(--success,#2e7d32)' : 'var(--danger,#c0392b)';
-      const canVoidItem = !ev.voided_at && !it.voided_at;
-      return `
-        <div class="comment" style="${it.voided_at ? 'opacity:.6;' : ''}">
-          <div style="${it.voided_at ? 'text-decoration:line-through;' : ''}">
-            <strong style="color:${color}">${it.item_type === 'positivo' ? '+' : '−'}${Math.abs(it.points)}${it.qty > 1 ? ` ×${it.qty}` : ''}</strong>
-            — ${escapeHtml(it.item_text)} <span style="color:var(--muted); font-size:12px;">(${escapeHtml(it.category_name)})</span>
+    body.innerHTML = `
+      <p class="muted" style="margin-top:0;">${fmtDateTime(ev.created_at)}, cargada por ${escapeHtml(ev.created_by_name || '—')}${ev.sucursal_name ? ` en ${escapeHtml(ev.sucursal_name)}` : ''}</p>
+      ${ev.voided_at ? `<div class="callout warn">Anulada por ${escapeHtml(ev.voided_by_name || 'alguien')} el ${fmtDateTime(ev.voided_at)}: ${escapeHtml(ev.void_reason || '')}</div>` : ''}
+      ${ev.comment ? `<p><em>${escapeHtml(ev.comment)}</em></p>` : ''}
+      ${ev.items.map((it) => `
+        <div class="pt-row${it.voided_at ? ' voided' : ''}" style="grid-template-columns: 1fr auto;">
+          <div class="pt-what"><span class="pt-text">${escapeHtml(it.item_text)}${it.qty > 1 ? ` (×${it.qty})` : ''}</span><small>${escapeHtml(it.category_name)}</small>
+            ${it.voided_at ? `<small class="void-note">Anulado: ${escapeHtml(it.void_reason || '')}</small>` : ''}
+            ${!ev.voided_at && !it.voided_at ? `<div style="margin-top:6px;"><button class="btn danger secondary tiny voidItemBtn" data-id="${it.id}">Anular este ítem</button></div>` : ''}
           </div>
-          ${it.voided_at ? `<div style="color:var(--muted); font-size:12px; margin-top:4px;">Anulado por ${escapeHtml(it.voided_by_name || 'alguien')} · ${fmtDateTime(it.voided_at)} — ${escapeHtml(it.void_reason || '')}</div>` : ''}
-          ${canVoidItem ? `<button class="btn secondary small voidItemBtn" data-id="${it.id}" style="margin-top:6px;">Anular este ítem</button>` : ''}
-        </div>
-      `;
-    }).join('');
-    backdrop.querySelectorAll('.voidItemBtn').forEach((btn) => {
-      btn.addEventListener('click', withButtonLoading(btn, 'Anulando…', async () => {
-        const reason = prompt('Motivo de la anulación de este ítem (obligatorio):');
-        if (reason === null) return;
-        if (!reason.trim()) { alert('Hace falta un motivo.'); return; }
-        try {
-          await Api.voidRankingEvaluationItem(evaluationId, Number(btn.dataset.id), reason.trim());
-          ev = await Api.rankingEvaluation(evaluationId);
-          render();
-          onChange();
-        } catch (err) { alert(err.message); }
-      }));
+          <span class="pt-pts" style="color:${it.item_type === 'positivo' ? 'var(--pos)' : 'var(--neg)'}">${it.item_type === 'positivo' ? '+' : '−'}${Math.abs(it.points * it.qty)}</span>
+        </div>`).join('')}
+      ${!ev.voided_at ? '<div class="modal-actions"><button class="btn danger secondary" id="evdVoidAllBtn">Anular evaluación completa</button></div>' : ''}`;
+    body.querySelectorAll('.voidItemBtn').forEach((btn) => btn.addEventListener('click', async () => {
+      const reason = await askReason('Anular ítem', 'Motivo de la anulación (obligatorio)');
+      if (!reason) return;
+      try { await api(`/api/ranking/evaluations/${evaluationId}/items/${btn.dataset.id}/void`, { method: 'POST', body: JSON.stringify({ reason }) }); ev = await api(`/api/ranking/evaluations/${evaluationId}`); render(); onChange(); } catch (e) { showToast(e.message, 'error'); }
+    }));
+    const all = body.querySelector('#evdVoidAllBtn');
+    if (all) all.addEventListener('click', async () => {
+      const reason = await askReason('Anular toda la evaluación', 'Motivo de la anulación (obligatorio)');
+      if (!reason) return;
+      try { await api(`/api/ranking/evaluations/${evaluationId}/void`, { method: 'POST', body: JSON.stringify({ reason }) }); close(); onChange(); } catch (e) { showToast(e.message, 'error'); }
     });
-    const voidAllBtn = backdrop.querySelector('#evdVoidAllBtn');
-    if (voidAllBtn) {
-      voidAllBtn.addEventListener('click', withButtonLoading(voidAllBtn, 'Anulando…', async () => {
-        const reason = prompt('Motivo de la anulación de TODA la evaluación (obligatorio):');
-        if (reason === null) return;
-        if (!reason.trim()) { alert('Hace falta un motivo.'); return; }
-        try {
-          await Api.voidRankingEvaluation(evaluationId, reason.trim());
-          close();
-          onChange();
-        } catch (err) { alert(err.message); }
-      }));
-    }
   }
-  backdrop.innerHTML = '<div class="drawer" style="width:460px; min-width:0;"></div>';
   render();
-  backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
-}
-
-function fmtMonthLabel(month) {
-  const [y, m] = month.split('-').map(Number);
-  const names = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-  return `${names[m - 1]} ${y}`;
 }
 
 function openSettingsDrawer() {
-  const backdrop = document.createElement('div');
-  backdrop.className = 'drawer-backdrop';
-  document.body.appendChild(backdrop);
-  function close() { backdrop.remove(); }
-  backdrop.innerHTML = `
-    <div class="drawer" style="width:380px; min-width:0;">
-      <div class="drawer-header">
-        <h2 style="margin:0; font-size:18px;">Puntos iniciales del mes</h2>
-        <button class="drawer-close">&times;</button>
-      </div>
-      <p style="color:var(--muted); font-size:13px;">Con cuántos puntos arranca cada empleado al comenzar un mes nuevo. No afecta los meses que ya empezaron.</p>
-      <div class="field"><label>Puntos iniciales</label><input type="number" id="rsInitial" min="0" step="1" value="${currentData.initial_points}" /></div>
-      <div class="error-msg" id="rsError"></div>
-      <div class="modal-actions">
-        <button class="btn secondary" id="rsCancelBtn">Cancelar</button>
-        <button class="btn" id="rsSaveBtn">Guardar</button>
-      </div>
-    </div>
-  `;
-  backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
-  backdrop.querySelector('.drawer-close').addEventListener('click', close);
-  backdrop.querySelector('#rsCancelBtn').addEventListener('click', close);
-  const rsSaveBtn = backdrop.querySelector('#rsSaveBtn');
-  rsSaveBtn.addEventListener('click', withButtonLoading(rsSaveBtn, 'Guardando…', async () => {
-    const errorMsg = backdrop.querySelector('#rsError');
-    const value = Number(backdrop.querySelector('#rsInitial').value);
-    if (!Number.isInteger(value) || value < 0) { errorMsg.textContent = 'Tiene que ser un número entero mayor o igual a cero'; return; }
-    try {
-      await Api.updateRankingSettings(value);
-      close();
-      await loadForCurrentTab();
-    } catch (err) { errorMsg.textContent = err.message; }
+  const { body, close } = drawerShell('Puntos iniciales del mes', 400);
+  body.innerHTML = `
+    <p class="muted" style="margin-top:0;">Con cuántos puntos arranca cada ${TYPE_TEXT[rkType].who} al comenzar un mes nuevo. No cambia los meses que ya empezaron.</p>
+    <div class="field"><label for="rsInitial">Puntos iniciales</label><input type="number" id="rsInitial" min="0" step="1" inputmode="numeric" value="${currentData.initial_points}" /></div>
+    <div class="error-msg" id="rsError" role="alert"></div>
+    <div class="modal-actions"><button class="btn secondary" id="rsCancelBtn">Cancelar</button><button class="btn" id="rsSaveBtn">Guardar</button></div>`;
+  body.querySelector('#rsCancelBtn').addEventListener('click', close);
+  const btn = body.querySelector('#rsSaveBtn');
+  btn.addEventListener('click', withButtonLoading(btn, 'Guardando…', async () => {
+    const v = Number(body.querySelector('#rsInitial').value);
+    if (!Number.isInteger(v) || v < 0) { body.querySelector('#rsError').textContent = 'Tiene que ser un número entero mayor o igual a cero'; return; }
+    try { await api('/api/ranking/settings', { method: 'PATCH', body: JSON.stringify({ ranking_type: rkType, initial_points: v }) }); close(); await loadForCurrentTab(); } catch (e) { body.querySelector('#rsError').textContent = e.message; }
   }));
 }
 
-// ===================== EVALUAR (Ronda 19, punto 2) =====================
+// ===================== EVALUAR =====================
 async function ensureCatalogLoaded() {
-  if (!catalogCache) catalogCache = await Api.rankingCatalog();
+  if (!catalogCache[rkType]) catalogCache[rkType] = await api(rq('/api/ranking/catalog'));
 }
+function catalog() { return catalogCache[rkType] || { categories: [] }; }
 
 function renderEvaluarStaffOptions() {
   const sel = document.getElementById('evStaffSelect');
-  const prevValue = sel.value;
+  const prev = sel.value;
   sel.innerHTML = '<option value="">Elegí a quién evaluar…</option>'
-    + currentData.ranking.map((r) => `<option value="${r.user_id}">${escapeHtml(r.name)} (${r.points} pts)</option>`).join('');
-  if (prevValue && currentData.ranking.some((r) => String(r.user_id) === prevValue)) sel.value = prevValue;
-  else resetEvalState();
+    + currentData.ranking.filter((r) => r.user_id !== currentUser.id).map((r) => `<option value="${r.user_id}">${escapeHtml(r.name)} (${r.points} pts)</option>`).join('');
+  if (prev && currentData.ranking.some((r) => String(r.user_id) === prev)) sel.value = prev; else resetEvalState();
+  document.getElementById('evNoCatalog').hidden = catalog().categories.some((c) => c.items.length);
   renderEvaluarUI();
 }
-
 function resetEvalState() {
   evalState = { staffId: null, ticks: new Map(), activeCategoryId: null };
   evalIdempotencyKey = null;
-  document.getElementById('evStaffSelect').value = '';
+  const sel = document.getElementById('evStaffSelect');
+  if (sel) sel.value = '';
+  const c = document.getElementById('evComment');
+  if (c) c.value = '';
 }
-
-function onEvalStaffChange() {
+async function onEvalStaffChange() {
   const sel = document.getElementById('evStaffSelect');
   const newId = sel.value ? Number(sel.value) : null;
   if (evalState.ticks.size > 0 && newId !== evalState.staffId) {
-    if (!confirm('Tenés ítems tildados sin guardar para otra persona. ¿Cambiar de staff y perderlos?')) {
-      sel.value = evalState.staffId ? String(evalState.staffId) : '';
-      return;
-    }
+    const ok = await confirmDialog({ title: 'Tenés ítems sin guardar', message: 'Si cambiás de persona se pierden los ítems tildados.', confirmText: 'Cambiar igual' });
+    if (!ok) { sel.value = evalState.staffId ? String(evalState.staffId) : ''; return; }
   }
   evalState = { staffId: newId, ticks: new Map(), activeCategoryId: null };
   evalIdempotencyKey = genIdempotencyKey();
   renderEvaluarUI();
 }
-
 function renderEvaluarUI() {
   const staffRow = evalState.staffId ? currentData.ranking.find((r) => r.user_id === evalState.staffId) : null;
   document.getElementById('evStaffInfo').textContent = staffRow ? `Puntaje actual: ${staffRow.points} pts` : '';
-  document.getElementById('evOtroMotivoBtn').style.display = staffRow ? '' : 'none';
-  document.getElementById('evCategoriesWrap').style.display = staffRow ? '' : 'none';
-  document.getElementById('evBottomBar').style.display = staffRow ? 'flex' : 'none';
-  if (!staffRow) return;
-
-  const categories = catalogCache.categories;
-  if (!evalState.activeCategoryId && categories.length) evalState.activeCategoryId = categories[0].id;
-
-  document.getElementById('evCategoryButtons').innerHTML = categories.map((c) => {
-    const tickedInCat = c.items.filter((i) => evalState.ticks.has(i.id)).length;
-    return `<button type="button" class="${c.id === evalState.activeCategoryId ? 'btn' : 'btn secondary'} small" data-cat="${c.id}">${escapeHtml(c.name)}${tickedInCat ? ` (${tickedInCat})` : ''}</button>`;
+  document.getElementById('evOtroMotivoBtn').hidden = !staffRow;
+  const cats = catalog().categories.filter((c) => c.items.length);
+  document.getElementById('evCategoriesWrap').hidden = !staffRow || !cats.length;
+  document.getElementById('evBottomBar').hidden = !(staffRow && currentTab === 'evaluar');
+  if (!staffRow || !cats.length) return;
+  if (!evalState.activeCategoryId || !cats.some((c) => c.id === evalState.activeCategoryId)) evalState.activeCategoryId = cats[0].id;
+  const catBox = document.getElementById('evCategoryButtons');
+  catBox.innerHTML = cats.map((c) => {
+    const n = c.items.filter((i) => evalState.ticks.has(i.id)).length;
+    return `<button type="button" class="ev-cat" data-cat="${c.id}" aria-pressed="${c.id === evalState.activeCategoryId}">${escapeHtml(c.name)}${n ? `<span class="count" aria-label="${n} tildados">${n}</span>` : ''}</button>`;
   }).join('');
-  document.querySelectorAll('#evCategoryButtons button').forEach((btn) => {
-    btn.addEventListener('click', () => { evalState.activeCategoryId = Number(btn.dataset.cat); renderEvaluarUI(); });
-  });
-
-  const cat = categories.find((c) => c.id === evalState.activeCategoryId);
-  document.getElementById('evItemsWrap').innerHTML = cat ? renderCategoryItemsHtml(cat) : '';
-  wireItemCheckboxes();
+  catBox.querySelectorAll('.ev-cat').forEach((b) => b.addEventListener('click', () => { evalState.activeCategoryId = Number(b.dataset.cat); renderEvaluarUI(); }));
+  const cat = cats.find((c) => c.id === evalState.activeCategoryId);
+  document.getElementById('evItemsWrap').innerHTML = renderCategoryItemsHtml(cat);
+  wireItemControls();
   updateBottomBar(staffRow);
 }
-
-// Agrupa por subgrupo DENTRO de cada sección (positivos/negativos), en el
-// orden en que aparecen -- el pedido pide "subgrupos como títulos dentro
-// de cada sección" solo cuando la categoría los tiene (ej. Boletería /
-// Candy -> "Boletería y cajas" / "Candy y gastronomía").
 function renderCategoryItemsHtml(cat) {
-  function section(type, label, color) {
+  function section(type, label, cls) {
     const items = cat.items.filter((i) => i.item_type === type);
-    if (items.length === 0) return '';
-    const bySubgroup = [];
-    const seen = new Map();
-    for (const it of items) {
-      const key = it.subgroup || '';
-      if (!seen.has(key)) { seen.set(key, []); bySubgroup.push(key); }
-      seen.get(key).push(it);
-    }
-    const body = bySubgroup.map((key) => `
-      ${key ? `<div style="font-weight:600; font-size:12px; color:var(--muted); margin:10px 0 4px;">${escapeHtml(key)}</div>` : ''}
-      ${seen.get(key).map((it) => itemRowHtml(it, color)).join('')}
-    `).join('');
-    return `<div style="margin-bottom:16px;"><h4 style="margin:0 0 6px; color:${color};">${label}</h4>${body}</div>`;
+    if (!items.length) return '';
+    const order = []; const groups = new Map();
+    for (const it of items) { const k = it.subgroup || ''; if (!groups.has(k)) { groups.set(k, []); order.push(k); } groups.get(k).push(it); }
+    return `<div class="ev-section ${cls}"><h3>${label}</h3>${order.map((k) => `${k ? `<div class="ev-sub">${escapeHtml(k)}</div>` : ''}${groups.get(k).map(itemRowHtml).join('')}`).join('')}</div>`;
   }
-  return section('positivo', 'Positivos', 'var(--success,#2e7d32)') + section('negativo', 'Negativos', 'var(--danger,#c0392b)');
+  return section('positivo', 'Positivos', 'pos') + section('negativo', 'Negativos', 'neg');
 }
-
-function itemRowHtml(item, color) {
+function itemRowHtml(item) {
   const qty = evalState.ticks.get(item.id) || 0;
-  const checked = qty > 0;
   const sign = item.item_type === 'positivo' ? '+' : '−';
-  return `
-    <label style="display:flex; align-items:center; gap:10px; padding:7px 0; border-bottom:1px solid var(--border); cursor:pointer;">
-      <input type="checkbox" class="evItemCb" data-item-id="${item.id}" ${checked ? 'checked' : ''} style="width:18px; height:18px; flex:none;" />
-      <span style="flex:1;">${escapeHtml(item.text)}</span>
-      <strong style="color:${color}; white-space:nowrap;">${sign}${Math.abs(item.points)}</strong>
-      <span class="evQtyStepper" data-item-id="${item.id}" style="display:${checked ? 'inline-flex' : 'none'}; align-items:center; gap:4px; white-space:nowrap;">
-        <button type="button" class="btn secondary small evQtyMinus" data-item-id="${item.id}" style="padding:2px 8px;">−</button>
-        <span style="min-width:18px; text-align:center;">×${qty || 1}</span>
-        <button type="button" class="btn secondary small evQtyPlus" data-item-id="${item.id}" style="padding:2px 8px;">+</button>
-      </span>
-    </label>
-  `;
+  return `<label class="ev-item${qty ? ' checked' : ''}">
+      <input type="checkbox" class="evItemCb" data-item-id="${item.id}" ${qty ? 'checked' : ''} />
+      <span class="ev-item-text">${escapeHtml(item.text)}</span>
+      <span class="ev-item-pts">${sign}${Math.abs(item.points)}</span>
+      ${qty ? `<span class="ev-qty" role="group" aria-label="Cantidad"><button type="button" class="evQtyMinus" data-item-id="${item.id}" aria-label="Una vez menos">−</button><span>×${qty}</span><button type="button" class="evQtyPlus" data-item-id="${item.id}" aria-label="Una vez más">+</button></span>` : ''}
+    </label>`;
 }
-
-function wireItemCheckboxes() {
-  const staffRow = currentData.ranking.find((r) => r.user_id === evalState.staffId);
-  document.querySelectorAll('.evItemCb').forEach((cb) => {
-    cb.addEventListener('change', () => {
-      const id = Number(cb.dataset.itemId);
-      if (cb.checked) evalState.ticks.set(id, 1); else evalState.ticks.delete(id);
-      renderEvaluarUI();
-    });
-  });
-  document.querySelectorAll('.evQtyPlus').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = Number(btn.dataset.itemId);
-      evalState.ticks.set(id, Math.min(10, (evalState.ticks.get(id) || 1) + 1));
-      renderEvaluarUI();
-    });
-  });
-  document.querySelectorAll('.evQtyMinus').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = Number(btn.dataset.itemId);
-      const next = (evalState.ticks.get(id) || 1) - 1;
-      if (next <= 0) evalState.ticks.delete(id); else evalState.ticks.set(id, next);
-      renderEvaluarUI();
-    });
-  });
-  if (staffRow) updateBottomBar(staffRow);
+function wireItemControls() {
+  document.querySelectorAll('.evItemCb').forEach((cb) => cb.addEventListener('change', () => {
+    const id = Number(cb.dataset.itemId);
+    if (cb.checked) evalState.ticks.set(id, 1); else evalState.ticks.delete(id);
+    renderEvaluarUI();
+  }));
+  document.querySelectorAll('.evQtyPlus, .evQtyMinus').forEach((btn) => btn.addEventListener('click', (e) => {
+    e.preventDefault();
+    const id = Number(btn.dataset.itemId);
+    const next = (evalState.ticks.get(id) || 1) + (btn.classList.contains('evQtyPlus') ? 1 : -1);
+    if (next <= 0) evalState.ticks.delete(id); else evalState.ticks.set(id, Math.min(10, next));
+    renderEvaluarUI();
+  }));
 }
-
-function allCatalogItemsById() {
-  const map = new Map();
-  catalogCache.categories.forEach((c) => c.items.forEach((i) => map.set(i.id, i)));
-  return map;
+function itemsById() { const m = new Map(); catalog().categories.forEach((c) => c.items.forEach((i) => m.set(i.id, i))); return m; }
+function totals() {
+  const map = itemsById(); let pos = 0, neg = 0;
+  evalState.ticks.forEach((qty, id) => { const it = map.get(id); if (!it) return; if (it.item_type === 'positivo') pos += it.points * qty; else neg += it.points * qty; });
+  return { pos, neg, total: pos + neg };
 }
-
 function updateBottomBar(staffRow) {
-  const itemsById = allCatalogItemsById();
-  let pos = 0, neg = 0;
-  evalState.ticks.forEach((qty, id) => {
-    const it = itemsById.get(id);
-    if (!it) return;
-    if (it.item_type === 'positivo') pos += it.points * qty; else neg += it.points * qty;
-  });
-  const total = pos + neg;
+  const { pos, neg, total } = totals();
   document.getElementById('evTotPos').textContent = `Positivos +${pos}`;
   document.getElementById('evTotNeg').textContent = `Negativos −${Math.abs(neg)}`;
   document.getElementById('evTotTotal').textContent = `Total ${total >= 0 ? '+' : ''}${total}`;
-  document.getElementById('evStaffPreview').textContent = staffRow ? `${staffRow.name}: ${staffRow.points} → ${staffRow.points + total}` : '';
+  document.getElementById('evStaffPreview').textContent = staffRow ? `${staffRow.name}: ${staffRow.points} → ${staffRow.points + total} pts` : '';
 }
-
 async function saveEvaluation() {
-  const errorMsg = document.getElementById('evError');
-  errorMsg.textContent = '';
-  if (!evalState.staffId) { errorMsg.textContent = 'Elegí a quién evaluar'; return; }
-  if (evalState.ticks.size === 0) { errorMsg.textContent = 'Tildá al menos un ítem'; return; }
-  const itemsById = allCatalogItemsById();
-  const items = Array.from(evalState.ticks.entries()).map(([item_id, qty]) => ({ item_id, qty }));
-  let pos = 0, neg = 0;
-  items.forEach(({ item_id, qty }) => {
-    const it = itemsById.get(item_id);
-    if (it.item_type === 'positivo') pos += it.points * qty; else neg += it.points * qty;
-  });
-  const total = pos + neg;
+  const err = document.getElementById('evError');
+  err.textContent = '';
+  if (!evalState.staffId) { err.textContent = 'Elegí a quién evaluar'; return; }
+  if (evalState.ticks.size === 0) { err.textContent = 'Tildá al menos un ítem'; showToast('Tildá al menos un ítem para guardar', 'error'); return; }
+  const { pos, neg, total } = totals();
   const staffRow = currentData.ranking.find((r) => r.user_id === evalState.staffId);
-  const summary = `Se van a guardar ${items.length} ítem(s): positivos +${pos}, negativos ${neg}.\n${staffRow.name}: ${staffRow.points} → ${staffRow.points + total}\n\n¿Confirmás?`;
-  if (!confirm(summary)) return;
-  const comment = document.getElementById('evComment').value.trim();
+  const ok = await confirmDialog({ title: 'Guardar evaluación', message: `${evalState.ticks.size} ítem(s): positivos +${pos}, negativos ${neg}.\n${staffRow.name}: ${staffRow.points} → ${staffRow.points + total} pts.`, confirmText: 'Guardar' });
+  if (!ok) return;
   if (!evalIdempotencyKey) evalIdempotencyKey = genIdempotencyKey();
   try {
-    const sucId = typeof currentSucursalId === 'number' ? currentSucursalId : undefined;
-    await Api.createRankingEvaluation({ user_id: evalState.staffId, sucursal_id: sucId, items, comment, idempotency_key: evalIdempotencyKey });
-    document.getElementById('evComment').value = '';
+    await api('/api/ranking/evaluations', { method: 'POST', body: JSON.stringify({
+      ranking_type: rkType, user_id: evalState.staffId, sucursal_id: typeof currentSucursalId === 'number' ? currentSucursalId : undefined,
+      items: Array.from(evalState.ticks.entries()).map(([item_id, qty]) => ({ item_id, qty })),
+      comment: document.getElementById('evComment').value.trim(), idempotency_key: evalIdempotencyKey,
+    }) });
+    showToast(`Evaluación guardada: ${staffRow.name} ${total >= 0 ? '+' : ''}${total} pts`, 'success');
     resetEvalState();
-    document.getElementById('evCategoriesWrap').style.display = 'none';
-    document.getElementById('evBottomBar').style.display = 'none';
-    await load();
+    await loadRanking();
     renderEvaluarStaffOptions();
-  } catch (err) { errorMsg.textContent = err.message; }
+  } catch (e) { err.textContent = e.message; }
 }
 
-// ===================== REPORTES (Ronda 19, punto 4) =====================
-async function loadReportes() {
-  const sel = document.getElementById('repStaff');
-  const prevStaff = sel.value;
-  sel.innerHTML = '<option value="">Todos</option>' + currentData.ranking.map((r) => `<option value="${r.user_id}">${escapeHtml(r.name)}</option>`).join('');
-  if (prevStaff) sel.value = prevStaff;
-
-  const catSel = document.getElementById('repCategoria');
-  if (catSel.options.length <= 1) {
-    catSel.innerHTML = '<option value="">Todas</option>' + catalogCache.categories.map((c) => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join('');
-  }
-
-  const params = {};
-  const month = document.getElementById('repMonth').value;
-  const from = document.getElementById('repFrom').value;
-  const to = document.getElementById('repTo').value;
-  if (month) params.month = month;
-  else { if (from) params.from = from; if (to) params.to = to; }
-  if (sel.value) params.user_id = sel.value;
-  if (catSel.value) params.categoria = catSel.value;
-  const tipo = document.getElementById('repTipo').value;
-  if (tipo) params.tipo = tipo;
-  const supSel = document.getElementById('repSupervisor');
-  if (supSel.value) params.created_by = supSel.value;
-  if (typeof currentSucursalId !== 'undefined' && currentSucursalId !== null) params.sucursal_id = currentSucursalId;
-
-  let data;
-  try { data = await Api.rankingReportes(params); } catch (err) { alert(err.message); return; }
-
-  if (supSel.options.length <= 1) {
-    supSel.innerHTML = '<option value="">Todos</option>' + data.porSupervisor.filter((s) => s.created_by).map((s) => `<option value="${s.created_by}">${escapeHtml(s.name || ('Usuario ' + s.created_by))}</option>`).join('');
-  }
-
-  document.getElementById('repStaffBody').innerHTML = data.porStaff.length ? data.porStaff.map((r) => `
-    <tr><td>${escapeHtml(r.name)}</td><td>+${r.positivos}</td><td>−${Math.abs(r.negativos)}</td><td><strong>${r.total >= 0 ? '+' : ''}${r.total}</strong></td></tr>
-  `).join('') : '<tr><td colspan="4" class="empty-state">Sin datos para este filtro.</td></tr>';
-
-  document.getElementById('repItemBody').innerHTML = data.porItem.length ? data.porItem.map((r) => `
-    <tr><td>${escapeHtml(r.item_text)}</td><td>${r.item_type}</td><td>${escapeHtml(r.category_name)}</td><td>${r.veces}</td><td>${r.puntos_totales}</td></tr>
-  `).join('') : '<tr><td colspan="5" class="empty-state">Sin datos.</td></tr>';
-
-  document.getElementById('repCategoriaBody').innerHTML = data.porCategoria.length ? data.porCategoria.map((r) => `
-    <tr><td>${escapeHtml(r.category_name)}</td><td>+${r.positivos}</td><td>−${Math.abs(r.negativos)}</td></tr>
-  `).join('') : '<tr><td colspan="3" class="empty-state">Sin datos.</td></tr>';
-
-  document.getElementById('repSupervisorBody').innerHTML = data.porSupervisor.length ? data.porSupervisor.map((r) => `
-    <tr><td>${escapeHtml(r.name || '(sin autor)')}</td><td>${r.evaluaciones_cargadas}</td></tr>
-  `).join('') : '<tr><td colspan="2" class="empty-state">Sin datos.</td></tr>';
-
-  const evoPanel = document.getElementById('repEvolucionPanel');
-  if (data.evolucionMensual && data.evolucionMensual.length) {
-    evoPanel.style.display = '';
-    document.getElementById('repEvolucionBody').innerHTML = data.evolucionMensual.map((r) => `<tr><td>${fmtMonthLabel(r.month)}</td><td>${r.points}</td></tr>`).join('');
-  } else {
-    evoPanel.style.display = 'none';
-  }
-}
-
-function exportReportes() {
-  const params = {};
-  const month = document.getElementById('repMonth').value;
-  const from = document.getElementById('repFrom').value;
-  const to = document.getElementById('repTo').value;
-  if (month) params.month = month;
-  else { if (from) params.from = from; if (to) params.to = to; }
-  const staff = document.getElementById('repStaff').value;
-  if (staff) params.user_id = staff;
-  const categoria = document.getElementById('repCategoria').value;
-  if (categoria) params.categoria = categoria;
-  const tipo = document.getElementById('repTipo').value;
-  if (tipo) params.tipo = tipo;
-  const supervisor = document.getElementById('repSupervisor').value;
-  if (supervisor) params.created_by = supervisor;
-  if (typeof currentSucursalId !== 'undefined' && currentSucursalId !== null) params.sucursal_id = currentSucursalId;
-  const qs = new URLSearchParams(params).toString();
-  window.open(`/api/ranking/reportes/export?${qs}`, '_blank');
-}
-
-// ===================== ÍTEMS (Ronda 19, punto 1) =====================
+// ===================== ÍTEMS =====================
 async function loadItemsAdmin() {
-  itemsAdminCache = await Api.rankingItemsAdmin();
+  try { itemsAdminCache = await api(rq('/api/ranking/items')); } catch (e) { showToast(e.message, 'error'); return; }
+  document.getElementById('itTitle').textContent = rkType === 'supervisores' ? 'Ítems para evaluar supervisores' : 'Ítems para evaluar al staff';
   renderItemsAdmin();
 }
-
 function renderItemsAdmin() {
   const wrap = document.getElementById('itCategoriesList');
-  wrap.innerHTML = itemsAdminCache.categories.map((c) => `
-    <div class="card-panel" style="margin-top:14px;" data-cat-id="${c.id}">
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
-        <div style="display:flex; align-items:center; gap:10px;">
+  const cats = itemsAdminCache.categories;
+  if (!cats.length) { wrap.innerHTML = '<div class="empty-state"><strong>Todavía no hay categorías</strong>Creá la primera con "Nueva categoría".</div>'; return; }
+  wrap.innerHTML = cats.map((c) => `
+    <div class="it-cat${c.active ? '' : ' inactive'}" data-cat-id="${c.id}">
+      <div class="it-cat-head">
+        <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
           <strong>${escapeHtml(c.name)}</strong>
-          <label style="font-size:12px; color:var(--muted); display:flex; align-items:center; gap:4px;">
-            <input type="checkbox" class="catActiveCb" data-id="${c.id}" ${c.active ? 'checked' : ''} /> Activa
-          </label>
+          <label class="rr-check" style="min-height:32px;"><input type="checkbox" class="catActiveCb" data-id="${c.id}" ${c.active ? 'checked' : ''} /> Activa</label>
+          ${c.active ? '' : '<span class="status-chip gray">Desactivada</span>'}
         </div>
         <div style="display:flex; gap:8px; align-items:center;">
-          <label style="font-size:12px; color:var(--muted);">Orden <input type="number" class="catOrderInput" data-id="${c.id}" value="${c.display_order}" style="width:60px;" /></label>
-          <button class="btn secondary small newItemBtn" data-cat-id="${c.id}">+ Ítem</button>
+          <label class="muted" style="font-size:12px; display:flex; align-items:center; gap:6px;">Orden <input type="number" class="catOrderInput" data-id="${c.id}" value="${c.display_order}" style="width:64px; min-height:36px;" /></label>
+          <button class="btn secondary small newItemBtn" data-cat-id="${c.id}">Agregar ítem</button>
         </div>
       </div>
-      <div class="table-scroll" style="margin-top:10px;">
-        <table class="list-table">
-          <thead><tr><th>Texto</th><th>Subgrupo</th><th>Tipo</th><th>Puntos</th><th>Activo</th><th>Orden</th><th></th></tr></thead>
-          <tbody>
-            ${c.items.map((it) => `
-              <tr data-item-id="${it.id}">
-                <td>${escapeHtml(it.text)}</td>
-                <td>${escapeHtml(it.subgroup || '')}</td>
-                <td>${it.item_type}</td>
-                <td><input type="number" class="itemPointsInput" data-id="${it.id}" value="${it.points === null ? '' : it.points}" style="width:70px;" placeholder="sin puntos" /></td>
-                <td><input type="checkbox" class="itemActiveCb" data-id="${it.id}" ${it.active ? 'checked' : ''} /></td>
-                <td><input type="number" class="itemOrderInput" data-id="${it.id}" value="${it.display_order}" style="width:60px;" /></td>
-                <td><button class="btn secondary small editItemBtn" data-id="${it.id}">Editar</button></td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  `).join('');
-
-  wrap.querySelectorAll('.catActiveCb').forEach((cb) => {
-    cb.addEventListener('change', async () => {
-      try { await Api.updateRankingCategory(Number(cb.dataset.id), { active: cb.checked }); await loadItemsAdmin(); }
-      catch (err) { alert(err.message); cb.checked = !cb.checked; }
-    });
-  });
-  wrap.querySelectorAll('.catOrderInput').forEach((inp) => {
-    inp.addEventListener('change', async () => {
-      try { await Api.updateRankingCategory(Number(inp.dataset.id), { display_order: Number(inp.value) }); await loadItemsAdmin(); }
-      catch (err) { alert(err.message); }
-    });
-  });
-  wrap.querySelectorAll('.newItemBtn').forEach((btn) => {
-    btn.addEventListener('click', () => openItemForm(Number(btn.dataset.catId)));
-  });
-  wrap.querySelectorAll('.itemPointsInput').forEach((inp) => {
-    inp.addEventListener('change', async () => {
-      const value = inp.value.trim() === '' ? null : Number(inp.value);
-      try { await Api.updateRankingItem(Number(inp.dataset.id), { points: value }); await loadItemsAdmin(); }
-      catch (err) { alert(err.message); await loadItemsAdmin(); }
-    });
-  });
-  wrap.querySelectorAll('.itemActiveCb').forEach((cb) => {
-    cb.addEventListener('change', async () => {
-      try { await Api.updateRankingItem(Number(cb.dataset.id), { active: cb.checked }); await loadItemsAdmin(); }
-      catch (err) { alert(err.message); await loadItemsAdmin(); }
-    });
-  });
-  wrap.querySelectorAll('.itemOrderInput').forEach((inp) => {
-    inp.addEventListener('change', async () => {
-      try { await Api.updateRankingItem(Number(inp.dataset.id), { display_order: Number(inp.value) }); await loadItemsAdmin(); }
-      catch (err) { alert(err.message); }
-    });
-  });
-  wrap.querySelectorAll('.editItemBtn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const catId = Number(btn.closest('[data-cat-id]').dataset.catId);
-      const item = itemsAdminCache.categories.find((c) => c.id === catId).items.find((i) => i.id === Number(btn.dataset.id));
-      openItemForm(catId, item);
-    });
-  });
-}
-
-function openCategoryForm() {
-  const backdrop = document.createElement('div');
-  backdrop.className = 'drawer-backdrop';
-  document.body.appendChild(backdrop);
-  function close() { backdrop.remove(); }
-  backdrop.innerHTML = `
-    <div class="drawer" style="width:380px; min-width:0;">
-      <div class="drawer-header"><h2 style="margin:0; font-size:18px;">Nueva categoría</h2><button class="drawer-close">&times;</button></div>
-      <div class="field"><label>Nombre</label><input type="text" id="catName" /></div>
-      <div class="error-msg" id="catError"></div>
-      <div class="modal-actions"><button class="btn secondary" id="catCancelBtn">Cancelar</button><button class="btn" id="catSaveBtn">Guardar</button></div>
-    </div>
-  `;
-  backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
-  backdrop.querySelector('.drawer-close').addEventListener('click', close);
-  backdrop.querySelector('#catCancelBtn').addEventListener('click', close);
-  const saveBtn = backdrop.querySelector('#catSaveBtn');
-  saveBtn.addEventListener('click', withButtonLoading(saveBtn, 'Guardando…', async () => {
-    const errorMsg = backdrop.querySelector('#catError');
-    const name = backdrop.querySelector('#catName').value.trim();
-    if (!name) { errorMsg.textContent = 'El nombre es obligatorio'; return; }
-    try { await Api.createRankingCategory({ name }); close(); await loadItemsAdmin(); }
-    catch (err) { errorMsg.textContent = err.message; }
+      ${c.items.length ? `<div class="it-row it-head"><span>Ítem</span><span>Tipo</span><span>Puntos</span><span>Activo</span><span>Orden</span><span></span></div>` : ''}
+      ${c.items.map((it) => `
+        <div class="it-row" data-item-id="${it.id}">
+          <span class="it-text">${escapeHtml(it.text)}${it.subgroup ? `<small>${escapeHtml(it.subgroup)}</small>` : ''}</span>
+          <span class="status-chip ${it.item_type === 'positivo' ? 'green' : 'red'}">${it.item_type === 'positivo' ? 'Positivo' : 'Negativo'}</span>
+          <input type="number" class="itemPointsInput" data-id="${it.id}" value="${it.points === null ? '' : it.points}" placeholder="Sin puntos" aria-label="Puntos" />
+          <label class="rr-check" style="min-height:38px;"><input type="checkbox" class="itemActiveCb" data-id="${it.id}" ${it.active ? 'checked' : ''} aria-label="Activo" /></label>
+          <input type="number" class="itemOrderInput" data-id="${it.id}" value="${it.display_order}" aria-label="Orden" />
+          <button class="icon-btn editItemBtn" data-id="${it.id}" aria-label="Editar ítem">${uiIcon('edit')}</button>
+        </div>`).join('') || '<div class="pt-empty" style="padding:12px 14px;">Sin ítems todavía.</div>'}
+    </div>`).join('');
+  const upd = (fn) => async (e) => { try { await fn(e.target); await loadItemsAdmin(); } catch (err) { showToast(err.message, 'error'); await loadItemsAdmin(); } };
+  const patchCat = (id, body) => api(`/api/ranking/categories/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
+  const patchItem = (id, body) => api(`/api/ranking/items/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
+  wrap.querySelectorAll('.catActiveCb').forEach((el) => el.addEventListener('change', upd((t) => patchCat(t.dataset.id, { active: t.checked }))));
+  wrap.querySelectorAll('.catOrderInput').forEach((el) => el.addEventListener('change', upd((t) => patchCat(t.dataset.id, { display_order: Number(t.value) }))));
+  wrap.querySelectorAll('.itemPointsInput').forEach((el) => el.addEventListener('change', upd((t) => patchItem(t.dataset.id, { points: t.value.trim() === '' ? null : Number(t.value) }))));
+  wrap.querySelectorAll('.itemActiveCb').forEach((el) => el.addEventListener('change', upd((t) => patchItem(t.dataset.id, { active: t.checked }))));
+  wrap.querySelectorAll('.itemOrderInput').forEach((el) => el.addEventListener('change', upd((t) => patchItem(t.dataset.id, { display_order: Number(t.value) }))));
+  wrap.querySelectorAll('.newItemBtn').forEach((b) => b.addEventListener('click', () => openItemForm(Number(b.dataset.catId))));
+  wrap.querySelectorAll('.editItemBtn').forEach((b) => b.addEventListener('click', () => {
+    const catId = Number(b.closest('[data-cat-id]').dataset.catId);
+    openItemForm(catId, cats.find((c) => c.id === catId).items.find((i) => i.id === Number(b.dataset.id)));
   }));
 }
-
+function openCategoryForm() {
+  const { body, close } = drawerShell('Nueva categoría', 400);
+  body.innerHTML = `
+    <p class="muted" style="margin-top:0;">Se agrega al catálogo de ${rkType === 'supervisores' ? 'supervisores' : 'staff'}.</p>
+    <div class="field"><label for="catName">Nombre</label><input type="text" id="catName" /></div>
+    <div class="error-msg" id="catError" role="alert"></div>
+    <div class="modal-actions"><button class="btn secondary" id="catCancelBtn">Cancelar</button><button class="btn" id="catSaveBtn">Guardar</button></div>`;
+  body.querySelector('#catCancelBtn').addEventListener('click', close);
+  const btn = body.querySelector('#catSaveBtn');
+  btn.addEventListener('click', withButtonLoading(btn, 'Guardando…', async () => {
+    const name = body.querySelector('#catName').value.trim();
+    if (!name) { body.querySelector('#catError').textContent = 'El nombre es obligatorio'; return; }
+    try { await api('/api/ranking/categories', { method: 'POST', body: JSON.stringify({ ranking_type: rkType, name }) }); close(); catalogCache[rkType] = null; await loadItemsAdmin(); } catch (e) { body.querySelector('#catError').textContent = e.message; }
+  }));
+  body.querySelector('#catName').focus();
+}
 function openItemForm(categoryId, existing) {
-  const backdrop = document.createElement('div');
-  backdrop.className = 'drawer-backdrop';
-  document.body.appendChild(backdrop);
-  function close() { backdrop.remove(); }
-  const categories = itemsAdminCache.categories;
-  backdrop.innerHTML = `
-    <div class="drawer" style="width:420px; min-width:0;">
-      <div class="drawer-header"><h2 style="margin:0; font-size:18px;">${existing ? 'Editar ítem' : 'Nuevo ítem'}</h2><button class="drawer-close">&times;</button></div>
-      <div class="field"><label>Categoría</label>
-        <select id="itCategory">${categories.map((c) => `<option value="${c.id}" ${c.id === categoryId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}</select>
-      </div>
-      <div class="field"><label>Subgrupo (opcional)</label><input type="text" id="itSubgroup" value="${escapeHtml(existing ? (existing.subgroup || '') : '')}" /></div>
-      <div class="field"><label>Texto</label><textarea id="itText">${escapeHtml(existing ? existing.text : '')}</textarea></div>
-      <div class="field"><label>Tipo</label>
-        <select id="itType">
-          <option value="positivo" ${existing && existing.item_type === 'positivo' ? 'selected' : ''}>Positivo</option>
-          <option value="negativo" ${existing && existing.item_type === 'negativo' ? 'selected' : ''}>Negativo</option>
-        </select>
-      </div>
-      <div class="field"><label>Puntos (dejar vacío = sin puntos, queda inactivo)</label><input type="number" id="itPoints" value="${existing && existing.points !== null ? existing.points : ''}" /></div>
-      <div class="error-msg" id="itError"></div>
-      <div class="modal-actions"><button class="btn secondary" id="itCancelBtn">Cancelar</button><button class="btn" id="itSaveBtn">Guardar</button></div>
-    </div>
-  `;
-  backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
-  backdrop.querySelector('.drawer-close').addEventListener('click', close);
-  backdrop.querySelector('#itCancelBtn').addEventListener('click', close);
-  const saveBtn = backdrop.querySelector('#itSaveBtn');
-  saveBtn.addEventListener('click', withButtonLoading(saveBtn, 'Guardando…', async () => {
-    const errorMsg = backdrop.querySelector('#itError');
-    const text = backdrop.querySelector('#itText').value.trim();
-    if (!text) { errorMsg.textContent = 'El texto es obligatorio'; return; }
-    const payload = {
-      category_id: Number(backdrop.querySelector('#itCategory').value),
-      subgroup: backdrop.querySelector('#itSubgroup').value.trim() || null,
-      text,
-      item_type: backdrop.querySelector('#itType').value,
-      points: backdrop.querySelector('#itPoints').value.trim() === '' ? null : Number(backdrop.querySelector('#itPoints').value),
-    };
+  const { body, close } = drawerShell(existing ? 'Editar ítem' : 'Nuevo ítem', 440);
+  const cats = itemsAdminCache.categories;
+  body.innerHTML = `
+    <div class="field"><label for="itCategory">Categoría</label><select id="itCategory">${cats.map((c) => `<option value="${c.id}" ${c.id === categoryId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}</select></div>
+    <div class="field"><label for="itSubgroup">Subgrupo (opcional)</label><input type="text" id="itSubgroup" value="${escapeHtml(existing ? (existing.subgroup || '') : '')}" /></div>
+    <div class="field"><label for="itText">Texto</label><textarea id="itText">${escapeHtml(existing ? existing.text : '')}</textarea></div>
+    <div class="field"><label for="itType">Tipo</label><select id="itType"><option value="positivo" ${existing && existing.item_type === 'positivo' ? 'selected' : ''}>Positivo</option><option value="negativo" ${existing && existing.item_type === 'negativo' ? 'selected' : ''}>Negativo</option></select></div>
+    <div class="field"><label for="itPoints">Puntos (vacío = sin puntos, queda inactivo)</label><input type="number" id="itPoints" inputmode="numeric" value="${existing && existing.points !== null ? existing.points : ''}" /></div>
+    <div class="error-msg" id="itError" role="alert"></div>
+    <div class="modal-actions"><button class="btn secondary" id="itCancelBtn">Cancelar</button><button class="btn" id="itSaveBtn">Guardar</button></div>`;
+  body.querySelector('#itCancelBtn').addEventListener('click', close);
+  const btn = body.querySelector('#itSaveBtn');
+  btn.addEventListener('click', withButtonLoading(btn, 'Guardando…', async () => {
+    const text = body.querySelector('#itText').value.trim();
+    if (!text) { body.querySelector('#itError').textContent = 'El texto es obligatorio'; return; }
+    const ptsRaw = body.querySelector('#itPoints').value.trim();
+    const payload = { category_id: Number(body.querySelector('#itCategory').value), subgroup: body.querySelector('#itSubgroup').value.trim() || null, text, item_type: body.querySelector('#itType').value, points: ptsRaw === '' ? null : Number(ptsRaw) };
     try {
-      if (existing) await Api.updateRankingItem(existing.id, payload);
-      else await Api.createRankingItem(payload);
-      close();
-      await loadItemsAdmin();
-    } catch (err) { errorMsg.textContent = err.message; }
+      if (existing) await api(`/api/ranking/items/${existing.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+      else await api('/api/ranking/items', { method: 'POST', body: JSON.stringify(payload) });
+      close(); catalogCache[rkType] = null; await loadItemsAdmin();
+    } catch (e) { body.querySelector('#itError').textContent = e.message; }
   }));
 }
 </script>

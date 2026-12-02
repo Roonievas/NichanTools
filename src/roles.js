@@ -189,6 +189,16 @@ const RANKING_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente
 // restringido que cargar evaluaciones — pedido explícito: Supervisor
 // evalúa con el catálogo tal cual está, pero no lo edita.
 const RANKING_ITEMS_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
+// Ronda 23, punto 3: ranking de SUPERVISORES. Gerencia (Gerente de
+// Operaciones de su sucursal; Admin General y Directora en todos los
+// complejos) ve el ranking completo, evalúa, ve el detalle y administra su
+// catálogo de ítems. El Supervisor solo ve SU propio puntaje y su posición,
+// sin el detalle de los puntos. Staff: nada (ni pantalla ni API).
+const RANKING_SUP_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
+const RANKING_SUP_SELF_ROLES = ['supervisor'];
+
+// Ronda 23, punto 6: sección "Proyección" (por ahora solo la estructura).
+const PROYECCION_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor'];
 
 // Reportes: todos los roles "gerenciales", nunca Staff (ni de Operaciones
 // ni de Mantenimiento), que no tienen paneles de gestión para reportar.
@@ -348,6 +358,7 @@ module.exports = {
   EVAL_SUPERVISOR_ROLES, EVAL_STAFF_ROLES,
   OBJ_ASSIGN_ROLES, OBJ_ASSIGN_TO_GERENTE_ROLES, OBJ_ASSIGN_TO_SUPERVISOR_ROLES, OBJ_ASSIGN_TO_STAFF_ROLES, OBJ_CASCADE_RANK, OBJ_TENDENCIA_ROLES,
   RANKING_VIEW_ROLES, RANKING_MANAGE_ROLES, RANKING_ITEMS_MANAGE_ROLES,
+  RANKING_SUP_MANAGE_ROLES, RANKING_SUP_SELF_ROLES, PROYECCION_ROLES,
   REPORTS_NAV_ROLES, ADMIN_NAV_ROLES, GERENTE_MANAGEABLE_ROLES,
   RUTINAS_TEMPLATE_MANAGE_ROLES, RUTINAS_NAV_ROLES, RUTINAS_MANAGE_INSTANCE_ROLES, RUTINAS_UNRESTRICTED_ROLES,
   MAINT_STATUS_CHANGE_ROLES, MAINT_READ_STATE_ROLES,

@@ -115,6 +115,7 @@
 
 <script src="/js/api.js"></script>
 <script src="/js/roles.js"></script>
+<script src="/js/ui-kit.js"></script>
 <script src="/js/task-detail.js"></script>
 <script src="/js/task-form.js"></script>
 <script>
@@ -172,6 +173,9 @@ let currentView = 'board';
   const sucursalStorageKey = `cg_board_sucursal_${currentUser.id}`;
   let savedSucursalId = null;
   try { savedSucursalId = Number(localStorage.getItem(sucursalStorageKey)) || null; } catch { savedSucursalId = null; }
+  // Ronda 23: si en este navegador no hay una elección guardada, se usa el
+  // último complejo elegido por la persona en cualquier pantalla/dispositivo.
+  if (!savedSucursalId) { const pref = Number(await getPreferredComplejo(currentUser.id)); if (pref) savedSucursalId = pref; }
   const savedStillValid = savedSucursalId && sucursales.some((s) => s.id === savedSucursalId);
   // Con una sola sucursal disponible no hay nada que elegir.
   currentSucursalId = savedStillValid ? savedSucursalId : (sucursales.length === 1 ? sucursales[0].id : null);
@@ -289,20 +293,26 @@ function updatePickerState() {
   }
 }
 
+// Ronda 23, punto 1: la fila de botones de sucursal se reemplaza por el
+// selector de complejo común (public/js/ui-kit.js). Con una sola sucursal se
+// muestra como texto fijo.
+let boardComplejoPicker = null;
 function renderSucursalTabs() {
   const tabs = document.getElementById('sucursalTabs');
-  tabs.innerHTML = sucursales.map((s) =>
-    `<button type="button" data-id="${s.id}" class="${s.id === currentSucursalId ? 'active' : ''}" aria-pressed="${s.id === currentSucursalId}">${escapeHtml(s.name)}</button>`
-  ).join('');
-  tabs.querySelectorAll('button').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      currentSucursalId = Number(btn.dataset.id);
-      try { localStorage.setItem(`cg_board_sucursal_${currentUser.id}`, String(currentSucursalId)); } catch {}
-      renderSucursalTabs();
-      renderAreaTabs();
-      if (currentAreaId) await loadAreaData(); else updatePickerState();
+  if (!boardComplejoPicker) {
+    boardComplejoPicker = renderComplejoPicker(tabs, {
+      options: sucursales, value: currentSucursalId, allowAll: false, userId: currentUser.id,
+      label: 'Sucursal', placeholder: 'Elegí una sucursal',
+      onChange: async (v) => {
+        currentSucursalId = Number(v);
+        try { localStorage.setItem(`cg_board_sucursal_${currentUser.id}`, String(currentSucursalId)); } catch {}
+        renderAreaTabs();
+        if (currentAreaId) await loadAreaData(); else updatePickerState();
+      },
     });
-  });
+  } else {
+    boardComplejoPicker.setValue(currentSucursalId);
+  }
   updatePickerState();
 }
 

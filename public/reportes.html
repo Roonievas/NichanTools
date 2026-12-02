@@ -57,19 +57,68 @@
     <div class="card-panel"><div class="empty-state" id="resultsEmpty"><strong>Todavía no hay datos en pantalla</strong>Elegí un reporte y tocá "Ver reporte".</div></div>
     <div id="resultsSheets"></div>
   </div>
+
+  <!-- Ronda 23, punto 2: reportes del Ranking (antes vivían en la pantalla
+       de Ranking). Vista principal por persona, con todos sus puntos. -->
+  <section id="rankingReport" hidden>
+    <div class="r23-subnav" style="margin-bottom:12px;">
+      <div class="r23-controls">
+        <div class="seg" id="rrTypeSeg" role="group" aria-label="Qué ranking" hidden>
+          <button type="button" data-type="staff" aria-pressed="true">Staff</button>
+          <button type="button" data-type="supervisores" aria-pressed="false">Supervisores</button>
+        </div>
+        <div id="rrComplejo"></div>
+      </div>
+      <button class="btn secondary" id="rrExportBtn">Exportar a Excel</button>
+    </div>
+
+    <div class="card-panel rr-filters-wrap" id="rrFiltersWrap">
+      <div class="rr-filters-head">
+        <h2 style="margin:0;">Filtros</h2>
+        <button type="button" class="btn secondary small rr-filters-toggle" id="rrFiltersToggle" aria-expanded="false" aria-controls="rrFilters">Mostrar filtros</button>
+      </div>
+      <div class="rr-filters" id="rrFilters">
+        <div class="field"><span class="label">Período</span>
+          <div class="seg" role="group" aria-label="Tipo de período" style="width:max-content;">
+            <button type="button" data-period="mes" aria-pressed="true">Mes</button>
+            <button type="button" data-period="rango" aria-pressed="false">Fechas</button>
+          </div>
+        </div>
+        <div class="field" id="rrMonthField"><span class="label">Mes</span><div id="rrMonth"></div></div>
+        <div class="field" id="rrFromField" hidden><label for="rrFrom">Desde</label><input type="date" id="rrFrom" /></div>
+        <div class="field" id="rrToField" hidden><label for="rrTo">Hasta</label><input type="date" id="rrTo" /></div>
+        <div class="field"><label for="rrPerson" id="rrPersonLabel">Staff</label><select id="rrPerson"><option value="">Todos</option></select></div>
+        <div class="field"><label for="rrCategoria">Categoría</label><select id="rrCategoria"><option value="">Todas</option></select></div>
+        <div class="field"><label for="rrTipo">Tipo</label><select id="rrTipo"><option value="">Positivos y negativos</option><option value="positivo">Positivos</option><option value="negativo">Negativos</option></select></div>
+        <div class="field"><label for="rrBy">Evaluó</label><select id="rrBy"><option value="">Cualquiera</option></select></div>
+        <label class="rr-check"><input type="checkbox" id="rrVoided" /> Mostrar anulados</label>
+      </div>
+    </div>
+
+    <div class="tabs" role="tablist" id="rrTabs" aria-label="Vistas del reporte">
+      <button role="tab" data-v="persona" aria-selected="true" class="active">Por persona</button>
+      <button role="tab" data-v="item" aria-selected="false">Por ítem</button>
+      <button role="tab" data-v="categoria" aria-selected="false">Por categoría</button>
+      <button role="tab" data-v="evaluador" aria-selected="false">Por evaluador</button>
+      <button role="tab" data-v="evolucion" aria-selected="false">Evolución mensual</button>
+    </div>
+    <div id="rrSummary" class="rr-summary"></div>
+    <div id="rrBody" aria-live="polite"><div class="loading-state">Armando el reporte…</div></div>
+  </section>
 </div>
 
 <script src="/js/api.js"></script>
 <script src="/js/roles.js"></script>
+<script src="/js/ui-kit.js"></script>
 <script>
 let currentUser = null;
 let currentModule = null;
 const MODULE_LABEL = {
   operaciones: 'Operaciones', mitablero: 'Mi Tablero', mantenimiento: 'Mantenimiento', objetivos: 'Objetivos',
   ctl_matafuegos: 'Matafuegos', ctl_handys: 'Handys', ctl_maquinarias: 'Maquinarias', ctl_luces: 'Luces de emergencia',
-  rutinas: 'Rutinas',
+  rutinas: 'Rutinas', ranking: 'Ranking',
 };
-const MODULE_ORDER = ['operaciones', 'mitablero', 'objetivos', 'rutinas', 'mantenimiento', 'ctl_matafuegos', 'ctl_handys', 'ctl_maquinarias', 'ctl_luces'];
+const MODULE_ORDER = ['operaciones', 'mitablero', 'objetivos', 'rutinas', 'ranking', 'mantenimiento', 'ctl_matafuegos', 'ctl_handys', 'ctl_maquinarias', 'ctl_luces'];
 // Módulos que filtran por sucursal (Controles y, desde la Ronda 22, Rutinas).
 const SUCURSAL_MODULES = (m) => !!m && (m.startsWith('ctl_') || m === 'rutinas');
 const STATUS_MODULES = ['operaciones', 'mitablero', 'mantenimiento'];
@@ -125,6 +174,162 @@ function selectModule(mod) {
   document.getElementById('resultsSheets').innerHTML = '';
   document.getElementById('resultsEmpty').parentElement.style.display = '';
   history.replaceState(null, '', `/reportes.html?reporte=${mod}`);
+  // Ronda 23, punto 2: Ranking tiene su propia vista y sus propios filtros.
+  const isRanking = mod === 'ranking';
+  document.getElementById('rankingReport').hidden = !isRanking;
+  document.getElementById('filterBar').hidden = isRanking;
+  document.getElementById('filterToggleBtn').hidden = isRanking;
+  document.getElementById('resultsPanel').hidden = isRanking;
+  if (isRanking) initRankingReport();
+}
+
+// =====================================================================
+// Ronda 23, punto 2: Reportes > Ranking.
+// =====================================================================
+const RR = { type: 'staff', view: 'persona', period: 'mes', complejo: null, data: null, picker: null, month: null, inited: false, seq: 0 };
+function rrWho() { return RR.type === 'supervisores' ? 'Supervisor' : 'Staff'; }
+async function initRankingReport() {
+  if (RR.inited) { loadRankingReport(); return; }
+  RR.inited = true;
+  const seg = document.getElementById('rrTypeSeg');
+  if (RANKING_SUP_MANAGE_ROLES.includes(currentUser.role)) {
+    seg.hidden = false;
+    seg.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+      if (RR.type === b.dataset.type) return;
+      RR.type = b.dataset.type;
+      seg.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      ['rrPerson', 'rrCategoria', 'rrBy'].forEach((id) => { document.getElementById(id).value = ''; });
+      loadRankingReport();
+    }));
+  }
+  RR.month = renderMonthPicker(document.getElementById('rrMonth'), { value: currentYm(), max: currentYm(), onChange: loadRankingReport });
+  document.querySelectorAll('[data-period]').forEach((b) => b.addEventListener('click', () => {
+    RR.period = b.dataset.period;
+    document.querySelectorAll('[data-period]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    document.getElementById('rrMonthField').hidden = RR.period !== 'mes';
+    document.getElementById('rrFromField').hidden = RR.period !== 'rango';
+    document.getElementById('rrToField').hidden = RR.period !== 'rango';
+    loadRankingReport();
+  }));
+  ['rrFrom', 'rrTo', 'rrPerson', 'rrCategoria', 'rrTipo', 'rrBy', 'rrVoided'].forEach((id) => document.getElementById(id).addEventListener('change', loadRankingReport));
+  document.querySelectorAll('#rrTabs [role="tab"]').forEach((b) => b.addEventListener('click', () => {
+    RR.view = b.dataset.v;
+    document.querySelectorAll('#rrTabs [role="tab"]').forEach((x) => { x.classList.toggle('active', x === b); x.setAttribute('aria-selected', String(x === b)); });
+    renderRankingReport();
+  }));
+  const toggle = document.getElementById('rrFiltersToggle');
+  toggle.addEventListener('click', () => {
+    const open = document.getElementById('rrFiltersWrap').classList.toggle('open');
+    toggle.setAttribute('aria-expanded', String(open));
+    toggle.textContent = open ? 'Ocultar filtros' : 'Mostrar filtros';
+  });
+  document.getElementById('rrExportBtn').addEventListener('click', () => {
+    window.location.href = `/api/ranking/reportes/export?${new URLSearchParams(rrParams()).toString()}`;
+  });
+  RR.pref = await getPreferredComplejo(currentUser.id);
+  RR.complejo = null;
+  loadRankingReport();
+}
+function rrParams() {
+  const p = { ranking: RR.type };
+  if (RR.period === 'mes') p.month = RR.month.getValue();
+  else {
+    const f = document.getElementById('rrFrom').value; const t = document.getElementById('rrTo').value;
+    if (f) p.from = f; if (t) p.to = t;
+    if (!f && !t) p.month = RR.month.getValue();
+  }
+  if (RR.complejo !== null && RR.complejo !== undefined) p.sucursal_id = RR.complejo;
+  else if (RR.pref) p.sucursal_pref = RR.pref;
+  const add = (k, id) => { const v = document.getElementById(id).value; if (v) p[k] = v; };
+  add('user_id', 'rrPerson'); add('categoria', 'rrCategoria'); add('tipo', 'rrTipo'); add('created_by', 'rrBy');
+  if (document.getElementById('rrVoided').checked) p.anulados = '1';
+  return p;
+}
+async function loadRankingReport() {
+  const seq = ++RR.seq;
+  document.getElementById('rrBody').innerHTML = '<div class="card-panel"><div class="loading-state">Armando el reporte…</div></div>';
+  let data;
+  try {
+    data = await api(`/api/ranking/reportes?${new URLSearchParams(rrParams()).toString()}`);
+  } catch (err) {
+    if (RR.complejo !== null) { RR.complejo = null; return loadRankingReport(); }
+    document.getElementById('rrBody').innerHTML = `<div class="card-panel"><div class="error-msg" role="alert">${escapeHtml(err.message)}</div></div>`;
+    return;
+  }
+  if (seq !== RR.seq) return;
+  RR.data = data;
+  RR.complejo = data.sucursal_id;
+  const pickerOpts = { options: data.sucursales, allowAll: data.allow_all_sucursales, value: data.sucursal_id, userId: currentUser.id, onChange: (v) => { RR.complejo = v; document.getElementById('rrPerson').value = ''; loadRankingReport(); } };
+  if (!RR.picker) RR.picker = renderComplejoPicker(document.getElementById('rrComplejo'), pickerOpts);
+  else { RR.picker.setOptions(data.sucursales, data.allow_all_sucursales); RR.picker.setValue(data.sucursal_id); }
+  const fill = (id, list, allLabel) => {
+    const sel = document.getElementById(id); const prev = sel.value;
+    sel.innerHTML = `<option value="">${allLabel}</option>` + list.map((o) => `<option value="${escapeHtml(String(o.value))}">${escapeHtml(o.label)}</option>`).join('');
+    if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
+  };
+  document.getElementById('rrPersonLabel').textContent = rrWho();
+  fill('rrPerson', data.personas.map((p) => ({ value: p.id, label: p.name })), 'Todos');
+  fill('rrCategoria', data.categorias.map((c) => ({ value: c, label: c })), 'Todas');
+  fill('rrBy', data.evaluadores.map((p) => ({ value: p.id, label: p.name })), 'Cualquiera');
+  renderRankingReport();
+}
+function signed(n) { n = Number(n) || 0; return `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n)}`; }
+function shortDate(iso) { if (!iso) return ''; const [, m, d] = String(iso).split('-'); return `${d}/${m}`; }
+function renderRankingReport() {
+  const data = RR.data;
+  if (!data) return;
+  const body = document.getElementById('rrBody');
+  const conPuntos = data.porPersona.filter((p) => p.positivos.length + p.negativos.length > 0);
+  const totPos = conPuntos.reduce((a, p) => a + p.subtotal_positivos, 0);
+  const totNeg = conPuntos.reduce((a, p) => a + p.subtotal_negativos, 0);
+  document.getElementById('rrSummary').innerHTML = `
+    <span class="rk-initial-pill">Período <b>${fmtDate(data.from)} a ${fmtDate(data.to)}</b></span>
+    <span class="rk-initial-pill">Con puntos <b>${conPuntos.length} de ${data.porPersona.length}</b></span>
+    <span class="rk-initial-pill">Positivos <b style="color:var(--pos)">${signed(totPos)}</b></span>
+    <span class="rk-initial-pill">Negativos <b style="color:var(--neg)">${signed(totNeg)}</b></span>`;
+  if (RR.view === 'persona') {
+    if (!data.porPersona.length) { body.innerHTML = `<div class="card-panel"><div class="empty-state"><strong>No hay ${RR.type === 'supervisores' ? 'supervisores' : 'staff'} en este complejo</strong>Probá con otro complejo.</div></div>`; return; }
+    const col = (list, cls, title, subtotal) => `
+      <div class="person-col ${cls}">
+        <h4><span>${title}</span><span class="tnum">${signed(subtotal)}</span></h4>
+        ${list.length ? list.map((r) => `
+          <div class="pt-row${r.anulado ? ' voided' : ''}">
+            <span class="pt-date">${shortDate(r.fecha)}</span>
+            <span class="pt-what"><span class="pt-text">${escapeHtml(r.motivo || '')}${r.qty > 1 ? ` (×${r.qty})` : ''}</span>
+              <small>${escapeHtml(r.categoria || '')}, cargó ${escapeHtml(r.cargado_por || '—')}</small>
+              ${r.anulado ? `<small class="void-note">Anulado${r.void_reason ? `: ${escapeHtml(r.void_reason)}` : ''}</small>` : ''}
+            </span>
+            <span class="pt-pts">${signed(r.puntos)}</span>
+          </div>`).join('') : `<div class="pt-empty">Sin puntos ${cls === 'pos' ? 'positivos' : 'negativos'} en el período.</div>`}
+      </div>`;
+    body.innerHTML = data.porPersona.map((p) => {
+      const n = p.positivos.length + p.negativos.length;
+      return `
+      <article class="person-card${n ? '' : ' empty'}">
+        <div class="person-head">
+          ${avatarHtml(p.name, p.user_id)}
+          <div class="who"><strong>${escapeHtml(p.name)}</strong><span>${n ? `${n} ${n === 1 ? 'punto cargado' : 'puntos cargados'}` : 'Sin puntos en el período'}</span></div>
+          <div class="person-total"><b>${signed(p.total)}</b><span>total del período</span></div>
+        </div>
+        <div class="person-cols">
+          ${col(p.positivos, 'pos', 'Positivos', p.subtotal_positivos)}
+          ${col(p.negativos, 'neg', 'Negativos', p.subtotal_negativos)}
+        </div>
+      </article>`;
+    }).join('');
+    return;
+  }
+  const table = (head, rows, empty) => `<div class="card-panel">${rows.length ? `<div class="table-scroll"><table class="list-table"><thead><tr>${head.map((h) => `<th${h.num ? ' class="num"' : ''}>${escapeHtml(h.t || h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c, i) => `<td${head[i].num ? ' class="num"' : ''}>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : `<div class="empty-state">${empty}</div>`}</div>`;
+  const N = (t) => ({ t, num: true });
+  if (RR.view === 'item') body.innerHTML = table(['Ítem', 'Tipo', 'Categoría', N('Veces'), N('Puntos')], data.porItem.map((r) => [escapeHtml(r.item_text), `<span class="status-chip ${r.item_type === 'positivo' ? 'green' : 'red'}">${r.item_type === 'positivo' ? 'Positivo' : 'Negativo'}</span>`, escapeHtml(r.category_name), r.veces, signed(r.puntos_totales)]), 'Sin ítems evaluados con estos filtros.');
+  if (RR.view === 'categoria') body.innerHTML = table(['Categoría', N('Positivos'), N('Negativos'), N('Neto')], data.porCategoria.map((r) => [escapeHtml(r.category_name), signed(r.positivos), signed(r.negativos), signed(Number(r.positivos) + Number(r.negativos))]), 'Sin datos con estos filtros.');
+  if (RR.view === 'evaluador') body.innerHTML = table(['Evaluó', N('Evaluaciones cargadas')], data.porSupervisor.map((r) => [escapeHtml(r.name || '(sin autor)'), r.evaluaciones_cargadas]), 'Nadie cargó evaluaciones con estos filtros.');
+  if (RR.view === 'evolucion') {
+    const months = [...new Set(data.evolucionMensual.map((r) => r.month))].sort();
+    const people = [...new Map(data.evolucionMensual.map((r) => [r.user_id, r.name])).entries()];
+    const val = new Map(data.evolucionMensual.map((r) => [`${r.user_id}|${r.month}`, r.points]));
+    body.innerHTML = months.length ? `<div class="card-panel"><div class="table-scroll"><table class="list-table table-sticky-first"><thead><tr><th>${rrWho()}</th>${months.map((m) => `<th class="num" style="text-transform:capitalize;">${escapeHtml(fmtMonthLong(m))}</th>`).join('')}</tr></thead><tbody>${people.map(([id, name]) => `<tr><td>${escapeHtml(name)}</td>${months.map((m) => `<td class="num">${val.has(`${id}|${m}`) ? val.get(`${id}|${m}`) : '—'}</td>`).join('')}</tr>`).join('')}</tbody></table></div><p class="note">Puntaje final de cada mes.</p></div>` : '<div class="card-panel"><div class="empty-state">Todavía no hay meses con puntaje.</div></div>';
+  }
 }
 
 function currentFilters() {

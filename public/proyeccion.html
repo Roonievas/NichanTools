@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Proyección · Cine Gestión</title>
+<link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+<div class="topbar" id="topbar"></div>
+<div class="container">
+  <!-- Ronda 23, punto 6: sección nueva. Por ahora solo la estructura (sin
+       tablas ni lógica); el contenido se define en la próxima ronda. Visible
+       para Admin General, Directora, Gerente de Operaciones y Supervisor. -->
+  <h1>Proyección</h1>
+  <section class="soon" aria-labelledby="soonTitle">
+    <h2 id="soonTitle">Próximamente</h2>
+    <p>Esta sección está en preparación. Cuando esté lista, vas a encontrarla acá mismo, en el menú.</p>
+  </section>
+</div>
+<script src="/js/api.js"></script>
+<script src="/js/roles.js"></script>
+<script>
+(async () => {
+  const user = await requireSession();
+  if (!user) return;
+  if (!PROYECCION_ROLES.includes(user.role)) { window.location.href = roleHome(user.role); return; }
+  document.body.classList.add('ready');
+  renderTopbar(user, '/proyeccion.html');
+})();
+</script>
+</body>
+</html>
