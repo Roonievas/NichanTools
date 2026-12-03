@@ -10,7 +10,8 @@ const { validateImageDataUrl } = require('../image-validate');
 // disponible para crear/editar/filtrar apenas se reinicia el servidor, y
 // se mantiene en cada reinicio (no hay forma de que "desaparezca" como
 // pasaba con las Áreas/Sucursales borrables de Operaciones).
-const MAINT_AREAS = ['Cocina', 'Cabina', 'Oficina', 'Pasillos', 'Salas', 'Baños', 'Cuarto de aseo', 'Depósito', 'Lobby'];
+// Ronda 23: se agrega "Candy" (al final, sin tocar las existentes).
+const MAINT_AREAS = ['Cocina', 'Cabina', 'Oficina', 'Pasillos', 'Salas', 'Baños', 'Cuarto de aseo', 'Depósito', 'Lobby', 'Candy'];
 const MAINT_PRIORITIES = ['baja', 'media', 'alta'];
 // Ronda 21: estados de una tarea de Mantenimiento. En pantalla 'asignada'
 // se muestra como "En curso" (mismo valor guardado de siempre, para no
