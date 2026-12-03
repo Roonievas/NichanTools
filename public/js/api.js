@@ -479,6 +479,14 @@ function progressColor(pct) {
 // fotos normales (tareas, mantenimiento) no pasan esta opción y se siguen
 // comprimiendo a JPEG como antes.
 function compressImage(file, maxWidth = 1000, quality = 0.6, opts = {}) {
+  // Ronda 23, punto 4.1: en las pantallas que cargan ui-kit.js, las fotos
+  // pasan por prepareImageForUpload (decodifica sin base64, respeta la
+  // orientación, siempre JPEG y avisa con un mensaje claro si falla). Los
+  // PNG que tienen que conservar transparencia (logo) siguen por el camino
+  // de siempre.
+  if (typeof prepareImageForUpload === 'function' && !opts.preserveAlpha) {
+    return prepareImageForUpload(file, { maxSide: Math.max(1000, maxWidth) }).then((r) => r.dataUrl);
+  }
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('No se pudo leer la imagen'));
@@ -941,6 +949,7 @@ const NAV_ICONS = {
   chart: '<path d="M5 20V10M12 20V4M19 20v-7M3 20h18"/>',
   doc: '<path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"/>',
   gear: '<path d="M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  projector: '<path d="M3 9h13v8H3z"/><circle cx="7.5" cy="13" r="2"/><path d="M16 11l5-3v10l-5-3M12 13h1"/>',
   chevron: '<path d="M9 6l6 6-6 6"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
 };
@@ -955,8 +964,13 @@ function navDefinition() {
       { label: 'Tareas', href: '/board.html', roles: OPS_NAV_ROLES },
       { label: 'Rutinas', href: '/rutinas.html', roles: RUTINAS_NAV_ROLES },
       { label: 'Objetivos', href: '/objetivos.html', roles: OPS_NAV_ROLES },
+      // Ronda 23, punto 5: "Tendencia" pasa a llamarse "Métricas" y tiene
+      // acceso directo desde el menú (es una vista de Objetivos).
+      { label: 'Métricas', href: '/objetivos.html?vista=metricas', roles: OBJ_TENDENCIA_ROLES },
       { label: 'Ranking', href: '/ranking.html', roles: RANKING_VIEW_ROLES },
     ] },
+    // Ronda 23, punto 6: sección nueva, por ahora solo la estructura.
+    { label: 'Proyección', icon: 'projector', href: '/proyeccion.html', roles: PROYECCION_ROLES },
     { label: 'Mantenimiento', icon: 'maint', children: [
       { label: 'Tareas', href: '/mantenimiento.html', roles: MAINT_NAV_ROLES },
       { label: 'Evaluaciones', href: '/mantenimiento.html?vista=evaluaciones', roles: MAINT_MANAGE_ROLES },

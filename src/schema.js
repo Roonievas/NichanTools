@@ -393,6 +393,10 @@ async function init() {
   // duplicados, vencimientos), respuestas a notificaciones y Rutinas
   // reprogramadas. Ver src/schema_ronda22.js.
   await require('./schema_ronda22').run(isPg);
+  // Ronda 23: ranking de supervisores (ranking_type), autor de ítems de
+  // lista, respuestas anidadas en objetivos y preferencias por usuario.
+  // Ver src/schema_ronda23.js.
+  await require('./schema_ronda23').run(isPg);
   // El orden fijo de sucursales se recalcula al final también: en una base
   // nueva, seed.js crea las sucursales DESPUÉS de la primera llamada a
   // migrateSucursalDisplayOrder, y quedaban todas con 999 hasta el

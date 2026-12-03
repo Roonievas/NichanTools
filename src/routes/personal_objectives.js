@@ -411,12 +411,20 @@ function validateGoalLevelsOrder({ base, meta, buena, destacada }) {
 // de 'numeric' arriba (tampoco filtra): en la práctica nunca debería haber
 // filas fuera de [start_date, end_date] porque el alta de un valor diario
 // ya lo valida (ver POST .../daily-values más abajo).
+//
+// Ronda 23, punto 4.2: el tipo pasa a llamarse "Percap" y YA NO SE PROMEDIA.
+// El supervisor carga el percap que ya calculó en su planilla; el valor
+// vigente es siempre el ÚLTIMO cargado (el de la fecha más reciente). Un
+// valor por fecha (UNIQUE objective_id + value_date): si al otro día se
+// carga el real de un día, pisa al anterior. Los 4 niveles de meta se
+// comparan contra este último valor. Se conserva el nombre de la función y
+// el campo "average" de la respuesta por compatibilidad, pero ahora trae el
+// último valor.
 async function computeDailyAverage(objective) {
-  if (objective.obj_type !== 'promedio_diario') return { average: null, days_loaded: 0 };
-  const rows = await db.all('SELECT value FROM personal_objective_daily_values WHERE objective_id = ?', [objective.id]);
-  if (rows.length === 0) return { average: null, days_loaded: 0 };
-  const sum = rows.reduce((acc, r) => acc + Number(r.value), 0);
-  return { average: sum / rows.length, days_loaded: rows.length };
+  if (objective.obj_type !== 'promedio_diario') return { average: null, days_loaded: 0, latest_date: null };
+  const rows = await db.all('SELECT value, value_date FROM personal_objective_daily_values WHERE objective_id = ? ORDER BY value_date DESC', [objective.id]);
+  if (rows.length === 0) return { average: null, days_loaded: 0, latest_date: null };
+  return { average: Number(rows[0].value), days_loaded: rows.length, latest_date: rows[0].value_date };
 }
 
 // "Aporte de cada asignado" de un 'promedio_diario': cuántos DÍAS cargó
@@ -469,6 +477,8 @@ async function attachExtras(obj) {
     );
     const { average, days_loaded } = await computeDailyAverage(obj);
     obj.daily_average = average !== null ? Math.round(average * 100) / 100 : null;
+    // Ronda 23: nombre explícito del valor vigente del Percap (= último cargado).
+    obj.current_value = obj.daily_average;
     obj.days_loaded = days_loaded;
     obj.last_daily_value = obj.daily_values[0] || null;
     obj.daily_contributions = await computeDailyContributions(obj);
@@ -478,6 +488,7 @@ async function attachExtras(obj) {
   } else {
     obj.daily_values = [];
     obj.daily_average = null;
+    obj.current_value = null;
     obj.days_loaded = null;
     obj.last_daily_value = null;
     obj.daily_contributions = [];
@@ -734,6 +745,7 @@ function register(router) {
           // ve el promedio actual y su estado/color (los 4 niveles).
           const { average } = await computeDailyAverage(o);
           o.daily_average = average !== null ? Math.round(average * 100) / 100 : null;
+          o.current_value = o.daily_average;
           o.level_status = compute4LevelStatus(o.daily_average, { base: o.target_base, meta: o.target_value, buena: o.target_buena, destacada: o.target_destacada });
           o.completion_pct = o.progress;
         } else {
@@ -764,172 +776,223 @@ function register(router) {
   // Accesible para Directora de Operaciones, Administrador General y
   // Gerente de Operaciones (roles.OBJ_TENDENCIA_ROLES) — nunca Supervisor
   // ni Staff.
-  router.get('/api/personal-objectives/tendencia', async (req, res) => {
+  // -----------------------------------------------------------------
+  // Ronda 23, punto 5: "Tendencia" pasa a llamarse "Métricas".
+  //
+  // Causa del bug de la Ronda 22 ("los 3 supervisores con el mismo
+  // promedio"): el desglose por supervisor usaba computeObjectiveProgress(o),
+  // que es el progreso GENERAL del objetivo. En un objetivo compartido por
+  // varios supervisores, cada uno recibía exactamente el mismo número, sin
+  // importar cuánto cargó cada uno.
+  //
+  // Ahora el aporte de cada supervisor se calcula SOLO con lo que cargó él
+  // (created_by / status_changed_by), dentro de la ventana del mes elegido
+  // (intersección entre el período del objetivo, el mes y "hasta hoy"):
+  //  - Observaciones diarias (numérico sin meta): días con al menos una
+  //    observación suya ÷ días exigibles de la ventana.
+  //  - Numérico con meta: lo que sumó él ÷ su parte de la meta
+  //    (meta ÷ cantidad de personas asignadas), tope 100%.
+  //  - Lista de ítems: ítems que tildó él como "hecho" ÷ ítems totales.
+  //  - Percap: días que cargó él ÷ días exigibles de la ventana.
+  // El promedio de cada supervisor es el promedio simple de sus aportes.
+  // Se registra en dos rutas: /metricas (nueva) y /tendencia (compatibilidad).
+  // Ambas antes de /:id.
+  // -----------------------------------------------------------------
+  async function objectivesInScopeForMonth(user, monthStart, monthEnd) {
+    if (roles.isAdmin(user.role)) {
+      return db.all('SELECT * FROM personal_objectives WHERE start_date <= ? AND end_date >= ? ORDER BY id', [monthEnd, monthStart]);
+    }
+    if (user.role !== 'gerente_operaciones') return [];
+    const gerenteSucursales = await userSucursalIds(user.id);
+    if (gerenteSucursales.length === 0) {
+      return db.all(
+        `SELECT DISTINCT po.* FROM personal_objectives po
+         LEFT JOIN personal_objective_assignees poa ON poa.objective_id = po.id
+         WHERE (po.assigned_by = ? OR poa.user_id = ?) AND po.start_date <= ? AND po.end_date >= ? ORDER BY po.id`,
+        [user.id, user.id, monthEnd, monthStart]
+      );
+    }
+    return db.all(
+      `SELECT DISTINCT po.* FROM personal_objectives po
+       LEFT JOIN personal_objective_assignees poa ON poa.objective_id = po.id
+       LEFT JOIN users u ON u.id = poa.user_id
+       LEFT JOIN user_sucursales us ON us.user_id = u.id
+       WHERE ((u.role IN ('supervisor', 'staff_operaciones') AND us.sucursal_id IN (${gerenteSucursales.map(() => '?').join(',')}))
+          OR po.assigned_by = ? OR poa.user_id = ?)
+         AND po.start_date <= ? AND po.end_date >= ? ORDER BY po.id`,
+      [...gerenteSucursales, user.id, user.id, monthEnd, monthStart]
+    );
+  }
+
+  // Día calendario de Argentina de un created_at guardado en UTC.
+  function argDay(createdAt) {
+    const d = createdAt instanceof Date ? createdAt : new Date(`${String(createdAt).replace(' ', 'T')}${/[Zz]|[+-]\d\d:?\d\d$/.test(String(createdAt)) ? '' : 'Z'}`);
+    if (isNaN(d)) return toDayStr(createdAt);
+    return new Date(d.getTime() - 3 * 3600e3).toISOString().slice(0, 10);
+  }
+  function daysList(from, to) {
+    const out = [];
+    if (!from || !to || to < from) return out;
+    const d = new Date(`${from}T00:00:00Z`);
+    const last = new Date(`${to}T00:00:00Z`);
+    while (d <= last) { out.push(d.toISOString().slice(0, 10)); d.setUTCDate(d.getUTCDate() + 1); }
+    return out;
+  }
+  const OBJ_KIND_LABEL = { observaciones: 'Observaciones diarias', numerico: 'Numérico', lista: 'Lista de ítems', percap: 'Percap' };
+  function objKind(o) {
+    if (o.obj_type === 'list') return 'lista';
+    if (o.obj_type === 'promedio_diario') return 'percap';
+    return o.target_value ? 'numerico' : 'observaciones';
+  }
+
+  async function buildMetrics(user, month) {
+    const todayStr = todayStrArgentina();
+    const [y, m] = month.split('-').map(Number);
+    const monthStart = `${month}-01`;
+    const monthEnd = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+    const objectives = await objectivesInScopeForMonth(user, monthStart, monthEnd);
+    const ids = objectives.map((o) => o.id);
+    const ph = ids.map(() => '?').join(',');
+    const assigneeRows = ids.length ? await db.all(
+      `SELECT poa.objective_id, u.id, u.name, u.role FROM personal_objective_assignees poa
+       JOIN users u ON u.id = poa.user_id WHERE poa.objective_id IN (${ph}) ORDER BY u.name`, ids) : [];
+    const checkins = ids.length ? await db.all(`SELECT objective_id, created_by, value, created_at FROM personal_objective_checkins WHERE objective_id IN (${ph})`, ids) : [];
+    const dvals = ids.length ? await db.all(`SELECT objective_id, created_by, value, value_date FROM personal_objective_daily_values WHERE objective_id IN (${ph}) ORDER BY value_date`, ids) : [];
+    const items = ids.length ? await db.all(`SELECT objective_id, status, status_changed_by FROM personal_objective_items WHERE objective_id IN (${ph})`, ids) : [];
+    const group = (rows) => { const mp = new Map(); for (const r of rows) { if (!mp.has(r.objective_id)) mp.set(r.objective_id, []); mp.get(r.objective_id).push(r); } return mp; };
+    const assigneesBy = group(assigneeRows);
+    const checkinsBy = group(checkins);
+    const dvalsBy = group(dvals);
+    const itemsBy = group(items);
+
+    const overview = [];
+    const supMap = new Map();
+    for (const o of objectives) {
+      try {
+        const kind = objKind(o);
+        const assignees = (assigneesBy.get(o.id) || []).map((a) => ({ id: a.id, name: a.name, role: a.role }));
+        // Ventana exigible: período del objetivo ∩ mes ∩ hasta hoy.
+        const winFrom = o.start_date > monthStart ? o.start_date : monthStart;
+        let winTo = o.end_date < monthEnd ? o.end_date : monthEnd;
+        if (winTo > todayStr) winTo = todayStr;
+        const windowDays = daysList(winFrom, winTo);
+        const inWindow = (d) => d >= winFrom && d <= winTo;
+        const oCheckins = (checkinsBy.get(o.id) || []).map((c) => ({ ...c, day: argDay(c.created_at) }));
+        const oDvals = dvalsBy.get(o.id) || [];
+        const oItems = itemsBy.get(o.id) || [];
+
+        // Avance general del objetivo (para el gráfico "avance contra meta").
+        let pct = 0; let expectedPct = null; let current = null; let target = o.target_value != null ? Number(o.target_value) : null; let levelStatus = null;
+        const levels = { base: o.target_base, meta: o.target_value, buena: o.target_buena, destacada: o.target_destacada };
+        if (kind === 'numerico') {
+          current = oCheckins.filter((c) => c.value != null).reduce((a, c) => a + Number(c.value), 0);
+          pct = target ? Math.min(100, Math.round((current / target) * 100)) : 0;
+          const prog = computeProgressiveTarget(o, todayStr);
+          expectedPct = prog != null && target ? Math.min(100, Math.round((prog / target) * 100)) : null;
+          if (o.target_base != null || o.target_buena != null || o.target_destacada != null) levelStatus = compute4LevelStatus(current, levels);
+        } else if (kind === 'observaciones') {
+          const days = new Set(oCheckins.map((c) => c.day).filter(inWindow));
+          pct = windowDays.length ? Math.min(100, Math.round((days.size / windowDays.length) * 100)) : 0;
+          current = days.size; target = windowDays.length;
+        } else if (kind === 'lista') {
+          const done = oItems.filter((i) => i.status === 'hecho').length;
+          pct = oItems.length ? Math.round((done / oItems.length) * 100) : 0;
+          current = done; target = oItems.length;
+        } else {
+          const last = oDvals.length ? oDvals[oDvals.length - 1] : null;
+          current = last ? Number(last.value) : null;
+          pct = current != null && target ? Math.min(100, Math.round((current / target) * 100)) : 0;
+          levelStatus = compute4LevelStatus(current, levels);
+        }
+        overview.push({
+          id: o.id, title: o.title, obj_type: o.obj_type, kind, kind_label: OBJ_KIND_LABEL[kind],
+          start_date: o.start_date, end_date: o.end_date, target_unit: o.target_unit, target_is_money: !!o.target_is_money,
+          target_base: o.target_base, target_value: o.target_value, target_buena: o.target_buena, target_destacada: o.target_destacada,
+          pct, expected_pct: expectedPct, current, target, level_status: levelStatus, assignees,
+          history: kind === 'percap' ? oDvals.map((d) => ({ date: d.value_date, value: Number(d.value) })) : undefined,
+        });
+
+        // Aporte individual de cada supervisor asignado.
+        const supervisors = assignees.filter((a) => a.role === 'supervisor');
+        const share = target && assignees.length ? target / assignees.length : null;
+        for (const sup of supervisors) {
+          let mine = 0; let detail = '';
+          const myCheckinDays = new Set(oCheckins.filter((c) => c.created_by === sup.id).map((c) => c.day).filter(inWindow));
+          const myDvalDays = new Set(oDvals.filter((d) => d.created_by === sup.id).map((d) => d.value_date).filter(inWindow));
+          let loadedDays = new Set();
+          if (kind === 'observaciones') {
+            loadedDays = myCheckinDays;
+            mine = windowDays.length ? Math.min(100, Math.round((loadedDays.size / windowDays.length) * 100)) : 0;
+            detail = `${loadedDays.size} de ${windowDays.length} días con observación`;
+          } else if (kind === 'numerico') {
+            loadedDays = myCheckinDays;
+            const sum = oCheckins.filter((c) => c.created_by === sup.id && c.value != null).reduce((a, c) => a + Number(c.value), 0);
+            mine = share ? Math.min(100, Math.round((sum / share) * 100)) : 0;
+            detail = `Sumó ${Math.round(sum * 100) / 100}${o.target_unit ? ` ${o.target_unit}` : ''} de su parte (${Math.round((share || 0) * 100) / 100})`;
+          } else if (kind === 'lista') {
+            const mineDone = oItems.filter((i) => i.status === 'hecho' && i.status_changed_by === sup.id).length;
+            mine = oItems.length ? Math.round((mineDone / oItems.length) * 100) : 0;
+            detail = `Tildó ${mineDone} de ${oItems.length} ítems`;
+          } else {
+            loadedDays = myDvalDays;
+            mine = windowDays.length ? Math.min(100, Math.round((loadedDays.size / windowDays.length) * 100)) : 0;
+            detail = `Cargó ${loadedDays.size} de ${windowDays.length} días`;
+          }
+          const tracksDays = kind !== 'lista';
+          if (!supMap.has(sup.id)) supMap.set(sup.id, { supervisor_id: sup.id, supervisor_name: sup.name, objectives: [], loaded: new Set(), expected: new Set() });
+          const entry = supMap.get(sup.id);
+          if (tracksDays) {
+            windowDays.forEach((d) => entry.expected.add(d));
+            loadedDays.forEach((d) => entry.loaded.add(d));
+          }
+          entry.objectives.push({
+            id: o.id, title: o.title, obj_type: o.obj_type, kind, kind_label: OBJ_KIND_LABEL[kind], progress: mine, detail,
+            days_loaded: tracksDays ? loadedDays.size : null,
+            days_expected: tracksDays ? windowDays.length : null,
+            missing_days: tracksDays ? windowDays.filter((d) => !loadedDays.has(d)) : [],
+          });
+        }
+      } catch (err) {
+        console.error(`Métricas: falló el objetivo #${o.id} ("${o.title}") -- se lo omite. Detalle:`, err);
+      }
+    }
+    const bySupervisor = [...supMap.values()].map((s) => {
+      const missing = [...s.expected].filter((d) => !s.loaded.has(d)).sort();
+      return {
+        supervisor_id: s.supervisor_id,
+        supervisor_name: s.supervisor_name,
+        objectives: s.objectives,
+        avg_progress: s.objectives.length ? Math.round(s.objectives.reduce((a, ob) => a + ob.progress, 0) / s.objectives.length) : 0,
+        days_loaded: s.loaded.size,
+        days_expected: s.expected.size,
+        missing_days: missing,
+      };
+    }).sort((a, b) => b.avg_progress - a.avg_progress || a.supervisor_name.localeCompare(b.supervisor_name, 'es'));
+
+    // Compatibilidad con la pantalla vieja de Tendencia.
+    const legacyNumeric = overview.filter((o) => o.kind === 'numerico').map((o) => ({
+      id: o.id, title: o.title, start_date: o.start_date, end_date: o.end_date, target_value: o.target_value, target_unit: o.target_unit,
+      assignees: o.assignees, accumulated_value: o.current,
+      progressive_target: o.expected_pct != null && o.target_value ? Math.round((o.expected_pct / 100) * o.target_value * 100) / 100 : null,
+      target_base: o.target_base, target_buena: o.target_buena, target_destacada: o.target_destacada, level_status: o.level_status,
+    }));
+    return {
+      month, month_start: monthStart, month_end: monthEnd, today: todayStr,
+      overview, by_supervisor: bySupervisor,
+      objectives: legacyNumeric,
+      promedio_objectives: overview.filter((o) => o.kind === 'percap').map((o) => ({ ...o, daily_average: o.current, current_value: o.current })),
+    };
+  }
+
+  async function metricsHandler(req, res) {
     const user = requireAuth(req, res);
     if (!user) return;
     if (!roles.OBJ_TENDENCIA_ROLES.includes(user.role)) { res.json({ error: 'No tenés acceso a esta pantalla' }, 403); return; }
-    // Filtro por período (mes) — YYYY-MM, default el mes actual. Se
-    // incluyen los objetivos cuyo rango [start_date, end_date] SE SOLAPA
-    // con ese mes (no solo los que arrancan ahí), para no perder de vista
-    // uno que sigue en curso de un mes anterior.
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const month = /^\d{4}-\d{2}$/.test(req.query && req.query.month) ? req.query.month : todayStr.slice(0, 7);
-    const [y, m] = month.split('-').map(Number);
-    const monthStart = `${month}-01`;
-    const monthEnd = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); // último día del mes
-
-    let allInScope;
-    if (roles.isAdmin(user.role)) {
-      allInScope = await db.all(
-        `SELECT * FROM personal_objectives WHERE start_date <= ? AND end_date >= ? ORDER BY id`,
-        [monthEnd, monthStart]
-      );
-    } else if (user.role === 'gerente_operaciones') {
-      // Mismo criterio de alcance que ya usa el listado general (GET
-      // /api/personal-objectives) para este rol: objetivos de Supervisor o
-      // Staff de SUS sucursales, más los que él mismo asignó o donde él
-      // mismo es uno de los asignados.
-      const gerenteSucursales = await userSucursalIds(user.id);
-      if (gerenteSucursales.length === 0) {
-        allInScope = await db.all(
-          `SELECT DISTINCT po.* FROM personal_objectives po
-           LEFT JOIN personal_objective_assignees poa ON poa.objective_id = po.id
-           WHERE (po.assigned_by = ? OR poa.user_id = ?) AND po.start_date <= ? AND po.end_date >= ?
-           ORDER BY po.id`,
-          [user.id, user.id, monthEnd, monthStart]
-        );
-      } else {
-        allInScope = await db.all(
-          `SELECT DISTINCT po.* FROM personal_objectives po
-           LEFT JOIN personal_objective_assignees poa ON poa.objective_id = po.id
-           LEFT JOIN users u ON u.id = poa.user_id
-           LEFT JOIN user_sucursales us ON us.user_id = u.id
-           WHERE ((u.role IN ('supervisor', 'staff_operaciones') AND us.sucursal_id IN (${gerenteSucursales.map(() => '?').join(',')}))
-              OR po.assigned_by = ?
-              OR poa.user_id = ?)
-             AND po.start_date <= ? AND po.end_date >= ?
-           ORDER BY po.id`,
-          [...gerenteSucursales, user.id, user.id, monthEnd, monthStart]
-        );
-      }
-    } else {
-      allInScope = [];
-    }
-
-    // Asignados de cada objetivo (para el desglose por supervisor y para
-    // mostrar a quién corresponde cada gráfico).
-    const ids = allInScope.map((o) => o.id);
-    const assigneesByObj = new Map();
-    if (ids.length > 0) {
-      const assigneeRows = await db.all(
-        `SELECT poa.objective_id, u.id, u.name, u.role FROM personal_objective_assignees poa
-         JOIN users u ON u.id = poa.user_id WHERE poa.objective_id IN (${ids.map(() => '?').join(',')}) ORDER BY u.name`,
-        ids
-      );
-      for (const r of assigneeRows) {
-        if (!assigneesByObj.has(r.objective_id)) assigneesByObj.set(r.objective_id, []);
-        assigneesByObj.get(r.objective_id).push({ id: r.id, name: r.name, role: r.role });
-      }
-    }
-    for (const o of allInScope) { o.assignees = assigneesByObj.get(o.id) || []; }
-
-    // Un gráfico por objetivo NUMÉRICO: acumulado real contra meta
-    // progresiva, con los mismos tres colores del semáforo. Ronda 20, punto
-    // 2: si además tiene los 4 niveles cargados (base/buena/destacada), se
-    // suma también ese estado/color -- "opcionalmente también para
-    // Numérico diario" del pedido -- SIN tocar el semáforo de 3 colores de
-    // siempre (progressive_target/semaphore siguen iguales, por no romper
-    // objetivos existentes).
-    const numericObjectives = allInScope.filter((o) => o.obj_type === 'numeric' && o.target_value);
-    const objectives = [];
-    for (const o of numericObjectives) {
-      // Ronda 17: mismo criterio que en GET /api/personal-objectives -- un
-      // objetivo puntual que falle no tiene que tirar abajo toda la
-      // pantalla de Tendencia para el resto.
-      try {
-        const accumulated = await computeAccumulatedValue(o);
-        const progressiveTarget = computeProgressiveTarget(o, todayStr);
-        const levels = { base: o.target_base, meta: o.target_value, buena: o.target_buena, destacada: o.target_destacada };
-        const hasExtraLevels = o.target_base != null || o.target_buena != null || o.target_destacada != null;
-        objectives.push({
-          id: o.id,
-          title: o.title,
-          start_date: o.start_date,
-          end_date: o.end_date,
-          target_value: o.target_value,
-          target_unit: o.target_unit,
-          assignees: o.assignees,
-          accumulated_value: accumulated,
-          progressive_target: progressiveTarget != null ? Math.round(progressiveTarget * 100) / 100 : null,
-          semaphore: progressiveTarget != null ? semaphoreColor(accumulated, progressiveTarget) : null,
-          target_base: o.target_base, target_buena: o.target_buena, target_destacada: o.target_destacada,
-          level_status: hasExtraLevels ? compute4LevelStatus(accumulated, levels) : null,
-        });
-      } catch (err) {
-        console.error(`GET /api/personal-objectives/tendencia: falló el objetivo #${o.id} ("${o.title}") -- se lo omite de este gráfico. Detalle:`, err);
-      }
-    }
-
-    // Ronda 20, punto 1/2: un gráfico por objetivo "Promedio diario" --
-    // promedio actual contra los 4 niveles de meta (estáticos: el promedio
-    // no "crece" con los días, así que acá NO hay meta progresiva, a
-    // diferencia del gráfico numérico de arriba -- pedido explícito del
-    // punto 2: "No aplica 'meta progresiva' para este tipo").
-    const promedioObjectives = allInScope.filter((o) => o.obj_type === 'promedio_diario');
-    const promedio_objectives = [];
-    for (const o of promedioObjectives) {
-      try {
-        const { average, days_loaded } = await computeDailyAverage(o);
-        const levels = { base: o.target_base, meta: o.target_value, buena: o.target_buena, destacada: o.target_destacada };
-        const roundedAvg = average !== null ? Math.round(average * 100) / 100 : null;
-        promedio_objectives.push({
-          id: o.id,
-          title: o.title,
-          start_date: o.start_date,
-          end_date: o.end_date,
-          target_value: o.target_value,
-          target_base: o.target_base,
-          target_buena: o.target_buena,
-          target_destacada: o.target_destacada,
-          target_is_money: !!o.target_is_money,
-          assignees: o.assignees,
-          daily_average: roundedAvg,
-          days_loaded,
-          level_status: compute4LevelStatus(roundedAvg, levels),
-          next_level_gap: nextLevelGap(roundedAvg, levels),
-          contributions: await computeDailyContributions(o),
-        });
-      } catch (err) {
-        console.error(`GET /api/personal-objectives/tendencia: falló el objetivo "promedio_diario" #${o.id} ("${o.title}") -- se lo omite de este gráfico. Detalle:`, err);
-      }
-    }
-
-    // Desglose por supervisor: el % de avance de cada uno de SUS objetivos
-    // asignados (cualquier tipo — numérico o lista), agrupado por
-    // supervisor. Usa el progreso general del objetivo (computeObjectiveProgress,
-    // el mismo que ya se ve en el tablero de Objetivos), no el acumulado-vs-
-    // meta-progresiva de arriba (ese es específico del gráfico numérico).
-    const bySupervisorMap = new Map();
-    for (const o of allInScope) {
-      const supervisorAssignees = (o.assignees || []).filter((a) => a.role === 'supervisor');
-      if (supervisorAssignees.length === 0) continue;
-      try {
-        const progress = await computeObjectiveProgress(o);
-        for (const sup of supervisorAssignees) {
-          if (!bySupervisorMap.has(sup.id)) bySupervisorMap.set(sup.id, { supervisor_id: sup.id, supervisor_name: sup.name, objectives: [] });
-          bySupervisorMap.get(sup.id).objectives.push({ id: o.id, title: o.title, obj_type: o.obj_type, progress });
-        }
-      } catch (err) {
-        console.error(`GET /api/personal-objectives/tendencia: falló el desglose por supervisor del objetivo #${o.id} ("${o.title}") -- se lo omite. Detalle:`, err);
-      }
-    }
-    const bySupervisor = [...bySupervisorMap.values()].map((s) => ({
-      ...s,
-      avg_progress: s.objectives.length ? Math.round(s.objectives.reduce((sum, ob) => sum + ob.progress, 0) / s.objectives.length) : 0,
-    }));
-
-    res.json({ month, objectives, promedio_objectives, by_supervisor: bySupervisor });
-  });
+    const month = /^\d{4}-\d{2}$/.test(req.query && req.query.month) ? req.query.month : todayStrArgentina().slice(0, 7);
+    res.json(await buildMetrics(user, month));
+  }
+  router.get('/api/personal-objectives/metricas', metricsHandler);
+  router.get('/api/personal-objectives/tendencia', metricsHandler);
 
   router.get('/api/personal-objectives/:id', async (req, res) => {
     const user = requireAuth(req, res);
@@ -1385,6 +1448,12 @@ function register(router) {
     if (status !== undefined) {
       if (!OBJ_ITEM_STATUSES.includes(status)) { res.json({ error: 'Estado de ítem inválido' }, 400); return; }
       fields.push('status = ?'); params.push(status);
+      // Ronda 23, punto 5: quién tildó el ítem (para el aporte individual
+      // en Métricas). Solo cambia si el estado realmente cambia.
+      if (status !== item.status) {
+        fields.push('status_changed_by = ?', 'status_changed_at = ?');
+        params.push(user.id, nowSqlTimestamp());
+      }
     }
     if (text !== undefined && (await canManageObjective(user, obj))) { fields.push('text = ?'); params.push(text); }
     if (fields.length === 0) { res.json({ ok: true }); return; }
@@ -1519,8 +1588,19 @@ function register(router) {
     const obj = await db.get('SELECT * FROM personal_objectives WHERE id = ?', [req.params.id]);
     if (!obj) { res.json({ error: 'Objetivo no encontrado' }, 404); return; }
     if (!(await canAccessObjective(user, obj))) { res.json({ error: 'No tenés acceso a este objetivo' }, 403); return; }
-    const { body, checkin_id, daily_value_id } = req.body || {};
+    const { body, checkin_id, daily_value_id, parent_id } = req.body || {};
     if (!body || !body.trim()) { res.json({ error: 'El comentario no puede estar vacío' }, 400); return; }
+    // Ronda 23, punto 4.4: respuesta a otro comentario del MISMO objetivo.
+    // La respuesta hereda la carga a la que pertenece el hilo (si la hay),
+    // así aparece en el mismo lugar que el comentario original.
+    let parentId = null;
+    let parentRow = null;
+    if (parent_id != null) {
+      parentRow = await db.get('SELECT id, checkin_id, daily_value_id, parent_id FROM objective_comments WHERE id = ? AND objective_id = ?', [parent_id, obj.id]);
+      if (!parentRow) { res.json({ error: 'El comentario al que querés responder ya no existe' }, 404); return; }
+      // Un solo nivel de anidado: responder a una respuesta cuelga del mismo hilo.
+      parentId = parentRow.parent_id || parentRow.id;
+    }
     if (checkin_id != null && daily_value_id != null) {
       res.json({ error: 'Un comentario no puede responder a dos cargas a la vez' }, 400); return;
     }
@@ -1539,9 +1619,10 @@ function register(router) {
     // criterio que ya usan los comentarios de Rutinas/tareas (queda
     // reflejado solo en el globito comment_count/unread_comment_count del
     // tablero de Objetivos, ver GET /api/personal-objectives).
+    if (parentRow) { checkinId = parentRow.checkin_id; dailyValueId = parentRow.daily_value_id; }
     await db.run(
-      'INSERT INTO objective_comments (objective_id, checkin_id, daily_value_id, user_id, body) VALUES (?, ?, ?, ?, ?)',
-      [obj.id, checkinId, dailyValueId, user.id, body.trim()]
+      'INSERT INTO objective_comments (objective_id, checkin_id, daily_value_id, user_id, body, parent_id) VALUES (?, ?, ?, ?, ?, ?)',
+      [obj.id, checkinId, dailyValueId, user.id, body.trim(), parentId]
     );
     res.json({ ok: true });
   });

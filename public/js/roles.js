@@ -98,6 +98,10 @@ const RANKING_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente
 // reordenar/desactivar, categorías) -- más restringido que evaluar, nunca
 // Supervisor. Espejo de RANKING_ITEMS_MANAGE_ROLES en src/roles.js.
 const RANKING_ITEMS_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
+// Ronda 23 (espejo de src/roles.js): ranking de supervisores y Proyección.
+const RANKING_SUP_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
+const RANKING_SUP_SELF_ROLES = ['supervisor'];
+const PROYECCION_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor'];
 // Espejo de OBJ_CASCADE_RANK/isAboveInObjectiveCascade (src/roles.js) —
 // solo para mostrar/ocultar "Editar"/"Eliminar objetivo" en la pantalla;
 // el backend vuelve a validar esto en cada request, nunca es el único

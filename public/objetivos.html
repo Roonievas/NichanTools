@@ -3,7 +3,7 @@
 
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Objetivos · Cine Gestión</title>
   <link rel="stylesheet" href="/css/style.css" />
 </head>
@@ -11,305 +11,130 @@
 <body>
   <div class="topbar" id="topbar"></div>
   <div class="container">
-    <!-- Ronda 16, punto 5: se saca la pestaña "Evaluación" (evaluación
-       unificada Rol -> Usuario, GET/POST /api/objective-evaluations) de al
-       lado de "Objetivos" — el pedido solo dice que "deja de mostrarse en
-       ese lugar", sin indicar una nueva ubicación, así que se quita el
-       acceso desde esta pantalla (botón + pill + todo el JS que la
-       armaba) sin tocar el backend ni los datos ya guardados: quedan
-       disponibles por si una ronda futura le asigna una pantalla propia. -->
-    <div class="board-toolbar">
-      <h1 style="margin:0">Objetivos</h1>
-      <div class="view-toggle" id="viewToggle">
-        <button id="viewObjBtn" class="active" data-view="objetivos">Objetivos</button>
-        <!-- Ronda 16, punto 4: pantalla nueva, oculta por defecto — solo se
-           muestra para roles.OBJ_TENDENCIA_ROLES (Directora/Admin/Gerente). -->
-        <button id="viewTendenciaBtn" data-view="tendencia" style="display:none;">Tendencia</button>
-        <button id="viewFiltersBtn">☰ Filtros</button>
+    <!-- Ronda 23, puntos 4 y 5: rediseño de Objetivos (tablero en tarjetas,
+         detalle nuevo, medidor de metas, Percap, fotos y conversación) y
+         "Tendencia" pasa a llamarse "Métricas". -->
+    <div class="r23-head">
+      <div>
+        <h1>Objetivos</h1>
+        <p class="page-sub" id="objSub">Seguimiento de los objetivos individuales y compartidos.</p>
+      </div>
+      <div class="seg" id="viewToggle" role="group" aria-label="Vista">
+        <button type="button" id="viewObjBtn" data-view="objetivos" aria-pressed="true">Objetivos</button>
+        <button type="button" id="viewTendenciaBtn" data-view="tendencia" aria-pressed="false" hidden>Métricas</button>
       </div>
     </div>
 
-    <!-- Sección 11.1 / 14: filtros Rol → Usuario (en cascada) + Fecha,
-       compartidos por las dos pills (controlados por la pill "Filtros",
-       igual patrón que Operaciones). -->
-    <div class="filter-bar pill-controlled" id="filterBar">
-      <div class="field">
-        <label>Rol</label>
-        <select id="fRole">
-          <option value="">Todos</option>
-          <option value="gerente_operaciones">Gerente de Operaciones</option>
-          <option value="supervisor">Supervisor</option>
-          <option value="staff_operaciones">Staff de Operaciones</option>
-        </select>
-      </div>
-      <div class="field">
-        <label>Usuario</label>
-        <select id="fUser">
-          <option value="">Todos</option>
-        </select>
-      </div>
-      <div class="field">
-        <label>Fecha</label>
-        <input type="date" id="fDate" />
-      </div>
-      <div class="field">
-        <label>&nbsp;</label>
-        <button class="btn secondary small" id="clearFiltersBtn">Limpiar filtros</button>
-      </div>
-    </div>
-
-    <!-- ===================== Pill OBJETIVOS ===================== -->
-    <!-- Sección 15 (ronda 6): el tablero de objetivos YA ASIGNADOS se muestra
-       primero; el formulario de creación ahora vive detrás del botón
-       "+ Asignar objetivo" (oculto por defecto) y se vuelve a ocultar al
-       guardar/cancelar, devolviendo la vista al tablero. -->
+    <!-- ===================== OBJETIVOS ===================== -->
     <div id="objView">
-      <div class="card-panel">
-        <div
-          style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
-          <h2 style="margin:0">Objetivos asignados</h2>
-          <button class="btn small" id="newObjBtn" style="display:none;">+ Asignar objetivo</button>
-        </div>
-        <div class="table-scroll">
-          <table class="list-table" id="objTable">
-            <thead>
-              <tr>
-                <th>Título</th>
-                <th>Rol asignado</th>
-                <th>Usuario(s) asignado(s)</th>
-                <th>Tipo</th>
-                <th>Meta</th>
-                <th>Hoy</th>
-                <th>Progreso</th>
-                <th>Fecha de inicio</th>
-                <th>Fecha de fin</th>
-                <th>Estado</th>
-              </tr>
-            </thead>
-            <tbody id="objTableBody"></tbody>
-          </table>
-        </div>
-        <div class="empty-state" id="objEmpty" style="display:none">Todavía no hay objetivos individuales asignados.
+      <div class="obj-toolbar">
+        <input type="search" class="obj-search" id="fText" placeholder="Buscar por título o persona" aria-label="Buscar objetivos" />
+        <div class="r23-controls">
+          <button class="btn secondary" id="viewFiltersBtn" aria-expanded="false" aria-controls="filterBar">Filtros</button>
+          <button class="btn" id="newObjBtn" hidden>Asignar objetivo</button>
         </div>
       </div>
-
-      <div class="card-panel" id="newPersonalObjPanel" style="display:none">
-        <h2>Asignar objetivo</h2>
-        <div class="grid-2">
-          <div class="field"><label>Título</label><input id="poTitle" /></div>
-          <div class="field"><label>Personas asignadas</label>
-            <div id="poAssigneeWrap"></div>
-          </div>
-          <div class="field"><label>Fecha de inicio</label><input id="poStart" type="date" /></div>
-          <div class="field"><label>Fecha de fin</label><input id="poEnd" type="date" /></div>
+      <div class="filter-bar pill-controlled" id="filterBar">
+        <div class="field"><label for="fRole">Rol</label>
+          <select id="fRole"><option value="">Todos</option><option value="gerente_operaciones">Gerente de Operaciones</option><option value="supervisor">Supervisor</option><option value="staff_operaciones">Staff de Operaciones</option></select>
         </div>
-        <!-- Ronda 16, punto 2/3: el tipo se elige al asignar y queda fijo
-           (no se puede cambiar después — ver PATCH en personal_objectives.js).
-           "Numérico diario" muestra Meta+Unidad (para el semáforo); "Lista
-           de ítems" muestra en cambio la lista editable de ítems. -->
+        <div class="field"><label for="fUser">Persona</label><select id="fUser"><option value="">Todas</option></select></div>
+        <div class="field"><label for="fStatus">Estado</label>
+          <select id="fStatus"><option value="">Todos</option><option value="pendiente">Pendiente</option><option value="en_proceso">En proceso</option><option value="finalizado">Finalizado</option><option value="sin_cumplir">Sin cumplir</option></select>
+        </div>
+        <div class="field"><label for="fDate">Vigente el día</label><input type="date" id="fDate" /></div>
+        <div class="field"><label>&nbsp;</label><button class="btn secondary small" id="clearFiltersBtn">Limpiar filtros</button></div>
+      </div>
+
+      <div class="card-panel" id="newPersonalObjPanel" hidden>
+        <div class="panel-head"><h2>Asignar objetivo</h2></div>
         <div class="grid-2">
-          <div class="field">
-            <label>Tipo de objetivo</label>
+          <div class="field"><label for="poTitle">Título</label><input id="poTitle" /></div>
+          <div class="field"><label>Personas asignadas</label><div id="poAssigneeWrap"></div></div>
+          <div class="field"><label for="poStart">Fecha de inicio</label><input id="poStart" type="date" /></div>
+          <div class="field"><label for="poEnd">Fecha de fin</label><input id="poEnd" type="date" /></div>
+          <div class="field"><label for="poType">Tipo de objetivo</label>
             <select id="poType">
               <option value="numeric">Numérico diario</option>
               <option value="list">Lista de ítems</option>
-              <!-- Ronda 20, punto 1: percápita -- un valor por día (ya
-                   calculado), se usa el PROMEDIO de todos los días
-                   cargados (no la suma), nunca cuenta como 0 un día sin
-                   carga. -->
-              <option value="promedio_diario">Promedio diario (percápita)</option>
+              <!-- Ronda 23, punto 4.2: "Promedio diario" pasa a llamarse
+                   Percap. Se carga el percap ya calculado; vale el último. -->
+              <option value="promedio_diario">Percap</option>
             </select>
           </div>
+          <div class="field" id="poUnitField"><label for="poTargetUnit">Unidad</label><input id="poTargetUnit" placeholder="Ej: reseñas, butacas, cantidad" /></div>
         </div>
-        <div class="grid-2" id="poNumericFields">
-          <div class="field"><label>Meta de referencia</label><input id="poTarget" type="number" min="0" step="any"
-              placeholder="Ej: 5000" /></div>
-          <div class="field"><label>Unidad</label><input id="poTargetUnit" placeholder="Ej: $, butacas, cantidad" />
+        <!-- Ronda 23, punto 4.2: metas en orden Meta base, Meta, Meta buena,
+             Meta destacada ("Meta de referencia" pasa a llamarse "Meta"). -->
+        <fieldset class="form-group" id="poGoalFields">
+          <legend>Metas</legend>
+          <p class="note" id="poGoalHint" style="margin-top:0;">Base ≤ Meta ≤ Buena ≤ Destacada. Solo la Meta es necesaria; las otras son opcionales.</p>
+          <div class="form-grid">
+            <div class="field"><label for="poLvBase">Meta base</label><input id="poLvBase" inputmode="decimal" placeholder="Mínimo aceptable" /><div class="ar-money-preview" id="poLvBasePrev"></div></div>
+            <div class="field"><label for="poLvMeta">Meta</label><input id="poLvMeta" inputmode="decimal" /><div class="ar-money-preview" id="poLvMetaPrev"></div></div>
+            <div class="field"><label for="poLvBuena">Meta buena</label><input id="poLvBuena" inputmode="decimal" /><div class="ar-money-preview" id="poLvBuenaPrev"></div></div>
+            <div class="field"><label for="poLvDest">Meta destacada</label><input id="poLvDest" inputmode="decimal" /><div class="ar-money-preview" id="poLvDestPrev"></div></div>
           </div>
-        </div>
-        <!-- Ronda 20, punto 2: los 4 niveles de meta -- "opcionalmente
-             también para Numérico diario" del pedido (Meta sigue siendo la
-             de siempre, de arriba; estos 3 son adicionales y opcionales).
-             Nunca en formato argentino acá (eso queda acotado a percápita,
-             ver poPromedioFields más abajo). -->
-        <div class="field" id="poNumericLevelsFields" style="margin-top:-6px;">
-          <label style="font-size:12px; color:var(--muted);">Niveles de meta adicionales (opcional): base ≤ meta ≤ buena ≤ destacada</label>
-          <div class="grid-2">
-            <div class="field"><label>Meta base</label><input id="poLevelBase" type="number" step="any" placeholder="Mínimo aceptable" /></div>
-            <div class="field"><label>Meta buena</label><input id="poLevelBuena" type="number" step="any" /></div>
-            <div class="field"><label>Meta destacada</label><input id="poLevelDestacada" type="number" step="any" /></div>
-          </div>
-        </div>
-        <!-- Ronda 20, punto 1/2/3: "Promedio diario" (percápita) -- Meta es
-             obligatoria, los otros 3 niveles opcionales; estos 4 campos son
-             monetarios (formato argentino: punto=miles, coma=decimal) a
-             propósito ("Solo en datos que sea de peso, por el momento solo
-             en objetivos de percápita", acotado así por Rocío). -->
-        <div class="grid-2" id="poPromedioFields" style="display:none">
-          <div class="field">
-            <label>Meta base (mínimo aceptable)</label>
-            <input id="poPromBase" placeholder="Ej: 6.500" />
-            <div class="ar-money-preview" id="poPromBasePreview"></div>
-          </div>
-          <div class="field">
-            <label>Meta *</label>
-            <input id="poPromMeta" placeholder="Ej: 6.900" />
-            <div class="ar-money-preview" id="poPromMetaPreview"></div>
-          </div>
-          <div class="field">
-            <label>Meta buena</label>
-            <input id="poPromBuena" placeholder="Ej: 7.200" />
-            <div class="ar-money-preview" id="poPromBuenaPreview"></div>
-          </div>
-          <div class="field">
-            <label>Meta destacada</label>
-            <input id="poPromDestacada" placeholder="Ej: 7.500" />
-            <div class="ar-money-preview" id="poPromDestacadaPreview"></div>
-          </div>
-        </div>
-        <div class="field" id="poListFields" style="display:none">
-          <label>Ítems (uno por línea)</label>
-          <textarea id="poItems" placeholder="Butaca fila 4 asiento 12&#10;Butaca fila 7 asiento 3"></textarea>
-        </div>
-        <div class="field"><label>Descripción</label><textarea id="poDesc"></textarea></div>
-        <div class="field"><label>Visualizar en (link externo, opcional)</label><input id="poLink"
-            placeholder="https://..." /></div>
-        <div class="field">
-          <label>Imágenes adjuntas (opcional, podés elegir varias)</label>
-          <input type="file" accept="image/*" id="poImages" multiple />
-        </div>
-        <div class="error-msg" id="poError"></div>
+        </fieldset>
+        <div class="field" id="poListFields" hidden><label for="poItems">Ítems (uno por línea)</label><textarea id="poItems" placeholder="Butaca fila 4 asiento 12&#10;Butaca fila 7 asiento 3"></textarea></div>
+        <div class="field"><label for="poDesc">Descripción</label><textarea id="poDesc"></textarea></div>
+        <div class="field"><label for="poLink">Link externo (opcional)</label><input id="poLink" placeholder="https://..." /></div>
+        <div class="field"><label for="poImages">Imágenes de referencia (opcional, podés elegir varias)</label><input type="file" accept="image/*,.heic,.heif" id="poImages" multiple /></div>
+        <div class="error-msg" id="poError" role="alert"></div>
         <div class="modal-actions">
           <button class="btn secondary" id="cancelPersonalObjBtn">Cancelar</button>
           <button class="btn" id="createPersonalObjBtn">Asignar objetivo</button>
         </div>
       </div>
+
+      <div class="obj-grid" id="objGrid" aria-live="polite"></div>
     </div>
 
-    <!-- ===================== Pill TENDENCIA (Ronda 16, punto 4) =====================
-       Evolución de los objetivos numéricos en el tiempo — acumulado real
-       contra meta progresiva (el ritmo necesario para llegar a la meta del
-       período), con los mismos tres colores del semáforo; más un desglose
-       por supervisor. Oculta por defecto, solo para
-       roles.OBJ_TENDENCIA_ROLES. -->
-    <div id="tendenciaView" style="display:none">
-      <div class="card-panel">
-        <div
-          style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
-          <h2 style="margin:0">Tendencia de objetivos numéricos</h2>
-          <div class="field" style="margin:0;">
-            <label>Período</label>
-            <input type="month" id="tendenciaMonth" />
-          </div>
-        </div>
-        <div id="tendenciaObjList"></div>
-        <div class="empty-state" id="tendenciaObjEmpty" style="display:none">No hay objetivos numéricos con meta en este
-          período.</div>
+    <!-- ===================== MÉTRICAS ===================== -->
+    <div id="tendenciaView" hidden>
+      <div class="r23-subnav">
+        <p class="note" style="margin:0;">Aporte de cada supervisor calculado solo con lo que cargó cada uno.</p>
+        <div id="metricsMonth"></div>
       </div>
-
-      <!-- Ronda 20, punto 1/2: "Promedio diario" (percápita) -- sección
-           aparte del numérico de arriba, porque acá NO hay meta progresiva
-           (pedido explícito: el promedio no crece con los días). -->
-      <div class="card-panel" id="tendenciaPromedioSection">
-        <h2 style="margin-top:0">Promedio diario (percápita)</h2>
-        <div id="tendenciaPromedioList"></div>
-        <div class="empty-state" id="tendenciaPromedioEmpty" style="display:none">No hay objetivos de "Promedio diario" en
-          este período.</div>
-      </div>
-
-      <div class="card-panel">
-        <h2 style="margin-top:0">Desglose por supervisor</h2>
-        <div id="tendenciaSupList"></div>
-        <div class="empty-state" id="tendenciaSupEmpty" style="display:none">No hay objetivos asignados a supervisores
-          en este período.</div>
-      </div>
+      <div id="metricsBody" aria-live="polite"></div>
     </div>
-
   </div>
 
   <script src="/js/api.js"></script>
   <script src="/js/roles.js"></script>
+  <script src="/js/ui-kit.js"></script>
   <script src="/js/task-detail.js"></script>
   <script>
     let currentUser = null;
     let allUsers = [];
     let allObjectives = [];
-    // Sección 14: para la mini-forma "+ Nueva tarea" dentro del detalle de un
-    // objetivo, se cargan una sola vez (no todo el tiempo) — mismo patrón de
-    // caché que ya usa task-detail.js.
     let areasCacheObj = null;
     let sucursalesCacheObj = null;
-    // Ronda 7, sección 5: esta variable tiene que ser accesible tanto desde el
-    // bloque que arma el formulario como desde createPersonalObjective() (una
-    // función aparte, fuera de ese bloque) — si se declara con "let" ADENTRO del
-    // IIFE de más abajo queda fuera de alcance para createPersonalObjective y
-    // tirá "poAssigneeMs is not defined" al tocar "Asignar objetivo" (el click
-    // no hacía nada visible porque el error ocurre antes del try/catch). Se
-    // declara acá arriba, al nivel del resto del estado del módulo, y más abajo
-    // solo se le asigna un valor (sin volver a declararla).
     let poAssigneeMs = null;
+    let metricsPicker = null;
+
+    const STATUS_LABEL = { pendiente: 'Pendiente', en_proceso: 'En proceso', finalizado: 'Finalizado', sin_cumplir: 'Sin cumplir' };
+    const TASK_STATUS_LABEL = { pendiente: 'Pendiente', en_progreso: 'En progreso', completada: 'Completada' };
+    const TYPE_LABEL = { numeric: 'Numérico diario', list: 'Lista de ítems', promedio_diario: 'Percap' };
+
     async function loadTaskPickerData() {
       if (!areasCacheObj) areasCacheObj = await Api.areas();
       if (!sucursalesCacheObj) sucursalesCacheObj = await Api.sucursales();
     }
-
-    // A quién puede asignarle (o reasignarle) un objetivo quien está mirando
-    // esta pantalla — mismo criterio que valida el backend (canAssignObjectiveTo
-    // en personal_objectives.js), para que el selector nunca muestre a alguien
-    // que el servidor va a rechazar igual.
+    // Mismo criterio que canAssignObjectiveTo en el backend (que valida igual).
     function objectiveAssignableTargets() {
-      // Ronda 16, punto 1: nuevo escalón — Directora/Admin ahora también
-      // pueden asignarle un objetivo directamente a un Gerente de Operaciones.
-      const canAssignToGerente = OBJ_ASSIGN_TO_GERENTE_ROLES.includes(currentUser.role);
-      const canAssignToSupervisor = OBJ_ASSIGN_TO_SUPERVISOR_ROLES.includes(currentUser.role);
-      const canAssignToStaff = OBJ_ASSIGN_TO_STAFF_ROLES.includes(currentUser.role);
       let targets = [];
-      if (canAssignToGerente) targets = targets.concat(allUsers.filter((u) => u.role === 'gerente_operaciones' && u.active));
-      if (canAssignToSupervisor) targets = targets.concat(allUsers.filter((u) => u.role === 'supervisor' && u.active));
-      if (canAssignToStaff) {
-        const staffTargets = currentUser.role === 'supervisor'
+      if (OBJ_ASSIGN_TO_GERENTE_ROLES.includes(currentUser.role)) targets = targets.concat(allUsers.filter((u) => u.role === 'gerente_operaciones' && u.active));
+      if (OBJ_ASSIGN_TO_SUPERVISOR_ROLES.includes(currentUser.role)) targets = targets.concat(allUsers.filter((u) => u.role === 'supervisor' && u.active));
+      if (OBJ_ASSIGN_TO_STAFF_ROLES.includes(currentUser.role)) {
+        targets = targets.concat(currentUser.role === 'supervisor'
           ? allUsers.filter((u) => u.role === 'staff_operaciones' && u.active && u.areas.some((a) => currentUser.areas && currentUser.areas.some((ca) => ca.id === a.id)))
-          : allUsers.filter((u) => u.role === 'staff_operaciones' && u.active);
-        targets = targets.concat(staffTargets);
+          : allUsers.filter((u) => u.role === 'staff_operaciones' && u.active));
       }
       return targets;
     }
 
-    const STATUS_LABEL = { pendiente: 'Pendiente', en_proceso: 'En proceso', finalizado: 'Finalizado', sin_cumplir: 'Sin cumplir' };
-    // Sección 14: estados de las TAREAS (de Operaciones) vinculadas a un
-    // objetivo — un vocabulario distinto del de arriba (que es el de los
-    // objetivos en sí).
-    const TASK_STATUS_LABEL = { pendiente: 'Pendiente', en_progreso: 'En progreso', completada: 'Completada' };
-    // Ronda 16, punto 2: emoji del semáforo (🔴 <50%, 🟡 50-89%, 🟢 ≥90% —
-    // mismo criterio que semaphoreColor() en personal_objectives.js).
-    const ITEM_STATUS_LABEL = { pendiente: 'Pendiente', hecho: 'Hecho', volvio_a_pasar: 'Volvió a pasar' };
-    function semaphoreEmoji(color) {
-      if (color === 'green') return '🟢';
-      if (color === 'yellow') return '🟡';
-      if (color === 'red') return '🔴';
-      return '';
-    }
-    // Mismo criterio que semaphoreColor() en personal_objectives.js — se
-    // reimplementa acá SOLO para pintar el historial de check-ins pasados (el
-    // backend ya manda el color de HOY listo en obj.semaphore, pero no el de
-    // cada check-in viejo del historial).
-    function semaphoreColorClient(value, target) {
-      if (value === null || value === undefined) return null;
-      const t = Number(target);
-      if (!Number.isFinite(t) || t <= 0) return null;
-      const pct = (Number(value) / t) * 100;
-      if (pct >= 90) return 'green';
-      if (pct >= 50) return 'yellow';
-      return 'red';
-    }
-
-    // ---------------------------------------------------------------------
-    // Ronda 20: utilidades compartidas del lado del cliente -- mismo
-    // criterio EXACTO que sus equivalentes en routes/personal_objectives.js
-    // (duplicadas a propósito acá, para mostrar la previsualización/color
-    // sin esperar un viaje al servidor; el servidor vuelve a validar/calcular
-    // todo igual, esto es solo para la experiencia mientras se escribe).
-    // ---------------------------------------------------------------------
+    // ---------------- Números en formato argentino (Percap) ----------------
     function parseArMoneyClient(raw) {
       if (typeof raw === 'number') return raw;
       if (raw === null || raw === undefined) return NaN;
@@ -317,8 +142,7 @@
       if (s === '') return NaN;
       const negative = s.startsWith('-');
       if (negative) s = s.slice(1);
-      s = s.replace(/\$/g, '').replace(/\s/g, '');
-      s = s.replace(/\./g, '').replace(',', '.');
+      s = s.replace(/\$/g, '').replace(/\s/g, '').replace(/\./g, '').replace(',', '.');
       const n = Number(s);
       if (!Number.isFinite(n)) return NaN;
       return negative ? -n : n;
@@ -327,29 +151,22 @@
       if (n === null || n === undefined || !Number.isFinite(Number(n))) return '';
       return '$' + Number(n).toLocaleString('es-AR', { maximumFractionDigits: 2 });
     }
-    // Conecta un <input> monetario con su <div> de previsualización ("Se
-    // guarda como $6.900") -- punto 3 del pedido.
-    function wireArMoneyPreview(inputEl, previewEl) {
+    function fmtNum(n) { return n === null || n === undefined ? '—' : Number(n).toLocaleString('es-AR', { maximumFractionDigits: 2 }); }
+    function wireArMoneyPreview(inputEl, previewEl, enabled = () => true) {
       if (!inputEl || !previewEl) return;
       const update = () => {
         const raw = inputEl.value.trim();
-        if (!raw) { previewEl.textContent = ''; previewEl.classList.remove('ar-money-error'); return; }
+        if (!raw || !enabled()) { previewEl.textContent = ''; previewEl.classList.remove('ar-money-error'); return; }
         const n = parseArMoneyClient(raw);
-        if (!Number.isFinite(n)) {
-          previewEl.textContent = 'No se pudo interpretar ese valor';
-          previewEl.classList.add('ar-money-error');
-        } else {
-          previewEl.textContent = `Se guarda como ${formatArMoneyClient(n)}`;
-          previewEl.classList.remove('ar-money-error');
-        }
+        previewEl.textContent = Number.isFinite(n) ? `Se guarda como ${formatArMoneyClient(n)}` : 'No se pudo interpretar ese valor';
+        previewEl.classList.toggle('ar-money-error', !Number.isFinite(n));
       };
       inputEl.addEventListener('input', update);
       update();
+      return update;
     }
-    // Punto 2: mismo criterio que compute4LevelStatus()/nextLevelGap() del
-    // backend -- los 3 cortes de color son SOLO base/buena/destacada; "meta"
-    // es de referencia y participa solo en "cuánto falta para el próximo
-    // nivel".
+
+    // ---------------- Estado de metas (mismo criterio que el backend) ----------------
     const GOAL_LEVEL_META = {
       debajo_base: { label: 'Debajo de la meta base', color: 'red' },
       cumplida: { label: 'Meta cumplida', color: 'yellow' },
@@ -362,891 +179,642 @@
       const base = levels.base != null ? Number(levels.base) : -Infinity;
       const buena = levels.buena != null ? Number(levels.buena) : Infinity;
       const destacada = levels.destacada != null ? Number(levels.destacada) : Infinity;
-      let key;
-      if (v < base) key = 'debajo_base';
-      else if (v < buena) key = 'cumplida';
-      else if (v < destacada) key = 'buena';
-      else key = 'destacada';
+      const key = v < base ? 'debajo_base' : v < buena ? 'cumplida' : v < destacada ? 'buena' : 'destacada';
       return { key, ...GOAL_LEVEL_META[key] };
     }
-    function goalStatusBadgeHtml(status) {
+    function chipHtml(status) {
       if (!status) return '';
-      return `<span class="goal-status-badge goal-status-${status.color}">${escapeHtml(status.label)}</span>`;
+      return `<span class="status-chip ${status.color}">${escapeHtml(status.label)}</span>`;
     }
-    // Barra con los 4 niveles marcados (ticks) sobre el valor actual --
-    // punto 1 del pedido ("una barra/línea que muestre el promedio con las
-    // 4 metas marcadas"). El 100% de la barra es 1.15x el nivel más alto
-    // cargado (deja margen visual para ver dónde cae el valor actual
-    // incluso si ya superó la meta destacada).
-    function goalLevelsBarHtml(value, levels, isMoney) {
-      const vals = [levels.base, levels.meta, levels.buena, levels.destacada, value].filter((v) => v != null && Number.isFinite(Number(v))).map(Number);
-      const maxVal = vals.length ? Math.max(...vals) * 1.15 : 1;
-      const scale = maxVal > 0 ? maxVal : 1;
-      const fmt = (n) => isMoney ? formatArMoneyClient(n) : String(n);
-      const status = compute4LevelStatusClient(value, levels);
-      const pct = value != null ? Math.min(100, Math.max(0, (Number(value) / scale) * 100)) : 0;
-      const ticks = [
-        { v: levels.base, label: 'Base' },
-        { v: levels.meta, label: 'Meta' },
-        { v: levels.buena, label: 'Buena' },
-        { v: levels.destacada, label: 'Destacada' },
-      ].filter((t) => t.v != null && Number.isFinite(Number(t.v)));
-      return `
-        <div class="goal-levels-bar">
-          <div class="fill ${status ? status.color : 'red'}" style="width:${pct}%"></div>
-          ${ticks.map((t) => `<div class="tick" style="left:${Math.min(100, (Number(t.v) / scale) * 100)}%" title="${t.label}: ${fmt(t.v)}"></div>`).join('')}
-        </div>
-        <div style="position:relative; height:18px; font-size:10px; color:var(--muted);">
-          ${ticks.map((t) => `<span style="position:absolute; left:${Math.min(100, (Number(t.v) / scale) * 100)}%; transform:translateX(-50%); white-space:nowrap;">${t.label}</span>`).join('')}
-        </div>
-      `;
-    }
-    // Mismo criterio que todayStrArgentina() del backend (duplicado a
-    // propósito) -- "hoy" para el date picker de carga diaria tiene que ser
-    // el día calendario de Buenos Aires, no el día UTC del navegador/server.
-    function todayStrArgentinaClient() {
-      return new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    function levelsOf(o) { return { base: o.target_base, meta: o.target_value, buena: o.target_buena, destacada: o.target_destacada }; }
+    function hasExtraLevels(o) { return o.target_base != null || o.target_buena != null || o.target_destacada != null; }
+
+    // Ronda 23, punto 4.3: medidor horizontal con los 4 tramos de meta, el
+    // valor actual como marcador y el estado en un chip con texto. El color
+    // nunca va solo: cada tramo lleva su nombre y valor debajo.
+    function goalMeterHtml(value, levels, isMoney) {
+      const fmt = (n) => (isMoney ? formatArMoneyClient(n) : fmtNum(n));
+      const marks = [
+        { k: 'base', v: levels.base, label: 'Base' }, { k: 'meta', v: levels.meta, label: 'Meta' },
+        { k: 'buena', v: levels.buena, label: 'Buena' }, { k: 'destacada', v: levels.destacada, label: 'Destacada' },
+      ].filter((m) => m.v != null && Number.isFinite(Number(m.v))).map((m) => ({ ...m, v: Number(m.v) }));
+      if (!marks.length) return '';
+      const nums = marks.map((m) => m.v).concat(value != null ? [Number(value)] : []);
+      const minV = Math.min(...nums); const maxV = Math.max(...nums);
+      const span = Math.max(1, maxV - minV);
+      const lo = Math.max(0, minV - span * 0.35);
+      const hi = maxV + span * 0.2;
+      const pct = (v) => Math.max(0, Math.min(100, ((v - lo) / (hi - lo)) * 100));
+      const cut = (k) => { const m = marks.find((x) => x.k === k); return m ? pct(m.v) : null; };
+      const stops = [{ at: 0, cls: 's-red' }];
+      if (cut('base') !== null) stops.push({ at: cut('base'), cls: 's-yellow' }); else stops[0].cls = 's-yellow';
+      if (cut('buena') !== null) stops.push({ at: cut('buena'), cls: 's-green' });
+      if (cut('destacada') !== null) stops.push({ at: cut('destacada'), cls: 's-blue' });
+      const segs = stops.map((s, i) => `<span class="gm-seg ${s.cls}" style="width:${((stops[i + 1] ? stops[i + 1].at : 100) - s.at).toFixed(2)}%"></span>`).join('');
+      const marker = value != null ? `<span class="gm-marker" style="left:${pct(Number(value)).toFixed(2)}%" data-label="${escapeHtml(fmt(value))}"></span>` : '';
+      // Rótulos muy cercanos (menos de 16% de distancia) bajan a una segunda línea.
+      let lastP = -100; let lastAlt = true; let anyAlt = false;
+      const ticks = marks.map((m) => {
+        const p = pct(m.v);
+        const edge = p < 8 ? ' edge-l' : p > 92 ? ' edge-r' : '';
+        const alt = p - lastP < 16 ? !lastAlt : false;
+        if (alt) anyAlt = true;
+        lastP = p; lastAlt = alt;
+        return `<span class="gm-tick${edge}${alt ? ' alt' : ''}" style="left:${p.toFixed(2)}%"><span class="lbl">${m.label}</span><b>${escapeHtml(fmt(m.v))}</b></span>`;
+      }).join('');
+      return `<div class="goal-meter" role="img" aria-label="Valor actual ${escapeHtml(value != null ? fmt(value) : 'sin cargar')}. ${marks.map((m) => `${m.label} ${fmt(m.v)}`).join(', ')}.">
+        <div class="gm-wrap" style="padding-top:24px;"><div class="gm-track">${segs}</div>${marker}</div>
+        <div class="gm-ticks${anyAlt ? ' two-rows' : ''}">${ticks}</div></div>`;
     }
 
+    // Ritmo de un numérico con meta: acumulado contra lo esperado a hoy.
+    function paceOf(o, accumulated) {
+      if (!o.target_value || !o.start_date || !o.end_date) return null;
+      const today = todayStrArgentinaClient();
+      const total = daysBetweenClient(o.start_date, o.end_date);
+      if (total <= 0) return null;
+      const elapsed = today < o.start_date ? 0 : today > o.end_date ? total : daysBetweenClient(o.start_date, today);
+      const expected = Number(o.target_value) * (elapsed / total);
+      if (expected <= 0) return { expected: 0, status: { color: 'gray', label: 'Todavía no empezó' } };
+      const r = (Number(accumulated) || 0) / expected;
+      const status = r >= 0.9 ? { color: 'green', label: 'Al día' } : r >= 0.5 ? { color: 'yellow', label: 'Algo atrasado' } : { color: 'red', label: 'Atrasado' };
+      return { expected, status };
+    }
+    function daysBetweenClient(a, b) { return Math.round((new Date(`${b}T00:00:00Z`) - new Date(`${a}T00:00:00Z`)) / 86400000) + 1; }
+    function todayStrArgentinaClient() { return new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10); }
+
+    // Resumen principal de un objetivo, para la tarjeta y el detalle.
+    function objSummary(o) {
+      const unit = o.target_unit ? ` ${o.target_unit}` : '';
+      if (o.obj_type === 'promedio_diario') {
+        const v = o.current_value ?? o.daily_average;
+        return { big: v != null ? formatArMoneyClient(v) : '—', cap: v != null ? 'Percap vigente (último cargado)' : 'Todavía no se cargó ningún valor', pct: o.target_value && v != null ? Math.min(100, Math.round((v / o.target_value) * 100)) : 0, chip: compute4LevelStatusClient(v, levelsOf(o)) };
+      }
+      if (o.obj_type === 'list') {
+        const pct = o.completion_pct ?? o.progress ?? 0;
+        return { big: `${pct}%`, cap: 'Ítems hechos sobre el total', pct, chip: null };
+      }
+      if (o.target_value) {
+        const acc = o.accumulated_value ?? 0;
+        const pace = paceOf(o, acc);
+        return { big: `${fmtNum(acc)}${unit}`, cap: `de ${fmtNum(o.target_value)}${unit} de meta`, pct: Math.min(100, Math.round((acc / o.target_value) * 100)), chip: hasExtraLevels(o) ? compute4LevelStatusClient(acc, levelsOf(o)) : (pace && pace.status) };
+      }
+      const pct = o.progress ?? 0;
+      return { big: `${pct}%`, cap: 'Días con observación sobre los días del período', pct, chip: null };
+    }
+
+    // =====================================================================
+    // Arranque
+    // =====================================================================
     (async () => {
       currentUser = await requireSession();
       if (!currentUser) return;
       if (!OPS_NAV_ROLES.includes(currentUser.role)) { window.location.href = roleHome(currentUser.role); return; }
       document.body.classList.add('ready');
       renderTopbar(currentUser, '/objetivos.html');
-
       allUsers = await Api.users();
 
-      document.getElementById('viewFiltersBtn').addEventListener('click', () => {
+      const fBtn = document.getElementById('viewFiltersBtn');
+      fBtn.textContent = 'Filtros';
+      fBtn.addEventListener('click', () => {
         const open = document.getElementById('filterBar').classList.toggle('open');
-        document.getElementById('viewFiltersBtn').classList.toggle('active', open);
+        fBtn.setAttribute('aria-expanded', String(open));
+        fBtn.classList.toggle('active', open);
       });
-      document.getElementById('fRole').addEventListener('change', () => { populateUserFilter(); applyFilters(); });
-      document.getElementById('fUser').addEventListener('change', applyFilters);
-      document.getElementById('fDate').addEventListener('change', applyFilters);
+      document.getElementById('fRole').addEventListener('change', () => { populateUserFilter(); renderObjGrid(); });
+      ['fUser', 'fDate', 'fStatus'].forEach((id) => document.getElementById(id).addEventListener('change', renderObjGrid));
+      document.getElementById('fText').addEventListener('input', debounce(renderObjGrid, 150));
       document.getElementById('clearFiltersBtn').addEventListener('click', () => {
-        document.getElementById('fRole').value = '';
-        document.getElementById('fDate').value = '';
+        ['fRole', 'fDate', 'fStatus', 'fText'].forEach((id) => { document.getElementById(id).value = ''; });
         populateUserFilter();
-        applyFilters();
+        renderObjGrid();
       });
 
-      // ---------------- Objetivos: quién puede asignar ----------------
-      {
-        const assignableTargets = objectiveAssignableTargets();
-        if (assignableTargets.length > 0) {
-          // Sección 15: el formulario queda detrás del botón "+ Asignar
-          // objetivo" — el tablero de objetivos ya asignados es lo primero que
-          // se ve. Sección 13: ahora se puede elegir más de una persona (mismo
-          // componente de multiselección que ya usa Operaciones).
-          const namedTargets = assignableTargets.map((u) => ({ id: u.id, name: `${u.name} (${ROLE_LABEL[u.role] || u.role})` }));
-          document.getElementById('newObjBtn').style.display = 'inline-block';
-          document.getElementById('newObjBtn').addEventListener('click', () => {
-            document.getElementById('newPersonalObjPanel').style.display = 'block';
-            document.getElementById('newPersonalObjPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
-          });
-          document.getElementById('cancelPersonalObjBtn').addEventListener('click', closeNewObjPanel);
-          poAssigneeMs = renderMultiSelect(document.getElementById('poAssigneeWrap'), namedTargets, [], { placeholder: 'Elegí una o más personas' });
-          // Ronda 18, punto 2: withButtonLoading evita crear el objetivo dos
-          // veces por doble clic.
-          document.getElementById('createPersonalObjBtn').addEventListener('click', withButtonLoading(document.getElementById('createPersonalObjBtn'), 'Creando…', createPersonalObjective));
-          document.getElementById('poType').addEventListener('change', updatePoTypeFields);
-          updatePoTypeFields();
-          // Ronda 20, punto 3: previsualización en vivo de los 4 campos
-          // monetarios de "Promedio diario" (percápita).
-          wireArMoneyPreview(document.getElementById('poPromBase'), document.getElementById('poPromBasePreview'));
-          wireArMoneyPreview(document.getElementById('poPromMeta'), document.getElementById('poPromMetaPreview'));
-          wireArMoneyPreview(document.getElementById('poPromBuena'), document.getElementById('poPromBuenaPreview'));
-          wireArMoneyPreview(document.getElementById('poPromDestacada'), document.getElementById('poPromDestacadaPreview'));
-        }
+      const assignable = objectiveAssignableTargets();
+      if (assignable.length > 0) {
+        const newBtn = document.getElementById('newObjBtn');
+        newBtn.hidden = false;
+        newBtn.addEventListener('click', () => {
+          const p = document.getElementById('newPersonalObjPanel');
+          p.hidden = false;
+          p.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          document.getElementById('poTitle').focus();
+        });
+        document.getElementById('cancelPersonalObjBtn').addEventListener('click', closeNewObjPanel);
+        poAssigneeMs = renderMultiSelect(document.getElementById('poAssigneeWrap'), assignable.map((u) => ({ id: u.id, name: `${u.name} (${ROLE_LABEL[u.role] || u.role})` })), [], { placeholder: 'Elegí una o más personas' });
+        const createBtn = document.getElementById('createPersonalObjBtn');
+        createBtn.addEventListener('click', withButtonLoading(createBtn, 'Asignando…', createPersonalObjective));
+        document.getElementById('poType').addEventListener('change', updatePoTypeFields);
+        const isMoney = () => document.getElementById('poType').value === 'promedio_diario';
+        [['poLvBase', 'poLvBasePrev'], ['poLvMeta', 'poLvMetaPrev'], ['poLvBuena', 'poLvBuenaPrev'], ['poLvDest', 'poLvDestPrev']].forEach(([i, p]) => wireArMoneyPreview(document.getElementById(i), document.getElementById(p), isMoney));
+        updatePoTypeFields();
       }
 
-      // ---------------- Tendencia (Ronda 16, punto 4) ----------------
       if (OBJ_TENDENCIA_ROLES.includes(currentUser.role)) {
-        document.getElementById('viewObjBtn').addEventListener('click', () => switchObjView('objetivos'));
-        document.getElementById('viewTendenciaBtn').style.display = '';
-        document.getElementById('viewTendenciaBtn').addEventListener('click', () => switchObjView('tendencia'));
-        const monthInput = document.getElementById('tendenciaMonth');
-        monthInput.value = new Date().toISOString().slice(0, 7);
-        monthInput.addEventListener('change', () => loadTendencia(monthInput.value));
+        document.getElementById('viewTendenciaBtn').hidden = false;
+        document.querySelectorAll('#viewToggle button').forEach((b) => b.addEventListener('click', () => switchObjView(b.dataset.view)));
+        metricsPicker = renderMonthPicker(document.getElementById('metricsMonth'), { value: currentYm(), max: currentYm(), label: 'Mes', onChange: (m) => loadTendencia(m) });
+      } else {
+        document.getElementById('viewToggle').hidden = true;
       }
 
       populateUserFilter();
       await loadObjectives();
+      if (new URLSearchParams(location.search).get('vista') === 'metricas' && OBJ_TENDENCIA_ROLES.includes(currentUser.role)) switchObjView('tendencia');
     })();
 
-    // Ronda 16, punto 4: toggle simple entre el tablero de Objetivos y
-    // Tendencia (solo existe si OBJ_TENDENCIA_ROLES vio el botón — para el
-    // resto de los roles "objetivos" es la única vista, igual que antes).
     function switchObjView(view) {
-      document.getElementById('viewObjBtn').classList.toggle('active', view === 'objetivos');
-      document.getElementById('viewTendenciaBtn').classList.toggle('active', view === 'tendencia');
-      document.getElementById('objView').style.display = view === 'objetivos' ? 'block' : 'none';
-      document.getElementById('tendenciaView').style.display = view === 'tendencia' ? 'block' : 'none';
-      if (view === 'tendencia') loadTendencia(document.getElementById('tendenciaMonth').value);
+      document.querySelectorAll('#viewToggle button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === view)));
+      document.getElementById('objView').hidden = view !== 'objetivos';
+      document.getElementById('tendenciaView').hidden = view !== 'tendencia';
+      document.querySelector('.container h1').textContent = view === 'tendencia' ? 'Métricas' : 'Objetivos';
+      document.getElementById('objSub').textContent = view === 'tendencia' ? 'Cuánto aportó cada supervisor en los objetivos del mes.' : 'Seguimiento de los objetivos individuales y compartidos.';
+      history.replaceState(null, '', view === 'tendencia' ? '/objetivos.html?vista=metricas' : '/objetivos.html');
+      if (view === 'tendencia') loadTendencia(metricsPicker.getValue());
     }
 
-    // Usuario del filtro depende del Rol elegido (cascada Rol -> Usuario).
     function populateUserFilter() {
       const role = document.getElementById('fRole').value;
       const sel = document.getElementById('fUser');
-      if (!role) {
-        sel.innerHTML = '<option value="">Todos</option>';
-        sel.value = '';
-        sel.disabled = true;
-        return;
-      }
-      sel.disabled = false;
-      const options = allUsers.filter((u) => u.role === role);
-      sel.innerHTML = '<option value="">Todos</option>' + options.map((u) => `<option value="${u.id}">${escapeHtml(u.name)}</option>`).join('');
+      sel.disabled = !role;
+      sel.innerHTML = '<option value="">Todas</option>' + (role ? allUsers.filter((u) => u.role === role).map((u) => `<option value="${u.id}">${escapeHtml(u.name)}</option>`).join('') : '');
     }
 
-    function applyFilters() {
-      renderObjTable();
-    }
-
-    function matchesCommonFilters(role, userId, dateInRange) {
-      const fRole = document.getElementById('fRole').value;
-      const fUser = document.getElementById('fUser').value;
-      const fDate = document.getElementById('fDate').value;
-      if (fRole && role !== fRole) return false;
-      if (fUser && String(userId) !== fUser) return false;
-      if (fDate && !dateInRange(fDate)) return false;
-      return true;
-    }
-
-    // ---------------------------------------------------------------------
-    // Objetivos individuales — tabla (sección 10/11/12)
-    // ---------------------------------------------------------------------
+    // =====================================================================
+    // Tablero en tarjetas
+    // =====================================================================
     async function loadObjectives() {
-      // Ronda 17: antes, si este pedido fallaba (ej. un error del servidor),
-      // la excepción quedaba sin capturar y la tabla se mostraba simplemente
-      // vacía, sin ningún aviso -- parecía "no hay objetivos" cuando en
-      // realidad el pedido nunca llegó a cargarlos. Ahora, si falla, se avisa
-      // explícitamente en el mismo lugar donde antes decía "sin objetivos".
+      const grid = document.getElementById('objGrid');
       try {
         allObjectives = await Api.personalObjectives();
       } catch (err) {
         allObjectives = [];
-        const empty = document.getElementById('objEmpty');
-        empty.textContent = `No se pudieron cargar los objetivos (${err.message}). Probá recargar la página; si el error persiste, avisale a soporte.`;
-        empty.style.display = 'block';
-        document.getElementById('objTableBody').innerHTML = '';
-        document.getElementById('objTable').style.display = 'none';
+        grid.innerHTML = `<div class="card-panel obj-empty"><div class="empty-state"><strong>No se pudieron cargar los objetivos</strong>${escapeHtml(err.message)}. Probá recargar la página.</div></div>`;
         return;
       }
-      renderObjTable();
+      renderObjGrid();
     }
-
-    function renderObjTable() {
-      // Sección 13: un objetivo puede tener varios asignados — el filtro
-      // Rol/Usuario matchea si CUALQUIERA de ellos calza (antes era uno solo).
-      const rows = allObjectives.filter((o) => {
-        const assignees = o.assignees && o.assignees.length ? o.assignees : (o.assigned_to ? [{ id: o.assigned_to, role: o.assigned_to_role }] : []);
-        if (assignees.length === 0) return matchesCommonFilters(null, null, (d) => o.start_date && o.end_date && o.start_date <= d && d <= o.end_date);
-        return assignees.some((a) => matchesCommonFilters(
-          a.role,
-          a.id,
-          (d) => o.start_date && o.end_date && o.start_date <= d && d <= o.end_date
-        ));
+    function filteredObjectives() {
+      const fRole = document.getElementById('fRole').value;
+      const fUser = document.getElementById('fUser').value;
+      const fDate = document.getElementById('fDate').value;
+      const fStatus = document.getElementById('fStatus').value;
+      const q = document.getElementById('fText').value.trim().toLocaleLowerCase('es');
+      return allObjectives.filter((o) => {
+        const as = o.assignees || [];
+        if (fRole && !as.some((a) => a.role === fRole && (!fUser || String(a.id) === fUser))) return false;
+        if (fDate && !(o.start_date <= fDate && fDate <= o.end_date)) return false;
+        if (fStatus && o.display_status !== fStatus) return false;
+        if (q && !(`${o.title} ${as.map((a) => a.name).join(' ')}`.toLocaleLowerCase('es').includes(q))) return false;
+        return true;
       });
-      const body = document.getElementById('objTableBody');
-      const empty = document.getElementById('objEmpty');
-      empty.style.display = rows.length === 0 ? 'block' : 'none';
-      document.getElementById('objTable').style.display = rows.length === 0 && allObjectives.length === 0 ? 'none' : '';
-      body.innerHTML = rows.map((o) => {
-        const assignees = o.assignees && o.assignees.length ? o.assignees : [];
-        const roleLabel = assignees.length ? [...new Set(assignees.map((a) => ROLE_LABEL[a.role] || a.role))].join(', ') : (ROLE_LABEL[o.assigned_to_role] || o.assigned_to_role || '—');
-        const nameLabel = assignees.length ? assignees.map((a) => escapeHtml(a.name)).join(', ') : escapeHtml(o.assigned_to_name || '—');
-        const typeLabel = o.obj_type === 'list' ? 'Lista de ítems' : o.obj_type === 'promedio_diario' ? 'Promedio diario (percápita)' : 'Numérico diario';
-        const fmtMoney = (n) => o.target_is_money ? formatArMoneyClient(n) : n;
-        const metaLabel = o.obj_type === 'list' ? '—' : (o.target_value != null ? fmtMoney(o.target_value) + (o.target_unit ? ' ' + escapeHtml(o.target_unit) : '') : '—');
-        // Ronda 20, punto 1/2: para "Promedio diario" la columna "Hoy" en
-        // realidad muestra el PROMEDIO actual + su estado de los 4 niveles
-        // (no hay "valor de hoy" propiamente, el promedio es del período
-        // completo cargado hasta ahora).
-        const hoyLabel = o.obj_type === 'promedio_diario'
-          ? (o.daily_average != null ? `${fmtMoney(o.daily_average)} ${goalStatusBadgeHtml(o.level_status)}` : '—')
-          : o.obj_type === 'list' ? '—' : (o.today_value != null ? `${semaphoreEmoji(o.semaphore)} ${o.today_value}` : '—');
-        // Ronda 17, punto 3: columna de progreso/% de cumplimiento, pedida
-        // explícitamente para no tener que abrir cada objetivo para verla.
-        // completion_pct ya viene calculado del backend (acumulado/meta para
-        // numérico con meta, ítems hecho/total para lista).
-        const progresoLabel = o.completion_pct != null ? `${semaphoreEmoji(semaphoreColorClient(o.completion_pct, 100))} ${o.completion_pct}%` : '—';
+    }
+    function renderObjGrid() {
+      const grid = document.getElementById('objGrid');
+      const rows = filteredObjectives();
+      const active = ['fRole', 'fDate', 'fStatus'].filter((id) => document.getElementById(id).value).length;
+      document.getElementById('viewFiltersBtn').innerHTML = `Filtros${active ? ` <span class="filter-count">${active}</span>` : ''}`;
+      if (!rows.length) {
+        grid.innerHTML = `<div class="card-panel obj-empty"><div class="empty-state">${allObjectives.length ? '<strong>Ningún objetivo coincide con los filtros</strong>Probá con otros filtros o limpialos.' : '<strong>Todavía no hay objetivos asignados</strong>Cuando se asigne uno, aparece acá.'}</div></div>`;
+        return;
+      }
+      grid.innerHTML = rows.map((o) => {
+        const s = objSummary(o);
+        const as = o.assignees || [];
         return `
-    <tr data-id="${o.id}">
-      <td>${escapeHtml(o.title)}</td>
-      <td>${roleLabel}</td>
-      <td>${nameLabel}</td>
-      <td>${typeLabel}</td>
-      <td>${metaLabel}</td>
-      <td>${hoyLabel}</td>
-      <td>${progresoLabel}</td>
-      <td>${fmtDate(o.start_date)}</td>
-      <td>${fmtDate(o.end_date)}</td>
-      <td><span class="status-badge status-${o.display_status}">${STATUS_LABEL[o.display_status] || o.display_status}</span></td>
-    </tr>
-  `;
-      }).join('') || (allObjectives.length ? '' : `<tr><td colspan="10" style="color:var(--muted)">Sin resultados</td></tr>`);
-      body.querySelectorAll('tr[data-id]').forEach((row) => {
-        row.addEventListener('click', () => openObjectiveDetail(Number(row.dataset.id)));
-      });
+        <article class="obj-card" data-id="${o.id}" tabindex="0" role="button" aria-label="Abrir ${escapeHtml(o.title)}">
+          <div class="obj-card-top">
+            <div style="min-width:0;"><span class="obj-type">${escapeHtml(TYPE_LABEL[o.obj_type] || 'Objetivo')}</span><h3>${escapeHtml(o.title)}</h3></div>
+            <span class="obj-state ${o.display_status}">${STATUS_LABEL[o.display_status] || o.display_status}</span>
+          </div>
+          <div>
+            <div class="obj-metric"><b>${escapeHtml(s.big)}</b><span>${escapeHtml(s.cap)}</span></div>
+            ${o.obj_type === 'promedio_diario' && hasAnyLevel(o) ? goalMeterHtml(o.current_value ?? o.daily_average, levelsOf(o), true) : `<div class="obj-progress" role="progressbar" aria-valuenow="${s.pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Avance ${s.pct}%" style="margin-top:10px;"><span style="width:${s.pct}%"></span></div>`}
+          </div>
+          ${s.chip ? `<div>${chipHtml(s.chip)}</div>` : ''}
+          <div class="obj-card-foot">
+            <span class="avatar-stack" title="${escapeHtml(as.map((a) => a.name).join(', '))}">${as.slice(0, 4).map((a) => avatarHtml(a.name, a.id)).join('')}${as.length > 4 ? `<span class="avatar" style="--av:#576079">+${as.length - 4}</span>` : ''}</span>
+            <span>${fmtDate(o.start_date)} al ${fmtDate(o.end_date)}</span>
+            ${o.comment_count ? `<span class="obj-comments-badge${o.unread_comment_count ? ' unread' : ''}">${o.comment_count} ${o.comment_count === 1 ? 'comentario' : 'comentarios'}${o.unread_comment_count ? `, ${o.unread_comment_count} sin leer` : ''}</span>` : ''}
+          </div>
+        </article>`;
+      }).join('');
+      grid.querySelectorAll('.obj-card').forEach((card) => card.addEventListener('click', () => openObjectiveDetail(Number(card.dataset.id))));
     }
+    function hasAnyLevel(o) { return o.target_value != null || hasExtraLevels(o); }
 
-    // Sección 15: vuelve a ocultar el formulario y a mostrar el tablero,
-    // tanto al cancelar como después de guardar con éxito.
     function closeNewObjPanel() {
-      document.getElementById('newPersonalObjPanel').style.display = 'none';
+      document.getElementById('newPersonalObjPanel').hidden = true;
       document.getElementById('poError').textContent = '';
     }
-
-    // Ronda 16, punto 2/3: muestra Meta+Unidad para "numeric" o la lista de
-    // ítems para "list" (nunca los dos juntos).
     function updatePoTypeFields() {
       const type = document.getElementById('poType').value;
-      document.getElementById('poNumericFields').style.display = type === 'numeric' ? '' : 'none';
-      document.getElementById('poNumericLevelsFields').style.display = type === 'numeric' ? '' : 'none';
-      document.getElementById('poListFields').style.display = type === 'list' ? '' : 'none';
-      document.getElementById('poPromedioFields').style.display = type === 'promedio_diario' ? '' : 'none';
+      document.getElementById('poGoalFields').hidden = type === 'list';
+      document.getElementById('poUnitField').hidden = type !== 'numeric';
+      document.getElementById('poListFields').hidden = type !== 'list';
+      document.getElementById('poGoalHint').textContent = type === 'promedio_diario'
+        ? 'Montos en pesos: el punto separa miles y la coma los decimales (6.900,50). La Meta es obligatoria. Se comparan contra el último percap cargado.'
+        : 'Base ≤ Meta ≤ Buena ≤ Destacada. Todas son opcionales; sin Meta, el objetivo mide los días con observación.';
+      ['poLvBase', 'poLvMeta', 'poLvBuena', 'poLvDest'].forEach((id) => document.getElementById(id).dispatchEvent(new Event('input')));
     }
-
     async function createPersonalObjective() {
-      const errorMsg = document.getElementById('poError');
+      const err = document.getElementById('poError');
       const title = document.getElementById('poTitle').value.trim();
       const assignee_ids = poAssigneeMs ? poAssigneeMs.getSelected() : [];
       const start_date = document.getElementById('poStart').value;
       const end_date = document.getElementById('poEnd').value;
-      const description = document.getElementById('poDesc').value.trim();
-      const external_link = document.getElementById('poLink').value.trim();
       const obj_type = document.getElementById('poType').value;
-      let target_value = document.getElementById('poTarget').value.trim();
-      const target_unit = document.getElementById('poTargetUnit').value.trim();
-      const items = document.getElementById('poItems').value.split('\n').map((t) => t.trim()).filter((t) => t.length > 0);
-      if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
-      if (assignee_ids.length === 0) { errorMsg.textContent = 'Elegí a quién se lo asignás'; return; }
-      if (!start_date || !end_date) { errorMsg.textContent = 'Las fechas de inicio y fin son obligatorias'; return; }
-      if (obj_type === 'list' && items.length === 0) { errorMsg.textContent = 'Agregá al menos un ítem a la lista'; return; }
-      // Ronda 20, punto 1/2/3: "Promedio diario" (percápita) -- Meta
-      // obligatoria, los otros 3 niveles opcionales, siempre en formato
-      // argentino (target_is_money: true); "Numérico diario" puede sumar
-      // los mismos 3 niveles opcionales, pero NUNCA en formato argentino
-      // (target_is_money queda en false -- acotado así por Rocío).
-      let target_base = null, target_buena = null, target_destacada = null, target_is_money = false;
-      if (obj_type === 'promedio_diario') {
-        target_is_money = true;
-        const metaRaw = document.getElementById('poPromMeta').value.trim();
-        if (!metaRaw) { errorMsg.textContent = 'La meta es obligatoria para "Promedio diario"'; return; }
-        target_value = metaRaw;
-        target_base = document.getElementById('poPromBase').value.trim() || null;
-        target_buena = document.getElementById('poPromBuena').value.trim() || null;
-        target_destacada = document.getElementById('poPromDestacada').value.trim() || null;
-      } else if (obj_type === 'numeric') {
-        target_base = document.getElementById('poLevelBase').value.trim() || null;
-        target_buena = document.getElementById('poLevelBuena').value.trim() || null;
-        target_destacada = document.getElementById('poLevelDestacada').value.trim() || null;
+      const items = document.getElementById('poItems').value.split('\n').map((t) => t.trim()).filter(Boolean);
+      if (!title) { err.textContent = 'El título es obligatorio'; return; }
+      if (!assignee_ids.length) { err.textContent = 'Elegí a quién se lo asignás'; return; }
+      if (!start_date || !end_date) { err.textContent = 'Las fechas de inicio y fin son obligatorias'; return; }
+      if (obj_type === 'list' && !items.length) { err.textContent = 'Agregá al menos un ítem a la lista'; return; }
+      const val = (id) => document.getElementById(id).value.trim() || null;
+      let target_value = null, target_base = null, target_buena = null, target_destacada = null;
+      if (obj_type !== 'list') {
+        target_base = val('poLvBase'); target_value = val('poLvMeta'); target_buena = val('poLvBuena'); target_destacada = val('poLvDest');
+        if (obj_type === 'promedio_diario' && !target_value) { err.textContent = 'La Meta es obligatoria para un objetivo de Percap'; return; }
       }
-      const files = [...document.getElementById('poImages').files];
       const images = [];
-      for (const file of files) {
-        try { images.push(await compressImage(file)); } catch { /* se omite si falla una imagen */ }
+      for (const file of document.getElementById('poImages').files) {
+        try { images.push((await prepareImageForUpload(file)).dataUrl); } catch (e) { err.textContent = `${file.name}: ${e.message}`; return; }
       }
       try {
         await Api.createPersonalObjective({
-          title, description, start_date, end_date, assignee_ids, external_link, images,
-          obj_type, target_value: target_value || null, target_unit, items,
-          target_base, target_buena, target_destacada, target_is_money,
+          title, description: document.getElementById('poDesc').value.trim(), start_date, end_date, assignee_ids,
+          external_link: document.getElementById('poLink').value.trim(), images, obj_type, target_value,
+          target_unit: document.getElementById('poTargetUnit').value.trim(), items, target_base, target_buena, target_destacada,
+          target_is_money: obj_type === 'promedio_diario',
         });
-        document.getElementById('poTitle').value = '';
-        document.getElementById('poDesc').value = '';
-        document.getElementById('poStart').value = '';
-        document.getElementById('poEnd').value = '';
-        document.getElementById('poLink').value = '';
-        document.getElementById('poImages').value = '';
+        ['poTitle', 'poDesc', 'poStart', 'poEnd', 'poLink', 'poImages', 'poTargetUnit', 'poItems', 'poLvBase', 'poLvMeta', 'poLvBuena', 'poLvDest'].forEach((id) => { document.getElementById(id).value = ''; });
         document.getElementById('poType').value = 'numeric';
-        document.getElementById('poTarget').value = '';
-        document.getElementById('poTargetUnit').value = '';
-        document.getElementById('poItems').value = '';
-        document.getElementById('poLevelBase').value = '';
-        document.getElementById('poLevelBuena').value = '';
-        document.getElementById('poLevelDestacada').value = '';
-        document.getElementById('poPromBase').value = '';
-        document.getElementById('poPromMeta').value = '';
-        document.getElementById('poPromBuena').value = '';
-        document.getElementById('poPromDestacada').value = '';
         updatePoTypeFields();
         if (poAssigneeMs) poAssigneeMs.setSelected([]);
         closeNewObjPanel();
+        showToast('Objetivo asignado', 'success');
         await loadObjectives();
-      } catch (err) { errorMsg.textContent = err.message; }
+      } catch (e) { err.textContent = e.message; }
     }
 
+    // =====================================================================
+    // Detalle del objetivo
+    // =====================================================================
     async function openObjectiveDetail(id) {
       let obj;
-      try { obj = await Api.personalObjective(id); } catch (err) { alert(err.message); return; }
-      // Ronda 16, punto 1: "lo edita/gestiona quien lo asignó, o un rol por
-      // encima de él en la cascada" — admin_general sin restricción; el resto
-      // se resuelve con el mismo criterio que ya aplica el backend
-      // (canManageObjective), mirando el ROL de quien asignó originalmente
-      // (obj.assigned_by_role). Esto es solo para mostrar/ocultar botones —
-      // el backend lo vuelve a validar siempre.
-      const isAssigner = currentUser.role === 'admin_general'
-        || obj.assigned_by === currentUser.id
+      try { obj = await Api.personalObjective(id); } catch (err) { showToast(err.message, 'error'); return; }
+      const isAssigner = currentUser.role === 'admin_general' || obj.assigned_by === currentUser.id
         || (obj.assigned_by_role && isAboveInObjectiveCascade(currentUser.role, obj.assigned_by_role));
-      // Ronda 17, punto 3: "Editar objetivo"/"Eliminar objetivo" ahora son
-      // exclusivos de quien lo creó (o Admin General) -- un escalón más angosto
-      // que "isAssigner" de arriba, que sigue siendo cascada completa y sigue
-      // controlando todo lo demás (subtareas, imágenes, ítems, quiénes están
-      // asignados) sin cambios, tal cual pidió Rocío ("mantener los permisos
-      // actuales para el resto de las funcionalidades").
       const canEditDeleteObjective = currentUser.role === 'admin_general' || obj.assigned_by === currentUser.id;
-      // Sección 13: ahora puede haber varios asignados — "soy el/la asignado/a"
-      // es cierto si estoy en esa lista, sin importar el orden.
       const isAssignee = (obj.assignees || []).some((a) => a.id === currentUser.id);
       const canChangeStatus = isAssigner || isAssignee;
-      const todayStr = new Date().toISOString().slice(0, 10);
-      // Sección 16: mismo criterio de "quién gestiona este objetivo" que ya usa
-      // el backend (canReviewObjective) — nunca la propia persona asignada.
-      const canReview = isAssigner || (currentUser.role === 'gerente_operaciones'
-        && (obj.assignees || []).some((a) => a.role === 'supervisor' || a.role === 'staff_operaciones'));
+      const canReview = isAssigner || (currentUser.role === 'gerente_operaciones' && (obj.assignees || []).some((a) => a.role === 'supervisor' || a.role === 'staff_operaciones'));
+      const todayStr = todayStrArgentinaClient();
       const isEvaluable = obj.status === 'finalizado' || (!!obj.end_date && obj.end_date < todayStr);
+      const isPercap = obj.obj_type === 'promedio_diario';
       let assigneesMs = null;
       let newTaskAssigneesMs = null;
-      // Ronda 7, punto 4: editar (título/descripción/fechas/link) y eliminar el
-      // objetivo en sí — el backend YA restringía esto a quien lo creó (o
-      // Admin) desde antes (ver PATCH/DELETE /api/personal-objectives/:id); lo
-      // único que faltaba era el botón. Reutiliza "isAssigner", el mismo
-      // criterio que ya usan "Editar personas asignadas" y el resto de las
-      // acciones de gestión de este objetivo, así que no es un permiso nuevo.
       let editObjMode = false;
+      // Ronda 23, punto 4.1: el borrador del seguimiento diario (texto, valor y
+      // foto) vive FUERA de render(). Antes, cualquier acción que redibujaba el
+      // detalle (responder un comentario, cambiar el estado) borraba la foto
+      // ya elegida sin avisar.
+      const draft = { note: '', value: '', photo: null, photoName: '', photoBytes: 0, photoPromise: null, photoError: '' };
+      // Destino del cuadro de mensaje: conversación general, respuesta a un
+      // comentario (parent) o a una carga puntual (checkin / valor diario).
+      let replyTarget = null;
 
       const backdrop = document.createElement('div');
       backdrop.className = 'drawer-backdrop';
       document.body.appendChild(backdrop);
       function close() { backdrop.remove(); }
       async function refreshObj() { obj = await Api.personalObjective(obj.id); render(); }
+      backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
+
+      function heroHtml() {
+        const s = objSummary(obj);
+        const meter = (isPercap || (obj.obj_type === 'numeric' && hasExtraLevels(obj)))
+          ? goalMeterHtml(isPercap ? obj.current_value : obj.accumulated_value, levelsOf(obj), isPercap)
+          : `<div class="obj-progress" style="margin-top:12px;" role="progressbar" aria-valuenow="${s.pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Avance ${s.pct}%"><span style="width:${s.pct}%"></span></div>`;
+        let extra = '';
+        if (isPercap) {
+          const last = obj.last_daily_value;
+          extra = last ? `Último valor: ${formatArMoneyClient(last.value)}, del ${fmtDate(last.value_date)}, cargado por ${escapeHtml(last.created_by_name || 'usuario eliminado')}.` : '';
+          if (obj.next_level_gap) extra += ` Faltan ${formatArMoneyClient(obj.next_level_gap.gap)} para ${escapeHtml(obj.next_level_gap.label)}.`;
+        } else if (obj.obj_type === 'numeric' && obj.target_value) {
+          const pace = paceOf(obj, obj.accumulated_value);
+          const falta = Math.max(0, obj.target_value - (obj.accumulated_value || 0));
+          extra = falta > 0 ? `Faltan ${fmtNum(falta)}${obj.target_unit ? ` ${escapeHtml(obj.target_unit)}` : ''} para la meta.` : 'Meta alcanzada.';
+          if (pace && pace.expected) extra += ` A esta altura se esperaba llegar a ${fmtNum(Math.round(pace.expected * 10) / 10)}.`;
+        }
+        return `<div class="obj-hero"><div><div class="big">${escapeHtml(s.big)}</div><div class="cap">${escapeHtml(s.cap)}</div></div><div>${chipHtml(s.chip)}</div></div>
+          ${meter}${extra ? `<p class="note" style="margin:6px 0 0;">${extra}</p>` : ''}`;
+      }
+
+      function goalEditFields() {
+        const v = (x) => (x != null ? x : '');
+        return `<fieldset class="form-group"><legend>Metas</legend><div class="form-grid">
+          <div class="field"><label for="eLvBase">Meta base</label><input id="eLvBase" inputmode="decimal" value="${escapeHtml(String(v(obj.target_base)))}" /><div class="ar-money-preview" id="eLvBasePrev"></div></div>
+          <div class="field"><label for="eLvMeta">Meta${isPercap ? ' (obligatoria)' : ''}</label><input id="eLvMeta" inputmode="decimal" value="${escapeHtml(String(v(obj.target_value)))}" /><div class="ar-money-preview" id="eLvMetaPrev"></div></div>
+          <div class="field"><label for="eLvBuena">Meta buena</label><input id="eLvBuena" inputmode="decimal" value="${escapeHtml(String(v(obj.target_buena)))}" /><div class="ar-money-preview" id="eLvBuenaPrev"></div></div>
+          <div class="field"><label for="eLvDest">Meta destacada</label><input id="eLvDest" inputmode="decimal" value="${escapeHtml(String(v(obj.target_destacada)))}" /><div class="ar-money-preview" id="eLvDestPrev"></div></div>
+          ${obj.obj_type === 'numeric' ? `<div class="field"><label for="editObjTargetUnit">Unidad</label><input id="editObjTargetUnit" value="${escapeHtml(obj.target_unit || '')}" /></div>` : ''}
+        </div></fieldset>`;
+      }
 
       function render() {
+        const assigneesHtml = (obj.assignees || []).map((a) => `<span style="display:inline-flex; align-items:center; gap:6px; margin:2px 8px 2px 0;">${avatarHtml(a.name, a.id, 'sm')}<span>${escapeHtml(a.name)} <span class="muted" style="font-weight:500; font-size:12px;">${escapeHtml(ROLE_LABEL[a.role] || a.role)}</span></span></span>`).join('') || '—';
         backdrop.innerHTML = `
-      <div class="drawer">
-        <div class="drawer-header">
-          <h2>${escapeHtml(obj.title)} ${obj.display_status === 'sin_cumplir' ? '<span class="status-badge status-sin_cumplir">Sin cumplir</span>' : ''}</h2>
-          <button class="drawer-close">&times;</button>
+      <div class="drawer obj-drawer" role="dialog" aria-modal="true" aria-labelledby="objDrawerTitle">
+        <div class="obj-drawer-head">
+          <div class="drawer-header" style="margin:0;">
+            <div style="min-width:0;"><span class="obj-type">${escapeHtml(TYPE_LABEL[obj.obj_type] || 'Objetivo')}</span>
+              <h2 id="objDrawerTitle" style="margin-top:2px;">${escapeHtml(obj.title)}</h2></div>
+            <button class="drawer-close" aria-label="Cerrar">&times;</button>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px;">
+            <span class="obj-state ${obj.display_status}">${STATUS_LABEL[obj.display_status] || obj.display_status}</span>
+            ${canEditDeleteObjective && !editObjMode ? '<button class="btn secondary tiny" id="editObjBtn">Editar objetivo</button><button class="btn danger secondary tiny" id="deleteObjBtn">Eliminar</button>' : ''}
+          </div>
+          ${editObjMode ? '' : heroHtml()}
         </div>
-        ${canEditDeleteObjective && !editObjMode ? `
-          <div style="display:flex; gap:8px; margin:-6px 0 10px;">
-            <button class="btn secondary small" id="editObjBtn">Editar objetivo</button>
-            <button class="btn danger small" id="deleteObjBtn">Eliminar objetivo</button>
+        <div class="obj-drawer-body">
+          ${editObjMode ? `
+            <div class="drawer-section" style="border:0; margin-top:8px;">
+              <h3>Editar objetivo</h3>
+              <div class="grid-2">
+                <div class="field"><label for="editObjTitle">Título</label><input id="editObjTitle" value="${escapeHtml(obj.title)}" /></div>
+                <div class="field"><label for="editObjLink">Link externo</label><input id="editObjLink" value="${escapeHtml(obj.external_link || '')}" placeholder="https://..." /></div>
+                <div class="field"><label for="editObjStart">Fecha de inicio</label><input type="date" id="editObjStart" value="${escapeHtml(obj.start_date || '')}" /></div>
+                <div class="field"><label for="editObjEnd">Fecha de fin</label><input type="date" id="editObjEnd" value="${escapeHtml(obj.end_date || '')}" /></div>
+              </div>
+              <div class="field"><label for="editObjDesc">Descripción</label><textarea id="editObjDesc">${escapeHtml(obj.description || '')}</textarea></div>
+              ${obj.obj_type !== 'list' ? goalEditFields() : ''}
+              <div class="error-msg" id="editObjError" role="alert"></div>
+              <div class="modal-actions"><button class="btn secondary" id="cancelEditObjBtn">Cancelar</button><button class="btn" id="saveEditObjBtn">Guardar cambios</button></div>
+            </div>` : `
+          <div class="obj-facts">
+            <div class="obj-fact" style="grid-column: 1 / -1;"><label>Asignado a</label><div>${assigneesHtml}</div></div>
+            <div class="obj-fact"><label>Asignado por</label><div>${escapeHtml(obj.assigned_by_name || '—')}</div></div>
+            <div class="obj-fact"><label>Período</label><div>${fmtDate(obj.start_date)} al ${fmtDate(obj.end_date)}</div></div>
+            ${obj.obj_type !== 'list' && hasAnyLevel(obj) ? `<div class="obj-fact" style="grid-column: 1 / -1;"><label>Metas</label><div class="tnum">${[['Base', obj.target_base], ['Meta', obj.target_value], ['Buena', obj.target_buena], ['Destacada', obj.target_destacada]].filter(([, v]) => v != null).map(([l, v]) => `${l} ${isPercap ? formatArMoneyClient(v) : fmtNum(v)}`).join('<span class="muted"> / </span>')}</div></div>` : ''}
+            ${obj.obj_type === 'numeric' && obj.today_value != null ? `<div class="obj-fact"><label>Cargado hoy</label><div>${fmtNum(obj.today_value)}${obj.target_unit ? ` ${escapeHtml(obj.target_unit)}` : ''}</div></div>` : ''}
+            ${canChangeStatus ? `<div class="obj-fact"><label for="objStatusSelect">Estado</label><select id="objStatusSelect" style="width:100%; min-height:40px;">
+                ${['pendiente', 'en_proceso', 'finalizado'].map((s) => `<option value="${s}" ${obj.status === s ? 'selected' : ''}>${STATUS_LABEL[s]}</option>`).join('')}</select></div>` : ''}
           </div>
-        ` : ''}
-        ${(() => {
-            // Ronda 17, punto 3: con meta cargada, el indicador principal de
-            // progreso tiene que ser acumulado/meta (lo que de verdad importa
-            // para cumplir el objetivo) -- no el viejo "días con observación
-            // cargada", que ya quedó solo como métrica secundaria (se puede
-            // seguir viendo en "Acumulado del período" / "Falta para la
-            // meta" más abajo). Sin meta cargada (objetivos viejos, de antes
-            // de la Ronda 16) se mantiene el criterio anterior, tal cual.
-            const hasTarget = obj.obj_type === 'numeric' && obj.target_value;
-            const pct = hasTarget ? Math.min(100, Math.round((obj.accumulated_value / obj.target_value) * 100)) : obj.progress;
-            // Ronda 20, punto 1: "Promedio diario" no tiene "acumulado vs
-            // meta" (el promedio no crece con los días) -- esta barra de
-            // arriba sigue mostrando días cargados / días del período
-            // (obj.progress, como antes); el PROMEDIO en sí y su color de
-            // los 4 niveles se muestran en su propia sección más abajo.
-            const label = obj.obj_type === 'list' ? 'Progreso (ítems hechos / ítems totales)'
-              : obj.obj_type === 'promedio_diario' ? 'Días cargados / días del período'
-              : (hasTarget ? 'Progreso (acumulado / meta)' : 'Progreso (días con observación / días del período)');
-            return `
-            <div class="task-progress"><div class="fill ${progressColor(pct)}" style="width:${pct}%"></div></div>
-            <div class="progress-label"><span>${label}</span><span>${pct}%</span></div>
-          `;
-          })()}
-
-        <div class="drawer-section">
-          <h3>Detalles</h3>
-          ${canEditDeleteObjective && editObjMode ? `
-            <div class="grid-2">
-              <div class="field"><label>Título</label><input id="editObjTitle" value="${escapeHtml(obj.title)}" /></div>
-              <div class="field"><label>Fecha de inicio</label><input type="date" id="editObjStart" value="${escapeHtml(obj.start_date || '')}" /></div>
-              <div class="field"><label>Fecha de fin</label><input type="date" id="editObjEnd" value="${escapeHtml(obj.end_date || '')}" /></div>
-            </div>
-            <div class="field"><label>Descripción</label><textarea id="editObjDesc">${escapeHtml(obj.description || '')}</textarea></div>
-            <div class="field"><label>Visualizar en (link externo, opcional)</label><input id="editObjLink" value="${escapeHtml(obj.external_link || '')}" placeholder="https://..." /></div>
-            ${obj.obj_type === 'numeric' ? `
-              <!-- Ronda 16, punto 2: la meta/unidad se puede corregir después
-                   de asignado; el TIPO en sí no se puede cambiar (ver nota
-                   en el backend, PATCH /api/personal-objectives/:id). -->
-              <div class="grid-2">
-                <div class="field"><label>Meta de referencia</label><input id="editObjTarget" type="number" min="0" step="any" value="${obj.target_value != null ? obj.target_value : ''}" /></div>
-                <div class="field"><label>Unidad</label><input id="editObjTargetUnit" value="${escapeHtml(obj.target_unit || '')}" /></div>
-              </div>
-              <!-- Ronda 20, punto 2: niveles adicionales opcionales. -->
-              <div class="field"><label style="font-size:12px; color:var(--muted);">Niveles de meta adicionales (opcional)</label></div>
-              <div class="grid-2">
-                <div class="field"><label>Meta base</label><input id="editObjLevelBase" type="number" step="any" value="${obj.target_base != null ? obj.target_base : ''}" /></div>
-                <div class="field"><label>Meta buena</label><input id="editObjLevelBuena" type="number" step="any" value="${obj.target_buena != null ? obj.target_buena : ''}" /></div>
-                <div class="field"><label>Meta destacada</label><input id="editObjLevelDestacada" type="number" step="any" value="${obj.target_destacada != null ? obj.target_destacada : ''}" /></div>
-              </div>
-            ` : ''}
-            ${obj.obj_type === 'promedio_diario' ? `
-              <!-- Ronda 20, punto 1/2/3: los 4 niveles de "Promedio diario",
-                   siempre en formato argentino (es un objetivo de
-                   percápita). -->
-              <div class="grid-2">
-                <div class="field">
-                  <label>Meta base</label><input id="editObjPromBase" value="${obj.target_base != null ? obj.target_base : ''}" />
-                  <div class="ar-money-preview" id="editObjPromBasePreview"></div>
-                </div>
-                <div class="field">
-                  <label>Meta *</label><input id="editObjPromMeta" value="${obj.target_value != null ? obj.target_value : ''}" />
-                  <div class="ar-money-preview" id="editObjPromMetaPreview"></div>
-                </div>
-                <div class="field">
-                  <label>Meta buena</label><input id="editObjPromBuena" value="${obj.target_buena != null ? obj.target_buena : ''}" />
-                  <div class="ar-money-preview" id="editObjPromBuenaPreview"></div>
-                </div>
-                <div class="field">
-                  <label>Meta destacada</label><input id="editObjPromDestacada" value="${obj.target_destacada != null ? obj.target_destacada : ''}" />
-                  <div class="ar-money-preview" id="editObjPromDestacadaPreview"></div>
-                </div>
-              </div>
-            ` : ''}
-            <div class="error-msg" id="editObjError"></div>
-            <div class="modal-actions">
-              <button class="btn secondary small" id="cancelEditObjBtn">Cancelar</button>
-              <button class="btn small" id="saveEditObjBtn">Guardar cambios</button>
-            </div>
-          ` : `
-          <div class="meta-grid">
-            <div class="field">
-              <label>Asignado a</label>
-              <div>${(obj.assignees || []).map((a) => `${escapeHtml(a.name)} <span class="pill">${escapeHtml(ROLE_LABEL[a.role] || a.role)}</span>`).join(', ') || '—'}</div>
-            </div>
-            <div class="field"><label>Asignado por</label><div>${escapeHtml(obj.assigned_by_name || '—')}</div></div>
-            <div class="field"><label>Fecha de inicio</label><div>${fmtDate(obj.start_date)}</div></div>
-            <div class="field"><label>Fecha de fin</label><div>${fmtDate(obj.end_date)}</div></div>
-            <div class="field"><label>Tipo</label><div>${obj.obj_type === 'list' ? 'Lista de ítems' : obj.obj_type === 'promedio_diario' ? 'Promedio diario (percápita)' : 'Numérico diario'}</div></div>
-            ${obj.obj_type === 'numeric' ? `
-              <div class="field"><label>Meta</label><div>${obj.target_value != null ? `${obj.target_value}${obj.target_unit ? ' ' + escapeHtml(obj.target_unit) : ''}` : '—'}</div></div>
-              <div class="field"><label>Hoy</label><div>${obj.today_value != null ? `${semaphoreEmoji(obj.semaphore)} ${obj.today_value}` : '—'}</div></div>
-              <div class="field"><label>Acumulado del período</label><div>${obj.accumulated_value != null ? obj.accumulated_value : '—'}</div></div>
-              ${obj.target_value != null && obj.accumulated_value != null ? `
-                <div class="field">
-                  <label>Falta para la meta</label>
-                  <div>${Math.max(0, obj.target_value - obj.accumulated_value)}${obj.target_unit ? ' ' + escapeHtml(obj.target_unit) : ''}${obj.accumulated_value >= obj.target_value ? ' — ¡meta alcanzada! 🎉' : ''}</div>
-                </div>
-              ` : ''}
-              ${(obj.target_base != null || obj.target_buena != null || obj.target_destacada != null) ? `
-                <!-- Ronda 20, punto 2: "opcionalmente también para Numérico
-                     diario" -- se agrega el estado de los 4 niveles sobre el
-                     acumulado real, SIN tocar el semáforo de 3 colores de
-                     siempre (arriba). -->
-                <div class="field" style="grid-column: 1 / -1;">
-                  <label>Niveles de meta (base / buena / destacada)</label>
-                  <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; font-size:13px;">
-                    <span>Base: ${obj.target_base != null ? obj.target_base : '—'}</span>
-                    <span>Buena: ${obj.target_buena != null ? obj.target_buena : '—'}</span>
-                    <span>Destacada: ${obj.target_destacada != null ? obj.target_destacada : '—'}</span>
-                    ${goalStatusBadgeHtml(compute4LevelStatusClient(obj.accumulated_value, { base: obj.target_base, meta: obj.target_value, buena: obj.target_buena, destacada: obj.target_destacada }))}
-                  </div>
-                </div>
-              ` : ''}
-              ${(obj.assignees || []).length > 1 ? `
-                <div class="field" style="grid-column: 1 / -1;">
-                  <label>Aporte de cada asignado (objetivo compartido)</label>
-                  <div style="font-size:13px;">
-                    ${obj.assignees.map((a) => {
-                      const aportado = (obj.checkins || [])
-                        .filter((c) => c.created_by === a.id && c.value != null)
-                        .reduce((sum, c) => sum + Number(c.value), 0);
-                      return `${escapeHtml(a.name)}: ${aportado}${obj.target_unit ? ' ' + escapeHtml(obj.target_unit) : ''}`;
-                    }).join(' · ')}
-                  </div>
-                </div>
-              ` : ''}
-            ` : ''}
-            ${obj.obj_type === 'promedio_diario' ? `
-              <!-- Ronda 20, punto 1/2: promedio actual (grande, con su
-                   color/estado), días cargados, último valor cargado, y
-                   cuánto falta para el próximo nivel. -->
-              <div class="field" style="grid-column: 1 / -1;">
-                <label>Promedio actual</label>
-                <div style="display:flex; align-items:baseline; gap:10px; flex-wrap:wrap;">
-                  <span style="font-size:28px; font-weight:700;">${obj.daily_average != null ? formatArMoneyClient(obj.daily_average) : '—'}</span>
-                  ${goalStatusBadgeHtml(obj.level_status)}
-                  <span style="font-size:12px; color:var(--muted);">${obj.days_loaded || 0} día(s) cargado(s)</span>
-                </div>
-                ${goalLevelsBarHtml(obj.daily_average, { base: obj.target_base, meta: obj.target_value, buena: obj.target_buena, destacada: obj.target_destacada }, true)}
-                ${obj.next_level_gap ? `<div style="font-size:13px;">Faltan ${formatArMoneyClient(obj.next_level_gap.gap)} para ${obj.next_level_gap.label}</div>` : (obj.daily_average != null ? `<div style="font-size:13px;">¡Ya alcanzó el nivel más alto cargado! 🎉</div>` : '')}
-              </div>
-              <div class="field"><label>Meta base</label><div>${obj.target_base != null ? formatArMoneyClient(obj.target_base) : '—'}</div></div>
-              <div class="field"><label>Meta</label><div>${obj.target_value != null ? formatArMoneyClient(obj.target_value) : '—'}</div></div>
-              <div class="field"><label>Meta buena</label><div>${obj.target_buena != null ? formatArMoneyClient(obj.target_buena) : '—'}</div></div>
-              <div class="field"><label>Meta destacada</label><div>${obj.target_destacada != null ? formatArMoneyClient(obj.target_destacada) : '—'}</div></div>
-              <div class="field"><label>Último valor cargado</label><div>${obj.last_daily_value ? `${formatArMoneyClient(obj.last_daily_value.value)} — ${fmtDate(obj.last_daily_value.value_date)} (${escapeHtml(obj.last_daily_value.created_by_name || 'usuario eliminado')})` : '—'}</div></div>
-              <div class="field" style="grid-column: 1 / -1;">
-                <label>Aporte de cada asignado (días cargados, no suma de valores)</label>
-                <div style="font-size:13px;">${(obj.daily_contributions || []).map((c) => `${escapeHtml(c.name)}: ${c.dias} día(s)`).join(' · ') || 'Nadie cargó ningún día todavía'}</div>
-              </div>
-            ` : ''}
-          </div>
-          ${obj.description ? `<div class="desc-readonly" style="margin-top:8px;">${linkifyHtml(obj.description)}</div>` : ''}
-          ${obj.external_link ? `<p style="margin-top:8px;"><a href="${escapeHtml(obj.external_link)}" target="_blank" rel="noopener">🔗 Visualizar en enlace externo</a></p>` : ''}
-          `}
-          ${canChangeStatus ? `
-            <div class="field" style="margin-top:12px; max-width:220px;">
-              <label>Estado</label>
-              <select id="objStatusSelect">
-                <option value="pendiente" ${obj.status === 'pendiente' ? 'selected' : ''}>Pendiente</option>
-                <option value="en_proceso" ${obj.status === 'en_proceso' ? 'selected' : ''}>En proceso</option>
-                <option value="finalizado" ${obj.status === 'finalizado' ? 'selected' : ''}>Finalizado</option>
-              </select>
-            </div>
-          ` : `<div class="field" style="margin-top:12px;"><label>Estado</label><div><span class="status-badge status-${obj.status}">${STATUS_LABEL[obj.status] || obj.status}</span></div></div>`}
-          ${isAssigner ? `
-            <!-- Sección 13: solo quien asignó el objetivo (o Admin) puede
-                 cambiar QUIÉNES están asignados — un solo registro, nunca
-                 se duplica el objetivo. -->
-            <div class="field" style="margin-top:12px;">
-              <label>Editar personas asignadas</label>
-              <div id="objAssigneesWrap"></div>
+          ${contributionHtml()}
+          ${obj.description ? `<div class="desc-readonly" style="margin-top:10px;">${linkifyHtml(obj.description)}</div>` : ''}
+          ${obj.external_link ? `<p style="margin-top:8px;"><a href="${escapeHtml(obj.external_link)}" target="_blank" rel="noopener">Abrir el link externo</a></p>` : ''}
+          ${isAssigner ? `<details class="drawer-section"><summary style="cursor:pointer; font-weight:700;">Cambiar personas asignadas</summary>
+              <div id="objAssigneesWrap" style="margin-top:10px;"></div>
               <button class="btn secondary small" id="saveObjAssigneesBtn" style="margin-top:8px;">Guardar asignados</button>
-              <div class="error-msg" id="objAssigneesError"></div>
-            </div>
-          ` : ''}
-        </div>
+              <div class="error-msg" id="objAssigneesError" role="alert"></div></details>` : ''}
+          `}
 
-        <div class="drawer-section">
-          <h3>Subtareas</h3>
-          <div id="objSubtaskList"></div>
-          ${isAssigner ? `
-            <div style="display:flex; gap:8px; margin-top:8px;">
-              <input type="text" id="newObjSubtaskInput" placeholder="Nueva subtarea" style="flex:1" />
-              <button class="btn small" id="addObjSubtaskBtn">Agregar</button>
-            </div>
-          ` : ''}
-        </div>
+          ${isPercap ? percapSectionHtml() : followupSectionHtml()}
 
-        ${obj.obj_type === 'list' ? `
-        <!-- Ronda 16, punto 3: "Lista de ítems" — cada ítem se marca
-             pendiente/hecho/volvió a pasar (caso de una butaca que vuelve a
-             sonar después de tratada); distinto de "Subtareas" de arriba
-             (un checklist genérico que ya existía para todo tipo de
-             objetivo, sin tocar). -->
-        <div class="drawer-section">
-          <h3>Ítems de la lista</h3>
-          <div id="objItemList"></div>
-          ${isAssigner ? `
-            <div style="display:flex; gap:8px; margin-top:8px;">
-              <input type="text" id="newObjItemInput" placeholder="Nuevo ítem" style="flex:1" />
-              <button class="btn small" id="addObjItemBtn">Agregar</button>
-            </div>
-          ` : ''}
-        </div>
-        ` : ''}
-
-        <div class="drawer-section">
-          <h3>Imágenes de referencia</h3>
-          <div class="image-grid" id="objImageGrid"></div>
-          ${isAssigner ? `
-            <div style="margin-top:10px;">
-              <label for="objImageInput" class="btn secondary small file-label">📷 Agregar imágenes</label>
-              <input type="file" accept="image/*" id="objImageInput" class="visually-hidden" multiple />
-            </div>
-          ` : ''}
-        </div>
-
-        <div class="drawer-section">
-          <!-- Sección 14: tareas de Operaciones vinculadas a este objetivo
-               — mismo registro, visibles y editables igual desde acá o
-               desde el tablero de Operaciones/Mi Tablero. -->
-          <h3>Tareas vinculadas</h3>
-          <div id="objTaskList"></div>
-          ${isAssigner ? `
-            <button class="btn small" id="newObjTaskBtn" style="margin-top:8px;">+ Nueva tarea</button>
-            <div class="card-panel" id="newObjTaskPanel" style="display:none; margin-top:10px;">
-              <div class="grid-2">
-                <div class="field"><label>Título</label><input id="otTitle" /></div>
-                <div class="field"><label>Fecha límite</label><input type="date" id="otDue" /></div>
-                <div class="field"><label>Área</label><select id="otArea"></select></div>
-                <div class="field"><label>Sucursal</label><select id="otSucursal"></select></div>
-                <div class="field"><label>Prioridad</label><select id="otPriority">
-                  <option value="baja">Baja</option><option value="media" selected>Media</option>
-                  <option value="alta">Alta</option><option value="urgente">Urgente</option>
-                </select></div>
-                <div class="field"><label>Asignados (solo gente ya asignada al objetivo)</label><div id="otAssigneesWrap"></div></div>
-              </div>
-              <div class="error-msg" id="otError"></div>
-              <div class="modal-actions">
-                <button class="btn secondary small" id="cancelObjTaskBtn">Cancelar</button>
-                <button class="btn small" id="saveObjTaskBtn">Crear tarea</button>
-              </div>
-            </div>
-          ` : ''}
-        </div>
-
-        ${obj.obj_type !== 'promedio_diario' ? `
-        <div class="drawer-section">
-          <h3>Seguimiento diario</h3>
-          ${isAssignee ? `
-            ${obj.obj_type === 'numeric' ? `
-              <!-- Ronda 16, punto 2: valor numérico del día, obligatorio
-                   además de la nota y la foto (ver POST .../checkins). -->
-              <div class="field"><label>Valor de hoy${obj.target_unit ? ` (${escapeHtml(obj.target_unit)})` : ''}</label><input type="number" step="any" id="checkinValue" /></div>
-            ` : ''}
-            <div class="field"><label>Observación de hoy (mínimo 30 caracteres)</label><textarea id="checkinNote"></textarea></div>
-            <div style="font-size:11px; color:var(--muted); margin:-6px 0 8px;" id="checkinCharCount">0 / 30</div>
-            <div class="field">
-              <label for="checkinPhoto" class="btn secondary small file-label">📷 Foto de evidencia${currentUser.role === 'staff_operaciones' ? ' (opcional)' : ' (obligatoria)'}</label>
-              <input type="file" accept="image/*" id="checkinPhoto" class="visually-hidden" />
-              <span id="checkinPhotoName" style="font-size:12px; color:var(--muted); margin-left:8px;"></span>
-            </div>
-            <div class="error-msg" id="checkinError"></div>
-            <button class="btn small" id="addCheckinBtn">Guardar observación de hoy</button>
-            <div style="border-top:1px solid var(--border); margin:16px 0;"></div>
-          ` : ''}
-          <div id="checkinList"></div>
-        </div>
-        ` : `
-        <!-- Ronda 20, punto 1: "Promedio diario" (percápita) -- un valor
-             por día ya calculado, SIN nota ni foto (a diferencia del
-             seguimiento de arriba). Carga quien esté asignado O Gerencia
-             (mismo criterio que ya gestiona/revisa el objetivo). -->
-        <div class="drawer-section">
-          <h3>Valores diarios</h3>
-          ${(isAssignee || canReview) ? `
-            <div class="grid-2">
-              <div class="field"><label>Fecha</label><input type="date" id="dvDate" value="${todayStrArgentinaClient()}" min="${obj.start_date}" max="${obj.end_date}" /></div>
-              <div class="field">
-                <label>Valor${obj.target_is_money ? '' : ''}</label>
-                <input id="dvValue" placeholder="Ej: 6.900,50" />
-                <div class="ar-money-preview" id="dvValuePreview"></div>
-              </div>
-            </div>
-            <div style="font-size:12px; color:var(--muted); margin:-6px 0 8px;">Si ya hay un valor cargado para esa fecha, se REEMPLAZA (nunca se suma).</div>
-            <div class="error-msg" id="dvError"></div>
-            <button class="btn small" id="addDvBtn">Guardar valor del día</button>
-            <div style="border-top:1px solid var(--border); margin:16px 0;"></div>
-          ` : ''}
-          <!-- Ronda 20, punto 4 (opcional): aviso de días sin carga, con un
-               botón "Preguntar" que precarga la conversación general. -->
-          <div id="dvMissingDays" style="margin-bottom:10px;"></div>
-          <div class="table-scroll">
-            <table class="list-table" id="dvTable">
-              <thead><tr><th>Fecha</th><th>Valor</th><th>Estado</th><th>Cargado por</th><th>Corregido por</th><th></th></tr></thead>
-              <tbody id="dvTableBody"></tbody>
-            </table>
-          </div>
-          <div class="empty-state" id="dvEmpty" style="display:none">Sin valores cargados todavía.</div>
-        </div>
-        `}
-
-        <!-- Ronda 20, punto 4: "Conversación del objetivo" (comentarios
-             generales, no atados a ningún día) + las respuestas a una
-             carga puntual se muestran junto a esa carga (ver
-             renderDailyValues/renderCheckins). Cualquiera que pueda ver
-             este objetivo puede comentar/responder (ver nota de
-             interpretación en el informe); cada uno edita/borra solo el
-             propio. -->
-        <div class="drawer-section">
-          <h3>Conversación del objetivo</h3>
-          <div id="objCommentList"></div>
-          <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
-            <input type="text" id="newObjCommentInput" placeholder="Escribir un comentario..." style="flex:1; min-width:160px;" />
-            <button class="btn small" id="addObjCommentBtn">Comentar</button>
-          </div>
-          <div class="error-msg" id="objCommentError"></div>
-        </div>
-
-        ${canReview ? `
+          ${obj.obj_type === 'list' ? `
           <div class="drawer-section">
-            <!-- Sección 16: evaluar el OBJETIVO ya existente (no a la
-                 persona) — separado del flujo general "Nueva evaluación"
-                 de la pill Evaluación. Solo disponible cuando ya terminó su
-                 recorrido (finalizado, o vencido sin cumplir). -->
-            <h3>Evaluación del objetivo</h3>
-            ${isEvaluable ? `
-              <div class="grid-2">
-                <div class="field"><label>Puntaje (1-10)</label><input id="orScore" type="number" min="1" max="10" step="1" /></div>
-                <div class="field"><label>Notas</label><input id="orNotes" /></div>
-              </div>
-              <div class="error-msg" id="orError"></div>
-              <button class="btn small" id="saveObjReviewBtn">Guardar evaluación del objetivo</button>
-            ` : `<p style="color:var(--muted); font-size:13px;">Solo se puede evaluar un objetivo ya finalizado o vencido.</p>`}
-            <div id="objReviewList" style="margin-top:10px;"></div>
+            <h3>Ítems de la lista</h3>
+            <div id="objItemList"></div>
+            ${isAssigner ? '<div style="display:flex; gap:8px; margin-top:8px;"><input type="text" id="newObjItemInput" placeholder="Nuevo ítem" style="flex:1; min-width:0;" /><button class="btn small" id="addObjItemBtn">Agregar</button></div>' : ''}
+          </div>` : ''}
+
+          <div class="drawer-section">
+            <h3>Subtareas</h3>
+            <div id="objSubtaskList"></div>
+            ${isAssigner ? '<div style="display:flex; gap:8px; margin-top:8px;"><input type="text" id="newObjSubtaskInput" placeholder="Nueva subtarea" style="flex:1; min-width:0;" /><button class="btn small" id="addObjSubtaskBtn">Agregar</button></div>' : ''}
           </div>
-        ` : ''}
-      </div>
-    `;
+
+          <div class="drawer-section">
+            <h3>Imágenes de referencia</h3>
+            <div class="image-grid" id="objImageGrid"></div>
+            ${isAssigner ? `<div style="margin-top:10px;"><label for="objImageInput" class="btn secondary small file-label">${uiIcon('image')} Agregar imágenes</label><input type="file" accept="image/*,.heic,.heif" id="objImageInput" class="visually-hidden" multiple /></div>` : ''}
+          </div>
+
+          <div class="drawer-section">
+            <h3>Tareas vinculadas</h3>
+            <div id="objTaskList"></div>
+            ${isAssigner ? `
+              <button class="btn secondary small" id="newObjTaskBtn" style="margin-top:8px;">Nueva tarea</button>
+              <div class="card-panel" id="newObjTaskPanel" hidden style="margin-top:10px;">
+                <div class="grid-2">
+                  <div class="field"><label for="otTitle">Título</label><input id="otTitle" /></div>
+                  <div class="field"><label for="otDue">Fecha límite</label><input type="date" id="otDue" /></div>
+                  <div class="field"><label for="otArea">Área</label><select id="otArea"></select></div>
+                  <div class="field"><label for="otSucursal">Sucursal</label><select id="otSucursal"></select></div>
+                  <div class="field"><label for="otPriority">Prioridad</label><select id="otPriority"><option value="baja">Baja</option><option value="media" selected>Media</option><option value="alta">Alta</option><option value="urgente">Urgente</option></select></div>
+                  <div class="field"><label>Asignados (solo personas del objetivo)</label><div id="otAssigneesWrap"></div></div>
+                </div>
+                <div class="error-msg" id="otError" role="alert"></div>
+                <div class="modal-actions"><button class="btn secondary small" id="cancelObjTaskBtn">Cancelar</button><button class="btn small" id="saveObjTaskBtn">Crear tarea</button></div>
+              </div>` : ''}
+          </div>
+
+          ${canReview ? `
+            <div class="drawer-section">
+              <h3>Evaluación del objetivo</h3>
+              ${isEvaluable ? `
+                <div class="grid-2">
+                  <div class="field"><label for="orScore">Puntaje (1 a 10)</label><input id="orScore" type="number" min="1" max="10" step="1" inputmode="numeric" /></div>
+                  <div class="field"><label for="orNotes">Notas</label><input id="orNotes" /></div>
+                </div>
+                <div class="error-msg" id="orError" role="alert"></div>
+                <button class="btn small" id="saveObjReviewBtn">Guardar evaluación</button>` : '<p class="note">Se puede evaluar cuando el objetivo está finalizado o vencido.</p>'}
+              <div id="objReviewList" style="margin-top:10px;"></div>
+            </div>` : ''}
+
+          <div class="drawer-section">
+            <h3>Conversación</h3>
+            <div class="chat" id="objCommentList"></div>
+          </div>
+          <div class="composer" id="objComposer">
+            <div class="composer-reply" id="composerReply" hidden><span id="composerReplyText"></span><button type="button" class="chat-act" id="composerReplyCancel">Cancelar</button></div>
+            <div class="composer-row">
+              <textarea id="newObjCommentInput" rows="1" placeholder="Escribí un comentario" aria-label="Escribir un comentario"></textarea>
+              <button class="btn composer-send" id="addObjCommentBtn" aria-label="Enviar comentario">${uiIcon('send')}</button>
+            </div>
+            <div class="error-msg" id="objCommentError" role="alert"></div>
+          </div>
+        </div>
+      </div>`;
         attachHandlers();
-        if (canEditDeleteObjective && editObjMode && obj.obj_type === 'promedio_diario') {
-          wireArMoneyPreview(backdrop.querySelector('#editObjPromBase'), backdrop.querySelector('#editObjPromBasePreview'));
-          wireArMoneyPreview(backdrop.querySelector('#editObjPromMeta'), backdrop.querySelector('#editObjPromMetaPreview'));
-          wireArMoneyPreview(backdrop.querySelector('#editObjPromBuena'), backdrop.querySelector('#editObjPromBuenaPreview'));
-          wireArMoneyPreview(backdrop.querySelector('#editObjPromDestacada'), backdrop.querySelector('#editObjPromDestacadaPreview'));
-        }
         renderSubtasks();
         if (obj.obj_type === 'list') renderObjItems();
         renderImages();
-        if (obj.obj_type !== 'promedio_diario') renderCheckins();
-        if (obj.obj_type === 'promedio_diario') renderDailyValues();
+        if (isPercap) renderDailyValues(); else renderCheckins();
         renderObjTasks();
         renderObjReviews();
         renderObjComments();
-        if (isAssigner) {
-          // Mismo universo de gente que ya puede elegir al crear un objetivo
-          // nuevo (objectiveAssignableTargets) — más quien ya estaba asignado
-          // (por si el asignador cambió de área/alcance desde que se creó, no
-          // desaparece de la lista a mitad de edición).
+        syncComposer();
+        if (isAssigner && !editObjMode) {
           const already = obj.assignees || [];
-          const targets = objectiveAssignableTargets();
-          const merged = [...targets];
+          const merged = [...objectiveAssignableTargets()];
           for (const a of already) { if (!merged.some((t) => t.id === a.id)) merged.push(a); }
-          assigneesMs = renderMultiSelect(
-            backdrop.querySelector('#objAssigneesWrap'),
-            merged.map((u) => ({ id: u.id, name: `${u.name} (${ROLE_LABEL[u.role] || u.role})` })),
-            already.map((a) => a.id),
-            { placeholder: 'Elegí una o más personas' }
-          );
+          assigneesMs = renderMultiSelect(backdrop.querySelector('#objAssigneesWrap'), merged.map((u) => ({ id: u.id, name: `${u.name} (${ROLE_LABEL[u.role] || u.role})` })), already.map((a) => a.id), { placeholder: 'Elegí una o más personas' });
+        }
+        if (editObjMode && obj.obj_type !== 'list') {
+          [['eLvBase', 'eLvBasePrev'], ['eLvMeta', 'eLvMetaPrev'], ['eLvBuena', 'eLvBuenaPrev'], ['eLvDest', 'eLvDestPrev']].forEach(([i, p]) => wireArMoneyPreview(backdrop.querySelector(`#${i}`), backdrop.querySelector(`#${p}`), () => isPercap));
         }
       }
 
+      // Aporte de cada asignado en un objetivo compartido.
+      function contributionHtml() {
+        const as = obj.assignees || [];
+        if (as.length < 2) return '';
+        let rows = [];
+        if (isPercap) {
+          const map = new Map((obj.daily_contributions || []).map((c) => [c.user_id, c.dias]));
+          rows = as.map((a) => ({ a, txt: `${map.get(a.id) || 0} día(s) cargado(s)` }));
+        } else if (obj.obj_type === 'numeric') {
+          rows = as.map((a) => {
+            const mine = (obj.checkins || []).filter((c) => c.created_by === a.id);
+            const sum = mine.filter((c) => c.value != null).reduce((s, c) => s + Number(c.value), 0);
+            const days = new Set(mine.map((c) => String(c.created_at).slice(0, 10))).size;
+            return { a, txt: obj.target_value ? `${fmtNum(sum)}${obj.target_unit ? ` ${obj.target_unit}` : ''} en ${days} día(s)` : `${days} día(s) con observación` };
+          });
+        } else {
+          rows = as.map((a) => ({ a, txt: `${(obj.items || []).filter((i) => i.status === 'hecho' && i.status_changed_by === a.id).length} ítem(s) tildado(s)` }));
+        }
+        return `<div class="drawer-section"><h3>Aporte de cada persona</h3>${rows.map(({ a, txt }) => `<div style="display:flex; align-items:center; gap:10px; padding:6px 0;">${avatarHtml(a.name, a.id, 'sm')}<span style="flex:1; min-width:0;">${escapeHtml(a.name)}</span><span class="tnum" style="font-weight:700;">${escapeHtml(txt)}</span></div>`).join('')}</div>`;
+      }
+
+      function followupSectionHtml() {
+        const staff = currentUser.role === 'staff_operaciones';
+        return `
+        <div class="drawer-section">
+          <h3>Seguimiento diario</h3>
+          ${isAssignee ? `
+            ${obj.obj_type === 'numeric' ? `<div class="field"><label for="checkinValue">Valor de hoy${obj.target_unit ? ` (${escapeHtml(obj.target_unit)})` : ''}</label><input type="number" step="any" inputmode="decimal" id="checkinValue" /></div>` : ''}
+            <div class="field"><label for="checkinNote">Observación de hoy (mínimo 30 caracteres)</label><textarea id="checkinNote"></textarea><span class="hint" id="checkinCharCount">0 de 30</span></div>
+            <div class="field photo-field">
+              <span class="label">Foto de evidencia ${staff ? '(opcional)' : '(obligatoria)'}</span>
+              <div class="photo-actions">
+                <label for="checkinCamera" class="btn secondary file-label">${uiIcon('camera')} Sacar foto</label>
+                <input type="file" accept="image/*" capture="environment" id="checkinCamera" class="visually-hidden" />
+                <label for="checkinPhoto" class="btn secondary file-label">${uiIcon('image')} Elegir de la galería</label>
+                <input type="file" accept="image/*,.heic,.heif" id="checkinPhoto" class="visually-hidden" />
+              </div>
+              <div id="checkinPhotoState" aria-live="polite"></div>
+            </div>
+            <div class="error-msg" id="checkinError" role="alert"></div>
+            <button class="btn" id="addCheckinBtn">Guardar observación de hoy</button>
+            <div style="border-top:1px solid var(--border); margin:16px 0;"></div>` : ''}
+          <div id="checkinList"></div>
+        </div>`;
+      }
+
+      function percapSectionHtml() {
+        return `
+        <div class="drawer-section">
+          <h3>Cargar percap</h3>
+          ${(isAssignee || canReview) ? `
+            <div class="grid-2">
+              <div class="field"><label for="dvDate">Fecha</label><input type="date" id="dvDate" value="${todayStrArgentinaClient() > obj.end_date ? obj.end_date : todayStrArgentinaClient()}" min="${obj.start_date}" max="${obj.end_date}" /></div>
+              <div class="field"><label for="dvValue">Percap del día</label><input id="dvValue" inputmode="decimal" placeholder="Ej: 6.900,50" /><div class="ar-money-preview" id="dvValuePreview"></div></div>
+            </div>
+            <p class="note" style="margin-top:-4px;">Un valor por fecha. Si esa fecha ya tiene un valor, el nuevo lo reemplaza. El percap vigente es siempre el de la fecha más reciente.</p>
+            <div class="error-msg" id="dvError" role="alert"></div>
+            <button class="btn" id="addDvBtn">Guardar percap</button>` : ''}
+        </div>
+        <div class="drawer-section">
+          <h3>Evolución</h3>
+          <div id="dvChart"></div>
+          <div id="dvMissingDays" style="margin:8px 0;"></div>
+          <h3 style="margin-top:14px;">Historial por día</h3>
+          <ul class="pc-history" id="dvList"></ul>
+        </div>`;
+      }
+
+      // ---------------- Composer de la conversación ----------------
+      function syncComposer() {
+        const box = backdrop.querySelector('#composerReply');
+        if (!box) return;
+        box.hidden = !replyTarget;
+        backdrop.querySelector('#composerReplyText').textContent = replyTarget ? replyTarget.label : '';
+        backdrop.querySelector('#newObjCommentInput').placeholder = replyTarget ? 'Escribí tu respuesta' : 'Escribí un comentario';
+      }
+      function setReply(target) {
+        replyTarget = target;
+        syncComposer();
+        const input = backdrop.querySelector('#newObjCommentInput');
+        input.focus();
+      }
+
       function attachHandlers() {
-        backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
         backdrop.querySelector('.drawer-close').addEventListener('click', close);
 
-        if (canChangeStatus) {
-          backdrop.querySelector('#objStatusSelect').addEventListener('change', async (e) => {
-            const status = e.target.value;
-            try {
-              await Api.updatePersonalObjective(obj.id, { status });
-              obj.status = status;
-              obj.display_status = status === 'finalizado' ? status : (obj.end_date && obj.end_date < new Date().toISOString().slice(0, 10) ? 'sin_cumplir' : status);
-              render();
-              loadObjectives();
-            } catch (err) { alert(err.message); }
-          });
-        }
+        const statusSel = backdrop.querySelector('#objStatusSelect');
+        if (statusSel) statusSel.addEventListener('change', async () => {
+          try {
+            await Api.updatePersonalObjective(obj.id, { status: statusSel.value });
+            await refreshObj();
+            loadObjectives();
+          } catch (err) { showToast(err.message, 'error'); }
+        });
 
         if (canEditDeleteObjective && !editObjMode) {
-          backdrop.querySelector('#editObjBtn').addEventListener('click', () => {
-            editObjMode = true;
-            render();
-          });
-          // Ronda 18, punto 2: withButtonLoading en todas las acciones de este
-          // drawer que llaman a la API, para que un doble clic no las repita.
-          const deleteObjBtnEl = backdrop.querySelector('#deleteObjBtn');
-          deleteObjBtnEl.addEventListener('click', withButtonLoading(deleteObjBtnEl, 'Eliminando…', async () => {
-            if (!confirm(`¿Eliminar el objetivo "${obj.title}"? Esta acción no se puede deshacer.`)) return;
-            try {
-              await Api.deletePersonalObjective(obj.id);
-              close();
-              await loadObjectives();
-            } catch (err) { alert(err.message); }
+          backdrop.querySelector('#editObjBtn').addEventListener('click', () => { editObjMode = true; render(); });
+          const del = backdrop.querySelector('#deleteObjBtn');
+          del.addEventListener('click', withButtonLoading(del, 'Eliminando…', async () => {
+            const ok = await confirmDialog({ title: 'Eliminar objetivo', message: `"${obj.title}" se elimina con todo su seguimiento. No se puede deshacer.`, confirmText: 'Eliminar', danger: true });
+            if (!ok) return;
+            try { await Api.deletePersonalObjective(obj.id); close(); await loadObjectives(); } catch (err) { showToast(err.message, 'error'); }
           }));
         }
         if (canEditDeleteObjective && editObjMode) {
-          backdrop.querySelector('#cancelEditObjBtn').addEventListener('click', () => {
-            editObjMode = false;
-            render();
-          });
-          const saveEditObjBtnEl = backdrop.querySelector('#saveEditObjBtn');
-          saveEditObjBtnEl.addEventListener('click', withButtonLoading(saveEditObjBtnEl, 'Guardando…', async () => {
-            const errorMsg = backdrop.querySelector('#editObjError');
-            const title = backdrop.querySelector('#editObjTitle').value.trim();
-            const start_date = backdrop.querySelector('#editObjStart').value;
-            const end_date = backdrop.querySelector('#editObjEnd').value;
-            const description = backdrop.querySelector('#editObjDesc').value.trim();
-            const external_link = backdrop.querySelector('#editObjLink').value.trim();
-            if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
-            if (!start_date || !end_date) { errorMsg.textContent = 'Las fechas de inicio y fin son obligatorias'; return; }
-            if (end_date < start_date) { errorMsg.textContent = 'La fecha de fin no puede ser anterior a la de inicio'; return; }
-            const payload = { title, description, start_date, end_date, external_link };
-            if (obj.obj_type === 'numeric') {
-              const targetEl = backdrop.querySelector('#editObjTarget');
-              const targetUnitEl = backdrop.querySelector('#editObjTargetUnit');
-              if (targetEl) payload.target_value = targetEl.value.trim() || null;
-              if (targetUnitEl) payload.target_unit = targetUnitEl.value.trim();
-              // Ronda 20, punto 2: niveles adicionales opcionales -- nunca en
-              // formato argentino para 'numeric' (target_is_money queda
-              // como estaba, nunca se lo pisa acá).
-              payload.target_base = backdrop.querySelector('#editObjLevelBase').value.trim() || null;
-              payload.target_buena = backdrop.querySelector('#editObjLevelBuena').value.trim() || null;
-              payload.target_destacada = backdrop.querySelector('#editObjLevelDestacada').value.trim() || null;
+          backdrop.querySelector('#cancelEditObjBtn').addEventListener('click', () => { editObjMode = false; render(); });
+          const save = backdrop.querySelector('#saveEditObjBtn');
+          save.addEventListener('click', withButtonLoading(save, 'Guardando…', async () => {
+            const err = backdrop.querySelector('#editObjError');
+            const q = (id) => backdrop.querySelector(`#${id}`);
+            const title = q('editObjTitle').value.trim();
+            const start_date = q('editObjStart').value; const end_date = q('editObjEnd').value;
+            if (!title) { err.textContent = 'El título es obligatorio'; return; }
+            if (!start_date || !end_date) { err.textContent = 'Las fechas de inicio y fin son obligatorias'; return; }
+            if (end_date < start_date) { err.textContent = 'La fecha de fin no puede ser anterior a la de inicio'; return; }
+            const payload = { title, start_date, end_date, description: q('editObjDesc').value.trim(), external_link: q('editObjLink').value.trim() };
+            if (obj.obj_type !== 'list') {
+              payload.target_base = q('eLvBase').value.trim() || null;
+              payload.target_value = q('eLvMeta').value.trim() || null;
+              payload.target_buena = q('eLvBuena').value.trim() || null;
+              payload.target_destacada = q('eLvDest').value.trim() || null;
+              if (isPercap) { if (!payload.target_value) { err.textContent = 'La Meta es obligatoria para un objetivo de Percap'; return; } payload.target_is_money = true; }
+              if (q('editObjTargetUnit')) payload.target_unit = q('editObjTargetUnit').value.trim();
             }
-            if (obj.obj_type === 'promedio_diario') {
-              // Punto 1: la Meta sigue siendo obligatoria al editar.
-              const metaRaw = backdrop.querySelector('#editObjPromMeta').value.trim();
-              if (!metaRaw) { errorMsg.textContent = 'La meta es obligatoria para "Promedio diario"'; return; }
-              payload.target_value = metaRaw;
-              payload.target_base = backdrop.querySelector('#editObjPromBase').value.trim() || null;
-              payload.target_buena = backdrop.querySelector('#editObjPromBuena').value.trim() || null;
-              payload.target_destacada = backdrop.querySelector('#editObjPromDestacada').value.trim() || null;
-              payload.target_is_money = true;
-            }
-            try {
-              await Api.updatePersonalObjective(obj.id, payload);
-              editObjMode = false;
-              await refreshObj();
-              loadObjectives();
-            } catch (err) { errorMsg.textContent = err.message; }
+            try { await Api.updatePersonalObjective(obj.id, payload); editObjMode = false; await refreshObj(); loadObjectives(); } catch (e) { err.textContent = e.message; }
           }));
         }
 
-        if (isAssigner) {
-          const saveObjAssigneesBtnEl = backdrop.querySelector('#saveObjAssigneesBtn');
-          saveObjAssigneesBtnEl.addEventListener('click', withButtonLoading(saveObjAssigneesBtnEl, 'Guardando…', async () => {
-            const errorMsg = backdrop.querySelector('#objAssigneesError');
+        if (isAssigner && !editObjMode) {
+          const sa = backdrop.querySelector('#saveObjAssigneesBtn');
+          sa.addEventListener('click', withButtonLoading(sa, 'Guardando…', async () => {
+            const err = backdrop.querySelector('#objAssigneesError');
             const ids = assigneesMs ? assigneesMs.getSelected() : [];
-            if (ids.length === 0) { errorMsg.textContent = 'El objetivo necesita al menos una persona asignada'; return; }
-            try {
-              await Api.updatePersonalObjective(obj.id, { assignee_ids: ids });
-              errorMsg.textContent = '';
-              await refreshObj();
-              loadObjectives();
-            } catch (err) { errorMsg.textContent = err.message; }
+            if (!ids.length) { err.textContent = 'El objetivo necesita al menos una persona asignada'; return; }
+            try { await Api.updatePersonalObjective(obj.id, { assignee_ids: ids }); await refreshObj(); loadObjectives(); } catch (e) { err.textContent = e.message; }
           }));
+        }
+        if (isAssigner) {
           backdrop.querySelector('#newObjTaskBtn').addEventListener('click', async () => {
             await loadTaskPickerData();
-            const panel = backdrop.querySelector('#newObjTaskPanel');
-            panel.style.display = 'block';
+            backdrop.querySelector('#newObjTaskPanel').hidden = false;
             backdrop.querySelector('#otArea').innerHTML = areasCacheObj.map((a) => `<option value="${a.id}">${escapeHtml(a.name)}</option>`).join('');
             backdrop.querySelector('#otSucursal').innerHTML = sucursalesCacheObj.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
-            // Sección 14: solo se puede elegir entre quienes YA están asignados
-            // al objetivo — así la tarea nunca se "escapa" de su alcance.
-            newTaskAssigneesMs = renderMultiSelect(
-              backdrop.querySelector('#otAssigneesWrap'),
-              (obj.assignees || []).map((a) => ({ id: a.id, name: a.name })),
-              [],
-              { placeholder: 'Elegí quién la va a hacer' }
-            );
+            newTaskAssigneesMs = renderMultiSelect(backdrop.querySelector('#otAssigneesWrap'), (obj.assignees || []).map((a) => ({ id: a.id, name: a.name })), [], { placeholder: 'Elegí quién la va a hacer' });
           });
-          backdrop.querySelector('#cancelObjTaskBtn').addEventListener('click', () => {
-            backdrop.querySelector('#newObjTaskPanel').style.display = 'none';
-          });
-          const saveObjTaskBtnEl = backdrop.querySelector('#saveObjTaskBtn');
-          saveObjTaskBtnEl.addEventListener('click', withButtonLoading(saveObjTaskBtnEl, 'Creando…', async () => {
-            const errorMsg = backdrop.querySelector('#otError');
+          backdrop.querySelector('#cancelObjTaskBtn').addEventListener('click', () => { backdrop.querySelector('#newObjTaskPanel').hidden = true; });
+          const st = backdrop.querySelector('#saveObjTaskBtn');
+          st.addEventListener('click', withButtonLoading(st, 'Creando…', async () => {
+            const err = backdrop.querySelector('#otError');
             const title = backdrop.querySelector('#otTitle').value.trim();
-            if (!title) { errorMsg.textContent = 'El título es obligatorio'; return; }
-            const assignee_ids = newTaskAssigneesMs ? newTaskAssigneesMs.getSelected() : [];
+            if (!title) { err.textContent = 'El título es obligatorio'; return; }
             try {
-              await Api.createTask({
-                title,
-                due_date: backdrop.querySelector('#otDue').value || null,
-                area_id: Number(backdrop.querySelector('#otArea').value),
-                sucursal_id: Number(backdrop.querySelector('#otSucursal').value),
-                priority: backdrop.querySelector('#otPriority').value,
-                assignee_ids,
-                objective_id: obj.id,
-              });
-              backdrop.querySelector('#newObjTaskPanel').style.display = 'none';
-              errorMsg.textContent = '';
+              await Api.createTask({ title, due_date: backdrop.querySelector('#otDue').value || null, area_id: Number(backdrop.querySelector('#otArea').value), sucursal_id: Number(backdrop.querySelector('#otSucursal').value), priority: backdrop.querySelector('#otPriority').value, assignee_ids: newTaskAssigneesMs ? newTaskAssigneesMs.getSelected() : [], objective_id: obj.id });
               await refreshObj();
-            } catch (err) { errorMsg.textContent = err.message; }
+            } catch (e) { err.textContent = e.message; }
           }));
-          const addObjSubtaskBtnEl = backdrop.querySelector('#addObjSubtaskBtn');
-          addObjSubtaskBtnEl.addEventListener('click', withButtonLoading(addObjSubtaskBtnEl, 'Agregando…', async () => {
+          const addSub = backdrop.querySelector('#addObjSubtaskBtn');
+          addSub.addEventListener('click', withButtonLoading(addSub, 'Agregando…', async () => {
             const input = backdrop.querySelector('#newObjSubtaskInput');
             const title = input.value.trim();
             if (!title) return;
@@ -1254,592 +822,469 @@
             obj.subtasks.push({ id: subId, title, completed: 0 });
             input.value = '';
             renderSubtasks();
-            loadObjectives();
           }));
           if (obj.obj_type === 'list') {
-            const addObjItemBtnEl = backdrop.querySelector('#addObjItemBtn');
-            addObjItemBtnEl.addEventListener('click', withButtonLoading(addObjItemBtnEl, 'Agregando…', async () => {
+            const addIt = backdrop.querySelector('#addObjItemBtn');
+            addIt.addEventListener('click', withButtonLoading(addIt, 'Agregando…', async () => {
               const input = backdrop.querySelector('#newObjItemInput');
               const text = input.value.trim();
               if (!text) return;
-              const { id: itemId } = await Api.addObjectiveItem(obj.id, text);
-              obj.items.push({ id: itemId, text, status: 'pendiente' });
-              input.value = '';
-              renderObjItems();
+              await Api.addObjectiveItem(obj.id, text);
+              await refreshObj();
               loadObjectives();
             }));
           }
           backdrop.querySelector('#objImageInput').addEventListener('change', async (e) => {
-            const files = [...e.target.files];
-            for (const file of files) {
+            for (const file of [...e.target.files]) {
               try {
-                const dataUrl = await compressImage(file);
+                const { dataUrl } = await prepareImageForUpload(file);
                 const { id: imgId } = await Api.addObjectiveImage(obj.id, dataUrl);
                 obj.images.push({ id: imgId, data_url: dataUrl });
                 renderImages();
-              } catch (err) { alert(err.message); }
+              } catch (err) { showToast(`${file.name}: ${err.message}`, 'error', 9000); }
             }
             e.target.value = '';
           });
         }
 
-        // Misma condición con la que se dibuja la sección "Seguimiento diario"
-        // (que no existe en "Promedio diario"): si no, querySelector devuelve
-        // null, attachHandlers se corta acá y la carga de valores diarios y los
-        // comentarios quedan sin conectar.
-        if (isAssignee && obj.obj_type !== 'promedio_diario') {
+        // ---------------- Seguimiento diario con foto ----------------
+        if (isAssignee && !isPercap) {
           const noteEl = backdrop.querySelector('#checkinNote');
           const countEl = backdrop.querySelector('#checkinCharCount');
-          noteEl.addEventListener('input', () => { countEl.textContent = `${noteEl.value.trim().length} / 30`; });
-          let checkinPhotoDataUrl = null;
-          backdrop.querySelector('#checkinPhoto').addEventListener('change', async (e) => {
+          const valueEl = backdrop.querySelector('#checkinValue');
+          noteEl.value = draft.note;
+          if (valueEl) valueEl.value = draft.value;
+          const updCount = () => { const n = noteEl.value.trim().length; countEl.textContent = n >= 30 ? `${n} caracteres` : `${n} de 30`; };
+          noteEl.addEventListener('input', () => { draft.note = noteEl.value; updCount(); });
+          if (valueEl) valueEl.addEventListener('input', () => { draft.value = valueEl.value; });
+          updCount();
+          renderPhotoState();
+          const onFile = async (e) => {
             const file = e.target.files[0];
+            e.target.value = '';
             if (!file) return;
-            checkinPhotoDataUrl = await compressImage(file);
-            backdrop.querySelector('#checkinPhotoName').textContent = file.name;
-          });
-          const addCheckinBtnEl = backdrop.querySelector('#addCheckinBtn');
-          addCheckinBtnEl.addEventListener('click', withButtonLoading(addCheckinBtnEl, 'Guardando…', async () => {
-            const errorMsg = backdrop.querySelector('#checkinError');
+            draft.photo = null; draft.photoError = ''; draft.photoName = file.name || 'foto';
+            draft.photoPromise = prepareImageForUpload(file)
+              .then((r) => { draft.photo = r.dataUrl; draft.photoBytes = r.bytes; return r.dataUrl; })
+              .catch((err) => { draft.photoError = err.message; return null; })
+              .finally(() => { draft.photoPromise = null; renderPhotoState(); });
+            renderPhotoState();
+          };
+          backdrop.querySelector('#checkinCamera').addEventListener('change', onFile);
+          backdrop.querySelector('#checkinPhoto').addEventListener('change', onFile);
+          const add = backdrop.querySelector('#addCheckinBtn');
+          add.addEventListener('click', withButtonLoading(add, 'Guardando…', async () => {
+            const err = backdrop.querySelector('#checkinError');
+            err.textContent = '';
             const note = noteEl.value.trim();
-            if (note.length < 30) { errorMsg.textContent = 'La observación debe tener al menos 30 caracteres'; return; }
-            // Sección 17: la foto es obligatoria salvo que QUIEN CARGA este
-            // seguimiento puntual sea Staff de Operaciones (puede haber varios
-            // asignados con roles distintos, así que depende de quién sos, no
-            // de "el" asignado único).
+            if (note.length < 30) { err.textContent = 'La observación debe tener al menos 30 caracteres'; return; }
+            // Si la foto todavía se está procesando, se espera (antes se
+            // guardaba como si no hubiera foto).
+            if (draft.photoPromise) { add.textContent = 'Procesando foto…'; await draft.photoPromise; add.textContent = 'Guardando…'; }
+            if (draft.photoError) { err.textContent = draft.photoError; return; }
             const photoRequired = currentUser.role !== 'staff_operaciones';
-            if (photoRequired && !checkinPhotoDataUrl) { errorMsg.textContent = 'La foto de evidencia es obligatoria'; return; }
-            // Ronda 16, punto 2: valor numérico del día, obligatorio solo para
-            // objetivos 'numeric' (el backend lo vuelve a validar igual).
+            if (photoRequired && !draft.photo) { err.textContent = 'La foto de evidencia es obligatoria. Tocá "Sacar foto" o "Elegir de la galería".'; return; }
             let value;
             if (obj.obj_type === 'numeric') {
-              const valueEl = backdrop.querySelector('#checkinValue');
               const raw = valueEl ? valueEl.value.trim() : '';
-              if (!raw) { errorMsg.textContent = 'El valor de hoy es obligatorio'; return; }
-              value = Number(raw);
-              if (!Number.isFinite(value)) { errorMsg.textContent = 'El valor de hoy debe ser un número'; return; }
+              if (!raw) { err.textContent = 'El valor de hoy es obligatorio'; return; }
+              value = Number(raw.replace(',', '.'));
+              if (!Number.isFinite(value)) { err.textContent = 'El valor de hoy debe ser un número'; return; }
             }
             try {
-              await Api.addObjectiveCheckin(obj.id, note, checkinPhotoDataUrl, value);
-              obj = await Api.personalObjective(obj.id);
-              errorMsg.textContent = '';
-              render();
+              await Api.addObjectiveCheckin(obj.id, note, draft.photo, value);
+              Object.assign(draft, { note: '', value: '', photo: null, photoName: '', photoBytes: 0, photoError: '' });
+              showToast('Observación guardada', 'success');
+              await refreshObj();
               loadObjectives();
-            } catch (err) { errorMsg.textContent = err.message; }
+            } catch (e) { err.textContent = e.message; }
           }));
         }
 
-        // Ronda 20, punto 1: carga de un valor diario de "Promedio diario" --
-        // disponible para cualquier asignado O Gerencia (canReview, mismo
-        // criterio que ya gestiona/revisa el objetivo).
-        if (obj.obj_type === 'promedio_diario' && (isAssignee || canReview)) {
+        if (isPercap && (isAssignee || canReview)) {
           wireArMoneyPreview(backdrop.querySelector('#dvValue'), backdrop.querySelector('#dvValuePreview'));
-          const addDvBtnEl = backdrop.querySelector('#addDvBtn');
-          addDvBtnEl.addEventListener('click', withButtonLoading(addDvBtnEl, 'Guardando…', async () => {
-            const errorMsg = backdrop.querySelector('#dvError');
+          const add = backdrop.querySelector('#addDvBtn');
+          add.addEventListener('click', withButtonLoading(add, 'Guardando…', async () => {
+            const err = backdrop.querySelector('#dvError');
             const value = backdrop.querySelector('#dvValue').value.trim();
             const value_date = backdrop.querySelector('#dvDate').value;
-            if (!value) { errorMsg.textContent = 'El valor es obligatorio'; return; }
-            if (!value_date) { errorMsg.textContent = 'La fecha es obligatoria'; return; }
+            if (!value) { err.textContent = 'Cargá el percap del día'; return; }
+            if (!Number.isFinite(parseArMoneyClient(value))) { err.textContent = 'El percap tiene que ser un número (por ejemplo 6.900,50)'; return; }
+            if (!value_date) { err.textContent = 'Elegí la fecha'; return; }
+            const replacing = (obj.daily_values || []).some((d) => d.value_date === value_date);
             try {
               await Api.addObjectiveDailyValue(obj.id, value, value_date);
-              backdrop.querySelector('#dvValue').value = '';
-              errorMsg.textContent = '';
+              showToast(replacing ? `Percap del ${fmtDate(value_date)} reemplazado` : 'Percap guardado', 'success');
               await refreshObj();
               loadObjectives();
-            } catch (err) { errorMsg.textContent = err.message; }
+            } catch (e) { err.textContent = e.message; }
           }));
         }
 
-        // Ronda 20, punto 4: "Conversación del objetivo" -- disponible para
-        // cualquiera que pueda ver este objetivo (ya lo validó el backend al
-        // abrir el detalle).
-        {
-          const addObjCommentBtnEl = backdrop.querySelector('#addObjCommentBtn');
-          addObjCommentBtnEl.addEventListener('click', withButtonLoading(addObjCommentBtnEl, 'Enviando…', async () => {
-            const errorMsg = backdrop.querySelector('#objCommentError');
-            const input = backdrop.querySelector('#newObjCommentInput');
-            const body = input.value.trim();
-            if (!body) return;
-            try {
-              await Api.addObjectiveComment(obj.id, body);
-              input.value = '';
-              errorMsg.textContent = '';
-              await refreshObj();
-              loadObjectives();
-            } catch (err) { errorMsg.textContent = err.message; }
-          }));
-        }
+        // ---------------- Conversación ----------------
+        const input = backdrop.querySelector('#newObjCommentInput');
+        const grow = () => { input.style.height = 'auto'; input.style.height = `${Math.min(160, input.scrollHeight)}px`; };
+        input.addEventListener('input', grow);
+        input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendBtn.click(); } });
+        backdrop.querySelector('#composerReplyCancel').addEventListener('click', () => { replyTarget = null; syncComposer(); });
+        const sendBtn = backdrop.querySelector('#addObjCommentBtn');
+        sendBtn.addEventListener('click', withButtonLoading(sendBtn, '…', async () => {
+          const err = backdrop.querySelector('#objCommentError');
+          const body = input.value.trim();
+          if (!body) return;
+          try {
+            await Api.addObjectiveComment(obj.id, body, replyTarget ? replyTarget.extra : {});
+            input.value = '';
+            grow();
+            err.textContent = '';
+            replyTarget = null;
+            await refreshObj();
+            loadObjectives();
+            const list = backdrop.querySelector('#objCommentList');
+            if (list && list.lastElementChild) list.lastElementChild.scrollIntoView({ block: 'nearest' });
+          } catch (e) { err.textContent = e.message; }
+        }));
 
         if (canReview && isEvaluable) {
-          const saveObjReviewBtnEl = backdrop.querySelector('#saveObjReviewBtn');
-          saveObjReviewBtnEl.addEventListener('click', withButtonLoading(saveObjReviewBtnEl, 'Guardando…', async () => {
-            const errorMsg = backdrop.querySelector('#orError');
+          const sr = backdrop.querySelector('#saveObjReviewBtn');
+          sr.addEventListener('click', withButtonLoading(sr, 'Guardando…', async () => {
+            const err = backdrop.querySelector('#orError');
             const score = backdrop.querySelector('#orScore').value;
-            const notes = backdrop.querySelector('#orNotes').value.trim();
-            if (score === '') { errorMsg.textContent = 'Completá el puntaje'; return; }
-            try {
-              await Api.addObjectiveReview(obj.id, { score: Number(score), notes });
-              backdrop.querySelector('#orScore').value = '';
-              backdrop.querySelector('#orNotes').value = '';
-              errorMsg.textContent = '';
-              await refreshObj();
-            } catch (err) { errorMsg.textContent = err.message; }
+            if (score === '') { err.textContent = 'Completá el puntaje'; return; }
+            try { await Api.addObjectiveReview(obj.id, { score: Number(score), notes: backdrop.querySelector('#orNotes').value.trim() }); await refreshObj(); } catch (e) { err.textContent = e.message; }
           }));
         }
+      }
+
+      function renderPhotoState() {
+        const el = backdrop.querySelector('#checkinPhotoState');
+        if (!el) return;
+        if (draft.photoPromise) { el.innerHTML = `<div class="photo-status busy">Preparando la foto (${escapeHtml(draft.photoName)})…</div>`; return; }
+        if (draft.photoError) { el.innerHTML = `<div class="photo-error">${escapeHtml(draft.photoError)}</div>`; return; }
+        if (draft.photo) {
+          el.innerHTML = `<div class="photo-preview"><img src="${draft.photo}" alt="Vista previa de la foto elegida" /><div class="meta"><strong>Foto lista para guardar</strong><span class="muted">JPEG, ${fmtBytes(draft.photoBytes)}</span></div><button type="button" class="chat-act danger" id="photoRemoveBtn">${uiIcon('trash')} Quitar</button></div>`;
+          el.querySelector('#photoRemoveBtn').addEventListener('click', () => { draft.photo = null; draft.photoName = ''; renderPhotoState(); });
+          return;
+        }
+        el.innerHTML = '';
       }
 
       function renderObjTasks() {
         const el = backdrop.querySelector('#objTaskList');
         if (!el) return;
         el.innerHTML = (obj.tasks || []).map((t) => `
-      <div class="subtask-row" data-id="${t.id}" style="cursor:pointer;">
-        <span class="subtask-title">${escapeHtml(t.title)}</span>
-        <span class="pill">${TASK_STATUS_LABEL[t.status] || t.status}</span>
-        ${t.due_date ? `<span style="font-size:12px; color:var(--muted);">${fmtDate(t.due_date)}</span>` : ''}
-        ${t.subtask_total ? `<span style="font-size:12px; color:var(--muted);">${t.subtask_done}/${t.subtask_total} subtareas</span>` : ''}
-        <span style="font-size:12px; color:var(--muted);">${(t.assignee_names || []).map(escapeHtml).join(', ') || 'Sin asignar'}</span>
-      </div>
-    `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin tareas vinculadas todavía</div>';
-        el.querySelectorAll('.subtask-row[data-id]').forEach((row) => {
-          row.addEventListener('click', () => {
-            TaskDetail.open(Number(row.dataset.id), currentUser, { onChange: refreshObj });
-          });
-        });
+          <div class="subtask-row" data-id="${t.id}" style="cursor:pointer; flex-wrap:wrap;" tabindex="0" role="button">
+            <span class="subtask-title">${escapeHtml(t.title)}</span>
+            <span class="pill">${TASK_STATUS_LABEL[t.status] || t.status}</span>
+            ${t.due_date ? `<span class="muted" style="font-size:12px;">${fmtDate(t.due_date)}</span>` : ''}
+            <span class="muted" style="font-size:12px;">${(t.assignee_names || []).map(escapeHtml).join(', ') || 'Sin asignar'}</span>
+          </div>`).join('') || '<div class="chat-empty">Sin tareas vinculadas todavía.</div>';
+        el.querySelectorAll('.subtask-row[data-id]').forEach((row) => row.addEventListener('click', () => TaskDetail.open(Number(row.dataset.id), currentUser, { onChange: refreshObj })));
       }
-
       function renderObjReviews() {
         const el = backdrop.querySelector('#objReviewList');
         if (!el) return;
-        el.innerHTML = (obj.reviews || []).map((r) => `
-      <div class="comment">
-        <div class="comment-meta">${escapeHtml(r.reviewed_by_name || 'Usuario')} · ${fmtDateTime(r.created_at)} · ${r.score} / 10</div>
-        ${r.notes ? `<div>${escapeHtml(r.notes)}</div>` : ''}
-      </div>
-    `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin evaluaciones de este objetivo todavía</div>';
+        el.innerHTML = (obj.reviews || []).map((r) => `<div class="comment"><div class="comment-meta">${escapeHtml(r.reviewed_by_name || 'Usuario')}, ${fmtDateTime(r.created_at)}: ${r.score} de 10</div>${r.notes ? `<div>${escapeHtml(r.notes)}</div>` : ''}</div>`).join('') || '<div class="chat-empty">Sin evaluaciones todavía.</div>';
       }
-
       function renderSubtasks() {
         const el = backdrop.querySelector('#objSubtaskList');
         el.innerHTML = obj.subtasks.map((s) => `
-      <div class="subtask-row ${s.completed ? 'completed' : ''}" data-id="${s.id}">
-        <input type="checkbox" ${s.completed ? 'checked' : ''} ${(isAssigner || isAssignee) ? '' : 'disabled'} />
-        <span class="subtask-title">${escapeHtml(s.title)}</span>
-        ${isAssigner ? '<button class="delObjSubBtn" title="Borrar">🗑</button>' : ''}
-      </div>
-    `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin subtareas todavía</div>';
-        el.querySelectorAll('input[type=checkbox]').forEach((cb) => {
-          cb.addEventListener('change', async () => {
-            const id = Number(cb.closest('.subtask-row').dataset.id);
-            await Api.updateObjectiveSubtask(id, { completed: cb.checked });
-            const sub = obj.subtasks.find((s) => s.id === id);
-            sub.completed = cb.checked;
-            renderSubtasks();
-          });
-        });
-        el.querySelectorAll('.delObjSubBtn').forEach((btn) => {
-          btn.addEventListener('click', async () => {
-            const id = Number(btn.closest('.subtask-row').dataset.id);
-            await Api.deleteObjectiveSubtask(id);
-            obj.subtasks = obj.subtasks.filter((s) => s.id !== id);
-            renderSubtasks();
-          });
-        });
+          <div class="subtask-row ${s.completed ? 'completed' : ''}" data-id="${s.id}">
+            <input type="checkbox" ${s.completed ? 'checked' : ''} ${(isAssigner || isAssignee) ? '' : 'disabled'} aria-label="Hecha" style="width:20px; height:20px;" />
+            <span class="subtask-title">${escapeHtml(s.title)}</span>
+            ${isAssigner ? `<button class="icon-btn delObjSubBtn" aria-label="Borrar subtarea">${uiIcon('trash')}</button>` : ''}
+          </div>`).join('') || '<div class="chat-empty">Sin subtareas todavía.</div>';
+        el.querySelectorAll('input[type=checkbox]').forEach((cb) => cb.addEventListener('change', async () => {
+          const id = Number(cb.closest('.subtask-row').dataset.id);
+          await Api.updateObjectiveSubtask(id, { completed: cb.checked });
+          obj.subtasks.find((s) => s.id === id).completed = cb.checked;
+          renderSubtasks();
+        }));
+        el.querySelectorAll('.delObjSubBtn').forEach((btn) => btn.addEventListener('click', async () => {
+          const id = Number(btn.closest('.subtask-row').dataset.id);
+          await Api.deleteObjectiveSubtask(id);
+          obj.subtasks = obj.subtasks.filter((s) => s.id !== id);
+          renderSubtasks();
+        }));
       }
-
-      // Ronda 16, punto 3: ítems de la lista — a diferencia de las subtareas
-      // (un simple checkbox), tienen 3 estados posibles, así que usan un
-      // <select> en vez de un checkbox. Igual criterio que las subtareas: lo
-      // puede tocar quien gestiona el objetivo O cualquiera de los asignados
-      // (es su propio trabajo); borrar un ítem sigue siendo solo de quien
-      // gestiona (ver canManageObjective en el backend).
       function renderObjItems() {
         const el = backdrop.querySelector('#objItemList');
         if (!el) return;
+        const byName = new Map((obj.assignees || []).map((a) => [a.id, a.name]));
         el.innerHTML = (obj.items || []).map((it) => `
-      <div class="subtask-row" data-id="${it.id}">
-        <select class="objItemStatusSelect" ${(isAssigner || isAssignee) ? '' : 'disabled'}>
-          <option value="pendiente" ${it.status === 'pendiente' ? 'selected' : ''}>Pendiente</option>
-          <option value="hecho" ${it.status === 'hecho' ? 'selected' : ''}>Hecho</option>
-          <option value="volvio_a_pasar" ${it.status === 'volvio_a_pasar' ? 'selected' : ''}>Volvió a pasar</option>
-        </select>
-        <span class="subtask-title">${escapeHtml(it.text)}</span>
-        ${isAssigner ? '<button class="delObjItemBtn" title="Borrar">🗑</button>' : ''}
-      </div>
-    `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin ítems todavía</div>';
-        el.querySelectorAll('.objItemStatusSelect').forEach((sel) => {
-          sel.addEventListener('change', async () => {
-            const id = Number(sel.closest('.subtask-row').dataset.id);
-            const status = sel.value;
-            try {
-              await Api.updateObjectiveItem(id, { status });
-              // El progreso ('hecho' / total) cambia con el estado — se vuelve
-              // a traer el objetivo completo en vez de recalcularlo a mano acá.
-              obj = await Api.personalObjective(obj.id);
-              render();
-              loadObjectives();
-            } catch (err) { alert(err.message); }
-          });
-        });
-        el.querySelectorAll('.delObjItemBtn').forEach((btn) => {
-          btn.addEventListener('click', async () => {
-            const id = Number(btn.closest('.subtask-row').dataset.id);
-            await Api.deleteObjectiveItem(id);
-            obj = await Api.personalObjective(obj.id);
-            render();
-            loadObjectives();
-          });
-        });
+          <div class="subtask-row" data-id="${it.id}" style="flex-wrap:wrap;">
+            <select class="objItemStatusSelect" ${(isAssigner || isAssignee) ? '' : 'disabled'} aria-label="Estado del ítem" style="min-height:40px;">
+              <option value="pendiente" ${it.status === 'pendiente' ? 'selected' : ''}>Pendiente</option>
+              <option value="hecho" ${it.status === 'hecho' ? 'selected' : ''}>Hecho</option>
+              <option value="volvio_a_pasar" ${it.status === 'volvio_a_pasar' ? 'selected' : ''}>Volvió a pasar</option>
+            </select>
+            <span class="subtask-title">${escapeHtml(it.text)}${it.status_changed_by && byName.get(it.status_changed_by) ? `<small class="muted" style="display:block;">Marcó ${escapeHtml(byName.get(it.status_changed_by))}</small>` : ''}</span>
+            ${isAssigner ? `<button class="icon-btn delObjItemBtn" aria-label="Borrar ítem">${uiIcon('trash')}</button>` : ''}
+          </div>`).join('') || '<div class="chat-empty">Sin ítems todavía.</div>';
+        el.querySelectorAll('.objItemStatusSelect').forEach((sel) => sel.addEventListener('change', async () => {
+          try { await Api.updateObjectiveItem(Number(sel.closest('.subtask-row').dataset.id), { status: sel.value }); await refreshObj(); loadObjectives(); } catch (err) { showToast(err.message, 'error'); }
+        }));
+        el.querySelectorAll('.delObjItemBtn').forEach((btn) => btn.addEventListener('click', async () => {
+          await Api.deleteObjectiveItem(Number(btn.closest('.subtask-row').dataset.id));
+          await refreshObj();
+          loadObjectives();
+        }));
       }
-
+      function openLightbox(src) {
+        const lb = document.createElement('div');
+        lb.className = 'lightbox-backdrop';
+        lb.innerHTML = `<img src="${src}" alt="" />`;
+        lb.addEventListener('click', () => lb.remove());
+        document.body.appendChild(lb);
+      }
       function renderImages() {
         const grid = backdrop.querySelector('#objImageGrid');
-        grid.innerHTML = obj.images.map((img) => `
-      <div class="thumb" data-id="${img.id}">
-        <img src="${img.data_url}" />
-        ${isAssigner ? '<button class="remove-img">&times;</button>' : ''}
-      </div>
-    `).join('') || '<div style="color:var(--muted); font-size:13px;">Sin imágenes todavía</div>';
-        grid.querySelectorAll('.thumb img').forEach((imgEl) => {
-          imgEl.addEventListener('click', () => {
-            const lb = document.createElement('div');
-            lb.className = 'lightbox-backdrop';
-            lb.innerHTML = `<img src="${imgEl.src}" />`;
-            lb.addEventListener('click', () => lb.remove());
-            document.body.appendChild(lb);
-          });
-        });
-        grid.querySelectorAll('.remove-img').forEach((btn) => {
-          btn.addEventListener('click', async (e) => {
-            e.stopPropagation();
-            const id = Number(btn.closest('.thumb').dataset.id);
-            await Api.deleteObjectiveImage(id);
-            obj.images = obj.images.filter((i) => i.id !== id);
-            renderImages();
-          });
-        });
+        grid.innerHTML = obj.images.map((img) => `<div class="thumb" data-id="${img.id}"><img src="${img.data_url}" alt="Imagen de referencia" />${isAssigner ? '<button class="remove-img" aria-label="Quitar imagen">&times;</button>' : ''}</div>`).join('') || '<div class="chat-empty">Sin imágenes todavía.</div>';
+        grid.querySelectorAll('.thumb img').forEach((i) => i.addEventListener('click', () => openLightbox(i.src)));
+        grid.querySelectorAll('.remove-img').forEach((btn) => btn.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          const id = Number(btn.closest('.thumb').dataset.id);
+          await Api.deleteObjectiveImage(id);
+          obj.images = obj.images.filter((i) => i.id !== id);
+          renderImages();
+        }));
       }
 
-      function renderCheckins() {
-        const list = backdrop.querySelector('#checkinList');
-        list.innerHTML = obj.checkins.map((c) => {
-          const replies = (obj.comments || []).filter((r) => r.checkin_id === c.id);
-          return `
-      <div class="comment" data-checkin-id="${c.id}" style="display:flex; gap:10px; align-items:flex-start;">
-           ${c.photo_data_url ? `<img src="${c.photo_data_url}" class="checkin-photo" style="width:52px; height:52px; object-fit:cover; border-radius:6px; border:1px solid var(--border); flex-shrink:0; cursor:zoom-in;" />` : ''}
-        <div style="flex:1;">
-          <div class="comment-meta">${escapeHtml(c.created_by_name || 'Usuario')} · ${fmtDateTime(c.created_at)}${c.value != null ? ` · ${semaphoreEmoji(semaphoreColorClient(c.value, obj.target_value))} ${c.value}${obj.target_unit ? ' ' + escapeHtml(obj.target_unit) : ''}` : ''}</div>
-          <div>${escapeHtml(c.note)}</div>
-          <!-- Ronda 20, punto 4: "Responder" a esta carga puntual. -->
-          <button class="toggleCheckinRepliesBtn" data-id="${c.id}" style="font-size:11px; margin-top:4px;">💬 ${replies.length ? `${replies.length} respuesta(s)` : 'Responder'}</button>
-          <div class="checkin-replies" data-replies-for="${c.id}" style="display:none; margin-top:6px; padding-left:10px; border-left:2px solid var(--border);">
-            ${replies.map(renderCommentHtml).join('') || '<div style="color:var(--muted); font-size:12px;">Sin respuestas todavía</div>'}
-            <div style="display:flex; gap:8px; margin-top:6px;">
-              <input type="text" class="checkinReplyInput" placeholder="Responder..." style="flex:1;" />
-              <button class="checkinReplySendBtn btn secondary small" data-id="${c.id}">Responder</button>
-            </div>
-          </div>
-        </div>
-      </div>
-    `;
-        }).join('') || '<div style="color:var(--muted); font-size:13px;">Sin observaciones cargadas todavía</div>';
-
-        list.querySelectorAll('.checkin-photo').forEach((imgEl) => {
-          imgEl.addEventListener('click', () => {
-            const lb = document.createElement('div');
-            lb.className = 'lightbox-backdrop';
-            lb.innerHTML = `<img src="${imgEl.src}" />`;
-            lb.addEventListener('click', () => lb.remove());
-            document.body.appendChild(lb);
-          });
-        });
-        list.querySelectorAll('.toggleCheckinRepliesBtn').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const box = list.querySelector(`.checkin-replies[data-replies-for="${btn.dataset.id}"]`);
-            if (box) box.style.display = box.style.display === 'none' ? '' : 'none';
-          });
-        });
-        list.querySelectorAll('.checkinReplySendBtn').forEach((btn) => {
-          btn.addEventListener('click', async () => {
-            const box = btn.closest('.checkin-replies');
-            const input = box.querySelector('.checkinReplyInput');
-            const text = input.value.trim();
-            if (!text) return;
-            try {
-              await Api.addObjectiveComment(obj.id, text, { checkin_id: Number(btn.dataset.id) });
-              await refreshObj();
-            } catch (err) { alert(err.message); }
-          });
-        });
-        attachObjCommentActions(list);
-      }
-
-      // ---------------------------------------------------------------------
-      // Ronda 20, punto 1: tabla de valores diarios de "Promedio diario"
-      // (fecha, valor, estado vs metas, quién lo cargó/corrigió) + punto 4:
-      // "Responder" a una carga puntual (igual patrón que renderCheckins).
-      // ---------------------------------------------------------------------
-      function renderDailyValues() {
-        const body = backdrop.querySelector('#dvTableBody');
-        if (!body) return;
-        const rows = obj.daily_values || [];
-        backdrop.querySelector('#dvEmpty').style.display = rows.length === 0 ? 'block' : 'none';
-        const levels = { base: obj.target_base, meta: obj.target_value, buena: obj.target_buena, destacada: obj.target_destacada };
-        // Punto 1: "quien cargó ese día, o Gerencia, puede editar/borrar" --
-        // el backend lo vuelve a validar igual; esto solo decide si se
-        // muestran los botones.
-        const canEditRow = (dv) => dv.created_by === currentUser.id || canReview;
-        body.innerHTML = rows.map((dv) => {
-          const status = compute4LevelStatusClient(dv.value, levels);
-          const replies = (obj.comments || []).filter((c) => c.daily_value_id === dv.id);
-          return `
-      <tr data-id="${dv.id}">
-        <td>${fmtDate(dv.value_date)}</td>
-        <td>${obj.target_is_money ? formatArMoneyClient(dv.value) : dv.value}</td>
-        <td>${goalStatusBadgeHtml(status)}</td>
-        <td>${escapeHtml(dv.created_by_name || 'usuario eliminado')}</td>
-        <td>${dv.updated_by_name ? escapeHtml(dv.updated_by_name) : '—'}</td>
-        <td style="white-space:nowrap;">
-          ${canEditRow(dv) ? `<button class="editDvBtn" title="Editar">✎</button> <button class="delDvBtn" title="Borrar">🗑</button> ` : ''}
-          <button class="toggleDvRepliesBtn" title="Respuestas">💬${replies.length ? ` ${replies.length}` : ''}</button>
-        </td>
-      </tr>
-      <tr class="dv-replies-row" data-reply-for="${dv.id}" style="display:none;">
-        <td colspan="6">
-          <div class="dv-replies">${replies.map(renderCommentHtml).join('') || '<div style="color:var(--muted); font-size:12px;">Sin respuestas todavía</div>'}</div>
-          <div style="display:flex; gap:8px; margin-top:8px;">
-            <input type="text" class="dvReplyInput" placeholder="Responder a esta carga..." style="flex:1;" />
-            <button class="dvReplySendBtn btn secondary small">Responder</button>
-          </div>
-        </td>
-      </tr>
-    `;
-        }).join('');
-        // Ronda 20, punto 4 (opcional): días sin carga dentro del período,
-        // hasta hoy (no tiene sentido avisar de días futuros todavía). Se
-        // limita a los últimos 14 para no inundar la pantalla en objetivos
-        // largos sin cargar nada.
-        const missingEl = backdrop.querySelector('#dvMissingDays');
-        if (missingEl) {
-          const loadedDays = new Set(rows.map((r) => r.value_date));
-          const todayStr = todayStrArgentinaClient();
-          const until = obj.end_date < todayStr ? obj.end_date : todayStr;
-          const missing = [];
-          if (obj.start_date && until >= obj.start_date) {
-            let d = new Date(`${obj.start_date}T00:00:00Z`);
-            const last = new Date(`${until}T00:00:00Z`);
-            while (d <= last && missing.length < 14) {
-              const ds = d.toISOString().slice(0, 10);
-              if (!loadedDays.has(ds)) missing.push(ds);
-              d.setUTCDate(d.getUTCDate() + 1);
-            }
-          }
-          missingEl.innerHTML = missing.length === 0 ? '' : `
-            <div style="font-size:12px; color:var(--muted); display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
-              <span>Días sin carga:</span>
-              ${missing.map((ds) => `<button class="askMissingDayBtn" data-date="${ds}" style="font-size:11px;">${fmtDate(ds)} · Preguntar</button>`).join('')}
-            </div>
-          `;
-          missingEl.querySelectorAll('.askMissingDayBtn').forEach((btn) => {
-            btn.addEventListener('click', () => {
-              const input = backdrop.querySelector('#newObjCommentInput');
-              if (input) {
-                input.value = `No se cargó el ${fmtDate(btn.dataset.date)}`;
-                input.focus();
-                input.scrollIntoView({ behavior: 'smooth', block: 'center' });
-              }
-            });
-          });
-        }
-        attachObjCommentActions(body);
-        body.querySelectorAll('.editDvBtn').forEach((btn) => {
-          btn.addEventListener('click', async () => {
-            const id = Number(btn.closest('tr').dataset.id);
-            const dv = (obj.daily_values || []).find((d) => d.id === id);
-            const raw = prompt('Nuevo valor:', obj.target_is_money ? formatArMoneyClient(dv.value) : dv.value);
-            if (raw === null || !raw.trim()) return;
-            try {
-              await Api.updateObjectiveDailyValue(id, { value: raw.trim() });
-              await refreshObj();
-              loadObjectives();
-            } catch (err) { alert(err.message); }
-          });
-        });
-        body.querySelectorAll('.delDvBtn').forEach((btn) => {
-          btn.addEventListener('click', async () => {
-            const id = Number(btn.closest('tr').dataset.id);
-            if (!confirm('¿Borrar este valor cargado?')) return;
-            try {
-              await Api.deleteObjectiveDailyValue(id);
-              await refreshObj();
-              loadObjectives();
-            } catch (err) { alert(err.message); }
-          });
-        });
-        body.querySelectorAll('.toggleDvRepliesBtn').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const id = btn.closest('tr').dataset.id;
-            const repliesRow = body.querySelector(`tr.dv-replies-row[data-reply-for="${id}"]`);
-            if (repliesRow) repliesRow.style.display = repliesRow.style.display === 'none' ? '' : 'none';
-          });
-        });
-        body.querySelectorAll('.dvReplySendBtn').forEach((btn) => {
-          btn.addEventListener('click', async () => {
-            const row = btn.closest('tr');
-            const dvId = Number(row.dataset.replyFor);
-            const input = row.querySelector('.dvReplyInput');
-            const text = input.value.trim();
-            if (!text) return;
-            try {
-              await Api.addObjectiveComment(obj.id, text, { daily_value_id: dvId });
-              await refreshObj();
-            } catch (err) { alert(err.message); }
-          });
-        });
-      }
-
-      // ---------------------------------------------------------------------
-      // Ronda 20, punto 4: un comentario (meta: nombre, rol, fecha y hora en
-      // hora Argentina) -- compartido por la "Conversación del objetivo"
-      // general y las respuestas inline a una carga puntual.
-      // ---------------------------------------------------------------------
-      function renderCommentHtml(c) {
+      // ---------------- Conversación ----------------
+      function commentHtml(c, isReply) {
         const mine = c.user_id === currentUser.id;
         return `
-      <div class="comment" data-comment-id="${c.id}">
-        <div class="comment-meta">${escapeHtml(c.user_name || 'Usuario')}${c.user_role ? ` <span class="pill">${escapeHtml(ROLE_LABEL[c.user_role] || c.user_role)}</span>` : ''} · ${fmtDateTime(c.created_at)}${c.updated_at ? ' (editado)' : ''}</div>
-        <div>${escapeHtml(c.body)}</div>
-        ${mine ? `<div style="margin-top:4px;"><button class="editObjCommentBtn" data-id="${c.id}" style="font-size:11px;">Editar</button> <button class="delObjCommentBtn" data-id="${c.id}" style="font-size:11px;">Borrar</button></div>` : ''}
-      </div>
-    `;
+          <div class="chat-msg${isReply ? ' is-reply' : ''}${mine ? ' mine' : ''}" data-comment-id="${c.id}">
+            ${avatarHtml(c.user_name || 'Usuario', c.user_id)}
+            <div style="min-width:0;">
+              <div class="chat-meta"><strong>${escapeHtml(c.user_name || 'Usuario')}</strong><span>${escapeHtml(ROLE_LABEL[c.user_role] || '')}</span><time datetime="${escapeHtml(String(c.created_at))}" title="${escapeHtml(fmtDateTime(c.created_at))}">${escapeHtml(relativeTime(c.created_at))}</time>${c.updated_at ? '<span>(editado)</span>' : ''}</div>
+              <div class="chat-bubble">${escapeHtml(c.body)}</div>
+              <div class="chat-actions">
+                <button type="button" class="chat-act" data-reply="${c.id}">${uiIcon('reply')} Responder</button>
+                ${mine ? `<button type="button" class="chat-act" data-edit="${c.id}">${uiIcon('edit')} Editar</button><button type="button" class="chat-act danger" data-del="${c.id}">${uiIcon('trash')} Borrar</button>` : ''}
+              </div>
+            </div>
+          </div>`;
       }
-      // Punto 4: "cada persona puede editar o borrar su propio comentario" --
-      // se delega acá (en vez de en cada render) porque los mismos botones
-      // aparecen en 3 lugares distintos (conversación general, respuestas a
-      // checkins, respuestas a valores diarios).
-      function attachObjCommentActions(scopeEl) {
-        scopeEl.querySelectorAll('.editObjCommentBtn').forEach((btn) => {
-          btn.addEventListener('click', async () => {
-            const id = Number(btn.dataset.id);
-            const comment = (obj.comments || []).find((c) => c.id === id);
-            const text = prompt('Editar comentario:', comment ? comment.body : '');
-            if (text === null || !text.trim()) return;
-            try {
-              await Api.updateObjectiveComment(id, text.trim());
-              await refreshObj();
-            } catch (err) { alert(err.message); }
-          });
-        });
-        scopeEl.querySelectorAll('.delObjCommentBtn').forEach((btn) => {
-          btn.addEventListener('click', async () => {
-            const id = Number(btn.dataset.id);
-            if (!confirm('¿Borrar este comentario?')) return;
-            try {
-              await Api.deleteObjectiveComment(id);
-              await refreshObj();
-            } catch (err) { alert(err.message); }
-          });
-        });
+      // Hilos: comentario raíz + respuestas (parent_id) con sangría.
+      function threadHtml(list) {
+        const roots = list.filter((c) => !c.parent_id || !list.some((p) => p.id === c.parent_id));
+        return roots.map((r) => commentHtml(r, false) + list.filter((c) => c.parent_id === r.id).map((c) => commentHtml(c, true)).join('')).join('');
       }
-      // "Conversación del objetivo": comentarios generales, sin
-      // checkin_id/daily_value_id (esos se muestran junto a su carga).
+      function wireComments(scope) {
+        scope.querySelectorAll('[data-reply]').forEach((b) => b.addEventListener('click', () => {
+          const c = obj.comments.find((x) => x.id === Number(b.dataset.reply));
+          setReply({ label: `Respondiendo a ${c.user_name || 'Usuario'}`, extra: { parent_id: c.id } });
+        }));
+        scope.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => {
+          const c = obj.comments.find((x) => x.id === Number(b.dataset.edit));
+          const msg = b.closest('.chat-msg');
+          const bubble = msg.querySelector('.chat-bubble');
+          bubble.outerHTML = `<div class="chat-edit"><textarea>${escapeHtml(c.body)}</textarea><div style="display:flex; gap:6px; margin-top:6px;"><button class="btn small" data-save>Guardar</button><button class="btn secondary small" data-cancel>Cancelar</button></div></div>`;
+          msg.querySelector('.chat-actions').hidden = true;
+          const ta = msg.querySelector('.chat-edit textarea');
+          ta.focus();
+          msg.querySelector('[data-cancel]').addEventListener('click', () => render());
+          msg.querySelector('[data-save]').addEventListener('click', async () => {
+            const text = ta.value.trim();
+            if (!text) return;
+            try { await Api.updateObjectiveComment(c.id, text); await refreshObj(); } catch (err) { showToast(err.message, 'error'); }
+          });
+        }));
+        scope.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+          const ok = await confirmDialog({ title: 'Borrar comentario', message: 'Se borra el comentario y sus respuestas.', confirmText: 'Borrar', danger: true });
+          if (!ok) return;
+          try { await Api.deleteObjectiveComment(Number(b.dataset.del)); await refreshObj(); } catch (err) { showToast(err.message, 'error'); }
+        }));
+      }
       function renderObjComments() {
         const el = backdrop.querySelector('#objCommentList');
         if (!el) return;
         const general = (obj.comments || []).filter((c) => c.checkin_id == null && c.daily_value_id == null);
-        el.innerHTML = general.map(renderCommentHtml).join('') || '<div style="color:var(--muted); font-size:13px;">Sin comentarios todavía</div>';
-        attachObjCommentActions(el);
+        el.innerHTML = general.length ? threadHtml(general) : '<div class="chat-empty">Todavía no hay comentarios. Escribí el primero abajo.</div>';
+        wireComments(el);
+      }
+
+      function renderCheckins() {
+        const list = backdrop.querySelector('#checkinList');
+        if (!list) return;
+        list.innerHTML = obj.checkins.map((c) => {
+          const replies = (obj.comments || []).filter((r) => r.checkin_id === c.id);
+          return `
+          <div class="chat-msg" style="margin-bottom:14px;" data-checkin-id="${c.id}">
+            ${avatarHtml(c.created_by_name || 'Usuario', c.created_by)}
+            <div style="min-width:0;">
+              <div class="chat-meta"><strong>${escapeHtml(c.created_by_name || 'Usuario')}</strong><time title="${escapeHtml(fmtDateTime(c.created_at))}">${escapeHtml(fmtDateTime(c.created_at))}</time>${c.value != null ? `<span class="status-chip gray">${fmtNum(c.value)}${obj.target_unit ? ` ${escapeHtml(obj.target_unit)}` : ''}</span>` : ''}</div>
+              <div class="chat-bubble" style="display:flex; gap:10px; align-items:flex-start;">${c.photo_data_url ? `<img src="${c.photo_data_url}" class="checkin-photo" alt="Foto de evidencia" style="width:64px; height:64px; object-fit:cover; border-radius:8px; cursor:zoom-in; flex:0 0 64px;" />` : ''}<span>${escapeHtml(c.note)}</span></div>
+              <div class="chat-actions"><button type="button" class="chat-act" data-reply-checkin="${c.id}">${uiIcon('reply')} Responder${replies.length ? ` (${replies.length})` : ''}</button></div>
+              ${replies.length ? `<div class="chat" style="margin-top:8px;">${threadHtml(replies).replace(/class="chat-msg(?! is-reply)/g, 'class="chat-msg is-reply')}</div>` : ''}
+            </div>
+          </div>`;
+        }).join('') || '<div class="chat-empty">Todavía no hay observaciones cargadas.</div>';
+        list.querySelectorAll('.checkin-photo').forEach((i) => i.addEventListener('click', () => openLightbox(i.src)));
+        list.querySelectorAll('[data-reply-checkin]').forEach((b) => b.addEventListener('click', () => {
+          const c = obj.checkins.find((x) => x.id === Number(b.dataset.replyCheckin));
+          setReply({ label: `Respondiendo a la observación de ${c.created_by_name || 'Usuario'} del ${fmtDate(c.created_at)}`, extra: { checkin_id: c.id } });
+        }));
+        wireComments(list);
+      }
+
+      // ---------------- Percap: gráfico + historial ----------------
+      function renderDailyValues() {
+        const rows = obj.daily_values || []; // fecha más reciente primero
+        const levels = levelsOf(obj);
+        const canEditRow = (dv) => dv.created_by === currentUser.id || canReview;
+        const listEl = backdrop.querySelector('#dvList');
+        listEl.innerHTML = rows.map((dv, i) => {
+          const replies = (obj.comments || []).filter((c) => c.daily_value_id === dv.id);
+          return `
+          <li class="${i === 0 ? 'latest' : ''}" data-id="${dv.id}">
+            <span class="tnum">${fmtDate(dv.value_date)}</span>
+            <span><span class="v">${formatArMoneyClient(dv.value)}</span> ${chipHtml(compute4LevelStatusClient(dv.value, levels))}
+              <span class="who" style="display:block;">Cargó ${escapeHtml(dv.created_by_name || 'usuario eliminado')}${dv.updated_by_name ? `, corrigió ${escapeHtml(dv.updated_by_name)}` : ''}</span></span>
+            <span class="acts">
+              ${canEditRow(dv) ? `<button class="chat-act" data-edit-dv="${dv.id}">${uiIcon('edit')} Editar</button><button class="chat-act danger" data-del-dv="${dv.id}">${uiIcon('trash')} Borrar</button>` : ''}
+              <button class="chat-act" data-reply-dv="${dv.id}">${uiIcon('reply')} Responder${replies.length ? ` (${replies.length})` : ''}</button>
+            </span>
+            ${replies.length ? `<div class="chat" style="grid-column:1 / -1; margin-top:6px;">${threadHtml(replies).replace(/class="chat-msg(?! is-reply)/g, 'class="chat-msg is-reply')}</div>` : ''}
+          </li>`;
+        }).join('') || '<li class="chat-empty" style="display:block;">Todavía no se cargó ningún percap.</li>';
+        wireComments(listEl);
+        listEl.querySelectorAll('[data-edit-dv]').forEach((b) => b.addEventListener('click', async () => {
+          const dv = rows.find((d) => d.id === Number(b.dataset.editDv));
+          const raw = await promptDialog({ title: `Corregir percap del ${fmtDate(dv.value_date)}`, label: 'Nuevo valor', value: formatArMoneyClient(dv.value).replace('$', ''), inputmode: 'decimal' });
+          if (!raw) return;
+          try { await Api.updateObjectiveDailyValue(dv.id, { value: raw }); await refreshObj(); loadObjectives(); } catch (e) { showToast(e.message, 'error'); }
+        }));
+        listEl.querySelectorAll('[data-del-dv]').forEach((b) => b.addEventListener('click', async () => {
+          const ok = await confirmDialog({ title: 'Borrar valor', message: 'Se borra el percap de ese día.', confirmText: 'Borrar', danger: true });
+          if (!ok) return;
+          try { await Api.deleteObjectiveDailyValue(Number(b.dataset.delDv)); await refreshObj(); loadObjectives(); } catch (e) { showToast(e.message, 'error'); }
+        }));
+        listEl.querySelectorAll('[data-reply-dv]').forEach((b) => b.addEventListener('click', () => {
+          const dv = rows.find((d) => d.id === Number(b.dataset.replyDv));
+          setReply({ label: `Respondiendo al percap del ${fmtDate(dv.value_date)}`, extra: { daily_value_id: dv.id } });
+        }));
+        renderPercapChart(backdrop.querySelector('#dvChart'), [...rows].reverse(), levels);
+        // Días sin carga (hasta hoy), con "Preguntar".
+        const missingEl = backdrop.querySelector('#dvMissingDays');
+        const loaded = new Set(rows.map((r) => r.value_date));
+        const today = todayStrArgentinaClient();
+        const until = obj.end_date < today ? obj.end_date : today;
+        const missing = [];
+        if (obj.start_date && until >= obj.start_date) {
+          const d = new Date(`${obj.start_date}T00:00:00Z`); const last = new Date(`${until}T00:00:00Z`);
+          while (d <= last) { const ds = d.toISOString().slice(0, 10); if (!loaded.has(ds)) missing.push(ds); d.setUTCDate(d.getUTCDate() + 1); }
+        }
+        missingEl.innerHTML = missing.length ? `<div class="muted" style="font-size:13px; margin-bottom:6px;">${missing.length} ${missing.length === 1 ? 'día' : 'días'} sin carga${missing.length > 14 ? ' (se muestran los últimos 14)' : ''}:</div><div style="display:flex; flex-wrap:wrap; gap:6px;">${missing.slice(-14).map((ds) => `<button class="chip-btn" data-ask="${ds}" style="min-height:36px;">${fmtDate(ds)}: preguntar</button>`).join('')}</div>` : '';
+        missingEl.querySelectorAll('[data-ask]').forEach((b) => b.addEventListener('click', () => {
+          replyTarget = null; syncComposer();
+          const input = backdrop.querySelector('#newObjCommentInput');
+          input.value = `No se cargó el percap del ${fmtDate(b.dataset.ask)}. ¿Me lo pasás?`;
+          input.dispatchEvent(new Event('input'));
+          input.focus();
+        }));
       }
 
       render();
     }
 
-
-    // ---------------------------------------------------------------------
-    // Ronda 16, punto 4: pantalla de Tendencia — GET /api/personal-objectives/
-    // tendencia ya devuelve todo calculado (acumulado, meta progresiva,
-    // semáforo, desglose por supervisor); esta pantalla solo lo dibuja.
-    // ---------------------------------------------------------------------
-    async function loadTendencia(month) {
-      let data;
-      try { data = await Api.objectivesTendencia(month); } catch (err) { alert(err.message); return; }
-      renderTendencia(data);
+    // Línea de evolución del percap (SVG). Una sola serie: sin leyenda, el
+    // título la nombra. Las metas van como líneas de referencia rotuladas.
+    function renderPercapChart(host, points, levels) {
+      if (!host) return;
+      if (points.length < 2) { host.innerHTML = points.length ? '<p class="note">Con dos o más días cargados se ve la línea de evolución.</p>' : ''; return; }
+      const W = 640, H = 220, padL = 8, padR = 78, padT = 14, padB = 26;
+      const refs = [['Base', levels.base], ['Meta', levels.meta], ['Buena', levels.buena], ['Destacada', levels.destacada]].filter(([, v]) => v != null).map(([l, v]) => [l, Number(v)]);
+      const vals = points.map((p) => Number(p.value)).concat(refs.map((r) => r[1]));
+      let lo = Math.min(...vals); let hi = Math.max(...vals);
+      const pad = Math.max(1, (hi - lo) * 0.12); lo -= pad; hi += pad;
+      const x = (i) => padL + (i / (points.length - 1)) * (W - padL - padR);
+      const y = (v) => padT + (1 - (v - lo) / (hi - lo)) * (H - padT - padB);
+      const path = points.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(Number(p.value)).toFixed(1)}`).join(' ');
+      const area = `${path} L${x(points.length - 1).toFixed(1)},${H - padB} L${x(0).toFixed(1)},${H - padB} Z`;
+      const labelEvery = Math.ceil(points.length / 6);
+      host.innerHTML = `
+        <svg class="pc-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Evolución del percap: ${points.length} días, de ${formatArMoneyClient(points[0].value)} a ${formatArMoneyClient(points[points.length - 1].value)}">
+          <line class="grid" x1="${padL}" x2="${W - padR}" y1="${H - padB}" y2="${H - padB}" />
+          ${refs.map(([l, v]) => `<line class="goal" x1="${padL}" x2="${W - padR}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" /><text x="${W - padR + 6}" y="${(y(v) + 4).toFixed(1)}">${l} ${escapeHtml(formatArMoneyClient(v))}</text>`).join('')}
+          <path class="area" d="${area}" />
+          <path class="line" d="${path}" />
+          ${points.map((p, i) => `<circle class="dot" cx="${x(i).toFixed(1)}" cy="${y(Number(p.value)).toFixed(1)}" r="4" />`).join('')}
+          ${points.map((p, i) => (i % labelEvery === 0 || i === points.length - 1) ? `<text x="${x(i).toFixed(1)}" y="${H - 8}" text-anchor="middle">${escapeHtml(fmtDate(p.value_date).slice(0, 5))}</text>` : '').join('')}
+          ${points.map((p, i) => `<circle class="hit" cx="${x(i).toFixed(1)}" cy="${y(Number(p.value)).toFixed(1)}" r="14" tabindex="0" data-i="${i}"><title>${fmtDate(p.value_date)}: ${formatArMoneyClient(p.value)}</title></circle>`).join('')}
+        </svg>`;
+      let tip = null;
+      const show = (el) => {
+        const p = points[Number(el.dataset.i)];
+        if (!tip) { tip = document.createElement('div'); tip.className = 'chart-tip'; document.body.appendChild(tip); }
+        tip.innerHTML = '<b></b><span></span>';
+        tip.querySelector('b').textContent = formatArMoneyClient(p.value);
+        tip.querySelector('span').textContent = `${fmtDate(p.value_date)}, cargó ${p.created_by_name || '—'}`;
+        const r = el.getBoundingClientRect();
+        tip.style.left = `${Math.min(window.innerWidth - 170, Math.max(8, r.left - 50))}px`;
+        tip.style.top = `${Math.max(8, r.top - 58)}px`;
+      };
+      const hide = () => { if (tip) { tip.remove(); tip = null; } };
+      host.querySelectorAll('.hit').forEach((c) => { c.addEventListener('pointerenter', () => show(c)); c.addEventListener('focus', () => show(c)); c.addEventListener('pointerleave', hide); c.addEventListener('blur', hide); });
     }
 
-    function renderTendencia(data) {
-      const objList = document.getElementById('tendenciaObjList');
-      const objEmpty = document.getElementById('tendenciaObjEmpty');
-      objEmpty.style.display = data.objectives.length === 0 ? 'block' : 'none';
-      objList.innerHTML = data.objectives.map((o) => {
-        const pct = o.target_value ? Math.min(100, Math.round((o.accumulated_value / o.target_value) * 100)) : 0;
-        const progressivePct = o.target_value && o.progressive_target != null
-          ? Math.min(100, Math.round((o.progressive_target / o.target_value) * 100))
-          : null;
-        const assigneeLabel = (o.assignees || []).map((a) => `${escapeHtml(a.name)} (${escapeHtml(ROLE_LABEL[a.role] || a.role)})`).join(', ') || '—';
-        return `
-      <div style="padding:12px 0; border-bottom:1px solid var(--border);">
-        <div style="display:flex; justify-content:space-between; align-items:baseline; gap:10px; flex-wrap:wrap;">
-          <strong>${escapeHtml(o.title)}</strong>
-          <span style="font-size:12px; color:var(--muted);">${assigneeLabel}</span>
-        </div>
-        <div class="task-progress" style="position:relative; margin-top:8px;">
-          <div class="fill ${o.semaphore || 'red'}" style="width:${pct}%"></div>
-          ${progressivePct != null ? `<div title="Meta progresiva: lo que se esperaba acumular a hoy" style="position:absolute; top:-2px; bottom:-2px; left:${progressivePct}%; width:2px; background:var(--text);"></div>` : ''}
-        </div>
-        <div class="progress-label">
-          <span>${semaphoreEmoji(o.semaphore)} Acumulado: ${o.accumulated_value}${o.target_unit ? ' ' + escapeHtml(o.target_unit) : ''} / Meta: ${o.target_value}${o.target_unit ? ' ' + escapeHtml(o.target_unit) : ''}</span>
-          <span>Esperado a hoy: ${o.progressive_target != null ? o.progressive_target : '—'}</span>
-        </div>
-      </div>
-    `;
-      }).join('');
+    // =====================================================================
+    // Métricas (antes Tendencia)
+    // =====================================================================
+    async function loadTendencia(month) {
+      const body = document.getElementById('metricsBody');
+      body.innerHTML = '<div class="card-panel"><div class="loading-state">Calculando…</div></div>';
+      let data;
+      try { data = await api(`/api/personal-objectives/metricas?month=${encodeURIComponent(month)}`); } catch (err) { body.innerHTML = `<div class="card-panel"><div class="error-msg" role="alert">${escapeHtml(err.message)}</div></div>`; return; }
+      renderMetrics(data);
+    }
+    function renderMetrics(data) {
+      const body = document.getElementById('metricsBody');
+      const sups = data.by_supervisor;
+      const cards = sups.length ? `<div class="mx-cards">${sups.map((s, i) => `
+        <article class="mx-card">
+          <div class="mx-card-top">${avatarHtml(s.supervisor_name, s.supervisor_id)}<div style="min-width:0;"><strong>${escapeHtml(s.supervisor_name)}</strong><span>${s.objectives.length} ${s.objectives.length === 1 ? 'objetivo' : 'objetivos'}</span></div><span class="mx-rank" aria-label="Puesto ${i + 1}">${i + 1}º</span></div>
+          <div class="mx-pct">${s.avg_progress}<small>%</small></div>
+          <div class="mx-meter" role="progressbar" aria-valuenow="${s.avg_progress}" aria-valuemin="0" aria-valuemax="100" aria-label="Promedio de aporte ${s.avg_progress}%"><span style="width:${s.avg_progress}%"></span></div>
+          <div class="mx-days">${s.days_expected ? `Cargó <b>${s.days_loaded}</b> de <b>${s.days_expected}</b> días` : 'Sin días exigibles en el mes'}${s.missing_days.length ? `, le faltaron ${s.missing_days.length}` : ''}</div>
+          <details><summary>Ver detalle</summary>
+            ${s.objectives.map((o) => `<div class="mx-obj"><span>${escapeHtml(o.title)} <span class="muted" style="font-size:11px;">${escapeHtml(o.kind_label)}</span></span><span class="pct">${o.progress}%</span><small>${escapeHtml(o.detail)}</small>
+              ${o.missing_days && o.missing_days.length ? `<div class="mx-missing" aria-label="Días sin carga">${o.missing_days.map((d) => `<span>${escapeHtml(fmtDate(d).slice(0, 5))}</span>`).join('')}</div>` : ''}</div>`).join('')}
+          </details>
+        </article>`).join('')}</div>` : '<div class="card-panel"><div class="empty-state"><strong>No hay objetivos de supervisores en este mes</strong>Probá con otro mes.</div></div>';
 
-      // Ronda 20, punto 1/2: gráfico de los objetivos "Promedio diario" --
-      // SIN meta progresiva (el promedio no crece con los días, a
-      // diferencia del numérico de arriba), con los 4 niveles marcados.
-      const promoSection = document.getElementById('tendenciaPromedioSection');
-      if (promoSection) {
-        const promoList = document.getElementById('tendenciaPromedioList');
-        const promoEmpty = document.getElementById('tendenciaPromedioEmpty');
-        const promoObjs = data.promedio_objectives || [];
-        promoEmpty.style.display = promoObjs.length === 0 ? 'block' : 'none';
-        promoList.innerHTML = promoObjs.map((o) => {
-          const assigneeLabel = (o.assignees || []).map((a) => `${escapeHtml(a.name)} (${escapeHtml(ROLE_LABEL[a.role] || a.role)})`).join(', ') || '—';
-          return `
-        <div style="padding:12px 0; border-bottom:1px solid var(--border);">
-          <div style="display:flex; justify-content:space-between; align-items:baseline; gap:10px; flex-wrap:wrap;">
-            <strong>${escapeHtml(o.title)}</strong>
-            <span style="font-size:12px; color:var(--muted);">${assigneeLabel}</span>
-          </div>
-          <div style="display:flex; align-items:baseline; gap:10px; margin-top:6px; flex-wrap:wrap;">
-            <span style="font-size:20px; font-weight:700;">${o.daily_average != null ? formatArMoneyClient(o.daily_average) : '—'}</span>
-            ${goalStatusBadgeHtml(o.level_status)}
-            <span style="font-size:12px; color:var(--muted);">${o.days_loaded || 0} día(s) cargado(s)</span>
-          </div>
-          ${goalLevelsBarHtml(o.daily_average, { base: o.target_base, meta: o.target_value, buena: o.target_buena, destacada: o.target_destacada }, o.target_is_money)}
-          <div style="font-size:12px; color:var(--muted);">${(o.contributions || []).map((c) => `${escapeHtml(c.name)}: ${c.dias} día(s)`).join(' · ') || 'Nadie cargó ningún día todavía'}</div>
-        </div>
-      `;
-        }).join('');
-      }
+      // Gráfico 1: avance contra meta por objetivo (una serie, valor al final de cada barra).
+      const ov = data.overview;
+      const chart1 = ov.length ? `<section class="viz" aria-labelledby="vz1">
+        <h2 id="vz1">Avance contra meta por objetivo</h2>
+        <p class="sub">Porcentaje alcanzado de la meta de cada objetivo en ${escapeHtml(fmtMonthLong(data.month))}.</p>
+        ${ov.some((o) => o.expected_pct != null) ? '<div class="viz-legend"><span><i class="line"></i>Lo esperado a hoy (ritmo para llegar a la meta)</span></div>' : ''}
+        ${ov.map((o) => `<div class="hbar-row">
+            <span class="hbar-label">${escapeHtml(o.title)}<small>${escapeHtml(o.kind_label)}${o.level_status ? `, ${escapeHtml(o.level_status.label)}` : ''}</small></span>
+            <span class="hbar-track" tabindex="0" aria-label="${escapeHtml(o.title)}: ${o.pct}%${o.expected_pct != null ? `, esperado ${o.expected_pct}%` : ''}" title="${escapeHtml(o.title)}: ${o.pct}%${o.expected_pct != null ? ` (esperado a hoy ${o.expected_pct}%)` : ''}">
+              <span class="hbar-fill" style="width:${o.pct}%"></span>${o.expected_pct != null ? `<span class="hbar-expect" style="left:${o.expected_pct}%"></span>` : ''}</span>
+            <span class="hbar-val">${o.pct}%</span></div>`).join('')}
+      </section>` : '';
 
-      const supList = document.getElementById('tendenciaSupList');
-      const supEmpty = document.getElementById('tendenciaSupEmpty');
-      supEmpty.style.display = data.by_supervisor.length === 0 ? 'block' : 'none';
-      supList.innerHTML = data.by_supervisor.map((s) => `
-    <div style="padding:12px 0; border-bottom:1px solid var(--border);">
-      <div style="display:flex; justify-content:space-between; align-items:baseline;">
-        <strong>${escapeHtml(s.supervisor_name)}</strong>
-        <span style="font-size:12px; color:var(--muted);">Promedio: ${s.avg_progress}%</span>
-      </div>
-      ${s.objectives.map((ob) => `
-        <div style="margin-top:8px;">
-          <div class="progress-label"><span>${escapeHtml(ob.title)} (${ob.obj_type === 'list' ? 'Lista de ítems' : ob.obj_type === 'promedio_diario' ? 'Promedio diario' : 'Numérico diario'})</span><span>${ob.progress}%</span></div>
-          <div class="task-progress"><div class="fill ${progressColor(ob.progress)}" style="width:${ob.progress}%"></div></div>
-        </div>
-      `).join('')}
-    </div>
-  `).join('');
+      // Gráfico 2: comparación entre supervisores, por objetivo (filas rotuladas
+      // con el nombre: no depende del color para identificar a nadie).
+      const objIds = [...new Set(sups.flatMap((s) => s.objectives.map((o) => o.id)))];
+      const chart2 = sups.length > 1 && objIds.length ? `<section class="viz" aria-labelledby="vz2">
+        <h2 id="vz2">Comparación entre supervisores</h2>
+        <p class="sub">Aporte individual de cada supervisor en cada objetivo compartido.</p>
+        ${objIds.map((id) => {
+          const title = (ov.find((o) => o.id === id) || {}).title || '';
+          const rows = sups.map((s) => ({ s, o: s.objectives.find((x) => x.id === id) })).filter((r) => r.o).sort((a, b) => b.o.progress - a.o.progress);
+          return `<div style="margin:6px 0 14px;"><div style="font-weight:700; margin-bottom:4px;">${escapeHtml(title)}</div>
+            ${rows.map(({ s, o }) => `<div class="hbar-row"><span class="hbar-label">${escapeHtml(s.supervisor_name)}</span><span class="hbar-track" tabindex="0" title="${escapeHtml(s.supervisor_name)}: ${o.progress}%. ${escapeHtml(o.detail)}" aria-label="${escapeHtml(s.supervisor_name)}: ${o.progress}%"><span class="hbar-fill" style="width:${o.progress}%"></span></span><span class="hbar-val">${o.progress}%</span></div>`).join('')}</div>`;
+        }).join('')}
+        <details class="mx-table-toggle"><summary style="cursor:pointer; font-weight:700; color:var(--link);">Ver como tabla</summary>
+          <div class="table-scroll" style="margin-top:8px;"><table class="list-table table-sticky-first"><thead><tr><th>Supervisor</th>${objIds.map((id) => `<th class="num">${escapeHtml((ov.find((o) => o.id === id) || {}).title || '')}</th>`).join('')}<th class="num">Promedio</th><th class="num">Días cargados</th></tr></thead>
+          <tbody>${sups.map((s) => `<tr><td>${escapeHtml(s.supervisor_name)}</td>${objIds.map((id) => { const o = s.objectives.find((x) => x.id === id); return `<td class="num">${o ? `${o.progress}%` : '—'}</td>`; }).join('')}<td class="num"><b>${s.avg_progress}%</b></td><td class="num">${s.days_loaded} de ${s.days_expected}</td></tr>`).join('')}</tbody></table></div>
+        </details>
+      </section>` : '';
+      body.innerHTML = cards + chart1 + chart2 + `<p class="note">Cómo se calcula: observaciones diarias y Percap, días que cargó cada uno sobre los días del mes ya transcurridos dentro del período; numéricos, lo que sumó cada uno sobre su parte de la meta (meta dividida por la cantidad de personas asignadas); listas, ítems que tildó cada uno sobre el total. El promedio es el de sus objetivos.</p>`;
     }
   </script>
 </body>

@@ -131,7 +131,11 @@ function setSecurityHeaders(res) {
   res.setHeader(
     'Content-Security-Policy',
     "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; " +
-    "img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; " +
+    // Ronda 23, punto 4.1: 'blob:' en img-src permite previsualizar y
+    // comprimir en el navegador una foto recién elegida (URL.createObjectURL)
+    // sin convertirla antes a base64. Solo aplica a imágenes; blob: lo
+    // genera la propia página, no permite cargar nada de otro sitio.
+    "img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; " +
     "base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
   );
   if (process.env.NODE_ENV === 'production') {

@@ -329,9 +329,9 @@ async function fetchObjetivosSheets(user, { from, to, statuses }) {
   // (pedido explícito). "Tipo" se suma porque ahora hay 3 tipos posibles.
   const objRows = [['ID', 'Título', 'Descripción', 'Tipo', 'Asignado a', 'Asignado por', 'Fecha inicio', 'Fecha fin', 'Link externo',
     'Subtareas hechas', 'Subtareas total', 'Observaciones/valores diarios cargados', 'Progreso (%)', 'Estado (estimado)',
-    'Meta base', 'Meta', 'Meta buena', 'Meta destacada', 'Promedio diario actual', 'Estado (meta)']];
+    'Meta base', 'Meta', 'Meta buena', 'Meta destacada', 'Percap actual (último valor)', 'Estado (meta)']];
   const today = new Date().toISOString().slice(0, 10);
-  const OBJ_TYPE_LABEL = { numeric: 'Numérico diario', list: 'Lista', promedio_diario: 'Promedio diario (percápita)' };
+  const OBJ_TYPE_LABEL = { numeric: 'Numérico diario', list: 'Lista', promedio_diario: 'Percap' };
   for (const o of objectives) {
     o.assigned_to_name = (objAssigneeNames.get(o.id) || []).join(', ');
     const subs = await db.all('SELECT completed FROM personal_objective_subtasks WHERE objective_id = ?', [o.id]);
@@ -346,10 +346,12 @@ async function fetchObjetivosSheets(user, { from, to, statuses }) {
     // garantiza en el origen).
     let daysLoadedCount, progress, dailyAverage = null;
     if (o.obj_type === 'promedio_diario') {
-      const dvRows = await db.all('SELECT value FROM personal_objective_daily_values WHERE objective_id = ?', [o.id]);
+      // Ronda 23, punto 4.2: el Percap vigente es el ÚLTIMO valor cargado
+      // (fecha más reciente), nunca un promedio.
+      const dvRows = await db.all('SELECT value, value_date FROM personal_objective_daily_values WHERE objective_id = ? ORDER BY value_date DESC', [o.id]);
       daysLoadedCount = dvRows.length;
       progress = totalDays > 0 ? Math.min(100, Math.round((daysLoadedCount / totalDays) * 100)) : 0;
-      dailyAverage = dvRows.length > 0 ? dvRows.reduce((acc, r) => acc + Number(r.value), 0) / dvRows.length : null;
+      dailyAverage = dvRows.length > 0 ? Number(dvRows[0].value) : null;
     } else {
       const checkinRows = await db.all('SELECT created_at FROM personal_objective_checkins WHERE objective_id = ?', [o.id]);
       const distinctDays = new Set(checkinRows.map((r) => toDayStr(r.created_at)));
@@ -468,6 +470,14 @@ const MODULES = {
     roles: roles.RUTINAS_MANAGE_INSTANCE_ROLES,
     label: 'Rutinas',
   },
+  // Ronda 23, punto 2: los reportes del Ranking salen de la pantalla de
+  // Ranking y se muestran acá, en la pestaña "Ranking". Tienen su propia
+  // vista (por persona, con el detalle de cada punto) y sus propios datos y
+  // exportación (/api/ranking/reportes y /api/ranking/reportes/export, que
+  // validan permisos por tipo de ranking y sucursal). Acá solo se habilita
+  // la pestaña, con los mismos roles de siempre: Supervisor, Gerente,
+  // Admin y Directora. Staff no entra.
+  ranking: { custom: true, roles: roles.RANKING_MANAGE_ROLES, label: 'Ranking' },
 };
 
 function readFilters(req) {
@@ -501,6 +511,7 @@ function register(router) {
     const mod = MODULES[req.query.module];
     if (!mod) { res.json({ error: 'Módulo de reporte inválido' }, 400); return; }
     if (mod.roles && !mod.roles.includes(user.role)) { res.json({ error: 'No tenés acceso a este reporte' }, 403); return; }
+    if (mod.custom) { res.json({ error: 'Este reporte se consulta desde su propia sección' }, 400); return; }
     const filters = readFilters(req);
     if (mod.multi) {
       const sheets = await mod.multi(user, filters);
@@ -518,6 +529,7 @@ function register(router) {
     const mod = MODULES[req.query.module];
     if (!mod) { res.json({ error: 'Módulo de reporte inválido' }, 400); return; }
     if (mod.roles && !mod.roles.includes(user.role)) { res.json({ error: 'No tenés acceso a este reporte' }, 403); return; }
+    if (mod.custom) { res.json({ error: 'Este reporte se exporta desde su propia sección' }, 400); return; }
     const filters = readFilters(req);
 
     let sheets;
