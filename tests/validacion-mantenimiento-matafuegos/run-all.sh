@@ -6,7 +6,7 @@ set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 OUT="$HERE/salida"
-PORT="${PORT:-3999}"
+export PORT="${PORT:-3999}"
 export BASE="http://localhost:$PORT"
 export OUT_DIR="$OUT"
 export PYTHONIOENCODING=utf-8
@@ -41,7 +41,8 @@ echo "== Servidor de prueba en $BASE"
 start_server server1.log
 
 {
-  echo "== API (58)";               node v_api.js
+  echo "== Vigencias por tipo (15)"; node v_rules.js
+  echo "== API (60)";               node v_api.js
   echo "== Avisos (7)";             node v_alerts.js
   echo "== Avisos por sucursal (2)"; node v_alerts_scope.js
   echo "== Navegador (22)";         python v_browser.py
@@ -63,5 +64,5 @@ echo
 echo "== Total"
 PASA=$(grep -c '^PASA' "$OUT/resultados.txt")
 FALLA=$(grep -c '^FALLA' "$OUT/resultados.txt")
-echo "PASA: $PASA | FALLA: $FALLA | (esperado: 94 PASA)"
+echo "PASA: $PASA | FALLA: $FALLA | (esperado: 111 PASA)"
 echo "Detalle: $OUT/resultados.txt"

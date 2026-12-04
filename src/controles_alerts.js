@@ -32,9 +32,9 @@ const roles = require('./roles');
 const R = require('./controles_rules');
 
 // Ronda 23, punto 3.2: tercer tipo de vencimiento, la vida útil desde la
-// fecha de fabricación (ABC/ABCK 20 años, BC 30 años; ver
-// controles_rules.fabricationExpiry). Mismo criterio de anticipación (un
-// mes) y mismo registro anti-duplicados.
+// fecha de fabricación (períodos por tipo en
+// controles_rules.FABRICATION_LIFE_YEARS). Mismo criterio de anticipación
+// (un mes) y mismo registro anti-duplicados.
 const KIND_LABEL = { carga: 'carga', ph: 'prueba hidráulica', fabricacion: 'vida útil por fabricación' };
 
 function fmtMonth(iso) {

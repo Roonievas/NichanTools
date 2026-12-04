@@ -17,7 +17,8 @@ persistan sí o sí en un hosting gratuito.
 Carga de observaciones sin foto y corrección de datos con historial (Gerente
 de Mantenimiento y Admin General), sucursal de trabajo fija al cargar,
 módulo renombrado a "Procedimientos y manuales", vencimiento de matafuegos
-por fecha de fabricación (IRAM 3517-2) con avisos automáticos, y tipos de
+por fecha de fabricación (ABC, ABCK, AK y K 20 años; BC y C3 30 años) con
+avisos automáticos, y tipos de
 matafuego ofrecidos: ABC, BC, A-B-C-K, AK y C3. Detalle en
 `INFORME_AJUSTES_MANTENIMIENTO_MATAFUEGOS.md`. Reglas de trabajo para Claude
 Code en `CLAUDE.md`.

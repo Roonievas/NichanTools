@@ -111,7 +111,7 @@ const base = { area: 'Lobby', description: 'Prueba validación', urgent: false, 
   const nInact2 = await mk('V-NEW-6A', '6A-40B-C', '2010-01');
   check('B-d2', 'Nuevo registro con 6A-40B-C es rechazado', nInact2.status === 400, `${nInact2.status} ${nInact2.body && nInact2.body.error}`);
 
-  const cases = [['V-ABC', 'ABC', '2007-01', '2027-01-01'], ['V-BC', 'BC', '2007-01', '2027-01-01'], ['V-ABCK', 'A-B-C-K', '2007-01', '2027-01-01'], ['V-AK', 'AK', '2007-01', '2027-01-01'], ['V-C3', 'C3', '1997-01', '2027-01-01'], ['V-BC97', 'BC', '1997-01', '2017-01-01'], ['V-C3B', 'C3', '2010-05', '2040-05-01'], ['V-SINFAB', 'ABC', null, null]];
+  const cases = [['V-ABC', 'ABC', '2007-01', '2027-01-01'], ['V-BC', 'BC', '2007-01', '2037-01-01'], ['V-ABCK', 'A-B-C-K', '2007-01', '2027-01-01'], ['V-AK', 'AK', '2007-01', '2027-01-01'], ['V-C3', 'C3', '1997-01', '2027-01-01'], ['V-BC97', 'BC', '1997-01', '2027-01-01'], ['V-ABC97', 'ABC', '1997-01', '2017-01-01'], ['V-C3B', 'C3', '2010-05', '2040-05-01'], ['V-SINFAB', 'ABC', null, null]];
   for (const [num, tipo, fab] of cases) {
     const x = await mk(num, tipo, fab);
     check('B-e', `Alta de ${num} (tipo ${tipo}) aceptada`, x.status === 200, `${x.status} ${x.body && x.body.error || ''}`);
@@ -124,10 +124,10 @@ const base = { area: 'Lobby', description: 'Prueba validación', urgent: false, 
     check('A3-a', `Venc. por fabricación ${num} (${tipo}, fab ${fab || '—'}) = ${exp || 'sin vencimiento'}`, r && (r.venc_fabricacion || null) === exp, r && { venc: r.venc_fabricacion, estado: r.estado_fabricacion });
   }
   check('A3-b', 'Estados: 2027-01 POR VENCER, 2017 VENCIDO, 2040 VIGENTE, sin fecha = null',
-    byNum['V-ABC'] && byNum['V-ABC'].estado_fabricacion === 'POR VENCER' && byNum['V-BC97'].estado_fabricacion === 'VENCIDO' && byNum['V-C3B'].estado_fabricacion === 'VIGENTE' && byNum['V-SINFAB'].estado_fabricacion === null,
-    ['V-ABC', 'V-BC97', 'V-C3B', 'V-SINFAB'].map((n) => byNum[n] && `${n}:${byNum[n].estado_fabricacion}`));
-  check('B-f', 'Históricos: B-C fab 2007 → 2027-01 (se reconoce); 6A-40B-C → sin vencimiento',
-    byNum['V-HIST2'] && byNum['V-HIST2'].venc_fabricacion === '2027-01-01' && byNum['V-HIST1'] && byNum['V-HIST1'].venc_fabricacion === null,
+    byNum['V-ABC'] && byNum['V-ABC'].estado_fabricacion === 'POR VENCER' && byNum['V-ABC97'].estado_fabricacion === 'VENCIDO' && byNum['V-C3B'].estado_fabricacion === 'VIGENTE' && byNum['V-SINFAB'].estado_fabricacion === null,
+    ['V-ABC', 'V-ABC97', 'V-C3B', 'V-SINFAB'].map((n) => byNum[n] && `${n}:${byNum[n].estado_fabricacion}`));
+  check('B-f', 'Históricos: B-C fab 2007 → 2037-01 (se reconoce como BC, 30 años); 6A-40B-C → sin vencimiento',
+    byNum['V-HIST2'] && byNum['V-HIST2'].venc_fabricacion === '2037-01-01' && byNum['V-HIST1'] && byNum['V-HIST1'].venc_fabricacion === null,
     { 'B-C': byNum['V-HIST2'] && byNum['V-HIST2'].venc_fabricacion, '6A-40B-C': byNum['V-HIST1'] && byNum['V-HIST1'].venc_fabricacion });
   const fpv = (await S.gerente_mantenimiento.get(`/api/controles/matafuegos?sucursal_id=${SUC}&estado_fabricacion=${encodeURIComponent('POR VENCER')}`)).body;
   const fpvRows = Array.isArray(fpv) ? fpv : (fpv.rows || fpv.items || []);

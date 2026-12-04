@@ -88,14 +88,17 @@ function expiryStatus(vencIso, today = todayAR()) {
   return 'VIGENTE';
 }
 
-// Ronda 23, punto 3.1 (valores corregidos después, según IRAM 3517-2):
-// vida útil del cilindro desde su FECHA DE FABRICACIÓN, según el tipo.
-//   ABC, BC, A-B-C-K y AK: 20 años · C3 (gas carbónico, CO2): 30 años.
+// Ronda 23, punto 3.1: vida útil del cilindro desde su FECHA DE
+// FABRICACIÓN, según el tipo. Valores vigentes (corrección de vigencias,
+// diciembre 2026):
+//   ABC: 20 años · ABCK (A-B-C-K): 20 años · BC: 30 años · C3: 30 años ·
+//   K: 20 años. AK conserva 20 años (valor aprobado en el pedido anterior;
+//   la corrección no lo menciona).
 // Coincidencia exacta del tipo ignorando guiones y espacios (así "B-C",
 // "ABC-K" o "A-K" de registros históricos también se reconocen). Un tipo
 // que no sea uno de estos (p.ej. "6A-40B-C") NO recibe un vencimiento
 // estimado: devuelve null.
-const FABRICATION_LIFE_YEARS = { ABC: 20, BC: 20, ABCK: 20, AK: 20, C3: 30 };
+const FABRICATION_LIFE_YEARS = { ABC: 20, ABCK: 20, BC: 30, C3: 30, K: 20, AK: 20 };
 function fabricationLifeYears(tipo) {
   const k = String(tipo || '').toUpperCase().replace(/[\s-]+/g, '');
   return FABRICATION_LIFE_YEARS[k] || null;

@@ -5,9 +5,11 @@ Ajustes posteriores a la Ronda 22 y a la Ronda 23 del equipo (Ranking, Objetivos
 - **Pedido A** — Mantenimiento, Procedimientos y manuales, vencimiento de matafuegos por fabricación.
 - **Pedido B** — Tipos de matafuego ofrecidos y vida útil según IRAM 3517-2.
 
+> **Actualización:** los períodos de vigencia del pedido B fueron corregidos después. Los valores vigentes están en la **sección 8 (Corrección de vigencias)**. Las secciones 2 a 6 describen la entrega original y se conservan como registro.
+
 En el código, los comentarios de estos cambios dicen "Ronda 23, punto 1.x / 2 / 3.x" (pedido A). La migración del pedido B se llama `ronda24_mf_tipo_opciones`. Ambos nombres se refieren a este documento.
 
-**Estado a la fecha de este informe:** implementado en el código de trabajo, **sin commitear**. Base de partida: commit `5427d4e`.
+**Estado:** pedidos A y B commiteados en `42d1cee`, `1cc6ca0` y `87efe64`, ya en `main`. La corrección de vigencias (sección 8) está en la rama `vigencias-matafuegos`, sin commitear.
 
 ---
 
@@ -322,4 +324,88 @@ Los scripts de las 94 pruebas se copiaron al repositorio en `tests/validacion-ma
 - **Avisos en Render:** el plan gratuito duerme el servidor, y el trabajo de avisos solo corre mientras está despierto (al arrancar y cada 6 h). Un aviso puede llegar con demora, pero no se pierde: se genera en la siguiente ejecución mientras siga "POR VENCER".
 - **Tipos sin vida útil:** los tipos numéricos históricos ("6A-40B-C", "4A-20B-C", etc.) no tienen vencimiento por fabricación. Falta definir si deben equipararse a ABC.
 - **Prueba hidráulica:** sus intervalos no se cambiaron (no se pidió).
-- **Pendiente de commit:** los cambios esperan la autorización del usuario.
+- **Pendiente de commit:** la corrección de vigencias (sección 8) espera la autorización del usuario.
+
+---
+
+## 8. Corrección de vigencias (diciembre 2026)
+
+### Pedido
+
+Corregir los períodos de vigencia desde la fecha de fabricación en Controles → Matafuegos. El pedido incluye estas condiciones:
+- mantener el aviso con un mes de anticipación;
+- no modificar fechas de fabricación ni datos históricos;
+- no duplicar notificaciones;
+- no estimar nada si falta la fecha de fabricación;
+- no tocar otras funciones del módulo.
+
+| Tipo | Vigencia desde fabricación | Antes |
+|---|---|---|
+| ABC | 20 años | 20 (sin cambio) |
+| ABCK (A-B-C-K) | 20 años | 20 (sin cambio) |
+| BC | **30 años** | 20 |
+| C3 | 30 años | 30 (sin cambio) |
+| K | **20 años** | no estaba |
+| AK | 20 años | 20, se conserva (ver más abajo) |
+
+### Qué se cambió
+
+- **`src/controles_rules.js`:** la tabla `FABRICATION_LIFE_YEARS` pasa a ser `{ ABC: 20, ABCK: 20, BC: 30, C3: 30, K: 20, AK: 20 }`. Es la única configuración de vigencias de la app: el listado, el filtro, la ficha, la exportación y los avisos usan esa tabla. Se actualizó su comentario.
+- **`src/controles_alerts.js`:** solo el comentario, que repetía valores viejos y ahora remite a la tabla. La lógica no cambió.
+
+**Lo que no hizo falta cambiar:**
+- **Registros existentes:** el vencimiento por fabricación **no se guarda** en la base; se calcula cada vez a partir de la fecha de fabricación y el tipo. Todos los equipos muestran el valor corregido sin migraciones ni cambios de datos. Las fechas de fabricación no se tocan.
+- **Aviso con un mes de anticipación:** se mantiene igual ("POR VENCER" = vence dentro de los próximos 30 días).
+- **Lista de tipos ofrecidos:** no se modificó (ABC, BC, A-B-C-K, AK, C3).
+
+### Decisiones a confirmar
+
+- **AK:** la tabla nueva no menciona AK, que es uno de los tipos que se ofrecen al cargar. Se le mantuvieron los 20 años aprobados en el pedido B. Quitarlo dejaría sin vencimiento a todos los equipos AK. Si "K" en la tabla nueva era otra forma de nombrar AK, el resultado es el mismo (20 años).
+- **K:** se agregó a la tabla de vigencias, pero **no** a la lista de tipos que se ofrecen al cargar, porque el pedido limita el cambio a las vigencias. Hoy solo aplica a equipos que ya tengan cargado el tipo "K". Para poder elegir "K" al cargar, Gerencia de Mantenimiento puede agregarlo desde "Listas y configuración", o se puede hacer como un cambio aparte.
+
+### Notificaciones con la corrección
+
+Se probó la transición con la regla anterior (BC 20 años), que es la que estaba desplegada:
+1. Se levantó el código del commit `87efe64` y se generaron los avisos con esa regla.
+2. Sobre la misma base se ejecutó la regla corregida, dos veces.
+
+| Equipo (fabricación) | Con la regla anterior | Con la corregida |
+|---|---|---|
+| ABC 01/2007 | Avisado (vence 01/2027) | No se vuelve a avisar (sin duplicado) |
+| C3 01/1997 | Avisado (vence 01/2027) | No se vuelve a avisar (sin duplicado) |
+| BC 01/1997 | Vencido en 2017, sin aviso | Vence 01/2027 → **un aviso nuevo**, una sola vez |
+| BC 01/2007 | Avisado por error (01/2027) | Vigente hasta 01/2037: sin aviso nuevo. Se avisará cuando falte un mes. |
+| BC sin fecha de fabricación | Sin aviso | Sin aviso (no se estima) |
+
+- No hubo registros duplicados.
+- La segunda ejecución no generó nada.
+- Las fechas de fabricación quedaron iguales.
+
+**Pendiente: avisos ya enviados con el valor viejo.** Si en producción la regla anterior llegó a avisar algún BC (solo pudo pasar con BC fabricados en 01/2007), esa notificación **sigue en la bandeja** con la fecha equivocada. No se borró ni se modificó, porque son datos históricos. La pantalla de Controles ya muestra el vencimiento correcto. Si hace falta, se puede enviar una aclaración o retirar esos avisos, como un cambio aparte. No pude revisar la base de producción para saber si ocurrió.
+
+### Pruebas — 111 de 111 aprobadas (04/12/2026, SQLite)
+
+`tests/validacion-mantenimiento-matafuegos/run-all.sh` sobre una base nueva:
+
+| Conjunto | Pruebas | Resultado |
+|---|---|---|
+| `v_rules.js` (nuevo): vigencia de cada tipo y variante de escritura (ABC, ABCK, A-B-C-K, ABC-K, BC, B-C, C3, K, AK, A-K), sin vigencia definida, sin fecha, umbral de 30 días | 15 | 15 aprobadas |
+| `v_api.js` | 60 | 60 aprobadas |
+| `v_alerts.js` | 7 | 7 aprobadas |
+| `v_alerts_scope.js` | 2 | 2 aprobadas |
+| `v_browser.py` | 22 | 22 aprobadas |
+| `v_mobile.py` | 3 | 3 aprobadas |
+| Reinicio y migración | 2 | 2 aprobadas |
+
+**Ajustes de las pruebas existentes a los valores nuevos:**
+- Los BC de 2007 ahora esperan vencer en 2037.
+- El BC de 1997 ahora espera vencer en 01/2027 y recibir aviso.
+- Para seguir probando el estado "VENCIDO" se agregó un ABC de 1997, que vence en 2017. Por eso `v_api.js` pasó de 58 a 60 pruebas.
+- El filtro "POR VENCER" ahora espera 5 equipos, no 6.
+
+**Corrección de `run-all.sh`:** al correrlo por primera vez apareció un error propio del script. No pasaba el puerto al servidor, que arrancaba en el 3000 en lugar del 3999. Se corrigió.
+
+**No probado:**
+- Postgres.
+- La base real de producción.
+- "K" al cargar desde pantalla (no está en la lista de tipos ofrecidos); se probó solo sobre la regla.

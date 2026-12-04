@@ -62,7 +62,7 @@ with sync_playwright() as p:
     page.goto(BASE + '/controles.html?control=matafuegos&sucursal_id=1&estado_fabricacion=' + 'POR%20VENCER'); page.wait_for_load_state('networkidle'); page.wait_for_timeout(700)
     nums = page.locator('#ctlTable tbody tr').count()
     txt = page.locator('#ctlTable tbody').inner_text()
-    check('A3-o', 'Enlace del aviso (filtro POR VENCER de fabricación) muestra solo esos equipos', nums == 6 and 'V-BC97' not in txt and 'V-C3B' not in txt, f'filas={nums}')
+    check('A3-o', 'Enlace del aviso (filtro POR VENCER de fabricación) muestra solo esos equipos', nums == 5 and 'V-BC97' in txt and 'V-ABC97' not in txt and 'V-C3B' not in txt and 'V-BC\t' not in txt, f'filas={nums}')
     # Pedido 4 en pantalla (gestión)
     page.goto(BASE + '/controles.html?control=matafuegos'); page.wait_for_load_state('networkidle'); page.wait_for_timeout(600)
     page.click('#rondaBtn'); page.wait_for_timeout(500)

@@ -14,14 +14,14 @@ const check = (id, desc, ok, detail) => { out.push(ok); console.log(`${ok ? 'PAS
   const r2 = await alerts.runExpiryAlerts();
   const fab = await db.all(`SELECT e.numero, a.venc, a.notification_id FROM ctl_expiry_alerts a JOIN ctl_extinguishers e ON e.id = a.extinguisher_id WHERE a.kind = 'fabricacion' ORDER BY e.numero`);
   const nums = fab.map((x) => x.numero);
-  check('A3-d', 'Aviso por fabricación para los que vencen en 01/2027 (incluye B-C histórico)', JSON.stringify(nums) === JSON.stringify(['V-ABC', 'V-ABCK', 'V-AK', 'V-BC', 'V-C3', 'V-HIST2']), nums);
-  check('A3-e', 'Sin aviso por fabricación: vencido (V-BC97), vigente (V-C3B), sin fecha (V-SINFAB), tipo sin vida útil (V-HIST1)',
-    !nums.some((n) => ['V-BC97', 'V-C3B', 'V-SINFAB', 'V-HIST1'].includes(n)), nums);
+  check('A3-d', 'Aviso por fabricación para los que vencen en 01/2027 (incluye BC fabricado en 1997, 30 años)', JSON.stringify(nums) === JSON.stringify(['V-ABC', 'V-ABCK', 'V-AK', 'V-BC97', 'V-C3']), nums);
+  check('A3-e', 'Sin aviso por fabricación: vencido (V-ABC97), vigentes (V-C3B; BC y B-C de 2007 que vencen en 2037), sin fecha (V-SINFAB), tipo sin vida útil (V-HIST1)',
+    !nums.some((n) => ['V-ABC97', 'V-C3B', 'V-BC', 'V-HIST2', 'V-SINFAB', 'V-HIST1'].includes(n)), nums);
   const dupRows = await db.all("SELECT extinguisher_id, kind, venc, COUNT(*) c FROM ctl_expiry_alerts GROUP BY extinguisher_id, kind, venc HAVING COUNT(*) > 1");
   check('A3-f', 'Sin duplicados en el registro de avisos', dupRows.length === 0, dupRows);
   check('A3-g', 'Segunda ejecución no genera avisos nuevos', r2.notifications === 0 && r2.pending === 0, { primera: r1, segunda: r2 });
   const notifIds = [...new Set(fab.map((x) => x.notification_id))];
-  check('A3-h', 'Agrupado: una sola notificación para los 6 (misma sucursal, mismo mes)', notifIds.length === 1 && notifIds[0], notifIds);
+  check('A3-h', 'Agrupado: una sola notificación para los 5 (misma sucursal, mismo mes)', notifIds.length === 1 && notifIds[0], notifIds);
   const n = notifIds[0] ? await db.get('SELECT title, body, category, link_url FROM notifications WHERE id = ?', [notifIds[0]]) : null;
   check('A3-i', 'Texto del aviso: título con "vida útil por fabricación", detalle con tipo y fecha de fabricación', n && /vida útil por fabricación/.test(n.title) && /tipo ABC, fabricado 01\/2007/.test(n.body) && n.category === 'vencimientos',
     n && { title: n.title, body: n.body.split('\n')[0], link: n.link_url });
