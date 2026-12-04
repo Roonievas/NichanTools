@@ -182,6 +182,25 @@ async function importarCatalogo(req, user, aoa, nombre) {
   };
 }
 
+// Agrega un costo al historial con la regla de setCost() de la versión
+// anterior: si ya hay un costo activo con la misma fecha y el mismo valor,
+// no se duplica ({igual: true}); si hay uno activo con la misma fecha y
+// otro valor, queda anulado (sigue en el historial) y se agrega el nuevo.
+async function agregarCosto(tx, userId, now, codigo, costo, desde) {
+  const activos = await tx.all('SELECT id, costo FROM conc_costos WHERE codigo = ? AND vigente_desde = ? AND anulado = 0', [codigo, desde]);
+  const igual = activos.find((e) => Number(e.costo) === Number(costo));
+  if (igual) return { igual: true, id: Number(igual.id), anulados: 0 };
+  for (const e of activos) {
+    await tx.run(
+      'UPDATE conc_costos SET anulado = 1, anulado_at = ?, motivo = ?, updated_by = ?, updated_at = ? WHERE id = ?',
+      [now, 'reemplazado por un costo nuevo con la misma fecha', userId, now, e.id]);
+  }
+  const ins = await tx.run(
+    'INSERT INTO conc_costos (codigo, costo, vigente_desde, created_by, created_at) VALUES (?, ?, ?, ?, ?)',
+    [codigo, Number(costo), desde, userId, now]);
+  return { igual: false, id: Number(ins.lastInsertRowid), anulados: activos.length };
+}
+
 // Planilla de costos: agrega costos al historial (nada se borra). Igual que
 // setCost() de la versión anterior: si ya hay un costo activo con la misma
 // fecha y el mismo valor, no se duplica; si el valor es otro, el anterior
@@ -207,17 +226,9 @@ async function importarCostos(req, user, aoa, nombre) {
           unidades++;
         }
       }
-      const activos = await tx.all('SELECT id, costo FROM conc_costos WHERE codigo = ? AND vigente_desde = ? AND anulado = 0', [x.c, desde]);
-      if (activos.some((e) => Number(e.costo) === Number(x.costo))) { iguales++; continue; }
-      for (const e of activos) {
-        await tx.run(
-          `UPDATE conc_costos SET anulado = 1, anulado_at = ?, motivo = ?, updated_by = ?, updated_at = ? WHERE id = ?`,
-          [now, 'reemplazado por un costo nuevo con la misma fecha', user.id, now, e.id]);
-        anulados++;
-      }
-      await tx.run(
-        'INSERT INTO conc_costos (codigo, costo, vigente_desde, created_by, created_at) VALUES (?, ?, ?, ?, ?)',
-        [x.c, Number(x.costo), desde, user.id, now]);
+      const r = await agregarCosto(tx, user.id, now, x.c, x.costo, desde);
+      if (r.igual) { iguales++; continue; }
+      anulados += r.anulados;
       agregados++;
     }
     return { agregados, iguales, anulados, unidades };
@@ -241,6 +252,181 @@ function leerVentas(aoa, nombre) {
     tipo: 'ventas', archivo: nombre, rows: v.rows, entradas: v.entradas,
     mensaje: `${nombre}: ventas leídas (${v.rows.length} renglones). Indicá el período para guardarlas.`,
   };
+}
+
+// =====================================================================
+// Ronda C3: validaciones comunes
+// =====================================================================
+
+// AAAA-MM-DD de un día que existe.
+function isoDate(s) {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(s + 'T00:00:00Z');
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+
+function idParam(req) {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) fail('Id inválido');
+  return id;
+}
+
+// Número finito, o null si viene vacío. Rechaza textos no numéricos y
+// booleanos (no se adivina qué quiso decir).
+function numOrNull(v, campo) {
+  if (v === null || v === undefined || v === '') return null;
+  if (typeof v === 'boolean') fail(`${campo}: tiene que ser un número`);
+  const n = Number(v);
+  if (!Number.isFinite(n)) fail(`${campo}: tiene que ser un número`);
+  return n;
+}
+
+function textoOpcional(v, max, campo) {
+  if (v === null || v === undefined) return null;
+  if (typeof v !== 'string') fail(`${campo}: tiene que ser texto`);
+  const t = v.trim();
+  if (t.length > max) fail(`${campo}: máximo ${max} caracteres`);
+  return t || null;
+}
+
+// Sucursal habilitada para Concesiones (tiene código de reporte).
+async function sucursalHabilitada(id) {
+  const n = Number(id);
+  if (!Number.isInteger(n) || n <= 0) fail('La sucursal es obligatoria');
+  const s = await db.get(`
+    SELECT s.id, s.name, c.codigo FROM sucursales s JOIN conc_sucursal_codigos c ON c.sucursal_id = s.id
+     WHERE s.id = ? AND s.is_system = 0`, [n]);
+  if (!s) fail('Sucursal inválida o sin código de reporte');
+  return s;
+}
+
+async function productoExistente(codigo) {
+  const c = typeof codigo === 'string' || typeof codigo === 'number' ? String(codigo).trim() : '';
+  if (!c) fail('Falta el código del ítem');
+  const p = await db.get('SELECT codigo, descripcion, unidad FROM conc_productos WHERE codigo = ?', [c]);
+  if (!p) fail(`El ítem ${c} no está en el catálogo`, 404);
+  return p;
+}
+
+const MSG_FECHA_COSTO = 'Revisá la fecha: tiene que ser una fecha completa entre 2020 y los próximos 60 días.';
+
+// Renglones de ventas tal como los devuelve L.parseVentas (o la copia del
+// sistema anterior): {c, d, q, pu, v, mg}.
+function validarRenglonesVentas(rows) {
+  if (!Array.isArray(rows) || !rows.length) fail('Las ventas no tienen renglones');
+  if (rows.length > 5000) fail('Demasiados renglones de ventas (máximo 5000)');
+  return rows.map((r, i) => {
+    if (!r || typeof r !== 'object') fail(`Renglón ${i + 1} de ventas inválido`);
+    const c = typeof r.c === 'string' || typeof r.c === 'number' ? String(r.c).trim() : '';
+    if (!c) fail(`Renglón ${i + 1} de ventas sin código`);
+    return {
+      c,
+      d: typeof r.d === 'string' ? r.d.trim() : '',
+      q: numOrNull(r.q, `Renglón ${i + 1}: cantidad`) ?? 0,
+      pu: numOrNull(r.pu, `Renglón ${i + 1}: precio unitario`) ?? 0,
+      v: numOrNull(r.v, `Renglón ${i + 1}: valor`) ?? 0,
+      mg: numOrNull(r.mg, `Renglón ${i + 1}: margen`),
+    };
+  });
+}
+
+// =====================================================================
+// Papelera: eliminar = guardar la fila completa en conc_papelera + borrarla,
+// en la misma transacción. Restaurar = reinsertarla tal cual (mismo id y
+// mismas columnas) y marcar la entrada como restaurada.
+// =====================================================================
+const PAPELERA = {
+  conc_costos: { pk: 'id', label: 'costo', cols: ['id', 'codigo', 'costo', 'vigente_desde', 'anulado', 'anulado_at', 'motivo', 'original_json', 'created_by', 'created_at', 'updated_by', 'updated_at'] },
+  conc_conteos: { pk: 'id', label: 'conteo', cols: ['id', 'sucursal_id', 'fecha', 'responsable', 'archivo', 'items_json', 'reemplazado', 'reemplazado_por', 'created_by', 'created_at', 'updated_by', 'updated_at'] },
+  conc_ventas: { pk: 'id', label: 'ventas', cols: ['id', 'sucursal_id', 'desde', 'hasta', 'archivo', 'items_json', 'entradas_json', 'excluida', 'reemplazado', 'created_by', 'created_at', 'updated_by', 'updated_at'] },
+  conc_ajustes: { pk: 'id', label: 'ajuste', cols: ['id', 'sucursal_id', 'fecha', 'codigo', 'descripcion', 'conteo', 'stock', 'dif_reporte', 'valor', 'anterior', 'motivo', 'created_by', 'created_at'] },
+  conc_sucursal_codigos: { pk: 'codigo', label: 'código de sucursal', cols: ['codigo', 'sucursal_id', 'created_by', 'created_at', 'updated_by', 'updated_at'] },
+  // Línea de receta: no es una fila propia, es un elemento de comps_json.
+  conc_recetas_linea: { label: 'línea de receta' },
+};
+const RUTA_A_TABLA = { costos: 'conc_costos', conteos: 'conc_conteos', ventas: 'conc_ventas', ajustes: 'conc_ajustes' };
+
+async function guardarEnPapelera(tx, tabla, registroId, registro, userId, now) {
+  const ins = await tx.run(
+    'INSERT INTO conc_papelera (tabla, registro_id, registro_json, eliminado_por, eliminado_at) VALUES (?, ?, ?, ?, ?)',
+    [tabla, String(registroId), JSON.stringify(registro), userId, now]);
+  return Number(ins.lastInsertRowid);
+}
+
+async function moverAPapelera(tx, tabla, pkValue, userId, now) {
+  const def = PAPELERA[tabla];
+  const row = await tx.get(`SELECT * FROM ${tabla} WHERE ${def.pk} = ?`, [pkValue]);
+  if (!row) return null;
+  const registro = {};
+  for (const c of def.cols) registro[c] = row[c] === undefined ? null : row[c];
+  const papeleraId = await guardarEnPapelera(tx, tabla, pkValue, registro, userId, now);
+  await tx.run(`DELETE FROM ${tabla} WHERE ${def.pk} = ?`, [pkValue]);
+  return { papeleraId, registro };
+}
+
+function esErrorDeClaveForanea(e) {
+  const msg = String((e && e.message) || '');
+  return !!(e && (e.code === '23503' || /FOREIGN KEY constraint failed/i.test(msg) || /violates foreign key/i.test(msg)));
+}
+
+// Chequeos antes de restaurar, para no dejar datos inconsistentes (p. ej.
+// dos conteos vigentes del mismo día). Tira ValidationError 409.
+async function chequearRestauracion(tx, tabla, reg) {
+  const def = PAPELERA[tabla];
+  if (await tx.get(`SELECT 1 FROM ${tabla} WHERE ${def.pk} = ?`, [reg[def.pk]])) {
+    fail(`Ese ${def.label} ya existe; no hace falta restaurarlo.`, 409);
+  }
+  if (tabla === 'conc_conteos' && !Number(reg.reemplazado)
+    && await tx.get('SELECT 1 FROM conc_conteos WHERE sucursal_id = ? AND fecha = ? AND reemplazado = 0', [reg.sucursal_id, reg.fecha])) {
+    fail(`Ya hay otro conteo vigente del ${fechaCorta(reg.fecha)} en esa sucursal. Eliminá ese primero si querés recuperar este.`, 409);
+  }
+  if (tabla === 'conc_ventas' && !Number(reg.reemplazado)
+    && await tx.get('SELECT 1 FROM conc_ventas WHERE sucursal_id = ? AND desde = ? AND hasta = ? AND reemplazado = 0', [reg.sucursal_id, reg.desde, reg.hasta])) {
+    fail(`Ya hay otras ventas cargadas del ${fechaCorta(reg.desde)} al ${fechaCorta(reg.hasta)} en esa sucursal. Eliminá esas primero si querés recuperar estas.`, 409);
+  }
+  if (tabla === 'conc_sucursal_codigos') {
+    const otro = await tx.get('SELECT codigo FROM conc_sucursal_codigos WHERE sucursal_id = ?', [reg.sucursal_id]);
+    if (otro) fail(`Esa sucursal ya tiene el código ${otro.codigo}.`, 409);
+  }
+}
+
+async function restaurarDePapelera(tx, entrada, userId, now) {
+  const reg = parseJson(entrada.registro_json, null);
+  if (!reg) fail('La entrada de la papelera está dañada', 500);
+  if (entrada.tabla === 'conc_recetas_linea') {
+    const receta = await tx.get('SELECT comps_json FROM conc_recetas WHERE producto = ?', [reg.producto]);
+    const comps = receta ? parseJson(receta.comps_json, []) : [];
+    if (comps.some((k) => k.c === reg.c)) fail(`La receta de ${reg.producto} ya tiene ese insumo.`, 409);
+    comps.push({ c: reg.c, q: reg.q === undefined ? null : reg.q });
+    if (receta) {
+      await tx.run('UPDATE conc_recetas SET comps_json = ?, updated_by = ?, updated_at = ? WHERE producto = ?', [JSON.stringify(comps), userId, now, reg.producto]);
+    } else {
+      await tx.run('INSERT INTO conc_recetas (producto, comps_json, revisada, created_by, created_at) VALUES (?, ?, 1, ?, ?)', [reg.producto, JSON.stringify(comps), userId, now]);
+    }
+    return reg;
+  }
+  const def = PAPELERA[entrada.tabla];
+  if (!def || !def.cols) fail('Tipo de registro desconocido en la papelera', 500);
+  await chequearRestauracion(tx, entrada.tabla, reg);
+  const cols = def.cols.filter((c) => Object.prototype.hasOwnProperty.call(reg, c));
+  await tx.run(
+    `INSERT INTO ${entrada.tabla} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,
+    cols.map((c) => reg[c]));
+  return reg;
+}
+
+// Texto corto para listar una entrada de la papelera.
+function resumenPapelera(tabla, reg, sucName) {
+  const suc = (id) => sucName.get(Number(id)) || `sucursal #${id}`;
+  switch (tabla) {
+    case 'conc_costos': return `Costo de ${reg.codigo}: ${reg.costo} desde ${fechaCorta(reg.vigente_desde)}${Number(reg.anulado) ? ' (anulado)' : ''}`;
+    case 'conc_conteos': return `Conteo de ${suc(reg.sucursal_id)} del ${fechaCorta(reg.fecha)} (${parseJson(reg.items_json, []).length} ítems)${Number(reg.reemplazado) ? ' · reemplazado' : ''}`;
+    case 'conc_ventas': return `Ventas de ${suc(reg.sucursal_id)} del ${fechaCorta(reg.desde)} al ${fechaCorta(reg.hasta)}${Number(reg.reemplazado) ? ' · reemplazadas' : ''}`;
+    case 'conc_ajustes': return `Ajuste de ${suc(reg.sucursal_id)} del ${fechaCorta(reg.fecha)} · ${reg.codigo} ${reg.descripcion || ''} → ${reg.valor === null ? 'valor del reporte' : reg.valor}`;
+    case 'conc_sucursal_codigos': return `Código ${reg.codigo} → ${suc(reg.sucursal_id)}`;
+    case 'conc_recetas_linea': return `Receta de ${reg.producto}: ${reg.c} × ${reg.q === null || reg.q === undefined ? 'sin cantidad' : reg.q}`;
+    default: return tabla;
+  }
 }
 
 function register(router) {
@@ -294,13 +480,454 @@ function register(router) {
         FROM conc_costos ORDER BY codigo, vigente_desde, id`);
     const recetas = await db.all('SELECT producto, comps_json, revisada FROM conc_recetas ORDER BY producto');
 
+    // Ronda C3: todas las sucursales (para asociar códigos de reporte en
+    // "Cómo se calcula").
+    const disponibles = await db.all('SELECT id, name FROM sucursales WHERE is_system = 0 ORDER BY display_order, name');
+
     res.json({
       sucursales: sucursales.map((s) => ({ id: s.id, name: s.name, codigo: s.codigo, display_order: s.display_order })),
+      sucursales_disponibles: disponibles,
       modo: parseJson(modoRow && modoRow.valor_json, 'sumar'),
       productos,
       costos: costos.map((c) => ({ ...c, anulado: !!Number(c.anulado), original: parseJson(c.original_json, null), original_json: undefined })),
       recetas: recetas.map((r) => ({ producto: r.producto, comps: parseJson(r.comps_json, []), revisada: !!Number(r.revisada) })),
     });
+  }));
+
+  // ---------------- Datos del período ----------------
+  // Conteos vigentes del período + el último conteo anterior al período de
+  // cada sucursal (lo necesita el modo "variación"; viene con anterior:true),
+  // ventas que se superponen con el período y ajustes (todo el historial)
+  // desde el primer conteo devuelto. Sin sucursal_id = todas. Sin desde/hasta
+  // = sin límite por ese lado.
+  router.get('/api/concesiones/datos', handle(async (req, res) => {
+    const user = requireRole(req, res, CONC);
+    if (!user) return;
+    const q = req.query || {};
+    let sid = null;
+    if (q.sucursal_id) {
+      sid = Number(q.sucursal_id);
+      if (!Number.isInteger(sid) || sid <= 0 || !(await db.get('SELECT 1 FROM sucursales WHERE id = ? AND is_system = 0', [sid]))) fail('Sucursal inválida');
+    }
+    const desde = q.desde || null;
+    const hasta = q.hasta || null;
+    if (desde && !isoDate(desde)) fail('La fecha "desde" no es válida (AAAA-MM-DD)');
+    if (hasta && !isoDate(hasta)) fail('La fecha "hasta" no es válida (AAAA-MM-DD)');
+    if (desde && hasta && desde > hasta) fail('"Desde" tiene que ser anterior o igual a "hasta"');
+
+    const conteoCols = `c.id, c.sucursal_id, c.fecha, c.responsable, c.archivo, c.items_json, c.created_at, u.name AS created_by_name
+      FROM conc_conteos c LEFT JOIN users u ON u.id = c.created_by`;
+    const w = ['c.reemplazado = 0'];
+    const p = [];
+    if (sid) { w.push('c.sucursal_id = ?'); p.push(sid); }
+    if (desde) { w.push('c.fecha >= ?'); p.push(desde); }
+    if (hasta) { w.push('c.fecha <= ?'); p.push(hasta); }
+    const conteos = await db.all(`SELECT ${conteoCols} WHERE ${w.join(' AND ')} ORDER BY c.sucursal_id, c.fecha`, p);
+    let anteriores = [];
+    if (desde) {
+      anteriores = await db.all(`SELECT ${conteoCols}
+        WHERE c.reemplazado = 0 AND c.fecha < ?${sid ? ' AND c.sucursal_id = ?' : ''}
+          AND c.fecha = (SELECT MAX(c2.fecha) FROM conc_conteos c2 WHERE c2.sucursal_id = c.sucursal_id AND c2.reemplazado = 0 AND c2.fecha < ?)
+        ORDER BY c.sucursal_id`, sid ? [desde, sid, desde] : [desde, desde]);
+    }
+
+    const wv = ['v.reemplazado = 0'];
+    const pv = [];
+    if (sid) { wv.push('v.sucursal_id = ?'); pv.push(sid); }
+    if (desde) { wv.push('v.hasta >= ?'); pv.push(desde); }
+    if (hasta) { wv.push('v.desde <= ?'); pv.push(hasta); }
+    const ventas = await db.all(`
+      SELECT v.id, v.sucursal_id, v.desde, v.hasta, v.archivo, v.items_json, v.entradas_json, v.excluida, v.created_at, u.name AS created_by_name
+        FROM conc_ventas v LEFT JOIN users u ON u.id = v.created_by
+       WHERE ${wv.join(' AND ')} ORDER BY v.sucursal_id, v.desde, v.id`, pv);
+
+    const desdeAjustes = anteriores.reduce((min, c) => (min === null || c.fecha < min ? c.fecha : min), desde);
+    const wa = [];
+    const pa = [];
+    if (sid) { wa.push('a.sucursal_id = ?'); pa.push(sid); }
+    if (desdeAjustes) { wa.push('a.fecha >= ?'); pa.push(desdeAjustes); }
+    if (hasta) { wa.push('a.fecha <= ?'); pa.push(hasta); }
+    const ajustes = await db.all(`
+      SELECT a.id, a.sucursal_id, a.fecha, a.codigo, a.descripcion, a.conteo, a.stock, a.dif_reporte, a.valor, a.anterior, a.motivo,
+             a.created_at, u.name AS created_by_name
+        FROM conc_ajustes a LEFT JOIN users u ON u.id = a.created_by
+       ${wa.length ? 'WHERE ' + wa.join(' AND ') : ''} ORDER BY a.id`, pa);
+
+    const conteoOut = (c, anterior) => ({
+      id: c.id, sucursal_id: c.sucursal_id, fecha: c.fecha, responsable: c.responsable, archivo: c.archivo,
+      rows: parseJson(c.items_json, []), anterior, created_at: c.created_at, created_by_name: c.created_by_name,
+    });
+    res.json({
+      sucursal_id: sid, desde, hasta,
+      conteos: [...anteriores.map((c) => conteoOut(c, true)), ...conteos.map((c) => conteoOut(c, false))],
+      ventas: ventas.map((v) => ({
+        id: v.id, sucursal_id: v.sucursal_id, desde: v.desde, hasta: v.hasta, archivo: v.archivo,
+        rows: parseJson(v.items_json, []), entradas: parseJson(v.entradas_json, null), excluida: !!Number(v.excluida),
+        created_at: v.created_at, created_by_name: v.created_by_name,
+      })),
+      ajustes,
+    });
+  }));
+
+  // ---------------- Ventas ----------------
+  // Guarda las ventas leídas por /importar con su período y sucursal. Si ya
+  // había ventas de la misma sucursal y el mismo período, quedan marcadas
+  // como reemplazadas (no se borran).
+  router.post('/api/concesiones/ventas', handle(async (req, res) => {
+    const user = requireRole(req, res, CONC);
+    if (!user) return;
+    const b = req.body || {};
+    const suc = await sucursalHabilitada(b.sucursal_id);
+    if (!isoDate(b.desde) || !isoDate(b.hasta)) fail('Indicá el período completo (desde y hasta).');
+    if (b.desde > b.hasta) fail('Revisá las fechas: "desde" tiene que ser anterior a "hasta".');
+    const rows = validarRenglonesVentas(b.rows);
+    let entradas = null;
+    if (b.entradas !== null && b.entradas !== undefined) {
+      if (typeof b.entradas !== 'object') fail('Entradas inválidas');
+      entradas = { q: numOrNull(b.entradas.q, 'Entradas: cantidad'), v: numOrNull(b.entradas.v, 'Entradas: valor') };
+    }
+    const archivo = textoOpcional(b.archivo, 255, 'Archivo');
+    const now = nowIso();
+    const out = await db.transaction(async (tx) => {
+      const prev = await tx.all('SELECT id FROM conc_ventas WHERE sucursal_id = ? AND desde = ? AND hasta = ? AND reemplazado = 0', [suc.id, b.desde, b.hasta]);
+      for (const x of prev) await tx.run('UPDATE conc_ventas SET reemplazado = 1, updated_by = ?, updated_at = ? WHERE id = ?', [user.id, now, x.id]);
+      const ins = await tx.run(
+        `INSERT INTO conc_ventas (sucursal_id, desde, hasta, archivo, items_json, entradas_json, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [suc.id, b.desde, b.hasta, archivo, JSON.stringify(rows), entradas ? JSON.stringify(entradas) : null, user.id, now]);
+      return { id: Number(ins.lastInsertRowid), reemplazadas: prev.map((x) => Number(x.id)) };
+    });
+    await audit.log(req, {
+      action: 'conc_ventas_guardar', targetType: 'conc_ventas', targetId: out.id,
+      detail: `${suc.name} ${b.desde} a ${b.hasta}: ${rows.length} renglones${out.reemplazadas.length ? `, reemplazó #${out.reemplazadas.join(', #')}` : ''}`,
+    });
+    res.json({ ok: true, ...out, mensaje: 'Ventas guardadas' + (out.reemplazadas.length ? ' (reemplazaron a las del mismo período)' : '') });
+  }));
+
+  // Excluir / volver a incluir unas ventas en el cálculo.
+  router.patch('/api/concesiones/ventas/:id', handle(async (req, res) => {
+    const user = requireRole(req, res, CONC);
+    if (!user) return;
+    const id = idParam(req);
+    const b = req.body || {};
+    if (typeof b.excluida !== 'boolean') fail('Indicá excluida: true o false');
+    const row = await db.get('SELECT id FROM conc_ventas WHERE id = ?', [id]);
+    if (!row) fail('No existen esas ventas', 404);
+    await db.run('UPDATE conc_ventas SET excluida = ?, updated_by = ?, updated_at = ? WHERE id = ?', [b.excluida ? 1 : 0, user.id, nowIso(), id]);
+    await audit.log(req, { action: b.excluida ? 'conc_ventas_excluir' : 'conc_ventas_incluir', targetType: 'conc_ventas', targetId: id });
+    res.json({ ok: true, mensaje: b.excluida ? 'Ventas excluidas del cálculo' : 'Ventas incluidas' });
+  }));
+
+  // ---------------- Costos ----------------
+  router.post('/api/concesiones/costos', handle(async (req, res) => {
+    const user = requireRole(req, res, CONC);
+    if (!user) return;
+    const b = req.body || {};
+    const prod = await productoExistente(b.codigo);
+    const costo = numOrNull(b.costo, 'Costo');
+    if (costo === null || costo < 0) fail('Escribí un costo válido.');
+    if (!fechaCostoValida(b.vigente_desde, todayAR())) fail(MSG_FECHA_COSTO);
+    const now = nowIso();
+    const r = await db.transaction((tx) => agregarCosto(tx, user.id, now, prod.codigo, costo, b.vigente_desde));
+    if (!r.igual) {
+      await audit.log(req, {
+        action: 'conc_costo_agregar', targetType: 'conc_costos', targetId: r.id,
+        detail: `${prod.codigo}: ${costo} desde ${b.vigente_desde}${r.anulados ? ` (anuló ${r.anulados} con la misma fecha)` : ''}`,
+      });
+    }
+    res.json({ ok: true, ...r, mensaje: r.igual ? 'Ese costo ya estaba cargado con esa fecha' : `Costo guardado desde el ${fechaCorta(b.vigente_desde)}` });
+  }));
+
+  // Corregir ({costo, vigente_desde}: guarda el valor original la primera
+  // vez) o anular/reactivar ({anulado: true|false, motivo?}).
+  router.patch('/api/concesiones/costos/:id', handle(async (req, res) => {
+    const user = requireRole(req, res, CONC);
+    if (!user) return;
+    const id = idParam(req);
+    const b = req.body || {};
+    const row = await db.get('SELECT * FROM conc_costos WHERE id = ?', [id]);
+    if (!row) fail('No existe ese costo', 404);
+    const now = nowIso();
+    const corrige = b.costo !== undefined || b.vigente_desde !== undefined;
+    const anula = b.anulado !== undefined;
+    if (corrige === anula) fail('Indicá una corrección (costo y fecha) o anulado: true/false, no las dos cosas.');
+
+    if (corrige) {
+      const costo = numOrNull(b.costo, 'Costo');
+      if (costo === null || costo < 0) fail('Escribí un costo válido.');
+      if (!fechaCostoValida(b.vigente_desde, todayAR())) fail(MSG_FECHA_COSTO);
+      const original = row.original_json || JSON.stringify({ desde: row.vigente_desde, costo: row.costo });
+      await db.run(
+        'UPDATE conc_costos SET costo = ?, vigente_desde = ?, original_json = ?, updated_by = ?, updated_at = ? WHERE id = ?',
+        [costo, b.vigente_desde, original, user.id, now, id]);
+      await audit.log(req, {
+        action: 'conc_costo_corregir', targetType: 'conc_costos', targetId: id,
+        detail: `${row.codigo}: ${row.costo} desde ${row.vigente_desde} → ${costo} desde ${b.vigente_desde}`,
+      });
+      res.json({ ok: true, mensaje: 'Corrección guardada' });
+      return;
+    }
+
+    if (typeof b.anulado !== 'boolean') fail('Indicá anulado: true o false');
+    if (b.anulado) {
+      const motivo = textoOpcional(b.motivo, 300, 'Motivo');
+      await db.run('UPDATE conc_costos SET anulado = 1, anulado_at = ?, motivo = ?, updated_by = ?, updated_at = ? WHERE id = ?',
+        [now, motivo, user.id, now, id]);
+    } else {
+      // Un costo que vino anulado por fecha inválida del sistema anterior
+      // (vigente_desde puesto en 2020-01-01) no se puede reactivar sin antes
+      // corregirle la fecha: si no, regiría desde una fecha inventada.
+      if (/^fecha inválida/i.test(row.motivo || '') && !row.original_json) {
+        fail('Ese costo tenía una fecha inválida: corregí la fecha antes de reactivarlo.');
+      }
+      await db.run('UPDATE conc_costos SET anulado = 0, anulado_at = NULL, motivo = NULL, updated_by = ?, updated_at = ? WHERE id = ?',
+        [user.id, now, id]);
+    }
+    await audit.log(req, {
+      action: b.anulado ? 'conc_costo_anular' : 'conc_costo_reactivar', targetType: 'conc_costos', targetId: id,
+      detail: `${row.codigo}: ${row.costo} desde ${row.vigente_desde}${row.motivo && !b.anulado ? ` (motivo anterior: ${row.motivo})` : ''}`,
+    });
+    res.json({ ok: true, mensaje: b.anulado ? 'Costo anulado: queda en el historial pero no se usa' : 'Costo reactivado' });
+  }));
+
+  // Unidad de un ítem (u, kg, lt...).
+  router.patch('/api/concesiones/productos/:codigo', handle(async (req, res) => {
+    const user = requireRole(req, res, CONC);
+    if (!user) return;
+    const prod = await productoExistente(req.params.codigo);
+    const unidad = textoOpcional((req.body || {}).unidad, 20, 'Unidad');
+    await db.run('UPDATE conc_productos SET unidad = ?, updated_by = ?, updated_at = ? WHERE codigo = ?', [unidad, user.id, nowIso(), prod.codigo]);
+    await audit.log(req, { action: 'conc_producto_unidad', targetType: 'conc_productos', detail: `${prod.codigo}: "${prod.unidad || ''}" → "${unidad || ''}"` });
+    res.json({ ok: true, unidad });
+  }));
+
+  // ---------------- Recetas ----------------
+  // Guarda la receta completa de un producto: { comps: [{c, q}], revisada }.
+  // Una línea vacía ({c:''}) se permite (es la que se agrega antes de elegir
+  // el insumo). Los insumos que estaban y ya no están pasan a la papelera,
+  // uno por línea, y se pueden restaurar.
+  router.put('/api/concesiones/recetas/:producto', handle(async (req, res) => {
+    const user = requireRole(req, res, CONC);
+    if (!user) return;
+    const prod = await productoExistente(req.params.producto);
+    const b = req.body || {};
+    if (!Array.isArray(b.comps)) fail('La receta tiene que traer la lista de insumos (comps)');
+    if (b.comps.length > 100) fail('Demasiados insumos en la receta');
+    if (b.revisada !== undefined && typeof b.revisada !== 'boolean') fail('revisada tiene que ser true o false');
+    const vistos = new Set();
+    const comps = [];
+    for (const [i, k] of b.comps.entries()) {
+      if (!k || typeof k !== 'object') fail(`Línea ${i + 1} de la receta inválida`);
+      const c = typeof k.c === 'string' || typeof k.c === 'number' ? String(k.c).trim() : '';
+      const q = numOrNull(k.q, `Línea ${i + 1}: cantidad`);
+      if (q !== null && q < 0) fail(`Línea ${i + 1}: la cantidad no puede ser negativa`);
+      if (c) {
+        if (c === prod.codigo) fail('Un producto no puede ser insumo de sí mismo');
+        if (vistos.has(c)) fail(`El insumo ${c} está repetido en la receta`);
+        vistos.add(c);
+        if (!(await db.get('SELECT 1 FROM conc_productos WHERE codigo = ?', [c]))) fail(`El insumo ${c} no está en el catálogo`);
+      }
+      comps.push({ c, q });
+    }
+    const now = nowIso();
+    const out = await db.transaction(async (tx) => {
+      const actual = await tx.get('SELECT comps_json, revisada FROM conc_recetas WHERE producto = ?', [prod.codigo]);
+      const antes = actual ? parseJson(actual.comps_json, []) : [];
+      const quitadas = antes.filter((k) => k && k.c && !vistos.has(k.c));
+      for (const k of quitadas) {
+        await guardarEnPapelera(tx, 'conc_recetas_linea', prod.codigo, { producto: prod.codigo, c: k.c, q: k.q === undefined ? null : k.q }, user.id, now);
+      }
+      const revisada = b.revisada !== undefined ? b.revisada : (actual ? !!Number(actual.revisada) : true);
+      if (actual) {
+        await tx.run('UPDATE conc_recetas SET comps_json = ?, revisada = ?, updated_by = ?, updated_at = ? WHERE producto = ?',
+          [JSON.stringify(comps), revisada ? 1 : 0, user.id, now, prod.codigo]);
+      } else {
+        await tx.run('INSERT INTO conc_recetas (producto, comps_json, revisada, created_by, created_at) VALUES (?, ?, ?, ?, ?)',
+          [prod.codigo, JSON.stringify(comps), revisada ? 1 : 0, user.id, now]);
+      }
+      return { revisada, quitadas: quitadas.length };
+    });
+    await audit.log(req, {
+      action: 'conc_receta_guardar', targetType: 'conc_recetas',
+      detail: `${prod.codigo}: ${comps.filter((k) => k.c).length} insumo(s)${out.quitadas ? `, ${out.quitadas} quitado(s) a la papelera` : ''}${out.revisada ? '' : ', sin revisar'}`,
+    });
+    res.json({ ok: true, producto: prod.codigo, comps, ...out });
+  }));
+
+  // ---------------- Ajustes de diferencias diarias ----------------
+  // Siempre un registro nuevo (nunca se modifica el reporte ni un ajuste
+  // anterior). valor: número = nueva diferencia; null = volver al valor del
+  // reporte. Justificación obligatoria de al menos 10 caracteres.
+  router.post('/api/concesiones/ajustes', handle(async (req, res) => {
+    const user = requireRole(req, res, CONC);
+    if (!user) return;
+    const b = req.body || {};
+    const sid = Number(b.sucursal_id);
+    if (!Number.isInteger(sid) || sid <= 0) fail('La sucursal es obligatoria');
+    if (!isoDate(b.fecha)) fail('La fecha no es válida');
+    const codigo = typeof b.codigo === 'string' || typeof b.codigo === 'number' ? String(b.codigo).trim() : '';
+    if (!codigo) fail('Falta el código del ítem');
+    const motivo = typeof b.motivo === 'string' ? b.motivo.trim() : '';
+    if (motivo.length < 10) fail('Escribí una justificación de al menos 10 caracteres que explique el motivo.');
+    if (motivo.length > 1000) fail('La justificación es demasiado larga (máximo 1000 caracteres).');
+    if (!('valor' in b)) fail('Indicá la nueva diferencia (o null para volver al valor del reporte).');
+    const revert = b.valor === null;
+    const valor = revert ? null : numOrNull(b.valor, 'Nueva diferencia');
+    if (!revert && valor === null) fail('Escribí la nueva diferencia como número (negativo si es faltante).');
+
+    const conteo = await db.get('SELECT id, items_json FROM conc_conteos WHERE sucursal_id = ? AND fecha = ? AND reemplazado = 0', [sid, b.fecha]);
+    if (!conteo) fail('No hay un conteo de esa sucursal en esa fecha', 404);
+    const r = parseJson(conteo.items_json, []).find((x) => x.c === codigo);
+    if (!r) fail(`El conteo de ese día no tiene el ítem ${codigo}`);
+    const last = await db.get('SELECT valor FROM conc_ajustes WHERE sucursal_id = ? AND fecha = ? AND codigo = ? ORDER BY id DESC LIMIT 1', [sid, b.fecha, codigo]);
+    const anterior = last ? (last.valor === null || last.valor === undefined ? null : Number(last.valor)) : null;
+    if (revert && anterior === null) fail('Esa diferencia no está ajustada: ya tiene el valor del reporte.');
+    const prod = await db.get('SELECT descripcion FROM conc_productos WHERE codigo = ?', [codigo]);
+    const now = nowIso();
+    const ins = await db.run(
+      `INSERT INTO conc_ajustes (sucursal_id, fecha, codigo, descripcion, conteo, stock, dif_reporte, valor, anterior, motivo, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [sid, b.fecha, codigo, (prod && prod.descripcion) || r.d || null, r.conteo, r.stock, r.dif, valor, anterior, motivo, user.id, now]);
+    const id = Number(ins.lastInsertRowid);
+    await audit.log(req, {
+      action: 'conc_ajuste', targetType: 'conc_ajustes', targetId: id,
+      detail: `sucursal #${sid} ${b.fecha} ${codigo}: ${anterior === null ? 'reporte' : anterior} → ${revert ? 'valor del reporte' : valor}. ${motivo}`,
+    });
+    res.json({ ok: true, id, anterior, valor, mensaje: revert ? 'Volvió al valor del reporte' : 'Ajuste guardado' });
+  }));
+
+  // ---------------- Configuración ----------------
+  router.put('/api/concesiones/config/modo', handle(async (req, res) => {
+    const user = requireRole(req, res, CONC);
+    if (!user) return;
+    const modo = (req.body || {}).modo;
+    if (modo !== 'sumar' && modo !== 'variacion') fail('El modo tiene que ser "sumar" o "variacion"');
+    const now = nowIso();
+    const prev = await db.get("SELECT valor_json FROM conc_config WHERE clave = 'modo'");
+    if (prev) await db.run("UPDATE conc_config SET valor_json = ?, updated_by = ?, updated_at = ? WHERE clave = 'modo'", [JSON.stringify(modo), user.id, now]);
+    else await db.run("INSERT INTO conc_config (clave, valor_json, updated_by, updated_at) VALUES ('modo', ?, ?, ?)", [JSON.stringify(modo), user.id, now]);
+    await audit.log(req, { action: 'conc_config_modo', targetType: 'conc_config', detail: `${parseJson(prev && prev.valor_json, 'sumar')} → ${modo}` });
+    res.json({ ok: true, modo, mensaje: 'Método actualizado' });
+  }));
+
+  // Asociar un código de reporte (3 dígitos) a una sucursal.
+  router.put('/api/concesiones/sucursal-codigos/:codigo', handle(async (req, res) => {
+    const user = requireRole(req, res, CONC);
+    if (!user) return;
+    const raw = String(req.params.codigo || '').trim();
+    if (!/^\d{1,3}$/.test(raw)) fail('El código tiene que tener hasta 3 dígitos');
+    const codigo = raw.padStart(3, '0');
+    const sid = Number((req.body || {}).sucursal_id);
+    if (!Number.isInteger(sid) || sid <= 0) fail('La sucursal es obligatoria');
+    const suc = await db.get('SELECT id, name FROM sucursales WHERE id = ? AND is_system = 0', [sid]);
+    if (!suc) fail('Sucursal inválida');
+    const otro = await db.get('SELECT codigo FROM conc_sucursal_codigos WHERE sucursal_id = ? AND codigo <> ?', [sid, codigo]);
+    if (otro) fail(`${suc.name} ya tiene el código ${otro.codigo}. Quitale ese código primero.`);
+    const now = nowIso();
+    const actual = await db.get('SELECT sucursal_id FROM conc_sucursal_codigos WHERE codigo = ?', [codigo]);
+    if (actual) {
+      await db.run('UPDATE conc_sucursal_codigos SET sucursal_id = ?, updated_by = ?, updated_at = ? WHERE codigo = ?', [sid, user.id, now, codigo]);
+    } else {
+      await db.run('INSERT INTO conc_sucursal_codigos (codigo, sucursal_id, created_by, created_at) VALUES (?, ?, ?, ?)', [codigo, sid, user.id, now]);
+    }
+    await audit.log(req, {
+      action: 'conc_codigo_sucursal', targetType: 'conc_sucursal_codigos',
+      detail: `${codigo} → ${suc.name}${actual ? ` (antes sucursal #${actual.sucursal_id})` : ' (nuevo)'}`,
+    });
+    res.json({ ok: true, codigo, sucursal: suc });
+  }));
+
+  // Quitar un código de reporte (va a la papelera, se puede restaurar).
+  router.delete('/api/concesiones/sucursal-codigos/:codigo', handle(async (req, res) => {
+    const user = requireRole(req, res, CONC);
+    if (!user) return;
+    const raw = String(req.params.codigo || '').trim();
+    if (!/^\d{1,3}$/.test(raw)) fail('El código tiene que tener hasta 3 dígitos');
+    const codigo = raw.padStart(3, '0');
+    const out = await db.transaction((tx) => moverAPapelera(tx, 'conc_sucursal_codigos', codigo, user.id, nowIso()));
+    if (!out) fail('Ese código no existe', 404);
+    await audit.log(req, { action: 'conc_eliminar', targetType: 'conc_sucursal_codigos', detail: `código ${codigo} (papelera #${out.papeleraId})` });
+    res.json({ ok: true, papelera_id: out.papeleraId, mensaje: 'Código quitado (está en la papelera)' });
+  }));
+
+  // ---------------- Papelera ----------------
+  // Eliminar costos, conteos, ventas o ajustes: pasan a la papelera.
+  for (const [ruta, tabla] of Object.entries(RUTA_A_TABLA)) {
+    router.delete(`/api/concesiones/${ruta}/:id`, handle(async (req, res) => {
+      const user = requireRole(req, res, CONC);
+      if (!user) return;
+      const id = idParam(req);
+      const out = await db.transaction((tx) => moverAPapelera(tx, tabla, id, user.id, nowIso()));
+      if (!out) fail(`No existe ese ${PAPELERA[tabla].label}`, 404);
+      await audit.log(req, { action: 'conc_eliminar', targetType: tabla, targetId: id, detail: `papelera #${out.papeleraId}` });
+      res.json({ ok: true, papelera_id: out.papeleraId, mensaje: `Se movió a la papelera: se puede restaurar.` });
+    }));
+  }
+
+  // Lista: ?estado=pendientes (por defecto) | restaurados | todos; ?tabla=.
+  router.get('/api/concesiones/papelera', handle(async (req, res) => {
+    const user = requireRole(req, res, CONC);
+    if (!user) return;
+    const q = req.query || {};
+    const w = [];
+    const p = [];
+    const estado = q.estado || 'pendientes';
+    if (estado === 'pendientes') w.push('pa.restaurado_at IS NULL');
+    else if (estado === 'restaurados') w.push('pa.restaurado_at IS NOT NULL');
+    else if (estado !== 'todos') fail('estado tiene que ser pendientes, restaurados o todos');
+    if (q.tabla) {
+      if (!PAPELERA[q.tabla]) fail('Tabla desconocida');
+      w.push('pa.tabla = ?'); p.push(q.tabla);
+    }
+    const rows = await db.all(`
+      SELECT pa.id, pa.tabla, pa.registro_id, pa.registro_json, pa.eliminado_at, pa.restaurado_at,
+             ue.name AS eliminado_por_name, ur.name AS restaurado_por_name
+        FROM conc_papelera pa
+        LEFT JOIN users ue ON ue.id = pa.eliminado_por
+        LEFT JOIN users ur ON ur.id = pa.restaurado_por
+       ${w.length ? 'WHERE ' + w.join(' AND ') : ''}
+       ORDER BY pa.eliminado_at DESC, pa.id DESC LIMIT 500`, p);
+    const sucName = new Map((await db.all('SELECT id, name FROM sucursales')).map((s) => [Number(s.id), s.name]));
+    res.json({
+      items: rows.map((r) => {
+        const registro = parseJson(r.registro_json, null);
+        return {
+          id: r.id, tabla: r.tabla, tipo: (PAPELERA[r.tabla] || {}).label || r.tabla, registro_id: r.registro_id,
+          resumen: registro ? resumenPapelera(r.tabla, registro, sucName) : '(registro dañado)',
+          registro, eliminado_at: r.eliminado_at, eliminado_por_name: r.eliminado_por_name,
+          restaurado_at: r.restaurado_at, restaurado_por_name: r.restaurado_por_name,
+        };
+      }),
+    });
+  }));
+
+  router.post('/api/concesiones/papelera/:id/restaurar', handle(async (req, res) => {
+    const user = requireRole(req, res, CONC);
+    if (!user) return;
+    const id = idParam(req);
+    const now = nowIso();
+    let reg;
+    let entrada;
+    try {
+      ({ reg, entrada } = await db.transaction(async (tx) => {
+        const e = await tx.get('SELECT * FROM conc_papelera WHERE id = ?', [id]);
+        if (!e) fail('No existe esa entrada de la papelera', 404);
+        if (e.restaurado_at) fail('Eso ya se restauró', 409);
+        const r = await restaurarDePapelera(tx, e, user.id, now);
+        await tx.run('UPDATE conc_papelera SET restaurado_por = ?, restaurado_at = ? WHERE id = ?', [user.id, now, id]);
+        return { reg: r, entrada: e };
+      }));
+    } catch (e) {
+      if (esErrorDeClaveForanea(e)) fail('No se puede restaurar: la sucursal o el usuario al que pertenecía ya no existen.', 409);
+      if (isUniqueViolation(e)) fail('No se puede restaurar: ya existe un registro igual vigente.', 409);
+      throw e;
+    }
+    const conId = (PAPELERA[entrada.tabla] || {}).pk === 'id';
+    await audit.log(req, {
+      action: 'conc_restaurar', targetType: entrada.tabla, targetId: conId ? Number(entrada.registro_id) : null,
+      detail: `papelera #${id}${conId ? '' : ` (${entrada.registro_id})`}`,
+    });
+    res.json({ ok: true, tabla: entrada.tabla, registro: reg, mensaje: 'Restaurado' });
   }));
 }
 
