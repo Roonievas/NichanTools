@@ -9,66 +9,20 @@
 <body>
 <div class="topbar" id="topbar"></div>
 <div class="container">
-  <!-- Módulo Concesiones (docs/concesiones/PLAN.md), Ronda C1: solo la
-       estructura. Una página con 6 vistas según ?vista= (mismo mecanismo que
-       Mantenimiento). El contenido de cada vista se arma en la Ronda C4.
-       Acceso: CONC_ROLES (Admin General y Directora); el backend valida igual. -->
+  <!-- Módulo Concesiones (docs/concesiones/PLAN.md). Una página con 6 vistas
+       según ?vista= (mismo mecanismo que Mantenimiento). Comportamiento
+       tomado de la versión anterior (docs/concesiones/origen/index.html),
+       sobre la API /api/concesiones. Acceso: CONC_ROLES; el backend valida
+       igual en cada llamada. -->
   <h1>Concesiones</h1>
   <nav class="tabs" id="concTabs" aria-label="Vistas de Concesiones"></nav>
-  <section id="concView" aria-live="polite"></section>
+  <section id="concView" aria-live="polite"><div class="loading-state">Cargando…</div></section>
 </div>
+<input type="file" id="ccFileIn" multiple accept=".xls,.xlsx" hidden />
 <script src="/js/api.js"></script>
 <script src="/js/roles.js"></script>
-<script>
-const CONC_VISTAS = [
-  { key: 'resumen', label: 'Resumen' },
-  { key: 'diarias', label: 'Diferencias diarias' },
-  { key: 'importar', label: 'Importar reportes' },
-  { key: 'costos', label: 'Costos' },
-  { key: 'recetas', label: 'Recetas' },
-  { key: 'metodo', label: 'Cómo se calcula' },
-];
-
-// Vista pedida en la URL; si falta o no existe, Resumen. Se fija en la URL
-// (sin recargar) antes de dibujar el menú, para que se marque solo el ítem
-// correcto del grupo Concesiones.
-function currentVista() {
-  const params = new URLSearchParams(window.location.search);
-  const wanted = params.get('vista');
-  const vista = CONC_VISTAS.find((v) => v.key === wanted) || CONC_VISTAS[0];
-  if (wanted !== vista.key) {
-    params.set('vista', vista.key);
-    history.replaceState(null, '', `${window.location.pathname}?${params.toString()}`);
-  }
-  return vista;
-}
-
-function renderConcTabs(active) {
-  document.getElementById('concTabs').innerHTML = CONC_VISTAS.map((v) => {
-    const on = v.key === active.key;
-    return `<a href="/concesiones.html?vista=${v.key}"${on ? ' class="active" aria-current="page"' : ''}>${escapeHtml(v.label)}</a>`;
-  }).join('');
-}
-
-function renderConcView(vista) {
-  document.getElementById('concView').innerHTML = `
-    <div class="empty-state">
-      <strong>${escapeHtml(vista.label)}</strong>
-      Esta vista está en preparación.
-    </div>`;
-}
-
-(async () => {
-  const user = await requireSession();
-  if (!user) return;
-  if (!CONC_ROLES.includes(user.role)) { window.location.href = roleHome(user.role); return; }
-  const vista = currentVista();
-  document.title = `${vista.label} · Concesiones · Cine Gestión`;
-  document.body.classList.add('ready');
-  renderTopbar(user, '/concesiones.html');
-  renderConcTabs(vista);
-  renderConcView(vista);
-})();
-</script>
+<script src="/js/ui-kit.js"></script>
+<script src="/js/concesiones-calculo.js"></script>
+<script src="/js/concesiones.js"></script>
 </body>
 </html>

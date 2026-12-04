@@ -569,6 +569,46 @@ function register(router) {
     });
   }));
 
+  // ---------------- Lo cargado (Ronda C4) ----------------
+  // Lista liviana para las pantallas: conteos vigentes SIN el detalle de
+  // ítems (solo cantidades), los códigos que se contaron alguna vez (ítems
+  // que necesitan costo) y las ventas vigentes con sus renglones (son pocas:
+  // una por semana o mes; las usan el listado de Importar y el costo sugerido
+  // de Costos).
+  router.get('/api/concesiones/cargas', handle(async (req, res) => {
+    const user = requireRole(req, res, CONC);
+    if (!user) return;
+    const conteos = await db.all(`
+      SELECT c.id, c.sucursal_id, c.fecha, c.responsable, c.archivo, c.items_json, c.created_at, u.name AS created_by_name
+        FROM conc_conteos c LEFT JOIN users u ON u.id = c.created_by
+       WHERE c.reemplazado = 0 ORDER BY c.sucursal_id, c.fecha`);
+    const contados = new Map();
+    const conteosOut = conteos.map((c) => {
+      const rows = parseJson(c.items_json, []);
+      for (const r of rows) if (r && r.c && !contados.has(r.c)) contados.set(r.c, r.d || '');
+      return {
+        id: c.id, sucursal_id: c.sucursal_id, fecha: c.fecha, responsable: c.responsable, archivo: c.archivo,
+        items: rows.length,
+        con_diferencia: rows.filter((r) => r.conteo !== null && r.conteo !== undefined && r.dif).length,
+        sin_contar: rows.filter((r) => r.conteo === null || r.conteo === undefined).length,
+        created_at: c.created_at, created_by_name: c.created_by_name,
+      };
+    });
+    const ventas = await db.all(`
+      SELECT v.id, v.sucursal_id, v.desde, v.hasta, v.archivo, v.items_json, v.entradas_json, v.excluida, v.created_at, u.name AS created_by_name
+        FROM conc_ventas v LEFT JOIN users u ON u.id = v.created_by
+       WHERE v.reemplazado = 0 ORDER BY v.desde DESC, v.id DESC`);
+    res.json({
+      conteos: conteosOut,
+      contados: [...contados.entries()].map(([c, d]) => ({ c, d })),
+      ventas: ventas.map((v) => ({
+        id: v.id, sucursal_id: v.sucursal_id, desde: v.desde, hasta: v.hasta, archivo: v.archivo,
+        rows: parseJson(v.items_json, []), entradas: parseJson(v.entradas_json, null), excluida: !!Number(v.excluida),
+        created_at: v.created_at, created_by_name: v.created_by_name,
+      })),
+    });
+  }));
+
   // ---------------- Ventas ----------------
   // Guarda las ventas leídas por /importar con su período y sucursal. Si ya
   // había ventas de la misma sucursal y el mismo período, quedan marcadas
