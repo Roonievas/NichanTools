@@ -160,7 +160,13 @@ function parseDataValidations(xml) {
 }
 
 function readWorkbook(filePath) {
-  const zip = readZipEntries(fs.readFileSync(filePath));
+  return readWorkbookBuffer(fs.readFileSync(filePath));
+}
+
+// Módulo Concesiones (Ronda C2): mismo lector a partir del contenido en
+// memoria (archivo subido por la API), sin pasar por el disco.
+function readWorkbookBuffer(buf) {
+  const zip = readZipEntries(buf);
   const shared = [];
   const sst = zip.read('xl/sharedStrings.xml');
   if (sst) for (const m of sst.matchAll(/<si>([\s\S]*?)<\/si>/g)) shared.push(richText(m[1]));
@@ -184,4 +190,4 @@ function readWorkbook(filePath) {
   return { sheets };
 }
 
-module.exports = { readWorkbook, serialToIso };
+module.exports = { readWorkbook, readWorkbookBuffer, serialToIso };
