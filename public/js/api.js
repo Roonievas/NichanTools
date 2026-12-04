@@ -952,6 +952,8 @@ const NAV_ICONS = {
   doc: '<path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"/>',
   gear: '<path d="M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   projector: '<path d="M3 9h13v8H3z"/><circle cx="7.5" cy="13" r="2"/><path d="M16 11l5-3v10l-5-3M12 13h1"/>',
+  // Módulo Concesiones: balde de pochoclo.
+  candy: '<path d="M5.5 9h13L17 21H7z"/><path d="M10 9l.5 12M14 9l-.5 12"/><path d="M6.5 9a2 2 0 0 1 1.8-3.2 2.4 2.4 0 0 1 3.7-1.6 2.4 2.4 0 0 1 3.7 1.6A2 2 0 0 1 17.5 9"/>',
   chevron: '<path d="M9 6l6 6-6 6"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
 };
@@ -977,6 +979,16 @@ function navDefinition() {
       { label: 'Tareas', href: '/mantenimiento.html', roles: MAINT_NAV_ROLES },
       { label: 'Evaluaciones', href: '/mantenimiento.html?vista=evaluaciones', roles: MAINT_MANAGE_ROLES },
       { label: 'Controles', href: '/controles.html', roles: CONTROLES_VIEW_ROLES },
+    ] },
+    // Módulo Concesiones (docs/concesiones/PLAN.md): una sola página con 6
+    // vistas según ?vista= (mismo mecanismo que Mantenimiento).
+    { label: 'Concesiones', icon: 'candy', children: [
+      { label: 'Resumen', href: '/concesiones.html?vista=resumen', roles: CONC_ROLES },
+      { label: 'Diferencias diarias', href: '/concesiones.html?vista=diarias', roles: CONC_ROLES },
+      { label: 'Importar reportes', href: '/concesiones.html?vista=importar', roles: CONC_ROLES },
+      { label: 'Costos', href: '/concesiones.html?vista=costos', roles: CONC_ROLES },
+      { label: 'Recetas', href: '/concesiones.html?vista=recetas', roles: CONC_ROLES },
+      { label: 'Cómo se calcula', href: '/concesiones.html?vista=metodo', roles: CONC_ROLES },
     ] },
     { label: 'Calendario', icon: 'cal', href: '/calendario.html', roles: CALENDAR_VIEW_ROLES },
     { label: 'Notificaciones', icon: 'bell', href: '/notificaciones.html', roles: ROLES, badge: true },

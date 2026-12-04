@@ -1,0 +1,968 @@
+<title>Control de Diferencias Candy</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: barra superior con pestañas; cada pestaña es una hoja de trabajo de ancho completo, resumen arriba y detalle abajo */
+:root{
+  --bg:#f5f7f8; --panel:#ffffff; --ink:#14212b; --ink-2:#4b5a66; --ink-3:#7a8792;
+  --line:#dde3e7; --line-2:#eef1f3; --accent:#0e5e6b; --accent-ink:#ffffff; --accent-soft:#e1eff1;
+  --loss:#d23f3f; --loss-soft:#fbe9e9; --gain:#2a78d6; --gain-soft:#e6f0fb; --warn:#9a6400; --warn-soft:#fdf3dc; --ok:#1f7a3a; --ok-soft:#e5f4e9;
+  --neutral:#c9d1d6;
+  --f-display:"Archivo","Arial Narrow",system-ui,sans-serif;
+  --f-body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --f-mono:"IBM Plex Mono",ui-monospace,"SFMono-Regular",Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0f161b; --panel:#162027; --ink:#e6edf1; --ink-2:#aab7c0; --ink-3:#7f8d97;
+  --line:#26333c; --line-2:#1d2930; --accent:#4fb3c2; --accent-ink:#06191d; --accent-soft:#16343a;
+  --loss:#e66767; --loss-soft:#3a1d1f; --gain:#5598e7; --gain-soft:#172b42; --warn:#f0b54a; --warn-soft:#3a2d12; --ok:#5cc77a; --ok-soft:#173222;
+  --neutral:#3a474f; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0f161b; --panel:#162027; --ink:#e6edf1; --ink-2:#aab7c0; --ink-3:#7f8d97;
+  --line:#26333c; --line-2:#1d2930; --accent:#4fb3c2; --accent-ink:#06191d; --accent-soft:#16343a;
+  --loss:#e66767; --loss-soft:#3a1d1f; --gain:#5598e7; --gain-soft:#172b42; --warn:#f0b54a; --warn-soft:#3a2d12; --ok:#5cc77a; --ok-soft:#173222;
+  --neutral:#3a474f; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:14px;line-height:1.45}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--panel)}
+.wrap{max-width:1240px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+header.top{background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:env(safe-area-inset-top,0px);z-index:5}
+header.top .wrap{display:flex;flex-wrap:wrap;align-items:center;gap:8px 24px;padding-block:12px 0}
+.brand{display:flex;align-items:baseline;gap:10px;flex:1 1 auto;min-width:0}
+.brand h1{font-family:var(--f-display);font-weight:800;font-size:20px;letter-spacing:.01em;margin:0;text-transform:uppercase}
+.brand .sub{color:var(--ink-3);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.store{font-size:12px;color:var(--ink-3);display:flex;align-items:center;gap:6px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--neutral);display:inline-block}
+.dot.on{background:var(--ok)} .dot.off{background:var(--warn)}
+nav.tabs{display:flex;gap:2px;width:100%;overflow-x:auto;margin-top:6px}
+nav.tabs button{font:600 13px var(--f-body);color:var(--ink-2);background:none;border:0;border-bottom:3px solid transparent;padding:10px 14px;cursor:pointer;white-space:nowrap}
+nav.tabs button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent)}
+nav.tabs button:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+main{padding-block:20px 60px}
+section.view{display:flex;flex-direction:column;gap:18px}
+h2{font-family:var(--f-display);font-weight:700;font-size:17px;margin:0;letter-spacing:.01em;text-wrap:balance}
+h3{font-family:var(--f-display);font-weight:700;font-size:14px;margin:0;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-2)}
+p{margin:0} .muted{color:var(--ink-3)} .small{font-size:12px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:16px;min-width:0}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.spread{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+label.f{display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--ink-3);text-transform:uppercase;letter-spacing:.06em;font-weight:600}
+input,select{font:14px var(--f-body);color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:6px 8px;min-width:0}
+input[type=number]{font-family:var(--f-mono);text-align:right}
+button.b{font:600 13px var(--f-body);border-radius:4px;padding:7px 12px;cursor:pointer;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+button.b:hover{border-color:var(--ink-3)}
+button.b.pri{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+button.b.danger{color:var(--loss);border-color:var(--loss)}
+button.b.sm{padding:3px 8px;font-size:12px}
+button.link{background:none;border:0;color:var(--accent);font:600 12px var(--f-body);cursor:pointer;padding:2px 4px}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{font:500 12px var(--f-body);border:1px solid var(--line);background:var(--panel);color:var(--ink-2);border-radius:999px;padding:4px 10px;cursor:pointer}
+.chip[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent);color:var(--ink)}
+/* KPIs */
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:14px 16px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.kpi .k{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--ink-3);font-weight:600}
+.kpi .v{font-family:var(--f-display);font-weight:800;font-size:26px;font-variant-numeric:tabular-nums;line-height:1.1}
+.kpi .d{font-size:12px;color:var(--ink-2)}
+.kpi.loss .v{color:var(--loss)} .kpi.gain .v{color:var(--gain)}
+.notes{display:flex;flex-direction:column;gap:6px}
+.note{display:flex;gap:8px;align-items:flex-start;font-size:13px;padding:8px 12px;border-radius:4px;background:var(--warn-soft);color:var(--ink)}
+.note b{color:var(--warn)} .note.info{background:var(--accent-soft)} .note.info b{color:var(--accent)}
+/* tables */
+.tbl-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{padding:7px 10px;border-bottom:1px solid var(--line-2);text-align:left;vertical-align:middle;white-space:nowrap}
+th{font:600 11px var(--f-body);text-transform:uppercase;letter-spacing:.05em;color:var(--ink-3);background:var(--panel);position:sticky;top:0;cursor:default}
+th.sort{cursor:pointer} th.sort:hover{color:var(--ink)}
+td.n,th.n{text-align:right;font-family:var(--f-mono);font-variant-numeric:tabular-nums}
+td.desc{white-space:normal;min-width:180px}
+tr:hover td{background:var(--line-2)}
+.neg{color:var(--loss)} .pos{color:var(--gain)}
+.tag{display:inline-block;font:600 10px var(--f-body);text-transform:uppercase;letter-spacing:.06em;padding:2px 6px;border-radius:3px;background:var(--line-2);color:var(--ink-2);margin-right:4px}
+.tag.w{background:var(--warn-soft);color:var(--warn)} .tag.l{background:var(--loss-soft);color:var(--loss)} .tag.ok{background:var(--ok-soft);color:var(--ok)} .tag.a{background:var(--accent-soft);color:var(--accent)}
+/* charts */
+.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px}
+.chart{position:relative;min-width:0}
+.chart svg{display:block;width:100%;height:auto;overflow:visible}
+.chart text{fill:var(--ink-3);font:11px var(--f-body)}
+.chart .lbl{fill:var(--ink-2)}
+.legend{display:flex;gap:14px;font-size:12px;color:var(--ink-2);margin-top:6px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font-size:12px;padding:6px 8px;border-radius:4px;white-space:nowrap;z-index:4;transform:translate(-50%,-110%)}
+/* import */
+.drop{border:2px dashed var(--line);border-radius:8px;padding:28px 16px;text-align:center;display:flex;flex-direction:column;gap:8px;align-items:center;background:var(--panel);cursor:pointer}
+.drop.over{border-color:var(--accent);background:var(--accent-soft)}
+.drop strong{font-family:var(--f-display);font-size:16px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px}
+.cal{display:flex;flex-wrap:wrap;gap:4px}
+.day{width:30px;height:30px;border-radius:4px;display:flex;align-items:center;justify-content:center;font:500 11px var(--f-mono);background:var(--line-2);color:var(--ink-3);border:0}
+.day.has{background:var(--accent);color:var(--accent-ink);cursor:pointer}
+.day.blank{background:none}
+.list{display:flex;flex-direction:column;gap:0}
+.li{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line-2);flex-wrap:wrap}
+.li:last-child{border-bottom:0}
+.result{font-size:13px;padding:8px 12px;border-radius:4px;background:var(--ok-soft)}
+.result.err{background:var(--loss-soft)}
+/* recetas */
+.rec{border:1px solid var(--line);border-radius:6px;background:var(--panel);overflow:hidden}
+.rec summary{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:10px 14px;cursor:pointer;list-style:none}
+.rec summary::-webkit-details-marker{display:none}
+.rec .body{padding:0 14px 14px;display:flex;flex-direction:column;gap:8px}
+.comp{display:grid;grid-template-columns:minmax(0,1fr) 100px 80px 120px 90px 28px;gap:8px;align-items:center}
+.comp-h{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--ink-3);font-weight:600}
+.comp .u{font-size:12px;color:var(--ink-3)}
+.comp .c{font:12px var(--f-mono);text-align:right;color:var(--ink-2)}
+.x{background:none;border:0;color:var(--ink-3);cursor:pointer;font-size:16px}
+.method{max-width:72ch;display:flex;flex-direction:column;gap:12px}
+.method p,.method li{color:var(--ink-2)}
+.method code{font-family:var(--f-mono);font-size:12px;background:var(--line-2);padding:1px 4px;border-radius:3px;color:var(--ink)}
+.method ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px}
+.radio{display:flex;gap:10px;align-items:flex-start;padding:10px;border:1px solid var(--line);border-radius:6px;cursor:pointer}
+.radio input{margin-top:3px}
+.toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:4px;font-size:13px;z-index:20}
+@media (max-width:600px){.comp{grid-template-columns:1fr 1fr 28px}.comp select{grid-column:1 / -1}.comp .c,.comp-h{display:none}.kpi .v{font-size:22px}}
+.mx th.first,.mx td.first{position:sticky;left:0;background:var(--panel);z-index:1;min-width:200px;max-width:260px}
+.mx thead th.first{z-index:3}
+.mx thead th{z-index:2}
+.mx td{padding:2px 4px}
+.cellbtn{font:12px var(--f-mono);font-variant-numeric:tabular-nums;background:none;border:0;padding:4px 6px;border-radius:3px;cursor:pointer;color:inherit;min-width:46px;text-align:right}
+.cellbtn:hover{background:var(--accent-soft)}
+.cellbtn.zero{color:var(--ink-3)}
+.cellbtn.adj{box-shadow:inset 0 0 0 1.5px var(--warn);font-weight:600}
+tr.hist td{background:var(--line-2)}
+.modal-bg{position:fixed;inset:0;background:rgba(8,14,18,.5);z-index:30;display:flex;align-items:center;justify-content:center;padding:16px max(16px,env(safe-area-inset-right,0px)) 16px max(16px,env(safe-area-inset-left,0px))}
+.modal{background:var(--panel);color:var(--ink);border-radius:8px;max-width:560px;width:100%;padding:18px;display:flex;flex-direction:column;gap:12px;max-height:90vh;overflow:auto}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+
+<header class="top">
+  <div class="wrap">
+    <div class="brand"><h1>Diferencias Candy</h1><span class="sub" id="sub">Conteos diarios, costos y venta perdida</span></div>
+    <div class="store"><span class="dot" id="storeDot"></span><span id="storeTxt">Conectando…</span></div>
+    <nav class="tabs" role="tablist" id="tabs">
+      <button role="tab" data-tab="resumen" aria-selected="true">Resumen</button>
+      <button role="tab" data-tab="diarias">Diferencias diarias</button>
+      <button role="tab" data-tab="importar">Importar reportes</button>
+      <button role="tab" data-tab="costos">Costos</button>
+      <button role="tab" data-tab="recetas">Recetas</button>
+      <button role="tab" data-tab="metodo">Cómo se calcula</button>
+    </nav>
+  </div>
+</header>
+<main class="wrap" id="main"></main>
+<div class="toast" id="toast" hidden></div>
+<input type="file" id="fileIn" multiple accept=".xls,.xlsx,.csv" hidden>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+/*__LOGIC_START__*/
+const L = (() => {
+  const isBlank = v => v === null || v === undefined || (typeof v === 'string' && v.trim() === '');
+  function num(v){
+    if (typeof v === 'number') return v;
+    if (isBlank(v)) return null;
+    let s = String(v).trim().replace(/\s|\$/g,'');
+    if (s.includes(',')) s = s.replace(/\./g,'').replace(',', '.');
+    const n = parseFloat(s);
+    return isNaN(n) ? null : n;
+  }
+  const pad = n => String(n).padStart(2,'0');
+  function toISO(v){
+    if (v instanceof Date && !isNaN(v)) return v.getFullYear()+'-'+pad(v.getMonth()+1)+'-'+pad(v.getDate());
+    if (typeof v === 'number' && v > 20000 && v < 80000){ const d = new Date(Math.round((v-25569)*864e5)); return d.getUTCFullYear()+'-'+pad(d.getUTCMonth()+1)+'-'+pad(d.getUTCDate()); }
+    if (typeof v === 'string'){
+      let m = v.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/); if (m) return m[3]+'-'+pad(m[2])+'-'+pad(m[1]);
+      m = v.match(/(\d{4})-(\d{2})-(\d{2})/); if (m) return m[1]+'-'+m[2]+'-'+m[3];
+    }
+    return null;
+  }
+  const norm = s => String(s ?? '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
+  function findRow(aoa, pred, from=0){ for (let i=from;i<aoa.length;i++){ const r=(aoa[i]||[]).map(norm); if (pred(r)) return i; } return -1; }
+  function detect(aoa){
+    if (findRow(aoa, r => r.includes('conteo') && r.includes('diferencia')) >= 0) return 'conteo';
+    if (findRow(aoa, r => r.includes('loja') || r.includes('quantidade venda')) >= 0) return 'ventas';
+    if (findRow(aoa, r => r.includes('codigo') && r.includes('precio') && (r.includes('linea') || r.includes('cod.lin'))) >= 0) return 'catalogo';
+    if (findRow(aoa, r => r.includes('codigo') && r.some(c => c.startsWith('costo'))) >= 0) return 'costos';
+    return null;
+  }
+  function tipoCat(desc, linea, grupo){
+    const d = norm(desc), l = norm(linea), g = norm(grupo);
+    if (l === 'insumos' || /^\(insumo/.test(d)) return 'insumo';
+    if (l === 'combos' || g === 'combos' || /^cbo/.test(d)) return 'combo';
+    return 'producto';
+  }
+  function parseConteo(aoa, filename){
+    const val = key => { const i = findRow(aoa, r => r[0] && r[0].startsWith(key)); return i>=0 ? aoa[i][1] : null; };
+    const cine = String(val('cine') ?? 'Sin cine').trim();
+    const resp = val('persona') ?? '';
+    let fecha = toISO(val('fecha'));
+    if (!fecha && filename) fecha = toISO(filename);
+    const h = findRow(aoa, r => r.includes('conteo') && r.includes('diferencia'));
+    const hdr = aoa[h].map(norm);
+    const ix = n => hdr.indexOf(n);
+    const iC=ix('codigo'), iD=ix('descripcion'), iK=ix('conteo'), iS=ix('stock'), iF=ix('diferencia');
+    const rows = [];
+    for (let i=h+1;i<aoa.length;i++){
+      const r = aoa[i]||[]; if (isBlank(r[iC])) continue;
+      const conteo = num(r[iK]); const stock = num(r[iS]);
+      let dif = num(r[iF]); if (dif === null && conteo !== null && stock !== null) dif = conteo - stock;
+      rows.push({c:String(r[iC]).trim(), d:String(r[iD]??'').trim(), conteo, stock, dif: dif ?? 0});
+    }
+    return {cine, resp:String(resp), fecha, rows};
+  }
+  function parseCatalogo(aoa){
+    const h = findRow(aoa, r => r.includes('codigo') && r.includes('precio'));
+    const hdr = aoa[h].map(norm); const ix = n => hdr.indexOf(n);
+    const iC=ix('codigo'), iD=ix('descripcion'), iP=ix('precio'), iL=ix('linea'), iG=ix('grupo');
+    const items = {};
+    for (let i=h+1;i<aoa.length;i++){
+      const r = aoa[i]||[]; if (isBlank(r[iC])) continue;
+      const c = String(r[iC]).trim(); const d = String(r[iD]??'').trim();
+      const linea = String(r[iL]??'').trim(), grupo = String(r[iG]??'').trim();
+      items[c] = {d, precio:num(r[iP]) ?? 0, linea, grupo, tipo:tipoCat(d, linea, grupo)};
+    }
+    return items;
+  }
+  function parseVentas(aoa){
+    const lj = findRow(aoa, r => r[0] === 'loja');
+    const h = findRow(aoa, r => r.includes('codigo') && r.includes('quantidade venda'), Math.max(0,lj));
+    const hdr = aoa[h].map(norm); const ix = n => hdr.indexOf(n);
+    const iC=ix('codigo'), iD=ix('descricao'), iQ=ix('quantidade venda'), iU=ix('unitario'), iV=ix('valor venda'), iM=ix('% margem');
+    const rows = [];
+    for (let i=h+1;i<aoa.length;i++){
+      const r = aoa[i]||[]; if (isBlank(r[iC])) break;
+      rows.push({c:String(r[iC]).trim(), d:String(r[iD]??'').trim(), q:num(r[iQ])||0, pu:num(r[iU])||0, v:num(r[iV])||0, mg: iM>=0 ? num(r[iM]) : null});
+    }
+    let entradas = null;
+    const ti = findRow(aoa, r => r.includes('totais:'));
+    if (ti >= 0 && ti < h){ const r = aoa[ti]; entradas = {q:num(r[3]), v:num(r[4])}; }
+    return {rows, entradas};
+  }
+  function parseCostos(aoa, hoy){
+    const h = findRow(aoa, r => r.includes('codigo') && r.some(c => c.startsWith('costo')));
+    const hdr = aoa[h].map(norm);
+    const iC = hdr.indexOf('codigo'), iK = hdr.findIndex(c => c.startsWith('costo')), iU = hdr.findIndex(c => c.startsWith('unidad')), iF = hdr.findIndex(c => c.startsWith('vigente'));
+    const out = [];
+    for (let i=h+1;i<aoa.length;i++){
+      const r = aoa[i]||[]; if (isBlank(r[iC])) continue; const costo = num(r[iK]); if (costo === null) continue;
+      out.push({c:String(r[iC]).trim(), costo, unidad: iU>=0 && !isBlank(r[iU]) ? String(r[iU]).trim() : null, desde: (iF>=0 && toISO(r[iF])) || hoy});
+    }
+    return out;
+  }
+  const validCost = e => !!e && !e.anulado && typeof e.desde === 'string' && e.desde >= '2000-01-01' && e.costo !== null && e.costo !== undefined && !isNaN(e.costo);
+  function costAt(costs, c, fecha){
+    const it = costs && costs[c]; if (!it || !it.hist || !it.hist.length) return null;
+    const h = it.hist.filter(validCost).sort((a,b) => a.desde < b.desde ? -1 : 1); if (!h.length) return null;
+    let cur = null; for (const e of h){ if (e.desde <= fecha) cur = e.costo; }
+    return cur === null ? h[0].costo : cur;
+  }
+  const dayN = s => Math.round(Date.parse(s+'T00:00:00Z')/864e5);
+  const r6 = x => Math.round(x*1e6)/1e6;
+  function compute(S, opt){
+    const {desde, hasta, cine} = opt;
+    const modo = (S.settings && S.settings.modo) || 'sumar';
+    const cat = S.catalog || {}; const costs = S.costs || {}; const rec = S.recipes || {}; const adj = S.ajustes || {};
+    const docs = (S.counts||[]).filter(d => !cine || d.cine === cine).sort((a,b) => a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0);
+    const items = {}, prev = {}, daily = {};
+    const getIt = (c, d) => items[c] || (items[c] = {c, d: (cat[c] && cat[c].d) || d, dias:0, noContado:0, ajustes:0, faltU:0, sobrU:0, faltC:0, sobrC:0, sinCostoU:0, det:[]});
+    let diasP = 0;
+    for (const doc of docs){
+      if (doc.fecha > hasta) break;
+      const inside = doc.fecha >= desde;
+      if (inside){ diasP++; daily[doc.fecha] = daily[doc.fecha] || {fecha:doc.fecha, faltC:0, sobrC:0}; }
+      for (const r0 of doc.rows){
+        const aj = adj[doc.cine+'|'+doc.fecha+'|'+r0.c]; const isAdj = !!(aj && aj.valor !== null && aj.valor !== undefined && !isNaN(aj.valor));
+        const r = isAdj ? Object.assign({}, r0, {dif: Number(aj.valor)}) : r0;
+        if (!isAdj && (r.conteo === null || r.conteo === undefined)){ if (inside) getIt(r.c, r.d).noContado++; continue; }
+        const base = modo === 'variacion' ? (prev[r.c] ?? 0) : 0;
+        const inc = r6(r.dif - base); prev[r.c] = r.dif;
+        if (!inside) continue;
+        const it = getIt(r.c, r.d); it.dias++;
+        const cost = costAt(costs, r.c, doc.fecha);
+        if (inc < 0){ it.faltU += -inc; if (cost !== null){ it.faltC += -inc*cost; daily[doc.fecha].faltC += -inc*cost; } else it.sinCostoU += -inc; }
+        else if (inc > 0){ it.sobrU += inc; if (cost !== null){ it.sobrC += inc*cost; daily[doc.fecha].sobrC += inc*cost; } else it.sinCostoU += inc; }
+        if (isAdj) it.ajustes++;
+        it.det.push({fecha:doc.fecha, conteo:r.conteo, stock:r.stock, dif:r.dif, difOrig:r0.dif, ajustado:isAdj, motivo: isAdj ? aj.motivo : null, inc, cost});
+      }
+    }
+    // ventas del período (prorrateadas por días superpuestos)
+    const sold = {}; let ventasTot = 0; const salesUsed = [];
+    const dA = dayN(desde), dB = dayN(hasta);
+    for (const s of (S.sales||[])){
+      if (s.excluida) continue;
+      if (cine && s.cine && s.cine !== cine) continue;
+      const a = dayN(s.desde), b = dayN(s.hasta);
+      const ov = Math.min(b, dB) - Math.max(a, dA) + 1; if (ov <= 0) continue;
+      const f = ov / (b - a + 1); salesUsed.push({id:s.id, desde:s.desde, hasta:s.hasta, f});
+      for (const r of s.rows){ const x = sold[r.c] || (sold[r.c] = {q:0, v:0, d:r.d}); x.q += r.q*f; x.v += r.v*f; ventasTot += r.v*f; }
+    }
+    const usedIn = {};
+    for (const [p, R] of Object.entries(rec)) for (const k of (R.comps||[])) { if (!k.c) continue; (usedIn[k.c] = usedIn[k.c] || []).push({p, q: (k.q === null || k.q === undefined || k.q === '') ? null : Number(k.q)}); }
+    const recipeCost = p => { const R = rec[p]; if (!R || !R.comps || !R.comps.length) return {cost:null, complete:false, missing:['sin receta']};
+      let c = 0; const missing = [];
+      for (const k of R.comps){ if (!k.c) continue; const q = (k.q === null || k.q === undefined || k.q === '') ? null : Number(k.q); const u = costAt(costs, k.c, hasta);
+        if (q === null) missing.push('cantidad de '+((cat[k.c]&&cat[k.c].d)||k.c)); else if (u === null) missing.push('costo de '+((cat[k.c]&&cat[k.c].d)||k.c)); else c += q*u; }
+      return {cost:c, complete: missing.length === 0, missing}; };
+    const priceOf = p => sold[p] && sold[p].q > 0 ? sold[p].v / sold[p].q : (cat[p] ? cat[p].precio : 0);
+    const out = [];
+    for (const it of Object.values(items)){
+      const cost = costAt(costs, it.c, hasta);
+      it.costo = cost; it.netoU = r6(it.sobrU - it.faltU); it.netoC = it.sobrC - it.faltC;
+      it.flags = [];
+      if (it.ajustes) it.flags.push({t:'a', s: it.ajustes+' ajuste(s) manual(es)'});
+      if (it.noContado) it.flags.push({t:'w', s: it.dias ? 'sin contar '+it.noContado+' día(s)' : 'no se contó'});
+      if (cost === null && (it.faltU || it.sobrU)) it.flags.push({t:'l', s:'sin costo'});
+      if (usedIn[it.c]){
+        it.tipo = 'Insumo';
+        let n=0, dn=0, nl=0, dl=0, consumo=0; const prods = [];
+        for (const {p, q} of usedIn[it.c]){
+          const rc = recipeCost(p); const pr = priceOf(p); const w = sold[p] ? sold[p].q : 0;
+          if (q !== null) consumo += w*q;
+          if (rc.complete && rc.cost > 0 && pr > 0){ n += w*pr; dn += w*rc.cost; nl += pr; dl += rc.cost; prods.push(p); }
+        }
+        it.factor = dn > 0 ? n/dn : (dl > 0 ? nl/dl : null);
+        it.factorFuente = dn > 0 ? 'ventas' : (dl > 0 ? 'lista' : null);
+        it.consumo = consumo; it.prods = prods;
+        if (it.factor === null && (it.faltU || it.sobrU)) it.flags.push({t:'w', s:'receta incompleta'});
+        it.ventaPerd = it.factor !== null ? it.faltC*it.factor : null;
+        it.ventaSobr = it.factor !== null ? it.sobrC*it.factor : null;
+      } else if (cat[it.c] && cat[it.c].tipo === 'insumo'){
+        it.tipo = 'Insumo'; it.factor = null; it.consumo = null; it.ventaPerd = null; it.ventaSobr = null;
+        if (it.faltU || it.sobrU) it.flags.push({t:'w', s:'no está en ninguna receta'});
+      } else {
+        it.tipo = 'Reventa';
+        const pr = priceOf(it.c); it.precio = pr; it.consumo = sold[it.c] ? sold[it.c].q : 0;
+        it.ventaPerd = pr > 0 ? it.faltU*pr : null; it.ventaSobr = pr > 0 ? it.sobrU*pr : null;
+        if (!(pr > 0) && (it.faltU || it.sobrU)) it.flags.push({t:'w', s:'sin precio de venta'});
+      }
+      it.ventaNeta = it.ventaPerd === null ? null : it.ventaSobr - it.ventaPerd;
+      it.ganPerd = (it.ventaPerd !== null && cost !== null) ? it.ventaPerd - it.faltC : null;
+      it.pct = it.consumo > 0 ? -it.netoU / it.consumo : null;
+      out.push(it);
+    }
+    // costo de lo vendido (teórico)
+    let cmv = 0, cmvParcial = false;
+    for (const [p, x] of Object.entries(sold)){
+      if (rec[p]){ const rc = recipeCost(p); if (rc.complete) cmv += x.q*rc.cost; else cmvParcial = true; }
+      else { const u = costAt(costs, p, hasta); if (u !== null) cmv += x.q*u; else cmvParcial = true; }
+    }
+    const T = {faltC:0, sobrC:0, ventaPerd:0, ventaSobr:0, ganPerd:0, sinCosto:0, sinVenta:0, noContados:0};
+    for (const it of out){
+      T.faltC += it.faltC; T.sobrC += it.sobrC;
+      if (it.ventaPerd !== null){ T.ventaPerd += it.ventaPerd; T.ventaSobr += it.ventaSobr; } else if (it.faltU || it.sobrU) T.sinVenta++;
+      if (it.ganPerd !== null) T.ganPerd += it.ganPerd;
+      if (it.costo === null && (it.faltU || it.sobrU)) T.sinCosto++;
+      if (it.noContado && !it.dias) T.noContados++;
+    }
+    T.netoC = T.sobrC - T.faltC; T.ventaNeta = T.ventaSobr - T.ventaPerd;
+    T.cmv = cmv; T.cmvParcial = cmvParcial; T.ventasTot = ventasTot;
+    T.pctCMV = cmv > 0 ? -T.netoC / cmv : null;
+    T.pctVentas = ventasTot > 0 ? -T.ventaNeta / ventasTot : null;
+    T.dias = diasP; T.modo = modo;
+    return {items: out, totals: T, daily: Object.values(daily).sort((a,b)=>a.fecha<b.fecha?-1:1), salesUsed, sold, recipeCost, priceOf, usedIn};
+  }
+  return {num, toISO, norm, detect, parseConteo, parseCatalogo, parseVentas, parseCostos, costAt, validCost, compute, dayN};
+})();
+/*__LOGIC_END__*/
+if (typeof module !== 'undefined') module.exports = L;
+</script>
+
+<script>
+(() => {
+const S = {catalog:{}, counts:[], sales:[], costs:{}, recipes:{}, settings:{modo:'sumar'}, ajustes:{}, ajusteDocs:[]};
+const loaded = {};
+const UI = {tab: 'resumen', desde:null, hasta:null, cine:'', sort:{k:'netoC', dir:1}, showZero:false, onlyNoCost:false, recFilter:'', pendingSales:[], results:[], confirm:null, pending:false};
+let db = null, downloads = null;
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt$ = new Intl.NumberFormat('es-AR', {style:'currency', currency:'ARS', maximumFractionDigits:0});
+const m$ = v => v === null || v === undefined || isNaN(v) ? '—' : fmt$.format(v);
+const fmtU = v => v === null || v === undefined ? '—' : (Math.round(v*1000)/1000).toLocaleString('es-AR');
+const pct = v => v === null || v === undefined || !isFinite(v) ? '—' : (v*100).toLocaleString('es-AR', {maximumFractionDigits:2}) + '%';
+const sgn = v => v < 0 ? 'neg' : v > 0 ? 'pos' : '';
+const hoy = () => L.toISO(new Date());
+const fd = s => s ? s.slice(8,10)+'/'+s.slice(5,7)+'/'+s.slice(0,4) : '';
+const slug = s => String(s).replace(/[^A-Za-z0-9]+/g,'-').replace(/^-|-$/g,'') || 'cine';
+try { const t = localStorage.getItem('dc_tab'); if (t) UI.tab = t; } catch(e) {}
+
+function toast(msg){ const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(() => t.hidden = true, 2600); }
+
+/* ---------- storage ---------- */
+const chains = {};
+function save(path, data){
+  if (!db) return Promise.resolve();
+  // nunca escribir un documento de configuración antes de haber leído lo guardado: evita pisar datos con una lista vacía
+  if (path.startsWith('config/') && !loaded[path]){ toast('Esperá a que terminen de cargar los datos guardados y volvé a intentar.'); return Promise.resolve(); }
+  chains[path] = (chains[path] || Promise.resolve()).then(() => db.doc(path).set(data)).catch(e => { toast(e && e.code === 'quota_exceeded' ? 'No hay más espacio para guardar. Avisá para ampliar el almacenamiento.' : 'No se pudo guardar. Revisá la conexión e intentá de nuevo.'); });
+  return chains[path];
+}
+function markReplaced(path, by){ if (!db) return Promise.resolve(); return db.doc(path).update({reemplazado:true, reemplazadoPor:by, reemplazadoEl:new Date().toISOString()}).catch(() => {}); }
+function keepCopy(coll, id, data){ const {id:_, ...rest} = data; return save(coll+'/'+id+'__'+Date.now(), {...rest, copiaDe:id, copiadoEl:new Date().toISOString()}); }
+let saveT = {};
+function saveLater(path, getData){ clearTimeout(saveT[path]); saveT[path] = setTimeout(() => { saveT[path] = null; save(path, getData()); }, 600); }
+
+async function initDb(){
+  try { db = window.claude && await window.claude.use('db'); } catch(e) { db = null; }
+  try { downloads = window.claude && await window.claude.use('downloads'); } catch(e) { downloads = null; }
+  if (!db){ $('#storeDot').className = 'dot off'; $('#storeTxt').textContent = 'Sin guardado: los datos se pierden al cerrar'; render(); return; }
+  $('#storeDot').className = 'dot on'; $('#storeTxt').textContent = 'Guardado automático';
+  const err = () => { $('#storeDot').className = 'dot off'; $('#storeTxt').textContent = 'Sin conexión al guardado'; };
+  const cp = o => JSON.parse(JSON.stringify(o ?? null));
+  db.collection('counts').onSnapshot(s => { S.counts = s.docs.map(d => ({...cp(d.data()), id:d.id})).filter(x => !x.reemplazado); normAll(); requestRender(); }, err);
+  db.collection('ajustes').onSnapshot(s => { const m = {}, l = []; for (const d of s.docs){ const x = {...cp(d.data()), id:d.id}; x.cine = cineName(x.cine); l.push(x); m[x.cine+'|'+x.fecha+'|'+x.c] = x; } S.ajustes = m; S.ajusteDocs = l; requestRender(); }, err);
+  db.collection('sales').onSnapshot(s => { S.sales = s.docs.map(d => ({...cp(d.data()), id:d.id})); normAll(); requestRender(); }, err);
+  db.doc('config/catalog').onSnapshot(d => { loaded['config/catalog'] = true; if (d.exists) S.catalog = cp(d.data().items) || {}; requestRender(); }, err);
+  db.doc('config/costs').onSnapshot(d => { loaded['config/costs'] = true; if (d.exists && !d.metadata.hasPendingWrites && !saveT['config/costs']) S.costs = cp(d.data().items) || {}; requestRender(); }, err);
+  db.doc('config/recipes').onSnapshot(d => { loaded['config/recipes'] = true; if (d.exists && !d.metadata.hasPendingWrites && !saveT['config/recipes']) S.recipes = cp(d.data().items) || {}; requestRender(); }, err);
+  db.doc('config/settings').onSnapshot(d => { loaded['config/settings'] = true; if (d.exists) S.settings = Object.assign({modo:'sumar'}, cp(d.data())); normAll(); requestRender(); }, err);
+}
+let rq = 0;
+function requestRender(){
+  const a = document.activeElement;
+  if (a && a.closest && a.closest('#main') && /INPUT|SELECT|TEXTAREA/.test(a.tagName) && a.type !== 'file'){ UI.pending = true; return; }
+  cancelAnimationFrame(rq); rq = requestAnimationFrame(render);
+}
+document.addEventListener('focusout', () => setTimeout(() => { if (UI.pending){ UI.pending = false; requestRender(); } }, 50));
+
+/* ---------- helpers ---------- */
+const SUC_DEF = [['001','Alto Verde'],['002','Ruta 20'],['003','Salsipuedes'],['004','Alta Gracia'],['005','60 Cuadras']];
+const sucs = () => (S.settings.sucursales && S.settings.sucursales.length ? S.settings.sucursales : SUC_DEF.map(([cod, nom]) => ({cod, nom})));
+function cineName(raw){ const m = String(raw || '').match(/^\s*(\d{1,3})(?!\d)/); if (m){ const cod = m[1].padStart(3,'0'); const s = sucs().find(x => x.cod === cod); if (s) return s.cod+' - '+s.nom; } return String(raw || 'Sin cine').trim(); }
+function normAll(){ for (const d of S.counts) d.cine = cineName(d.cine); for (const s of S.sales) if (s.cine) s.cine = cineName(s.cine); if (UI.cine) UI.cine = cineName(UI.cine); }
+const cines = () => { const l = sucs().map(s => s.cod+' - '+s.nom); for (const d of S.counts) if (!l.includes(d.cine)) l.push(d.cine); return l; };
+const cineId = c => { const m = String(c).match(/^(\d{3})/); return m ? m[1] : slug(c); };
+const fechas = () => [...new Set(S.counts.filter(d => !UI.cine || d.cine === UI.cine).map(d => d.fecha))].sort();
+function ensurePeriod(){
+  const f = fechas();
+  if (!UI.cineInit && S.counts.length){ UI.cineInit = true; UI.cine = [...S.counts].sort((a,b) => a.fecha < b.fecha ? 1 : -1)[0].cine; }
+  if (!UI.desde || !UI.hasta){
+    if (f.length){ const last = f[f.length-1]; UI.hasta = last; UI.desde = last.slice(0,8)+'01'; }
+    else { UI.hasta = hoy(); UI.desde = hoy().slice(0,8)+'01'; }
+  }
+}
+function quick(k){
+  const f = fechas(); const last = f.length ? f[f.length-1] : hoy();
+  const d = new Date(last+'T12:00:00');
+  if (k === '7'){ const a = new Date(d); a.setDate(a.getDate()-6); UI.desde = L.toISO(a); UI.hasta = last; }
+  if (k === 'mes'){ UI.desde = last.slice(0,8)+'01'; UI.hasta = last; }
+  if (k === 'ant'){ const a = new Date(d.getFullYear(), d.getMonth()-1, 1), b = new Date(d.getFullYear(), d.getMonth(), 0); UI.desde = L.toISO(a); UI.hasta = L.toISO(b); }
+  if (k === 'todo'){ UI.desde = f[0] || last; UI.hasta = last; }
+  render();
+}
+function itemsUniverse(){
+  // ítems que necesitan costo: los contados + los usados en recetas + productos de reventa vendidos
+  const set = new Map();
+  const add = (c, d) => { if (!set.has(c)) set.set(c, d || (S.catalog[c] && S.catalog[c].d) || c); };
+  for (const doc of S.counts) for (const r of doc.rows) add(r.c, r.d);
+  for (const R of Object.values(S.recipes)) for (const k of (R.comps||[])) if (k.c) add(k.c);
+  return [...set.entries()].map(([c, d]) => ({c, d, tipo: tipoLabel(c)})).sort((a,b) => a.d.localeCompare(b.d));
+}
+function usedInMap(){ const u = {}; for (const [p, R] of Object.entries(S.recipes)) for (const k of (R.comps||[])) if (k.c) (u[k.c] = u[k.c] || []).push(p); return u; }
+function tipoLabel(c){ const u = usedInMap(); if (u[c]) return 'Insumo'; const t = S.catalog[c] && S.catalog[c].tipo; return t === 'insumo' ? 'Insumo' : t === 'combo' ? 'Combo' : 'Reventa'; }
+function validDate(s){ if (!/^\d{4}-\d{2}-\d{2}$/.test(s || '')) return false; const lim = new Date(); lim.setDate(lim.getDate()+60); return s >= '2020-01-01' && s <= L.toISO(lim); }
+function histSorted(c){ const it = S.costs[c]; return it && it.hist ? it.hist.map((e, ix) => ({...e, ix})).sort((a,b) => a.desde < b.desde ? -1 : a.desde > b.desde ? 1 : 0) : []; }
+function suggestedCost(c){
+  const ss = [...S.sales].sort((a,b) => a.hasta < b.hasta ? 1 : -1);
+  for (const s of ss){ const r = s.rows.filter(r => r.c === c && r.mg && r.pu > 0); if (r.length){ const x = r[0]; return {costo: x.pu/(1+x.mg/100), mg:x.mg, pu:x.pu}; } }
+  return null;
+}
+
+/* ---------- import ---------- */
+async function readFile(file){
+  const buf = await file.arrayBuffer();
+  const wb = XLSX.read(buf, {type:'array', cellDates:true});
+  const ws = wb.Sheets[wb.SheetNames[0]];
+  return XLSX.utils.sheet_to_json(ws, {header:1, raw:true, defval:null});
+}
+async function handleFiles(files){
+  if (typeof XLSX === 'undefined'){ toast('No cargó el lector de Excel. Recargá la página.'); return; }
+  const res = [];
+  for (const f of files){
+    try {
+      const aoa = await readFile(f); const t = L.detect(aoa);
+      if (t === 'conteo'){
+        const c = L.parseConteo(aoa, f.name);
+        if (!c.fecha){ res.push({err:true, s:f.name+': no encontré la fecha del conteo.'}); continue; }
+        c.cine = cineName(c.cine);
+        const id = cineId(c.cine)+'_'+c.fecha; c.archivo = f.name; c.importado = new Date().toISOString();
+        const prevDoc = S.counts.find(d => d.cine === c.cine && d.fecha === c.fecha); const existed = !!prevDoc;
+        if (prevDoc) await keepCopy('counts_hist', prevDoc.id || id, prevDoc);
+        if (prevDoc && prevDoc.id && prevDoc.id !== id) await markReplaced('counts/'+prevDoc.id, id);
+        S.counts = S.counts.filter(d => !(d.cine === c.cine && d.fecha === c.fecha)).concat([{...c, id}]);
+        UI.cine = c.cine; UI.cineInit = true;
+        // sumar al catálogo los códigos nuevos
+        let catCh = false; for (const r of c.rows) if (!S.catalog[r.c]){ S.catalog[r.c] = {d:r.d, precio:0, linea:'', grupo:'', tipo:/^\(insumo/i.test(r.d)?'insumo':'producto'}; catCh = true; }
+        if (catCh) save('config/catalog', {items:S.catalog, actualizado:new Date().toISOString()});
+        await save('counts/'+id, c);
+        const nc = c.rows.filter(r => r.conteo === null).length;
+        res.push({s:'Conteo del '+fd(c.fecha)+' · '+c.cine+' · '+c.rows.length+' ítems'+(nc ? ' ('+nc+' sin contar)' : '')+(existed ? ' · reemplazó al anterior' : '')});
+        UI.desde = null; UI.hasta = null;
+      } else if (t === 'catalogo'){
+        const items = L.parseCatalogo(aoa); S.catalog = Object.assign({}, S.catalog, items);
+        await save('config/catalog', {items:S.catalog, actualizado:new Date().toISOString()});
+        res.push({s:'Catálogo actualizado: '+Object.keys(items).length+' productos con precio de venta.'});
+      } else if (t === 'ventas'){
+        const v = L.parseVentas(aoa);
+        const f0 = fechas(); const last = f0.length ? f0[f0.length-1] : hoy();
+        UI.pendingSales.push({tmp: Math.random().toString(36).slice(2), archivo:f.name, rows:v.rows, entradas:v.entradas, desde:last.slice(0,8)+'01', hasta:last, cine: UI.cine || cines()[0]});
+        res.push({s:f.name+': ventas leídas ('+v.rows.length+' renglones). Indicá el período abajo para guardarlas.'});
+      } else if (t === 'costos'){
+        const list = L.parseCostos(aoa, hoy()); let n = 0;
+        let bad = 0;
+        for (const x of list){ const ok = validDate(x.desde); if (!ok) bad++; setCost(x.c, x.costo, ok ? x.desde : hoy(), x.unidad, true); n++; }
+        await save('config/costs', {items:S.costs});
+        res.push({s:'Costos cargados: '+n+' ítems.'+(bad ? ' '+bad+' tenían una fecha inválida y quedaron vigentes desde hoy.' : '')});
+      } else res.push({err:true, s:f.name+': no reconozco este reporte. Subí el conteo de stock, la consulta de productos, el dashboard de ventas o la planilla de costos.'});
+    } catch(e){ console.error(e); res.push({err:true, s:f.name+': no se pudo leer el archivo ('+(e.message||e)+').'}); }
+  }
+  UI.results = res; UI.tab = 'importar'; render();
+}
+function setCost(c, costo, desde, unidad, silent){
+  const it = S.costs[c] || (S.costs[c] = {hist:[], unidad:''});
+  if (unidad !== null && unidad !== undefined) it.unidad = unidad;
+  if (costo !== null && costo !== undefined && !isNaN(costo) && desde){
+    // nada se borra: si ya había un costo activo con esa misma fecha, queda anulado y se agrega el nuevo
+    const now = new Date().toISOString();
+    for (const e of (it.hist || [])) if (L.validCost(e) && e.desde === desde){ if (Number(e.costo) === Number(costo)) { if (!silent) saveLater('config/costs', () => ({items:S.costs})); return; } e.anulado = true; e.anuladoEl = now; e.motivo = 'reemplazado por un costo nuevo con la misma fecha'; }
+    it.hist = (it.hist||[]).concat([{desde, costo:Number(costo), cargado:now}]);
+  }
+  if (!silent) saveLater('config/costs', () => ({items:S.costs}));
+}
+
+/* ---------- export ---------- */
+async function exportXlsx(R){
+  const wb = XLSX.utils.book_new();
+  const T = R.totals;
+  const res = [
+    ['Control de diferencias candy'], ['Cine', UI.cine || 'Todos'], ['Período', fd(UI.desde)+' al '+fd(UI.hasta)], ['Días con conteo', T.dias], ['Modo de acumulación', T.modo === 'sumar' ? 'Suma de diferencias diarias' : 'Variación entre conteos'], [],
+    ['Indicador','Valor'],
+    ['Faltantes a costo (pérdida en insumos)', -T.faltC], ['Sobrantes a costo', T.sobrC], ['Resultado neto a costo', T.netoC],
+    ['Venta perdida por faltantes', -T.ventaPerd], ['Venta equivalente de sobrantes', T.ventaSobr], ['Resultado neto a precio de venta', T.ventaNeta],
+    ['Ganancia que se dejó de obtener', -T.ganPerd],
+    ['Ventas candy del período', T.ventasTot], ['Costo teórico de lo vendido', T.cmv],
+    ['% pérdida neta sobre costo de lo vendido', T.pctCMV], ['% pérdida neta sobre ventas', T.pctVentas]
+  ];
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(res), 'Resumen');
+  const det = [['Código','Descripción','Tipo','Días contados','Días sin contar','Faltante (u)','Sobrante (u)','Neto (u)','Costo unitario','Faltante $ costo','Sobrante $ costo','Neto $ costo','Factor venta/costo','Venta perdida $','Neto $ venta','Ganancia no obtenida $','Consumo/venta teórica (u)','% dif. s/ consumo','Observaciones']];
+  for (const it of R.items) det.push([it.c, it.d, it.tipo, it.dias, it.noContado, it.faltU, it.sobrU, it.netoU, it.costo, it.faltC, it.sobrC, it.netoC, it.factor, it.ventaPerd, it.ventaNeta, it.ganPerd, it.consumo, it.pct, it.flags.map(f=>f.s).join('; ')]);
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(det), 'Detalle por ítem');
+  const dia = [['Fecha','Código','Descripción','Conteo','Stock sistema','Diferencia reporte','Ajuste manual','Diferencia tomada','Costo unitario','$ a costo','Justificación del ajuste']];
+  for (const it of R.items) for (const x of it.det) dia.push([x.fecha, it.c, it.d, x.conteo, x.stock, x.difOrig, x.ajustado ? x.dif : null, x.inc, x.cost, x.cost === null ? null : x.inc*x.cost, x.motivo]);
+  dia.splice(1, dia.length, ...dia.slice(1).sort((a,b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : String(a[2]).localeCompare(String(b[2]))));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(dia), 'Diferencias diarias');
+  const dd = [['Fecha','Faltantes $ costo','Sobrantes $ costo','Neto $ costo']]; for (const d of R.daily) dd.push([d.fecha, -d.faltC, d.sobrC, d.sobrC - d.faltC]);
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(dd), 'Evolución diaria');
+  XLSX.utils.book_append_sheet(wb, costSheet(), 'Costos');
+  const rc = [['Producto (código)','Producto','Insumo (código)','Insumo','Cantidad por unidad vendida']];
+  for (const [p, Rr] of Object.entries(S.recipes)) for (const k of Rr.comps) rc.push([p, (S.catalog[p]||{}).d||p, k.c, (S.catalog[k.c]||{}).d||k.c, k.q]);
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rc), 'Recetas');
+  await offer(wb, 'diferencias_candy_'+UI.desde+'_a_'+UI.hasta+'.xlsx');
+}
+function costSheet(){
+  const rows = [['Código','Descripción','Tipo','Unidad','Costo','Vigente desde']];
+  for (const it of itemsUniverse()){ const c = S.costs[it.c]; const last = c && c.hist && c.hist.length ? c.hist[c.hist.length-1] : null; rows.push([it.c, it.d, it.tipo, c ? c.unidad : '', last ? last.costo : null, last ? last.desde : null]); }
+  return XLSX.utils.aoa_to_sheet(rows);
+}
+async function offer(wb, name){
+  const data = XLSX.write(wb, {bookType:'xlsx', type:'array'});
+  if (!downloads){ toast('Las descargas no están disponibles en esta vista.'); return; }
+  try { await downloads.save({filename:name, data}); } catch(e){ if (e && e.code !== 'declined') toast('No se pudo descargar el archivo.'); }
+}
+
+/* ---------- charts ---------- */
+function chartDaily(daily){
+  if (!daily.length) return '<p class="muted small">No hay conteos en el período.</p>';
+  const W = 560, H = 200, pl = 64, pr = 8, pt = 10, pb = 26;
+  const vals = daily.map(d => d.sobrC - d.faltC);
+  let mx = Math.max(0, ...vals), mn = Math.min(0, ...vals); if (mx === mn){ mx = 1; }
+  const y = v => pt + (mx - v) / (mx - mn) * (H - pt - pb);
+  const bw = (W - pl - pr) / daily.length; const g = Math.min(4, bw*0.25);
+  const ticks = niceTicks(mn, mx);
+  let s = '<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Resultado neto por día a costo">';
+  for (const t of ticks) s += '<line x1="'+pl+'" x2="'+(W-pr)+'" y1="'+y(t)+'" y2="'+y(t)+'" stroke="var(--line-2)"/><text x="'+(pl-6)+'" y="'+(y(t)+4)+'" text-anchor="end">'+short$(t)+'</text>';
+  daily.forEach((d, i) => {
+    const v = vals[i]; const x = pl + i*bw + g/2; const y0 = y(0), y1 = y(v); const h = Math.max(1, Math.abs(y1 - y0));
+    s += '<rect x="'+x+'" y="'+Math.min(y0,y1)+'" width="'+Math.max(1,bw-g)+'" height="'+h+'" rx="2" fill="'+(v<0?'var(--loss)':'var(--gain)')+'"/>';
+    s += '<rect class="hit" x="'+(pl+i*bw)+'" y="'+pt+'" width="'+bw+'" height="'+(H-pt-pb)+'" fill="transparent" data-tip="'+esc(fd(d.fecha)+' · Neto '+m$(v)+' · Faltantes '+m$(-d.faltC)+' · Sobrantes '+m$(d.sobrC))+'"/>';
+  });
+  s += '<line x1="'+pl+'" x2="'+(W-pr)+'" y1="'+y(0)+'" y2="'+y(0)+'" stroke="var(--ink-3)"/>';
+  const step = Math.ceil(daily.length / 8);
+  daily.forEach((d, i) => { if (i % step === 0 || i === daily.length-1) s += '<text x="'+(pl+i*bw+bw/2)+'" y="'+(H-8)+'" text-anchor="middle">'+d.fecha.slice(8,10)+'/'+d.fecha.slice(5,7)+'</text>'; });
+  return s + '</svg>';
+}
+function chartTop(items){
+  const top = items.filter(i => i.netoC !== 0).sort((a,b) => Math.abs(b.netoC) - Math.abs(a.netoC)).slice(0, 10);
+  if (!top.length) return '<p class="muted small">Sin diferencias valorizadas en el período. Si hay diferencias, revisá que los ítems tengan costo.</p>';
+  const W = 560, rh = 24, pl = 190, pr = 70, H = top.length*rh + 8;
+  const mx = Math.max(...top.map(i => Math.abs(i.netoC)));
+  const hasNeg = top.some(i => i.netoC < 0), hasPos = top.some(i => i.netoC > 0);
+  const zero = hasNeg && hasPos ? pl + (W-pl-pr)/2 : (hasNeg ? W - pr : pl);
+  const span = hasNeg && hasPos ? (W-pl-pr)/2 : (W-pl-pr);
+  let s = '<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Ítems con mayor diferencia a costo">';
+  top.forEach((it, i) => {
+    const yy = 4 + i*rh; const w = Math.max(2, Math.abs(it.netoC)/mx*span); const x = it.netoC < 0 ? zero - w : zero;
+    const name = it.d.replace(/^\((insumos?)\)\s*/i,'').slice(0, 26);
+    s += '<text class="lbl" x="'+(pl-8)+'" y="'+(yy+rh/2+4)+'" text-anchor="end">'+esc(name)+'</text>';
+    s += '<rect x="'+x+'" y="'+(yy+5)+'" width="'+w+'" height="'+(rh-10)+'" rx="2" fill="'+(it.netoC<0?'var(--loss)':'var(--gain)')+'"/>';
+    const lx = it.netoC < 0 ? x - 4 : x + w + 4; const anchor = it.netoC < 0 ? 'end' : 'start';
+    s += '<text x="'+(it.netoC<0 && x-4 < pl+10 ? x+w+4 : lx)+'" y="'+(yy+rh/2+4)+'" text-anchor="'+(it.netoC<0 && x-4 < pl+10 ? 'start' : anchor)+'">'+short$(it.netoC)+'</text>';
+    s += '<rect class="hit" x="0" y="'+yy+'" width="'+W+'" height="'+rh+'" fill="transparent" data-tip="'+esc(it.d+' · Neto '+m$(it.netoC)+' · '+fmtU(it.netoU)+' u')+'"/>';
+  });
+  s += '<line x1="'+zero+'" x2="'+zero+'" y1="0" y2="'+H+'" stroke="var(--ink-3)"/>';
+  return s + '</svg>';
+}
+function niceTicks(mn, mx){ const r = mx - mn; const p = Math.pow(10, Math.floor(Math.log10(r/3))); const st = [1,2,5,10].map(k => k*p).find(k => r/k <= 4) || p*10; const out = []; for (let t = Math.ceil(mn/st)*st; t <= mx + 1e-9; t += st) out.push(Math.round(t)); return out; }
+function short$(v){ const a = Math.abs(v); const s = a >= 1e6 ? (a/1e6).toLocaleString('es-AR',{maximumFractionDigits:1})+' M' : a >= 1e3 ? (a/1e3).toLocaleString('es-AR',{maximumFractionDigits:1})+' k' : Math.round(a).toLocaleString('es-AR'); return (v < 0 ? '−$' : '$') + s; }
+function bindTips(root){
+  root.querySelectorAll('.chart').forEach(ch => {
+    const tip = ch.querySelector('.tip');
+    ch.addEventListener('mousemove', e => { const h = e.target.closest('.hit'); if (!h){ tip.hidden = true; return; } const r = ch.getBoundingClientRect(); tip.textContent = h.dataset.tip; tip.hidden = false; let x = e.clientX - r.left; x = Math.max(tip.offsetWidth/2, Math.min(r.width - tip.offsetWidth/2, x)); tip.style.left = x+'px'; tip.style.top = (e.clientY - r.top)+'px'; });
+    ch.addEventListener('mouseleave', () => tip.hidden = true);
+  });
+}
+
+/* ---------- views ---------- */
+function vResumen(){
+  ensurePeriod();
+  const cs = cines();
+  if (!S.counts.length) return '<section class="view"><div class="panel"><h2>Todavía no hay conteos cargados</h2><p class="muted" style="margin-top:6px">Andá a <b>Importar reportes</b> y subí el conteo de stock del día, la consulta de productos (para precios) y el dashboard de ventas. Después cargá los costos.</p><div class="row" style="margin-top:12px"><button class="b pri" data-go="importar">Importar reportes</button></div></div></section>';
+  const R = compute(); const T = R.totals;
+  const items = UI.showZero ? R.items.slice() : R.items.filter(i => i.faltU || i.sobrU);
+  const k = UI.sort.k, dir = UI.sort.dir;
+  items.sort((a,b) => { const x = a[k], y = b[k]; if (typeof x === 'string') return x.localeCompare(y)*dir; return ((x ?? -Infinity) - (y ?? -Infinity))*dir; });
+  const notes = [];
+  if (T.sinCosto) notes.push('<div class="note"><b>Faltan costos.</b><span>'+T.sinCosto+' ítem(s) con diferencias no tienen costo cargado y no suman en los montos. <button class="link" data-go="costos">Cargar costos</button></span></div>');
+  if (T.sinVenta) notes.push('<div class="note"><b>Venta perdida incompleta.</b><span>'+T.sinVenta+' ítem(s) no tienen precio o receta completa, así que no se valoriza su venta perdida. <button class="link" data-go="recetas">Revisar recetas</button></span></div>');
+  if (T.noContados) notes.push('<div class="note"><b>Ítems sin contar.</b><span>'+T.noContados+' ítem(s) aparecen en el reporte pero nunca se contaron en el período (por ejemplo maíz, aceite o jarabe a granel). No se toman como faltante.</span></div>');
+  if (!R.salesUsed.length) notes.push('<div class="note info"><b>Sin ventas del período.</b><span>Importá el dashboard de ventas de estas fechas para calcular el % sobre ventas y ponderar la venta perdida según lo que realmente se vendió. Mientras tanto se usan los precios de lista.</span></div>');
+  else { const cover = R.salesUsed.map(s => fd(s.desde)+'–'+fd(s.hasta)+(s.f < 1 ? ' ('+Math.round(s.f*100)+'% prorrateado)' : '')).join(', '); notes.push('<div class="note info"><b>Ventas usadas.</b><span>'+cover+'.</span></div>'); }
+  if (T.cmvParcial && R.salesUsed.length) notes.push('<div class="note"><b>Costo de lo vendido parcial.</b><span>Algunos productos vendidos no tienen receta o costo completo, así que el % sobre costo de lo vendido puede estar inflado.</span></div>');
+  const th = (key, label, n) => '<th class="sort'+(n?' n':'')+'" data-sort="'+key+'">'+label+(UI.sort.k===key?(UI.sort.dir>0?' ▲':' ▼'):'')+'</th>';
+  return `<section class="view">
+  <div class="panel spread">
+    <div class="row">
+      <label class="f">Desde<input type="date" id="pDesde" value="${UI.desde}"></label>
+      <label class="f">Hasta<input type="date" id="pHasta" value="${UI.hasta}"></label>
+      <label class="f">Sucursal<select id="pCine"><option value="">Todas</option>${cs.map(c => { const n = new Set(S.counts.filter(d => d.cine === c).map(d => d.fecha)).size; return '<option value="'+esc(c)+'"'+(c===UI.cine?' selected':'')+'>'+esc(c)+(n ? ' ('+n+' días)' : ' (sin conteos)')+'</option>'; }).join('')}</select></label>
+    </div>
+    <div class="chips">${[['7','Últimos 7 días'],['mes','Este mes'],['ant','Mes anterior'],['todo','Todo']].map(([k,l]) => '<button class="chip" data-quick="'+k+'">'+l+'</button>').join('')}</div>
+    <button class="b pri" id="btnExport">Descargar Excel</button>
+  </div>
+  <p class="muted small">${T.dias} día(s) con conteo en el período · ${T.modo === 'sumar' ? 'se suman las diferencias de cada día' : 'se toma la variación entre conteos'} · montos a costo vigente de cada fecha</p>
+  <div class="kpis">
+    <div class="kpi loss"><span class="k">Pérdida en insumos</span><span class="v">${m$(-T.faltC)}</span><span class="d">Faltantes valorizados a costo</span></div>
+    <div class="kpi loss"><span class="k">Venta perdida</span><span class="v">${m$(-T.ventaPerd)}</span><span class="d">Lo que se dejó de vender por esos faltantes · ganancia no obtenida ${m$(-T.ganPerd)}</span></div>
+    <div class="kpi ${T.netoC < 0 ? 'loss' : 'gain'}"><span class="k">Resultado neto</span><span class="v">${m$(T.netoC)}</span><span class="d">Sobrantes ${m$(T.sobrC)} menos faltantes · a precio de venta ${m$(T.ventaNeta)}</span></div>
+    <div class="kpi"><span class="k">% de pérdida</span><span class="v">${pct(T.pctCMV)}</span><span class="d">Neto sobre costo de lo vendido (${m$(T.cmv)}) · ${pct(T.pctVentas)} sobre ventas candy (${m$(T.ventasTot)})</span></div>
+  </div>
+  ${notes.length ? '<div class="notes">'+notes.join('')+'</div>' : ''}
+  <div class="charts">
+    <div class="panel chart"><h3>Resultado neto por día</h3><div style="margin-top:10px">${chartDaily(R.daily)}</div><div class="legend"><span><i style="background:var(--loss)"></i>Pérdida</span><span><i style="background:var(--gain)"></i>Sobrante</span></div><div class="tip" hidden></div></div>
+    <div class="panel chart"><h3>Ítems con mayor diferencia a costo</h3><div style="margin-top:10px">${chartTop(R.items)}</div><div class="legend"><span><i style="background:var(--loss)"></i>Faltante neto</span><span><i style="background:var(--gain)"></i>Sobrante neto</span></div><div class="tip" hidden></div></div>
+  </div>
+  <div class="spread"><h2>Detalle por ítem</h2><label class="row small"><input type="checkbox" id="showZero" ${UI.showZero?'checked':''}> Mostrar ítems sin diferencia</label></div>
+  <div class="tbl-wrap"><table>
+    <thead><tr>${th('d','Ítem')}${th('tipo','Tipo')}${th('dias','Días',1)}${th('faltU','Faltante u',1)}${th('sobrU','Sobrante u',1)}${th('costo','Costo u',1)}${th('faltC','Faltante $',1)}${th('netoC','Neto $ costo',1)}${th('ventaPerd','Venta perdida',1)}${th('ganPerd','Ganancia no obtenida',1)}${th('pct','% s/ consumo',1)}<th>Observaciones</th></tr></thead>
+    <tbody>${items.map(it => `<tr><td class="desc"><span class="muted small">${esc(it.c)}</span> ${esc(it.d)}</td><td>${it.tipo}</td><td class="n">${it.dias}</td><td class="n ${it.faltU?'neg':''}">${it.faltU?fmtU(-it.faltU):'—'}</td><td class="n ${it.sobrU?'pos':''}">${it.sobrU?fmtU(it.sobrU):'—'}</td><td class="n">${m$(it.costo)}</td><td class="n ${it.faltC?'neg':''}">${it.faltC?m$(-it.faltC):'—'}</td><td class="n ${sgn(it.netoC)}">${m$(it.netoC)}</td><td class="n ${it.ventaPerd?'neg':''}">${it.ventaPerd ? m$(-it.ventaPerd) : (it.ventaPerd === 0 ? '—' : '—')}</td><td class="n">${it.ganPerd ? m$(-it.ganPerd) : '—'}</td><td class="n">${pct(it.pct)}</td><td>${it.flags.map(f => '<span class="tag '+f.t+'">'+esc(f.s)+'</span>').join('')}</td></tr>`).join('') || '<tr><td colspan="12" class="muted">No hay diferencias en el período.</td></tr>'}</tbody>
+  </table></div>
+  </section>`;
+}
+function vImportar(){
+  const byCine = {}; for (const d of S.counts) (byCine[d.cine] = byCine[d.cine] || []).push(d.fecha);
+  const cal = cines().map(c => { const fs = byCine[c] || [];
+    const months = [...new Set(fs.map(f => f.slice(0,7)))].sort().reverse();
+    return '<div class="panel"><div class="spread"><h3>'+esc(c)+'</h3><span class="muted small">'+fs.length+' día(s) cargados</span></div>'+months.map(m => {
+      const [y, mo] = m.split('-').map(Number); const n = new Date(y, mo, 0).getDate(); const first = (new Date(y, mo-1, 1).getDay()+6)%7;
+      let cells = ''; for (let i=0;i<first;i++) cells += '<span class="day blank"></span>';
+      for (let d=1; d<=n; d++){ const iso = m+'-'+String(d).padStart(2,'0'); const has = fs.includes(iso); cells += has ? '<button class="day has" title="Conteo del '+fd(iso)+'" data-day="'+esc(c)+'|'+iso+'">'+d+'</button>' : '<span class="day">'+d+'</span>'; }
+      return '<p class="small" style="margin:12px 0 6px;text-transform:capitalize">'+new Date(y, mo-1, 1).toLocaleDateString('es-AR',{month:'long', year:'numeric'})+'</p><div class="cal" style="max-width:240px">'+cells+'</div>';
+    }).join('')+'</div>';
+  }).join('');
+  const sel = UI.confirm && UI.confirm.type === 'day' ? UI.confirm : null;
+  const selDoc = sel ? S.counts.find(d => d.cine === sel.cine && d.fecha === sel.fecha) : null;
+  const pend = UI.pendingSales.map(p => `<div class="panel" style="border-color:var(--accent)"><h3>Ventas: ${esc(p.archivo)}</h3><p class="muted small" style="margin:4px 0 10px">${p.rows.length} renglones · ${m$(p.rows.reduce((a,r)=>a+r.v,0))} en candy. El reporte no trae fechas: indicá qué período cubre.</p><div class="row"><label class="f">Desde<input type="date" data-ps="${p.tmp}" data-k="desde" value="${p.desde}"></label><label class="f">Hasta<input type="date" data-ps="${p.tmp}" data-k="hasta" value="${p.hasta}"></label><label class="f">Sucursal<select data-ps="${p.tmp}" data-k="cine">${cines().map(c => '<option value="'+esc(c)+'"'+(c===p.cine?' selected':'')+'>'+esc(c)+'</option>').join('')}</select></label><button class="b pri" data-savesales="${p.tmp}">Guardar ventas</button><button class="b" data-dropsales="${p.tmp}">Descartar</button></div></div>`).join('');
+  const sales = [...S.sales].sort((a,b) => a.desde < b.desde ? 1 : -1);
+  return `<section class="view">
+  <div class="drop" id="drop" tabindex="0" role="button" aria-label="Elegir archivos"><strong>Soltá acá los reportes descargados del sistema</strong><span class="muted">Podés subir varios a la vez: conteos diarios (.xls), consulta de productos, dashboard de ventas o tu planilla de costos. El tipo se reconoce solo.</span><button class="b pri" type="button" id="pick">Elegir archivos</button></div>
+  ${UI.results.length ? '<div class="notes">'+UI.results.map(r => '<div class="result'+(r.err?' err':'')+'">'+esc(r.s)+'</div>').join('')+'</div>' : ''}
+  ${pend}
+  <datalist id="cineList">${cines().map(c => '<option value="'+esc(c)+'">').join('')}</datalist>
+  <div class="grid2">
+    <div style="display:flex;flex-direction:column;gap:12px"><h2>Conteos cargados</h2>${cal || '<p class="muted">Todavía no hay conteos.</p>'}
+    ${selDoc ? `<div class="panel"><div class="spread"><h3>Conteo del ${fd(selDoc.fecha)}</h3><button class="link" data-closeday>Cerrar</button></div><p class="small muted" style="margin:6px 0">${esc(selDoc.cine)} · responsable ${esc(selDoc.resp)} · ${selDoc.rows.length} ítems · ${selDoc.rows.filter(r=>r.conteo!==null && r.dif).length} con diferencia · archivo ${esc(selDoc.archivo||'')}</p><p class="small muted">Para corregir una diferencia de este día usá la pestaña Diferencias diarias. Si volvés a subir el reporte de este día, el anterior queda guardado como copia.</p></div>` : ''}
+    </div>
+    <div style="display:flex;flex-direction:column;gap:12px"><h2>Ventas cargadas</h2><div class="panel list">${sales.map(s => `<div class="li"><div><b>${fd(s.desde)} al ${fd(s.hasta)}</b> <span class="muted small">· ${esc(s.cine||'sin cine')} · ${m$(s.rows.reduce((a,r)=>a+r.v,0))}</span></div><span class="row">${s.excluida ? '<span class="tag w">excluida del cálculo</span>' : ''}<button class="link" data-togsale="${esc(s.id)}">${s.excluida ? 'Volver a incluir' : 'Excluir del cálculo'}</button></span></div>`).join('') || '<p class="muted">Todavía no hay ventas.</p>'}</div>
+    <h2>Copia de seguridad</h2><div class="panel"><p class="small muted">Descarga en un archivo todo lo cargado: conteos, ventas, costos con su historial, recetas, ajustes manuales y sucursales.</p><div class="row" style="margin-top:8px"><button class="b" data-backup="1">Descargar copia de seguridad</button></div></div>
+    <h2>Catálogo</h2><div class="panel"><p>${Object.keys(S.catalog).length} productos e insumos.</p><p class="muted small" style="margin-top:4px">Se actualiza cada vez que subís la consulta de productos. De ahí salen los precios de venta de lista.</p></div></div>
+  </div></section>`;
+}
+function vCostos(){
+  let list = itemsUniverse();
+  const today = hoy();
+  const noCost = c => L.costAt(S.costs, c, today) === null;
+  if (UI.onlyNoCost) list = list.filter(i => noCost(i.c));
+  if (UI.recFilter) list = list.filter(i => L.norm(i.d).includes(L.norm(UI.recFilter)) || i.c === UI.recFilter);
+  const sin = itemsUniverse().filter(i => noCost(i.c)).length;
+  const vig = c => { const h = histSorted(c).filter(L.validCost); let cur = null; for (const e of h) if (e.desde <= today) cur = e; return cur || h[0] || null; };
+  const histRows = c => { const h = histSorted(c); let prevCost = null;
+    return h.map(e => { const valid = L.validCost(e); const badDate = !(typeof e.desde === 'string' && e.desde >= '2000-01-01'); const rep = valid && prevCost !== null && Number(prevCost) === Number(e.costo); if (valid) prevCost = e.costo; const k = c+'|'+e.ix;
+      const st = badDate ? '<span class="tag l">fecha inválida · no se usa</span>' : e.anulado ? '<span class="tag">anulado · no se usa</span>' : rep ? '<span class="tag">repite el costo anterior</span>' : '<span class="tag ok">activo</span>';
+      return `<tr class="hist"><td></td><td colspan="2" class="small muted">${e.original ? 'corregido (antes '+fd(e.original.desde)+' · '+m$(e.original.costo)+')' : (e.cargado ? 'cargado el '+fd(e.cargado.slice(0,10)) : '')}</td><td class="n"><input type="number" step="any" min="0" data-hc="${esc(k)}" value="${e.costo}" style="width:110px" aria-label="Costo"></td><td><input type="date" data-hd="${esc(k)}" value="${badDate ? '' : esc(e.desde)}" aria-label="Vigente desde"></td><td><button class="b sm" data-fixcost="${esc(k)}">Guardar corrección</button></td><td colspan="2"><span class="row">${st}${badDate ? '' : '<button class="link" data-voidcost="'+esc(k)+'">'+(e.anulado ? 'Reactivar' : 'Anular')+'</button>'}</span></td></tr>`; }).join(''); };
+  return `<section class="view">
+  <div class="panel spread"><div><h2>Costos de compra</h2><p class="muted small" style="margin-top:4px">Para cargar un costo escribí el valor y la fecha desde la que rige, y tocá Guardar. Los conteos anteriores a esa fecha siguen con el costo viejo. Nada se borra: un costo mal cargado se corrige o se anula desde su historial. ${sin} ítem(s) sin costo.</p></div>
+  <div class="row"><button class="b" id="dlCost">Descargar planilla de costos</button><button class="b" data-go="importar">Subir planilla completada</button></div></div>
+  <div class="row"><input id="costQ" placeholder="Buscar ítem" value="${esc(UI.recFilter)}" style="width:220px"><label class="row small"><input type="checkbox" id="onlyNo" ${UI.onlyNoCost?'checked':''}> Solo sin costo</label></div>
+  <div class="tbl-wrap"><table><thead><tr><th>Ítem</th><th>Tipo</th><th>Unidad</th><th class="n">Costo vigente hoy</th><th>Nuevo costo · desde</th><th></th><th class="n">Sugerido del sistema</th><th>Historial</th></tr></thead><tbody>
+  ${list.map(i => { const c = S.costs[i.c] || {hist:[], unidad:''}; const v = vig(i.c); const sg = suggestedCost(i.c); const n = (c.hist||[]).length; const open = UI.histOpen === i.c;
+    return `<tr><td class="desc"><span class="muted small">${esc(i.c)}</span> ${esc(i.d)}</td><td>${i.tipo}</td><td><input data-cu="${esc(i.c)}" value="${esc(c.unidad||'')}" placeholder="u, kg, lt" style="width:80px"></td><td class="n">${v ? m$(v.costo)+'<br><span class="small muted">desde '+fd(v.desde)+'</span>' : '<span class="tag l">sin costo</span>'}</td><td><span class="row" style="flex-wrap:nowrap"><input type="number" step="any" min="0" data-nc="${esc(i.c)}" placeholder="costo" style="width:110px" aria-label="Nuevo costo"><input type="date" data-nd="${esc(i.c)}" value="${today}" aria-label="Vigente desde"></span></td><td><button class="b sm pri" data-savecost="${esc(i.c)}">Guardar</button></td><td class="n">${sg ? m$(sg.costo)+' <button class="link" data-usesg="'+esc(i.c)+'|'+sg.costo.toFixed(2)+'" title="Calculado con el margen '+sg.mg+'% del dashboard de ventas">Usar</button>' : '<span class="muted">—</span>'}</td><td>${n ? '<button class="link" data-histtoggle="'+esc(i.c)+'">'+(open ? 'Ocultar' : 'Ver')+' ('+n+')</button>' : '<span class="muted small">—</span>'}</td></tr>${open ? histRows(i.c) : ''}`; }).join('')}
+  </tbody></table></div></section>`;
+}
+function adjKey(cine, fecha, c){ return cine+'|'+fecha+'|'+c; }
+function cellOf(doc, r){
+  const aj = S.ajustes[adjKey(doc.cine, doc.fecha, r.c)];
+  if (aj && aj.valor !== null && aj.valor !== undefined) return {v:Number(aj.valor), aj, counted:true};
+  if (r.conteo === null || r.conteo === undefined) return {v:null, aj, counted:false};
+  return {v:r.dif, aj, counted:true};
+}
+function diariasData(){
+  ensurePeriod();
+  const cs = cines().filter(c => S.counts.some(d => d.cine === c));
+  if (!cs.length) return null;
+  if (!UI.dCine || !cs.includes(UI.dCine)) UI.dCine = (UI.cine && cs.includes(UI.cine)) ? UI.cine : cs[0];
+  const docs = S.counts.filter(d => d.cine === UI.dCine && d.fecha >= UI.desde && d.fecha <= UI.hasta).sort((a,b) => a.fecha < b.fecha ? -1 : 1);
+  for (const doc of docs) if (!doc._idx){ Object.defineProperty(doc, '_idx', {value: Object.fromEntries(doc.rows.map(r => [r.c, r])), enumerable:false}); }
+  const map = new Map(); for (const doc of docs) for (const r of doc.rows) if (!map.has(r.c)) map.set(r.c, {c:r.c, d:(S.catalog[r.c] && S.catalog[r.c].d) || r.d, tipo: tipoLabel(r.c)});
+  const R = L.compute(S, {desde:UI.desde, hasta:UI.hasta, cine:UI.dCine});
+  const byC = Object.fromEntries(R.items.map(i => [i.c, i]));
+  const items = [...map.values()].sort((a,b) => a.d.localeCompare(b.d));
+  return {cs, docs, items, byC, R};
+}
+function vDiarias(){
+  const D = diariasData();
+  if (!D) return '<section class="view"><div class="panel"><h2>Todavía no hay conteos cargados</h2><p class="muted" style="margin-top:6px">Subí los conteos diarios en Importar reportes.</p></div></section>';
+  const {cs, docs, byC} = D; let items = D.items;
+  const q = L.norm(UI.recFilter);
+  if (q) items = items.filter(i => L.norm(i.d).includes(q) || i.c === UI.recFilter);
+  if (UI.dTipo) items = items.filter(i => i.tipo === UI.dTipo);
+  if (UI.dOnly !== false) items = items.filter(i => docs.some(doc => { const r = doc._idx[i.c]; if (!r) return false; const x = cellOf(doc, r); return (x.v !== null && x.v !== 0) || x.aj; }));
+  const nAdj = S.ajusteDocs.filter(a => a.cine === UI.dCine && a.fecha >= UI.desde && a.fecha <= UI.hasta && a.valor !== null && a.valor !== undefined).length;
+  const head = docs.map(doc => '<th class="n">'+doc.fecha.slice(8,10)+'/'+doc.fecha.slice(5,7)+'</th>').join('');
+  const body = items.map(i => { const it = byC[i.c];
+    const cells = docs.map(doc => { const r = doc._idx[i.c]; if (!r) return '<td></td>';
+      const x = cellOf(doc, r); const txt = x.v === null ? 's/c' : x.v === 0 ? '·' : fmtU(x.v);
+      const cls = 'cellbtn ' + (x.v < 0 ? 'neg' : x.v > 0 ? 'pos' : 'zero') + (x.aj && x.aj.valor !== null && x.aj.valor !== undefined ? ' adj' : '');
+      return '<td class="n"><button class="'+cls+'" data-cell="'+doc.fecha+'|'+esc(i.c)+'" title="'+esc(fd(doc.fecha)+' · '+i.d+(x.aj && x.aj.valor !== null && x.aj.valor !== undefined ? ' · ajustado: '+x.aj.motivo : ''))+'">'+txt+'</button></td>'; }).join('');
+    return '<tr><td class="first desc"><span class="muted small">'+esc(i.c)+'</span> '+esc(i.d)+'</td>'+cells+'<td class="n '+(it ? sgn(it.netoU) : '')+'"><b>'+(it ? fmtU(it.netoU) : '—')+'</b></td><td class="n '+(it ? sgn(it.netoC) : '')+'">'+(it ? m$(it.netoC) : '—')+'</td></tr>'; }).join('');
+  return `<section class="view">
+  <div class="panel spread">
+    <div class="row">
+      <label class="f">Sucursal<select id="dCine">${cs.map(c => '<option value="'+esc(c)+'"'+(c===UI.dCine?' selected':'')+'>'+esc(c)+'</option>').join('')}</select></label>
+      <label class="f">Desde<input type="date" id="pDesde" value="${UI.desde}"></label>
+      <label class="f">Hasta<input type="date" id="pHasta" value="${UI.hasta}"></label>
+      <label class="f">Tipo<select id="dTipo"><option value="">Todos</option>${['Insumo','Reventa'].map(t => '<option'+(UI.dTipo===t?' selected':'')+'>'+t+'</option>').join('')}</select></label>
+    </div>
+    <button class="b pri" id="dlDiarias">Descargar diferencias diarias</button>
+  </div>
+  <div class="row"><input id="recQ" placeholder="Buscar ítem" value="${esc(UI.recFilter)}" style="width:220px"><label class="row small"><input type="checkbox" id="dOnly" ${UI.dOnly !== false ? 'checked' : ''}> Solo ítems con alguna diferencia</label><span class="small muted">${docs.length} día(s) · ${nAdj} ajuste(s) manual(es) en el período</span></div>
+  <p class="small muted">Diferencia = conteo − stock del sistema. Tocá un valor para corregirlo: te va a pedir una justificación. <span class="neg">Negativo</span> es faltante, <span class="pos">positivo</span> sobrante, “s/c” sin contar. Los valores con borde naranja fueron ajustados a mano.</p>
+  <div class="tbl-wrap mx" style="max-height:70vh"><table><thead><tr><th class="first">Ítem</th>${head}<th class="n">Total u</th><th class="n">Total $ costo</th></tr></thead><tbody>${body || '<tr><td class="muted" colspan="'+(docs.length+3)+'">No hay ítems para mostrar con estos filtros.</td></tr>'}</tbody></table></div>
+  ${UI.edit ? vEditor() : ''}
+  </section>`;
+}
+function vEditor(){
+  const {fecha, c} = UI.edit; const doc = S.counts.find(d => d.cine === UI.dCine && d.fecha === fecha); if (!doc) return '';
+  const r = doc.rows.find(x => x.c === c); if (!r) return '';
+  const aj = S.ajustes[adjKey(doc.cine, fecha, c)]; const active = aj && aj.valor !== null && aj.valor !== undefined;
+  const name = (S.catalog[c] && S.catalog[c].d) || r.d;
+  const hist = aj && aj.hist ? [...aj.hist].reverse() : [];
+  return `<div class="modal-bg" data-closeadj-bg><div class="modal" role="dialog" aria-modal="true" aria-labelledby="adjT">
+    <div class="spread"><h2 id="adjT">${esc(name)}</h2><button class="link" data-closeadj="1">Cerrar</button></div>
+    <p class="small muted">${esc(doc.cine)} · conteo del ${fd(fecha)}</p>
+    <div class="kpis" style="grid-template-columns:repeat(3,1fr)"><div class="kpi"><span class="k">Conteo</span><span class="v" style="font-size:18px">${r.conteo === null ? 's/c' : fmtU(r.conteo)}</span></div><div class="kpi"><span class="k">Stock sistema</span><span class="v" style="font-size:18px">${fmtU(r.stock)}</span></div><div class="kpi"><span class="k">Dif. del reporte</span><span class="v ${sgn(r.conteo === null ? 0 : r.dif)}" style="font-size:18px">${r.conteo === null ? 's/c' : fmtU(r.dif)}</span></div></div>
+    ${active ? '<div class="note"><b>Ajustada a '+fmtU(aj.valor)+'.</b><span>'+esc(aj.motivo)+'</span></div>' : ''}
+    <label class="f">Nueva diferencia (en unidades del stock)<input type="number" step="any" id="adjVal" value="${active ? aj.valor : (r.conteo === null ? '' : r.dif)}"></label>
+    <label class="f">Justificación (obligatoria)<textarea id="adjMot" rows="3" style="font:14px var(--f-body);color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:6px 8px" placeholder="Ej.: se contaron 10 vasos que estaban en depósito y no se sumaron al conteo"></textarea></label>
+    ${UI.editErr ? '<p class="small neg">'+esc(UI.editErr)+'</p>' : ''}
+    <div class="row"><button class="b pri" data-saveadj="1">Guardar ajuste</button>${active ? '<button class="b" data-revertadj="1">Volver al valor del reporte</button>' : ''}<button class="b" data-closeadj="1">Cancelar</button></div>
+    ${hist.length ? '<h3>Historial de cambios</h3><div class="list">'+hist.map(h => '<div class="li small"><span>'+fd((h.en||'').slice(0,10))+' '+(h.en||'').slice(11,16)+' · '+(h.anterior === null || h.anterior === undefined ? 'reporte' : fmtU(h.anterior))+' → '+(h.valor === null || h.valor === undefined ? 'valor del reporte' : fmtU(h.valor))+'</span><span class="muted">'+esc(h.motivo)+'</span></div>').join('')+'</div>' : ''}
+  </div></div>`;
+}
+async function saveAdjust(revert){
+  const {fecha, c} = UI.edit; const doc = S.counts.find(d => d.cine === UI.dCine && d.fecha === fecha); const r = doc && doc.rows.find(x => x.c === c); if (!r) return;
+  const mot = ($('#adjMot').value || '').trim(); const raw = $('#adjVal').value;
+  if (mot.length < 10){ UI.editErr = 'Escribí una justificación de al menos 10 caracteres que explique el motivo.'; keepEditorInputs(raw, mot); return; }
+  if (!revert && (raw === '' || isNaN(Number(raw)))){ UI.editErr = 'Escribí la nueva diferencia como número (negativo si es faltante).'; keepEditorInputs(raw, mot); return; }
+  const key = adjKey(doc.cine, fecha, c); const old = S.ajustes[key]; const now = new Date().toISOString();
+  const valor = revert ? null : Number(raw); const anterior = old ? (old.valor ?? null) : null;
+  const nd = {cine:doc.cine, fecha, c, d:(S.catalog[c] && S.catalog[c].d) || r.d, conteo:r.conteo, stock:r.stock, difReporte:r.dif, valor, motivo:mot, en:now, hist:[...((old && old.hist) || []), {valor, anterior, motivo:mot, en:now}]};
+  const id = cineId(doc.cine)+'_'+fecha+'_'+slug(c);
+  S.ajustes[key] = {...nd, id}; S.ajusteDocs = S.ajusteDocs.filter(a => a.id !== id).concat([{...nd, id}]);
+  UI.edit = null; await save('ajustes/'+id, nd); toast(revert ? 'Volvió al valor del reporte' : 'Ajuste guardado'); render();
+}
+function keepEditorInputs(raw, mot){ render(); const v = $('#adjVal'), m = $('#adjMot'); if (v) v.value = raw; if (m){ m.value = mot; m.focus(); } }
+async function exportDiarias(){
+  const D = diariasData(); if (!D) return; const {docs, items, byC} = D;
+  const wb = XLSX.utils.book_new();
+  const mx = [['Sucursal', UI.dCine], ['Período', fd(UI.desde)+' al '+fd(UI.hasta)], ['Diferencia = conteo − stock del sistema. Valores ajustados a mano marcados en la hoja Detalle diario.'], [], ['Código','Descripción','Tipo', ...docs.map(d => fd(d.fecha)), 'Total u', 'Total $ costo']];
+  for (const i of items){ const it = byC[i.c]; mx.push([i.c, i.d, i.tipo, ...docs.map(doc => { const r = doc._idx[i.c]; if (!r) return null; const x = cellOf(doc, r); return x.v === null ? 's/c' : x.v; }), it ? it.netoU : null, it ? it.netoC : null]); }
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(mx), 'Matriz diaria');
+  const det = [['Fecha','Código','Descripción','Tipo','Conteo','Stock sistema','Diferencia del reporte','Diferencia ajustada','Diferencia usada','Costo unitario','$ a costo','Justificación del ajuste','Ajustado el']];
+  for (const doc of docs) for (const r of doc.rows){ const x = cellOf(doc, r); const adj = x.aj && x.aj.valor !== null && x.aj.valor !== undefined; const cu = L.costAt(S.costs, r.c, doc.fecha);
+    det.push([fd(doc.fecha), r.c, (S.catalog[r.c] && S.catalog[r.c].d) || r.d, tipoLabel(r.c), r.conteo, r.stock, r.conteo === null ? null : r.dif, adj ? x.v : null, x.v, cu, (x.v === null || cu === null) ? null : x.v*cu, adj ? x.aj.motivo : null, adj ? fd(x.aj.en.slice(0,10)) : null]); }
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(det), 'Detalle diario');
+  const au = [['Fecha del conteo','Código','Descripción','Valor anterior','Valor nuevo','Justificación','Registrado']];
+  for (const a of S.ajusteDocs.filter(a => a.cine === UI.dCine && a.fecha >= UI.desde && a.fecha <= UI.hasta).sort((a,b) => a.fecha < b.fecha ? -1 : 1)) for (const h of (a.hist||[])) au.push([fd(a.fecha), a.c, a.d, h.anterior === null || h.anterior === undefined ? 'valor del reporte' : h.anterior, h.valor === null || h.valor === undefined ? 'valor del reporte' : h.valor, h.motivo, (h.en||'').replace('T',' ').slice(0,16)]);
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(au), 'Ajustes manuales');
+  await offer(wb, 'diferencias_diarias_'+cineId(UI.dCine)+'_'+UI.desde+'_a_'+UI.hasta+'.xlsx');
+}
+function vCostosOld(){
+  let list = itemsUniverse();
+  if (UI.onlyNoCost) list = list.filter(i => !(S.costs[i.c] && S.costs[i.c].hist && S.costs[i.c].hist.length));
+  if (UI.recFilter) list = list.filter(i => L.norm(i.d).includes(L.norm(UI.recFilter)) || i.c === UI.recFilter);
+  const sin = itemsUniverse().filter(i => !(S.costs[i.c] && S.costs[i.c].hist && S.costs[i.c].hist.length)).length;
+  return `<section class="view">
+  <div class="panel spread"><div><h2>Costos de compra</h2><p class="muted small" style="margin-top:4px">El sistema no los informa, así que se cargan acá. Si un costo cambia, cargá el nuevo con su fecha: los conteos anteriores se siguen valorizando con el costo viejo. ${sin} ítem(s) sin costo.</p></div>
+  <div class="row"><button class="b" id="dlCost">Descargar planilla de costos</button><button class="b" data-go="importar">Subir planilla completada</button></div></div>
+  <div class="row"><input id="costQ" placeholder="Buscar ítem" value="${esc(UI.recFilter)}" style="width:220px"><label class="row small"><input type="checkbox" id="onlyNo" ${UI.onlyNoCost?'checked':''}> Solo sin costo</label></div>
+  <div class="tbl-wrap"><table><thead><tr><th>Ítem</th><th>Tipo</th><th>Unidad</th><th class="n">Costo unitario</th><th>Vigente desde</th><th class="n">Sugerido del sistema</th><th>Historial</th></tr></thead><tbody>
+  ${list.map(i => { const c = S.costs[i.c] || {hist:[], unidad:''}; const last = c.hist && c.hist.length ? c.hist[c.hist.length-1] : null; const sg = suggestedCost(i.c);
+    return `<tr><td class="desc"><span class="muted small">${esc(i.c)}</span> ${esc(i.d)}</td><td>${i.tipo}</td><td><input data-cu="${esc(i.c)}" value="${esc(c.unidad||'')}" placeholder="u, kg, lt" style="width:80px"></td><td class="n"><input type="number" step="any" min="0" data-cc="${esc(i.c)}" value="${last ? last.costo : ''}" style="width:120px"></td><td><input type="date" data-cd="${esc(i.c)}" value="${last ? last.desde : hoy()}"></td><td class="n">${sg ? m$(sg.costo)+' <button class="link" data-usesg="'+esc(i.c)+'|'+sg.costo.toFixed(2)+'" title="Calculado con el margen '+sg.mg+'% del dashboard de ventas">Usar</button>' : '<span class="muted">—</span>'}</td><td class="small muted">${c.hist && c.hist.length > 1 ? c.hist.map(e => fd(e.desde)+': '+m$(e.costo)).join(' · ') : (last ? '' : '<span class="tag l">sin costo</span>')}</td></tr>`; }).join('')}
+  </tbody></table></div></section>`;
+}
+function vRecetas(){
+  const u = usedInMap();
+  const insumos = Object.entries(S.catalog).filter(([c, x]) => x.tipo === 'insumo' || u[c] || /quento|nacho/i.test(x.d) && x.precio === 0).map(([c, x]) => ({c, d:x.d})).sort((a,b) => a.d.localeCompare(b.d));
+  const counted = new Set(); for (const d of S.counts) for (const r of d.rows) counted.add(r.c);
+  const prods = Object.entries(S.catalog).filter(([c, x]) => x.tipo === 'producto' && !u[c] && (!counted.has(c) || S.recipes[c])).map(([c, x]) => ({c, d:x.d, precio:x.precio})).sort((a,b) => a.d.localeCompare(b.d));
+  const R = compute();
+  const q = L.norm(UI.recFilter);
+  const shown = prods.filter(p => !q || L.norm(p.d).includes(q));
+  const pend = prods.filter(p => S.recipes[p.c] && !S.recipes[p.c].revisada).length;
+  return `<section class="view">
+  <div class="panel"><h2>Recetas: de qué insumos se arma cada producto</h2><p class="muted small" style="margin-top:4px">Las ventas vienen por producto (los combos ya llegan desarmados en productos), y cada producto consume insumos. Con esto se calcula cuánto se dejó de vender por cada insumo faltante y el consumo teórico. Cargá la cantidad de cada insumo por unidad vendida, en la misma unidad en la que se cuenta el stock. ${pend ? '<b>'+pend+' receta(s) sugerida(s) sin revisar.</b>' : ''}</p></div>
+  <div class="row"><input id="recQ" placeholder="Buscar producto" value="${esc(UI.recFilter)}" style="width:220px"></div>
+  <datalist id="insList">${insumos.map(i => '<option value="'+esc(i.c)+'">'+esc(i.d)+'</option>').join('')}</datalist>
+  ${shown.map(p => { const r = S.recipes[p.c]; const rc = R.recipeCost(p.c); const pr = R.priceOf(p.c); const sold = R.sold[p.c];
+    const st = !r ? '<span class="tag">sin receta</span>' : !r.revisada ? '<span class="tag w">sugerida · revisar</span>' : rc.complete ? '<span class="tag ok">completa</span>' : '<span class="tag w">incompleta</span>';
+    return `<details class="rec" ${UI.open === p.c ? 'open' : ''} data-rec="${esc(p.c)}"><summary><span><b>${esc(p.d)}</b> <span class="muted small">${esc(p.c)}</span></span><span class="row small">${st}<span class="muted">Costo receta ${rc.cost !== null && rc.complete ? m$(rc.cost) : '—'} · precio ${m$(pr)}${rc.complete && rc.cost > 0 && pr > 0 ? ' · cada $1 de insumo vende '+m$(pr/rc.cost).replace(/\s/g,' ') : ''}${sold ? ' · '+fmtU(sold.q)+' vendidos' : ''}</span></span></summary>
+    <div class="body">${r && r.comps.length ? '<div class="comp comp-h"><span>Insumo</span><span>Cantidad</span><span>Unidad</span><span>Costo x unidad</span><span style="text-align:right">Subtotal</span><span></span></div>' : ''}${(r ? r.comps : []).map((k, ix) => { const cu = L.costAt(S.costs, k.c, UI.hasta || hoy()); const un = (S.costs[k.c]||{}).unidad || '';
+      return `<div class="comp"><select data-rc="${esc(p.c)}" data-ix="${ix}" data-f="c"><option value="">Elegí un insumo</option>${insumos.map(i => '<option value="'+esc(i.c)+'"'+(i.c===k.c?' selected':'')+'>'+esc(i.d)+'</option>').join('')}</select><input type="number" step="any" min="0" placeholder="cantidad" data-rc="${esc(p.c)}" data-ix="${ix}" data-f="q" value="${k.q ?? ''}"><input data-ru="${esc(k.c)}" value="${esc(un)}" placeholder="u, kg, lt" aria-label="Unidad" ${k.c ? '' : 'disabled'}><input type="number" step="any" min="0" data-rcost="${esc(k.c)}" value="${cu ?? ''}" placeholder="costo x unidad" aria-label="Costo por unidad" ${k.c ? '' : 'disabled'}><span class="c">${cu !== null && k.q !== null && k.q !== '' ? m$(cu*k.q) : (cu === null ? 'sin costo' : '—')}</span><button class="x" title="Quitar" data-rmcomp="${esc(p.c)}|${ix}">×</button></div>`; }).join('')}
+    ${rc.missing && rc.missing.length && r ? '<p class="small" style="color:var(--warn)">Falta: '+esc(rc.missing.join(', '))+'</p>' : ''}
+    <div class="row"><button class="b sm" data-addcomp="${esc(p.c)}">Agregar insumo</button>${r && !r.revisada ? '<button class="b sm pri" data-okrec="'+esc(p.c)+'">Marcar como revisada</button>' : ''}</div></div></details>`; }).join('')}
+  </section>`;
+}
+function vMetodo(){
+  const modo = S.settings.modo || 'sumar';
+  return `<section class="view"><div class="panel method">
+  <h2>Cómo se calcula</h2>
+  <p>Cada conteo diario trae, por ítem, <code>Diferencia = Conteo − Stock del sistema</code>. Negativo es faltante, positivo es sobrante.</p>
+  <h3>Sucursales</h3>
+  <p class="small">Cada conteo se asigna a su sucursal por el código que trae el reporte (por ejemplo “001 - ALTO VERDE” va a 001).</p>
+  <div style="display:flex;flex-direction:column;gap:6px">${sucs().map((s, i) => '<div class="row"><input data-suc="'+i+'" data-k="cod" value="'+esc(s.cod)+'" style="width:70px" aria-label="Código"><input data-suc="'+i+'" data-k="nom" value="'+esc(s.nom)+'" style="width:220px" aria-label="Nombre"></div>').join('')}<div class="row"><button class="b sm" data-addsuc="1">Agregar sucursal</button></div></div>
+  <h3>Cómo se acumulan los días</h3>
+  <label class="radio"><input type="radio" name="modo" value="sumar" ${modo==='sumar'?'checked':''}><span><b>Sumar las diferencias de cada día</b> (recomendado)<br><span class="small">Para cuando el sistema ajusta el stock al conteo después de cargarlo. En tus reportes pasa eso: en la consulta de productos, el stock del agua mineral quedó en 246, igual a lo contado.</span></span></label>
+  <label class="radio"><input type="radio" name="modo" value="variacion" ${modo==='variacion'?'checked':''}><span><b>Tomar la variación entre conteos</b><br><span class="small">Para cuando el sistema no ajusta y la diferencia se arrastra de un día a otro. Se toma lo que cambió la diferencia respecto del conteo anterior.</span></span></label>
+  <h3>Qué no se toma como faltante</h3>
+  <p>Un renglón con el conteo vacío (típico de maíz, aceite, azúcar o jarabe a granel) significa que no se contó, aunque el reporte muestre toda la existencia como diferencia. Se ignora y queda marcado como “sin contar”.</p>
+  <h3>Los indicadores</h3>
+  <ul>
+    <li><b>Pérdida en insumos:</b> unidades faltantes × costo vigente en la fecha del conteo.</li>
+    <li><b>Venta perdida, productos de reventa</b> (agua, golosinas, chocolates): unidades faltantes × precio de venta promedio del período (o de lista si no hay ventas cargadas).</li>
+    <li><b>Venta perdida, insumos:</b> pérdida a costo × cuánto se vende por cada $1 de insumo en los productos donde se usa (precio de venta ÷ costo de receta), ponderado por las ventas de cada producto. Así un vaso de 24oz que falta se valoriza como la gaseosa que no se pudo vender, sin contar dos veces el mismo producto.</li>
+    <li><b>Ganancia no obtenida:</b> venta perdida − pérdida a costo.</li>
+    <li><b>Resultado neto:</b> sobrantes − faltantes. Se muestra a costo y a precio de venta.</li>
+    <li><b>% de pérdida:</b> resultado neto a costo ÷ costo teórico de lo vendido (ventas del período × costo de receta). También se muestra sobre las ventas de candy. Por ítem, <b>% s/ consumo</b> es la diferencia neta ÷ lo que se tendría que haber consumido según ventas y recetas.</li>
+  </ul>
+  <h3>Ventas</h3>
+  <p>El dashboard de ventas no trae fechas, por eso se pide el período al importarlo. Si un reporte de ventas cubre más días que el período elegido, se prorratea por días.</p>
+  <h3>Rutina diaria</h3>
+  <ul><li>Descargar el conteo de stock del día y soltarlo en Importar.</li><li>Una vez por semana o por mes: subir el dashboard de ventas con su período y la consulta de productos si cambiaron precios.</li><li>Cuando llega una compra con precio nuevo: actualizar el costo con su fecha.</li></ul>
+  </div></section>`;
+}
+
+function compute(){ ensurePeriod(); return L.compute(S, {desde:UI.desde, hasta:UI.hasta, cine:UI.cine}); }
+
+function render(){
+  document.querySelectorAll('#tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === UI.tab));
+  const v = {resumen:vResumen, diarias:vDiarias, importar:vImportar, costos:vCostos, recetas:vRecetas, metodo:vMetodo}[UI.tab] || vResumen;
+  $('#main').innerHTML = v();
+  bindTips($('#main'));
+  const f = fechas(); $('#sub').textContent = f.length ? (UI.cine || 'Todos los cines')+' · último conteo '+fd(f[f.length-1]) : 'Conteos diarios, costos y venta perdida';
+}
+
+/* ---------- events ---------- */
+$('#tabs').addEventListener('click', e => { const b = e.target.closest('button[data-tab]'); if (!b) return; UI.tab = b.dataset.tab; UI.recFilter = ''; try { localStorage.setItem('dc_tab', UI.tab); } catch(err) {} render(); });
+$('#fileIn').addEventListener('change', e => { handleFiles([...e.target.files]); e.target.value = ''; });
+const main = $('#main');
+main.addEventListener('click', async e => {
+  const t = e.target.closest('button, .drop, .day.has'); if (!t) return;
+  const d = t.dataset;
+  if (t.id === 'pick' || t.id === 'drop'){ $('#fileIn').click(); return; }
+  if (d.go){ UI.tab = d.go; render(); return; }
+  if (d.quick){ quick(d.quick); return; }
+  if (d.sort){ if (UI.sort.k === d.sort) UI.sort.dir *= -1; else UI.sort = {k:d.sort, dir: ['d','tipo'].includes(d.sort) ? 1 : (['netoC'].includes(d.sort) ? 1 : -1)}; render(); return; }
+  if (t.id === 'btnExport'){ exportXlsx(compute()); return; }
+  if (t.id === 'dlCost'){ const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, costSheet(), 'Costos'); offer(wb, 'costos_candy.xlsx'); return; }
+  if (d.day){ const [cine, fecha] = d.day.split('|'); UI.confirm = {type:'day', cine, fecha, armed:false}; render(); return; }
+  if (d.closeday !== undefined || d.cancel !== undefined){ UI.confirm = null; render(); return; }
+  if (d.addsuc){ S.settings.sucursales = sucs().map(s => ({...s})).concat([{cod:String(sucs().length+1).padStart(3,'0'), nom:'Nueva sucursal'}]); save('config/settings', S.settings); render(); return; }
+  if (d.togsale){ const s = S.sales.find(x => x.id === d.togsale); if (!s) return; s.excluida = !s.excluida; const {id, ...doc} = s; await save('sales/'+id, doc); toast(s.excluida ? 'Ventas excluidas del cálculo' : 'Ventas incluidas'); render(); return; }
+  if (d.backup){ const data = JSON.stringify({exportado:new Date().toISOString(), catalogo:S.catalog, conteos:S.counts, ventas:S.sales, costos:S.costs, recetas:S.recipes, ajustes:S.ajusteDocs, configuracion:S.settings}, null, 1); if (!downloads){ toast('Las descargas no están disponibles en esta vista.'); return; } try { await downloads.save({filename:'copia_diferencias_candy_'+hoy()+'.json', data}); } catch(err){ if (err && err.code !== 'declined') toast('No se pudo descargar.'); } return; }
+  if (d.savecost){ const c = d.savecost; const v = main.querySelector('[data-nc="'+CSS.escape(c)+'"]').value; const f = main.querySelector('[data-nd="'+CSS.escape(c)+'"]').value;
+    if (v === '' || isNaN(Number(v)) || Number(v) < 0){ toast('Escribí un costo válido.'); return; }
+    if (!validDate(f)){ toast('Revisá la fecha: tiene que ser una fecha completa entre 2020 y los próximos 60 días.'); return; }
+    setCost(c, Number(v), f, null); render(); toast('Costo guardado desde el '+fd(f)); return; }
+  if (d.histtoggle){ UI.histOpen = UI.histOpen === d.histtoggle ? null : d.histtoggle; render(); return; }
+  if (d.fixcost){ const [c, ix] = d.fixcost.split('|'); const e = S.costs[c].hist[Number(ix)]; const f = main.querySelector('[data-hd="'+CSS.escape(d.fixcost)+'"]').value; const v = main.querySelector('[data-hc="'+CSS.escape(d.fixcost)+'"]').value;
+    if (!validDate(f)){ toast('Revisá la fecha: tiene que ser una fecha completa entre 2020 y los próximos 60 días.'); return; }
+    if (v === '' || isNaN(Number(v))){ toast('Escribí un costo válido.'); return; }
+    if (!e.original) e.original = {desde:e.desde, costo:e.costo}; e.desde = f; e.costo = Number(v); e.corregidoEl = new Date().toISOString();
+    saveLater('config/costs', () => ({items:S.costs})); render(); toast('Corrección guardada'); return; }
+  if (d.voidcost){ const [c, ix] = d.voidcost.split('|'); const e = S.costs[c].hist[Number(ix)]; e.anulado = !e.anulado; e.anuladoEl = e.anulado ? new Date().toISOString() : null; saveLater('config/costs', () => ({items:S.costs})); render(); toast(e.anulado ? 'Costo anulado: queda en el historial pero no se usa' : 'Costo reactivado'); return; }
+  if (d.cell){ const [fecha, c] = d.cell.split('|'); UI.edit = {fecha, c}; UI.editErr = ''; render(); setTimeout(() => { const n = $('#adjVal'); if (n) n.focus(); }, 30); return; }
+  if (d.closeadj){ UI.edit = null; render(); return; }
+  if (d.saveadj || d.revertadj){ await saveAdjust(!!d.revertadj); return; }
+  if (t.id === 'dlDiarias'){ exportDiarias(); return; }
+  if (d.savesales){ const p = UI.pendingSales.find(x => x.tmp === d.savesales); if (!p) return;
+    if (!p.desde || !p.hasta || p.desde > p.hasta){ toast('Revisá las fechas: "desde" tiene que ser anterior a "hasta".'); return; }
+    const id = cineId(p.cine||'cine')+'_'+p.desde+'_'+p.hasta; const doc = {desde:p.desde, hasta:p.hasta, cine:p.cine, archivo:p.archivo, rows:p.rows, entradas:p.entradas, importado:new Date().toISOString()};
+    const prevS = S.sales.find(s => s.id === id); if (prevS) await keepCopy('sales_hist', id, prevS);
+    S.sales = S.sales.filter(s => s.id !== id).concat([{...doc, id}]); UI.pendingSales = UI.pendingSales.filter(x => x !== p);
+    await save('sales/'+id, doc); toast('Ventas guardadas'); render(); return; }
+  if (d.dropsales){ UI.pendingSales = UI.pendingSales.filter(x => x.tmp !== d.dropsales); render(); return; }
+  if (d.usesg){ const [c, v] = d.usesg.split('|'); setCost(c, Number(v), hoy(), null); render(); toast('Costo cargado'); return; }
+  if (d.addcomp){ const p = d.addcomp; const r = S.recipes[p] || (S.recipes[p] = {comps:[], revisada:true}); r.comps.push({c:'', q:null}); UI.open = p; saveRecipes(); render(); return; }
+  if (d.rmcomp){ const [p, ix] = d.rmcomp.split('|'); S.recipes[p].comps.splice(Number(ix), 1); UI.open = p; saveRecipes(); render(); return; }
+  if (d.okrec){ S.recipes[d.okrec].revisada = true; UI.open = d.okrec; saveRecipes(); render(); toast('Receta revisada'); return; }
+});
+main.addEventListener('keydown', e => { if (e.target.id === 'drop' && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); $('#fileIn').click(); } });
+main.addEventListener('toggle', e => { const el = e.target; if (el.matches && el.matches('details[data-rec]') && el.open) UI.open = el.dataset.rec; }, true);
+function saveRecipes(){ saveLater('config/recipes', () => ({items:S.recipes})); }
+main.addEventListener('change', e => {
+  const t = e.target, d = t.dataset;
+  if (t.id === 'pDesde'){ UI.desde = t.value; render(); }
+  else if (t.id === 'pHasta'){ UI.hasta = t.value; render(); }
+  else if (t.id === 'pCine'){ UI.cine = t.value; render(); }
+  else if (t.id === 'showZero'){ UI.showZero = t.checked; render(); }
+  else if (t.id === 'onlyNo'){ UI.onlyNoCost = t.checked; render(); }
+  else if (t.name === 'modo'){ S.settings.modo = t.value; save('config/settings', S.settings); toast('Método actualizado'); }
+  else if (d.cu !== undefined){ setCost(d.cu, null, null, t.value); }
+  else if (t.id === 'dCine'){ UI.dCine = t.value; render(); }
+  else if (t.id === 'dTipo'){ UI.dTipo = t.value; render(); }
+  else if (t.id === 'dOnly'){ UI.dOnly = t.checked; render(); }
+  else if (d.ps){ const p = UI.pendingSales.find(x => x.tmp === d.ps); if (p) p[d.k] = t.value; }
+  else if (d.ru !== undefined){ setCost(d.ru, null, null, t.value.trim()); UI.open = t.closest('details') && t.closest('details').dataset.rec; render(); }
+  else if (d.rcost !== undefined){ if (t.value === '') return; setCost(d.rcost, Number(t.value), hoy(), null); UI.open = t.closest('details') && t.closest('details').dataset.rec; render(); toast('Costo actualizado desde hoy'); }
+  else if (d.suc !== undefined){ const l = sucs().map(s => ({...s})); const v = t.value.trim(); if (!v) return; l[Number(d.suc)][d.k] = d.k === 'cod' ? v.padStart(3,'0') : v; S.settings.sucursales = l; save('config/settings', S.settings); normAll(); toast('Sucursales actualizadas'); }
+  else if (d.rc){ const r = S.recipes[d.rc]; const k = r.comps[Number(d.ix)]; if (d.f === 'q') k.q = t.value === '' ? null : Number(t.value); else k.c = t.value; UI.open = d.rc; saveRecipes(); if (d.f === 'c') render(); }
+});
+main.addEventListener('input', e => { const t = e.target; if (t.id === 'costQ' || t.id === 'recQ'){ UI.recFilter = t.value; clearTimeout(main._q); main._q = setTimeout(() => { const pos = t.selectionStart; render(); const n = $('#'+t.id); if (n){ n.focus(); n.setSelectionRange(pos, pos); } }, 250); } });
+['dragenter','dragover'].forEach(ev => main.addEventListener(ev, e => { const dz = e.target.closest && e.target.closest('#drop'); if (dz){ e.preventDefault(); dz.classList.add('over'); } }));
+main.addEventListener('dragleave', e => { const dz = e.target.closest && e.target.closest('#drop'); if (dz) dz.classList.remove('over'); });
+main.addEventListener('drop', e => { const dz = e.target.closest && e.target.closest('#drop'); if (!dz) return; e.preventDefault(); dz.classList.remove('over'); handleFiles([...e.dataTransfer.files]); });
+
+render();
+initDb();
+})();
+</script>

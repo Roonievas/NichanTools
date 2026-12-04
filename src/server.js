@@ -26,6 +26,7 @@ const procedimientosRoutes = require('./routes/procedimientos');
 const auditRoutes = require('./routes/audit');
 const rankingRoutes = require('./routes/ranking');
 const preferenceRoutes = require('./routes/preferences');
+const concesionesRoutes = require('./routes/concesiones');
 
 function loadDotEnvIfPresent() {
   // Mini-parser de .env, sin depender del paquete "dotenv".
@@ -105,6 +106,8 @@ async function main() {
   rankingRoutes.register(router);
   // Ronda 23: preferencias por usuario (último complejo elegido).
   preferenceRoutes.register(router);
+  // Módulo Concesiones (docs/concesiones/PLAN.md).
+  concesionesRoutes.register(router);
 
   const port = process.env.PORT || 3000;
   // Ronda 22, punto 5.7: detección periódica de vencimientos de matafuegos

@@ -141,6 +141,9 @@ const PROC_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_ma
 const PROC_FULL_VIEW_ROLES = [...PROC_MANAGE_ROLES, 'supervisor'];
 const PROC_VIEW_ROLES = ROLES;
 const REPORTS_OPS_ROLES = REPORTS_NAV_ROLES.filter((r) => r !== 'gerente_mantenimiento');
+// Módulo Concesiones, Ronda C1 (espejo de src/roles.js; el backend valida
+// igual). Mismo valor que ADMIN_ROLES, nombrado aparte.
+const CONC_ROLES = ADMIN_ROLES;
 
 function isAdmin(role) { return ADMIN_ROLES.includes(role); }
 function isOpsUnrestricted(role) { return OPS_UNRESTRICTED_ROLES.includes(role); }

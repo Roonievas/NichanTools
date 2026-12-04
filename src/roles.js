@@ -311,6 +311,13 @@ function procAreasForRole(role) {
 // Operaciones ni de Objetivos (sí Mantenimiento, Controles y Mi Tablero).
 const REPORTS_OPS_ROLES = REPORTS_NAV_ROLES.filter((r) => r !== 'gerente_mantenimiento');
 
+// Módulo Concesiones (docs/concesiones/PLAN.md, Ronda C1): por ahora acceso
+// total solo para Administrador General y Directora de Operaciones. Tiene
+// el mismo valor que ADMIN_ROLES pero se nombra aparte para poder sumar
+// otros roles más adelante (p. ej. gerentes con solo lectura de sus
+// sucursales, vía user_sucursales) sin tocar los demás chequeos.
+const CONC_ROLES = ADMIN_ROLES;
+
 // Jerarquía de Notificaciones: quién puede mandarle un mensaje a quién.
 // Entre sí, sin restricción: Admin, Directora de Operaciones, Gerente de
 // Mantenimiento, Gerente de Operaciones y Supervisor. Hacia abajo, cada uno
@@ -371,6 +378,7 @@ module.exports = {
   CONTROLES_MANAGE_ROLES, CONTROLES_VIEW_ROLES, CONTROLES_SCOPED_ROLES,
   PROC_AREAS, PROC_MANAGE_ROLES, PROC_FULL_VIEW_ROLES, PROC_STAFF_AREAS, procAreasForRole,
   REPORTS_OPS_ROLES,
+  CONC_ROLES,
   isAdmin, isSucursalUnrestricted, isOpsUnrestricted, isMaintUnrestricted, isStaffRole, canManageRutinaTemplates, isRutinasUnrestricted,
   isAboveInObjectiveCascade,
 };

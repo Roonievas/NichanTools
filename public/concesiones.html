@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Concesiones · Cine Gestión</title>
+<link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+<div class="topbar" id="topbar"></div>
+<div class="container">
+  <!-- Módulo Concesiones (docs/concesiones/PLAN.md), Ronda C1: solo la
+       estructura. Una página con 6 vistas según ?vista= (mismo mecanismo que
+       Mantenimiento). El contenido de cada vista se arma en la Ronda C4.
+       Acceso: CONC_ROLES (Admin General y Directora); el backend valida igual. -->
+  <h1>Concesiones</h1>
+  <nav class="tabs" id="concTabs" aria-label="Vistas de Concesiones"></nav>
+  <section id="concView" aria-live="polite"></section>
+</div>
+<script src="/js/api.js"></script>
+<script src="/js/roles.js"></script>
+<script>
+const CONC_VISTAS = [
+  { key: 'resumen', label: 'Resumen' },
+  { key: 'diarias', label: 'Diferencias diarias' },
+  { key: 'importar', label: 'Importar reportes' },
+  { key: 'costos', label: 'Costos' },
+  { key: 'recetas', label: 'Recetas' },
+  { key: 'metodo', label: 'Cómo se calcula' },
+];
+
+// Vista pedida en la URL; si falta o no existe, Resumen. Se fija en la URL
+// (sin recargar) antes de dibujar el menú, para que se marque solo el ítem
+// correcto del grupo Concesiones.
+function currentVista() {
+  const params = new URLSearchParams(window.location.search);
+  const wanted = params.get('vista');
+  const vista = CONC_VISTAS.find((v) => v.key === wanted) || CONC_VISTAS[0];
+  if (wanted !== vista.key) {
+    params.set('vista', vista.key);
+    history.replaceState(null, '', `${window.location.pathname}?${params.toString()}`);
+  }
+  return vista;
+}
+
+function renderConcTabs(active) {
+  document.getElementById('concTabs').innerHTML = CONC_VISTAS.map((v) => {
+    const on = v.key === active.key;
+    return `<a href="/concesiones.html?vista=${v.key}"${on ? ' class="active" aria-current="page"' : ''}>${escapeHtml(v.label)}</a>`;
+  }).join('');
+}
+
+function renderConcView(vista) {
+  document.getElementById('concView').innerHTML = `
+    <div class="empty-state">
+      <strong>${escapeHtml(vista.label)}</strong>
+      Esta vista está en preparación.
+    </div>`;
+}
+
+(async () => {
+  const user = await requireSession();
+  if (!user) return;
+  if (!CONC_ROLES.includes(user.role)) { window.location.href = roleHome(user.role); return; }
+  const vista = currentVista();
+  document.title = `${vista.label} · Concesiones · Cine Gestión`;
+  document.body.classList.add('ready');
+  renderTopbar(user, '/concesiones.html');
+  renderConcTabs(vista);
+  renderConcView(vista);
+})();
+</script>
+</body>
+</html>
