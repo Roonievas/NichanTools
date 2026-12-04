@@ -16,6 +16,7 @@ Reglas de trabajo para cualquier sesión de Claude Code en este repositorio.
 6. **No afirmar funcionalidades que no se probaron.** En el informe se distingue entre "probado" (y cómo), "implementado sin probar" y "no implementado".
 7. **Informe final en cada entrega:** archivos creados o modificados, pruebas realizadas (con resultado real) y limitaciones o pendientes.
 8. **No hacer commits ni push sin autorización expresa** del usuario.
+   **Todo el trabajo se hace en la rama `main`.** No crear ramas salvo que el usuario lo pida.
 9. Hacer **solo lo pedido**: no cambiar otras partes del módulo ni de la app "de paso".
 
 ## Contexto técnico útil
