@@ -43,6 +43,9 @@ function register(router) {
       'ctl_extinguisher_checks', 'ctl_handy_items', 'ctl_handy_movements', 'ctl_handy_movement_users',
       'ctl_machine_interventions', 'ctl_emergency_light_checks', 'procedure_documents', 'audit_log',
       'people_profiles', 'feedback_entries',
+      // Módulo Concesiones (Ronda C5): todas sus tablas, incluida la papelera.
+      'conc_sucursal_codigos', 'conc_productos', 'conc_costos', 'conc_recetas', 'conc_conteos',
+      'conc_ventas', 'conc_ajustes', 'conc_config', 'conc_papelera',
     ];
     const extra = {};
     for (const table of extraTables) {

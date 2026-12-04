@@ -66,6 +66,7 @@ let META = null;    // /meta
 let CARGAS = null;  // /cargas
 let DATOS = null;   // /datos del período y sucursal
 let PAPELERA = null;
+let USER = null;
 let S = null;       // estado con el formato que espera L.compute
 
 const sucName = (id) => { const s = META.sucursales.find((x) => Number(x.id) === Number(id)); return s ? s.name : `Sucursal #${id}`; };
@@ -121,6 +122,10 @@ function ensureSelection() {
     UI.sucursal = last && ids.includes(Number(last.sucursal_id)) ? Number(last.sucursal_id) : 'all';
   }
   if (!ids.includes(Number(UI.dSuc))) UI.dSuc = UI.sucursal !== 'all' ? Number(UI.sucursal) : (ids[0] || null);
+  // Un período guardado inválido (fecha mal escrita o "desde" posterior a
+  // "hasta") se descarta y se vuelve al período por defecto.
+  const fechaOk = (s) => { if (!/^\d{4}-\d{2}-\d{2}$/.test(s || '')) return false; const d = new Date(s + 'T00:00:00Z'); return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s; };
+  if (UI.desde && UI.hasta && (!fechaOk(UI.desde) || !fechaOk(UI.hasta) || UI.desde > UI.hasta)) { UI.desde = null; UI.hasta = null; }
   if (!UI.desde || !UI.hasta) {
     const f = fechas(UI.sucursal);
     const last = f.length ? f[f.length - 1] : hoy();
@@ -138,7 +143,7 @@ function quick(k, suc) {
   if (k === 'todo') { UI.desde = f[0] || last; UI.hasta = last; }
 }
 
-function toolbarHtml(withAll) {
+function toolbarHtml(withAll, exportBtn = '') {
   return `<div class="cc-toolbar">
     <div id="ccSucPicker"></div>
     <div class="field"><label for="ccDesde">Desde</label><input type="date" id="ccDesde" value="${esc(UI.desde)}"></div>
@@ -146,7 +151,7 @@ function toolbarHtml(withAll) {
     <div class="cc-chips" role="group" aria-label="Atajos de período">
       ${[['7', 'Últimos 7 días'], ['mes', 'Este mes'], ['ant', 'Mes anterior'], ['todo', 'Todo']].map(([k, l]) => `<button type="button" class="cc-chip" data-quick="${k}">${l}</button>`).join('')}
     </div>
-    ${withAll ? '' : '<span class="cc-spacer"></span>'}
+    <span class="cc-spacer"></span>${exportBtn}
   </div>`;
 }
 function mountPicker(withAll) {
@@ -255,7 +260,7 @@ function vResumen() {
   else notes.push(`<div class="callout info"><b>Ventas usadas.</b>${R.salesUsed.map((s) => fd(s.desde) + '–' + fd(s.hasta) + (s.f < 1 ? ' (' + Math.round(s.f * 100) + '% prorrateado)' : '')).join(', ')}.</div>`);
   if (T.cmvParcial && R.salesUsed.length) notes.push('<div class="callout warn"><b>Costo de lo vendido parcial.</b>Algunos productos vendidos no tienen receta o costo completo, así que el % sobre costo de lo vendido puede estar inflado.</div>');
   const th = (key, label, n) => `<th class="sortable${n ? ' num' : ''}" data-sort="${key}"${UI.sort.k === key ? ` aria-sort="${UI.sort.dir > 0 ? 'ascending' : 'descending'}"` : ''} tabindex="0">${label}</th>`;
-  return `${toolbarHtml(true)}
+  return `${toolbarHtml(true, '<button type="button" class="btn secondary" data-export="resumen">' + uiIcon('download') + 'Descargar Excel</button>')}
   <p class="cc-meta">${T.dias} día(s) con conteo en el período · ${T.modo === 'sumar' ? 'se suman las diferencias de cada día' : 'se toma la variación entre conteos'} · montos a costo vigente de cada fecha</p>
   <div class="cc-kpis">
     <div class="cc-kpi loss"><span class="k">Pérdida en insumos</span><span class="v">${m$(-T.faltC)}</span><span class="d">Faltantes valorizados a costo</span></div>
@@ -326,7 +331,7 @@ function vDiarias() {
     }).join('');
     return `<tr><td class="first"><span class="cc-code">${esc(i.c)}</span>${esc(i.d)}</td>${cells}<td class="cc-num ${it ? sgn(it.netoU) : ''}"><b>${it ? fmtU(it.netoU) : '—'}</b></td><td class="cc-num ${it ? sgn(it.netoC) : ''}">${it ? m$(it.netoC) : '—'}</td></tr>`;
   }).join('');
-  return `${toolbarHtml(false)}
+  return `${toolbarHtml(false, '<button type="button" class="btn secondary" data-export="diarias">' + uiIcon('download') + 'Descargar diferencias diarias</button>')}
   <div class="cc-toolbar">
     <div class="field" style="flex:1 1 220px"><label for="ccFiltro">Buscar ítem</label><input id="ccFiltro" type="search" value="${esc(UI.filtro)}" placeholder="Nombre o código"></div>
     <div class="field"><label for="ccTipo">Tipo</label><select id="ccTipo"><option value="">Todos</option>${['Insumo', 'Reventa'].map((t) => `<option${UI.dTipo === t ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
@@ -445,6 +450,10 @@ function vImportar() {
         <h2>Ventas cargadas</h2>
         <div class="card-panel"><div class="cc-list">${ventas.map((s) => `<div class="cc-li"><div><b>${fd(s.desde)} al ${fd(s.hasta)}</b> <span class="muted cc-small">· ${esc(sucName(s.sucursal_id))} · ${m$(s.rows.reduce((a, r) => a + r.v, 0))}</span></div>
           <span class="acts">${s.excluida ? '<span class="tag warn">excluida del cálculo</span>' : ''}<button type="button" class="link-toggle" data-togsale="${s.id}" data-excl="${s.excluida ? 0 : 1}">${s.excluida ? 'Volver a incluir' : 'Excluir del cálculo'}</button><button type="button" class="link-toggle" style="color:var(--danger)" data-delventa="${s.id}">Eliminar</button></span></div>`).join('') || '<p class="muted">Todavía no hay ventas.</p>'}</div></div>
+        ${CONC_COPIA_ROLES.includes(USER.role) ? `<h2>Pasar datos del sistema anterior</h2>
+        <div class="card-panel"><p class="muted cc-small" style="margin:0 0 10px">Pasa a NichanTools una copia de seguridad (.json) descargada de "Diferencias Candy": catálogo, conteos, ventas, costos con su historial, recetas y ajustes. Se puede correr más de una vez: lo que ya está cargado no se duplica.</p>
+          <button type="button" class="btn secondary" data-copia="1">Pasar datos desde una copia (.json)</button>
+          ${UI.copiaInforme ? informeCopiaHtml(UI.copiaInforme) : ''}</div>` : ''}
         <h2>Catálogo</h2>
         <div class="card-panel"><p style="margin:0">${META.productos.length} productos e insumos.</p><p class="muted cc-small" style="margin:4px 0 0">Se actualiza cada vez que subís la consulta de productos. De ahí salen los precios de venta de lista.</p></div>
         <div class="cc-head"><h2>Papelera</h2><label class="cc-check"><input type="checkbox" id="ccPapTodos" ${UI.papeleraTodos ? 'checked' : ''}> Ver también lo restaurado</label></div>
@@ -525,7 +534,7 @@ function vCostos() {
   };
   return `<div class="card-panel"><div class="cc-head"><div><h2>Costos de compra</h2>
     <p class="cc-meta" style="margin:4px 0 0">Para cargar un costo escribí el valor y la fecha desde la que rige, y tocá Guardar. Los conteos anteriores a esa fecha siguen con el costo viejo. Un costo mal cargado se corrige, se anula o se elimina (va a la papelera) desde su historial. <b>${sin} ítem(s) sin costo.</b></p></div>
-    <a class="btn secondary" href="/concesiones.html?vista=importar">Subir planilla completada</a></div></div>
+    <span class="cc-inline" style="flex-wrap:wrap"><button type="button" class="btn secondary" data-export="costos">${uiIcon('download')}Descargar planilla de costos</button><a class="btn secondary" href="/concesiones.html?vista=importar">Subir planilla completada</a></span></div></div>
   <div class="cc-toolbar"><div class="field" style="flex:1 1 220px"><label for="ccFiltro">Buscar ítem</label><input id="ccFiltro" type="search" value="${esc(UI.filtro)}" placeholder="Nombre o código"></div>
     <label class="cc-check"><input type="checkbox" id="ccOnlyNo" ${UI.onlyNoCost ? 'checked' : ''}> Solo sin costo</label></div>
   <div class="card-panel"><div class="table-scroll"><table class="list-table cc-table table-sticky-first"><thead><tr><th>Ítem</th><th>Tipo</th><th>Unidad</th><th class="num">Costo vigente hoy</th><th>Nuevo costo · desde</th><th></th><th class="num">Sugerido del sistema</th><th>Historial</th></tr></thead><tbody>
@@ -626,6 +635,64 @@ function vMetodo() {
   </div>`;
 }
 
+// ---------------- Descargas a Excel (Ronda C5) ----------------
+// El archivo se arma en el servidor. Se pide con fetch (y no navegando a la
+// URL) para que, si el servidor responde con un error, se vea como aviso.
+async function descargar(tipo) {
+  const p = new URLSearchParams();
+  if (tipo === 'resumen') { if (UI.sucursal !== 'all') p.set('sucursal_id', UI.sucursal); p.set('desde', UI.desde); p.set('hasta', UI.hasta); }
+  if (tipo === 'diarias') { p.set('sucursal_id', UI.dSuc); p.set('desde', UI.desde); p.set('hasta', UI.hasta); }
+  const res = await fetch(`/api/concesiones/export/${tipo}?${p.toString()}`, { credentials: 'same-origin' });
+  if (!res.ok) {
+    let msg = `Error ${res.status}`;
+    try { msg = (await res.json()).error || msg; } catch { /* sin cuerpo JSON */ }
+    if (res.status === 401) { window.location.href = '/login.html?motivo=sesion'; return; }
+    throw new Error(msg);
+  }
+  const blob = await res.blob();
+  const m = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = m ? m[1] : `concesiones_${tipo}.xlsx`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+// ---------------- Pasar datos desde una copia (Ronda C5) ----------------
+function informeCopiaHtml(inf) {
+  const fila = (label, pasados, extra) => `<li><b>${label}:</b> ${pasados} pasado(s)${extra ? ' · ' + extra : ''}</li>`;
+  const r = inf.informe;
+  return `<div class="callout info" style="margin:12px 0 0"><b>${esc(inf.archivo)}</b>
+    <ul style="margin:6px 0 0;padding-left:18px">
+      ${fila('Conteos', r.conteos.pasados, `${r.conteos.ya_estaban} ya estaban${r.conteos.sin_sucursal ? `, ${r.conteos.sin_sucursal} sin sucursal` : ''}${r.conteos.invalidos ? `, ${r.conteos.invalidos} inválidos` : ''}`)}
+      ${fila('Ventas', r.ventas.pasados, `${r.ventas.ya_estaban} ya estaban${r.ventas.sin_sucursal ? `, ${r.ventas.sin_sucursal} sin sucursal` : ''}${r.ventas.invalidos ? `, ${r.ventas.invalidos} inválidas` : ''}`)}
+      ${fila('Costos', `${r.costos.registros_pasados} registro(s) de ${r.costos.items_pasados} ítem(s)`, `${r.costos.items_ya_tenian} ítem(s) ya tenían costos${r.costos.fecha_invalida ? `, ${r.costos.fecha_invalida} con fecha inválida (quedaron anulados)` : ''}${r.costos.invalidos ? `, ${r.costos.invalidos} sin valor` : ''}`)}
+      ${fila('Recetas', r.recetas.pasados, `${r.recetas.ya_estaban} ya estaban`)}
+      ${fila('Ajustes', `${r.ajustes.pasados} (${r.ajustes.registros_pasados} registro(s) de historial)`, `${r.ajustes.ya_estaban} ya estaban${r.ajustes.sin_sucursal ? `, ${r.ajustes.sin_sucursal} sin sucursal` : ''}${r.ajustes.motivo_completado ? `, ${r.ajustes.motivo_completado} justificación(es) completada(s) con "(sistema anterior)"` : ''}`)}
+      ${fila('Productos', r.productos.pasados, `${r.productos.ya_estaban} ya estaban${r.productos.unidades ? `, ${r.productos.unidades} unidad(es)` : ''}`)}
+      ${fila('Códigos de sucursal', r.codigos.pasados, `${r.codigos.ya_estaban} ya estaban${r.codigos.sin_sucursal ? `, ${r.codigos.sin_sucursal} sin sucursal` : ''}`)}
+      ${r.configuracion.modo ? `<li><b>Modo de cálculo:</b> ${esc(r.configuracion.modo)}</li>` : ''}
+    </ul>
+    ${r.avisos.length ? `<details style="margin-top:8px"><summary>${r.avisos.length} aviso(s)</summary><ul style="margin:6px 0 0;padding-left:18px">${r.avisos.map((a) => `<li>${esc(a)}</li>`).join('')}</ul></details>` : ''}
+  </div>`;
+}
+async function pasarCopiaDesdeArchivo(file) {
+  let copia;
+  try { copia = JSON.parse(await file.text()); } catch { showToast(`${file.name}: no es un archivo JSON válido.`, 'error'); return; }
+  const ok = await confirmDialog({
+    title: '¿Pasar los datos de esta copia?',
+    message: `Se van a agregar los datos de "${file.name}" que todavía no estén cargados. Lo que ya existe no se modifica ni se duplica.`,
+    confirmText: 'Pasar datos',
+  });
+  if (!ok) return;
+  const btn = document.querySelector('[data-copia]');
+  await run(btn, async () => {
+    const r = await api('/api/concesiones/restaurar-copia', { method: 'POST', body: JSON.stringify({ nombre: file.name, copia }) });
+    UI.copiaInforme = r;
+    await reloadAll();
+  }, 'Copia procesada');
+}
+
 // ---------------- Render y datos por vista ----------------
 const RENDER = { resumen: vResumen, diarias: vDiarias, importar: vImportar, costos: vCostos, recetas: vRecetas, metodo: vMetodo };
 function render() {
@@ -665,12 +732,16 @@ function bindEvents() {
   const el = view();
   const fileIn = document.getElementById('ccFileIn');
   fileIn.addEventListener('change', (e) => { handleFiles([...e.target.files]); e.target.value = ''; });
+  const copiaIn = document.getElementById('ccCopiaIn');
+  copiaIn.addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) pasarCopiaDesdeArchivo(f); });
 
   el.addEventListener('click', async (e) => {
     const t = e.target.closest('button, #ccDrop, th.sortable'); if (!t) return;
     const d = t.dataset;
     if (t.id === 'ccDrop') { fileIn.click(); return; }
     if (t.matches('th.sortable')) { sortBy(d.sort); return; }
+    if (d.export) { await run(t, () => descargar(d.export)); return; }
+    if (d.copia) { document.getElementById('ccCopiaIn').click(); return; }
     if (d.quick) { quick(d.quick, UI.vista === 'diarias' ? UI.dSuc : UI.sucursal); saveUi(); await refresh(); return; }
     if (d.cell) { const [fecha, c] = d.cell.split('|'); openEditor(fecha, c); return; }
     if (d.day) { UI.selDay = { id: Number(d.day) }; render(); return; }
@@ -818,6 +889,7 @@ function renderTabs(active) {
 
 (async () => {
   const user = await requireSession();
+  USER = user;
   if (!user) return;
   if (!CONC_ROLES.includes(user.role)) { window.location.href = roleHome(user.role); return; }
   const vista = currentVista();

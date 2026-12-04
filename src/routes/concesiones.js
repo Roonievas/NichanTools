@@ -4,6 +4,9 @@ const roles = require('../roles');
 const audit = require('../audit');
 const { todayAR } = require('../controles_rules');
 const { readReportAoa } = require('../concesiones-lectura');
+const { buildXlsxBuffer } = require('../xlsx-writer');
+const EXP = require('../concesiones-export');
+const { pasarCopia } = require('../concesiones-copia');
 // Lectores de reportes y cálculos, compartidos con el navegador.
 const L = require('../../public/js/concesiones-calculo');
 
@@ -429,8 +432,178 @@ function resumenPapelera(tabla, reg, sucName) {
   }
 }
 
+// Ronda C5: validación de sucursal/período y lectura de los datos del
+// período, compartidas por GET /datos y las exportaciones a Excel (misma
+// información en pantalla y en el archivo).
+async function validarPeriodo(q) {
+  let sid = null;
+  if (q.sucursal_id) {
+    sid = Number(q.sucursal_id);
+    if (!Number.isInteger(sid) || sid <= 0 || !(await db.get('SELECT 1 FROM sucursales WHERE id = ? AND is_system = 0', [sid]))) fail('Sucursal inválida');
+  }
+  const desde = q.desde || null;
+  const hasta = q.hasta || null;
+  if (desde && !isoDate(desde)) fail('La fecha "desde" no es válida (AAAA-MM-DD)');
+  if (hasta && !isoDate(hasta)) fail('La fecha "hasta" no es válida (AAAA-MM-DD)');
+  if (desde && hasta && desde > hasta) fail('"Desde" tiene que ser anterior o igual a "hasta"');
+  return { sid, desde, hasta };
+}
+
+async function leerDatos({ sid, desde, hasta }) {
+  const conteoCols = `c.id, c.sucursal_id, c.fecha, c.responsable, c.archivo, c.items_json, c.created_at, u.name AS created_by_name
+    FROM conc_conteos c LEFT JOIN users u ON u.id = c.created_by`;
+  const w = ['c.reemplazado = 0'];
+  const p = [];
+  if (sid) { w.push('c.sucursal_id = ?'); p.push(sid); }
+  if (desde) { w.push('c.fecha >= ?'); p.push(desde); }
+  if (hasta) { w.push('c.fecha <= ?'); p.push(hasta); }
+  const conteos = await db.all(`SELECT ${conteoCols} WHERE ${w.join(' AND ')} ORDER BY c.sucursal_id, c.fecha`, p);
+  let anteriores = [];
+  if (desde) {
+    anteriores = await db.all(`SELECT ${conteoCols}
+      WHERE c.reemplazado = 0 AND c.fecha < ?${sid ? ' AND c.sucursal_id = ?' : ''}
+        AND c.fecha = (SELECT MAX(c2.fecha) FROM conc_conteos c2 WHERE c2.sucursal_id = c.sucursal_id AND c2.reemplazado = 0 AND c2.fecha < ?)
+      ORDER BY c.sucursal_id`, sid ? [desde, sid, desde] : [desde, desde]);
+  }
+
+  const wv = ['v.reemplazado = 0'];
+  const pv = [];
+  if (sid) { wv.push('v.sucursal_id = ?'); pv.push(sid); }
+  if (desde) { wv.push('v.hasta >= ?'); pv.push(desde); }
+  if (hasta) { wv.push('v.desde <= ?'); pv.push(hasta); }
+  const ventas = await db.all(`
+    SELECT v.id, v.sucursal_id, v.desde, v.hasta, v.archivo, v.items_json, v.entradas_json, v.excluida, v.created_at, u.name AS created_by_name
+      FROM conc_ventas v LEFT JOIN users u ON u.id = v.created_by
+     WHERE ${wv.join(' AND ')} ORDER BY v.sucursal_id, v.desde, v.id`, pv);
+
+  const desdeAjustes = anteriores.reduce((min, c) => (min === null || c.fecha < min ? c.fecha : min), desde);
+  const wa = [];
+  const pa = [];
+  if (sid) { wa.push('a.sucursal_id = ?'); pa.push(sid); }
+  if (desdeAjustes) { wa.push('a.fecha >= ?'); pa.push(desdeAjustes); }
+  if (hasta) { wa.push('a.fecha <= ?'); pa.push(hasta); }
+  const ajustes = await db.all(`
+    SELECT a.id, a.sucursal_id, a.fecha, a.codigo, a.descripcion, a.conteo, a.stock, a.dif_reporte, a.valor, a.anterior, a.motivo,
+           a.created_at, u.name AS created_by_name
+      FROM conc_ajustes a LEFT JOIN users u ON u.id = a.created_by
+     ${wa.length ? 'WHERE ' + wa.join(' AND ') : ''} ORDER BY a.id`, pa);
+
+  const conteoOut = (c, anterior) => ({
+    id: c.id, sucursal_id: c.sucursal_id, fecha: c.fecha, responsable: c.responsable, archivo: c.archivo,
+    rows: parseJson(c.items_json, []), anterior, created_at: c.created_at, created_by_name: c.created_by_name,
+  });
+  return {
+    sucursal_id: sid, desde, hasta,
+    conteos: [...anteriores.map((c) => conteoOut(c, true)), ...conteos.map((c) => conteoOut(c, false))],
+    ventas: ventas.map((v) => ({
+      id: v.id, sucursal_id: v.sucursal_id, desde: v.desde, hasta: v.hasta, archivo: v.archivo,
+      rows: parseJson(v.items_json, []), entradas: parseJson(v.entradas_json, null), excluida: !!Number(v.excluida),
+      created_at: v.created_at, created_by_name: v.created_by_name,
+    })),
+    ajustes,
+  };
+}
+
+// =====================================================================
+// Ronda C5: exportaciones a Excel
+// =====================================================================
+
+// Catálogo, costos, recetas y modo (lo mismo que /meta, en crudo) + los
+// códigos contados alguna vez (ítems que necesitan costo).
+async function leerBaseExport() {
+  const [productos, costos, recetas, modoRow, conteos] = await Promise.all([
+    db.all('SELECT codigo, descripcion, precio_lista, linea, grupo, tipo, unidad FROM conc_productos'),
+    db.all('SELECT id, codigo, costo, vigente_desde, anulado, motivo FROM conc_costos'),
+    db.all('SELECT producto, comps_json, revisada FROM conc_recetas'),
+    db.get("SELECT valor_json FROM conc_config WHERE clave = 'modo'"),
+    db.all('SELECT items_json FROM conc_conteos WHERE reemplazado = 0 ORDER BY sucursal_id, fecha'),
+  ]);
+  const contados = new Map();
+  for (const c of conteos) for (const r of parseJson(c.items_json, [])) if (r && r.c && !contados.has(r.c)) contados.set(r.c, r.d || '');
+  return { productos, costos, recetas, modo: parseJson(modoRow && modoRow.valor_json, 'sumar'), contados: [...contados.entries()].map(([c, d]) => ({ c, d })) };
+}
+
+async function etiquetaSucursal(sid) {
+  if (!sid) return null;
+  const s = await db.get(`SELECT s.name, c.codigo FROM sucursales s LEFT JOIN conc_sucursal_codigos c ON c.sucursal_id = s.id WHERE s.id = ?`, [sid]);
+  return s ? (s.codigo ? `${s.codigo} - ${s.name}` : s.name) : null;
+}
+
+function enviarXlsx(res, filename, sheets) {
+  const buf = buildXlsxBuffer(sheets);
+  res.writeHead(200, {
+    'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'Content-Disposition': `attachment; filename="${filename}"`,
+    'Content-Length': buf.length,
+  });
+  res.end(buf);
+}
+
 function register(router) {
   const CONC = roles.CONC_ROLES;
+
+  // Descarga del Resumen: ?sucursal_id= (vacío = todas) &desde= &hasta=.
+  router.get('/api/concesiones/export/resumen', handle(async (req, res) => {
+    const user = requireRole(req, res, CONC);
+    if (!user) return;
+    const per = await validarPeriodo(req.query || {});
+    if (!per.desde || !per.hasta) fail('Indicá el período (desde y hasta)');
+    const [base, datos, label] = await Promise.all([leerBaseExport(), leerDatos(per), etiquetaSucursal(per.sid)]);
+    const S = EXP.buildState({ ...base, datos });
+    const out = EXP.resumenSheets(S, { desde: per.desde, hasta: per.hasta, cine: per.sid || '', sucursalLabel: label, contados: base.contados, hoy: todayAR() });
+    await audit.log(req, { action: 'data_export', targetType: 'conc_resumen', detail: `exportó el resumen de Concesiones (${label || 'todas las sucursales'}, ${per.desde} a ${per.hasta})` });
+    enviarXlsx(res, `diferencias_candy_${per.desde}_a_${per.hasta}.xlsx`, out.sheets);
+  }));
+
+  // Descarga de Diferencias diarias: ?sucursal_id= (obligatoria) &desde= &hasta=.
+  router.get('/api/concesiones/export/diarias', handle(async (req, res) => {
+    const user = requireRole(req, res, CONC);
+    if (!user) return;
+    const per = await validarPeriodo(req.query || {});
+    if (!per.sid) fail('Elegí una sucursal');
+    if (!per.desde || !per.hasta) fail('Indicá el período (desde y hasta)');
+    const [base, datos, label] = await Promise.all([leerBaseExport(), leerDatos(per), etiquetaSucursal(per.sid)]);
+    const S = EXP.buildState({ ...base, datos });
+    const out = EXP.diariasSheets(S, { desde: per.desde, hasta: per.hasta, cine: per.sid, sucursalLabel: label, ajustesPeriodo: datos.ajustes });
+    const cod = (label && /^\d{3}/.test(label)) ? label.slice(0, 3) : String(per.sid);
+    await audit.log(req, { action: 'data_export', targetType: 'conc_diarias', detail: `exportó las diferencias diarias de Concesiones (${label}, ${per.desde} a ${per.hasta})` });
+    enviarXlsx(res, `diferencias_diarias_${cod}_${per.desde}_a_${per.hasta}.xlsx`, out.sheets);
+  }));
+
+  // Planilla de costos para completar y volver a subir en Importar.
+  router.get('/api/concesiones/export/costos', handle(async (req, res) => {
+    const user = requireRole(req, res, CONC);
+    if (!user) return;
+    const base = await leerBaseExport();
+    const S = EXP.buildState({ ...base, datos: { conteos: [], ventas: [], ajustes: [] } });
+    await audit.log(req, { action: 'data_export', targetType: 'conc_costos', detail: 'descargó la planilla de costos de Concesiones' });
+    enviarXlsx(res, 'costos_candy.xlsx', [{ name: 'Costos', rows: EXP.costosRows(S, base.contados, todayAR()) }]);
+  }));
+
+  // Pasar los datos de una copia (.json) del sistema anterior. Solo
+  // Administrador General. Body: { nombre, copia: {...} }. Todo en una
+  // transacción; se puede correr de nuevo sin duplicar nada.
+  router.post('/api/concesiones/restaurar-copia', handle(async (req, res) => {
+    const user = requireRole(req, res, roles.CONC_COPIA_ROLES);
+    if (!user) return;
+    const b = req.body || {};
+    const nombre = typeof b.nombre === 'string' ? b.nombre.trim().slice(0, 255) : 'copia.json';
+    let informe;
+    try {
+      informe = await db.transaction((tx) => pasarCopia(tx, b.copia, user.id));
+    } catch (e) {
+      if (e instanceof ValidationError) throw e;
+      // Errores de formato de la copia (validarCopia) o datos que la base
+      // rechaza: no se pasó nada (la transacción se deshizo).
+      fail(`${nombre}: no se pasó ningún dato (${e.message})`);
+    }
+    const r = informe;
+    await audit.log(req, {
+      action: 'conc_restaurar_copia', targetType: 'conc_copia',
+      detail: `${nombre}: conteos ${r.conteos.pasados}, ventas ${r.ventas.pasados}, costos ${r.costos.registros_pasados} (${r.costos.items_pasados} ítems), recetas ${r.recetas.pasados}, ajustes ${r.ajustes.registros_pasados}, productos ${r.productos.pasados}, códigos ${r.codigos.pasados}`,
+    });
+    res.json({ ok: true, archivo: nombre, informe });
+  }));
 
   // Importar un reporte: { nombre, contenido (base64) }. El tipo se detecta
   // por el contenido (L.detect), no por el nombre del archivo.
@@ -503,70 +676,7 @@ function register(router) {
   router.get('/api/concesiones/datos', handle(async (req, res) => {
     const user = requireRole(req, res, CONC);
     if (!user) return;
-    const q = req.query || {};
-    let sid = null;
-    if (q.sucursal_id) {
-      sid = Number(q.sucursal_id);
-      if (!Number.isInteger(sid) || sid <= 0 || !(await db.get('SELECT 1 FROM sucursales WHERE id = ? AND is_system = 0', [sid]))) fail('Sucursal inválida');
-    }
-    const desde = q.desde || null;
-    const hasta = q.hasta || null;
-    if (desde && !isoDate(desde)) fail('La fecha "desde" no es válida (AAAA-MM-DD)');
-    if (hasta && !isoDate(hasta)) fail('La fecha "hasta" no es válida (AAAA-MM-DD)');
-    if (desde && hasta && desde > hasta) fail('"Desde" tiene que ser anterior o igual a "hasta"');
-
-    const conteoCols = `c.id, c.sucursal_id, c.fecha, c.responsable, c.archivo, c.items_json, c.created_at, u.name AS created_by_name
-      FROM conc_conteos c LEFT JOIN users u ON u.id = c.created_by`;
-    const w = ['c.reemplazado = 0'];
-    const p = [];
-    if (sid) { w.push('c.sucursal_id = ?'); p.push(sid); }
-    if (desde) { w.push('c.fecha >= ?'); p.push(desde); }
-    if (hasta) { w.push('c.fecha <= ?'); p.push(hasta); }
-    const conteos = await db.all(`SELECT ${conteoCols} WHERE ${w.join(' AND ')} ORDER BY c.sucursal_id, c.fecha`, p);
-    let anteriores = [];
-    if (desde) {
-      anteriores = await db.all(`SELECT ${conteoCols}
-        WHERE c.reemplazado = 0 AND c.fecha < ?${sid ? ' AND c.sucursal_id = ?' : ''}
-          AND c.fecha = (SELECT MAX(c2.fecha) FROM conc_conteos c2 WHERE c2.sucursal_id = c.sucursal_id AND c2.reemplazado = 0 AND c2.fecha < ?)
-        ORDER BY c.sucursal_id`, sid ? [desde, sid, desde] : [desde, desde]);
-    }
-
-    const wv = ['v.reemplazado = 0'];
-    const pv = [];
-    if (sid) { wv.push('v.sucursal_id = ?'); pv.push(sid); }
-    if (desde) { wv.push('v.hasta >= ?'); pv.push(desde); }
-    if (hasta) { wv.push('v.desde <= ?'); pv.push(hasta); }
-    const ventas = await db.all(`
-      SELECT v.id, v.sucursal_id, v.desde, v.hasta, v.archivo, v.items_json, v.entradas_json, v.excluida, v.created_at, u.name AS created_by_name
-        FROM conc_ventas v LEFT JOIN users u ON u.id = v.created_by
-       WHERE ${wv.join(' AND ')} ORDER BY v.sucursal_id, v.desde, v.id`, pv);
-
-    const desdeAjustes = anteriores.reduce((min, c) => (min === null || c.fecha < min ? c.fecha : min), desde);
-    const wa = [];
-    const pa = [];
-    if (sid) { wa.push('a.sucursal_id = ?'); pa.push(sid); }
-    if (desdeAjustes) { wa.push('a.fecha >= ?'); pa.push(desdeAjustes); }
-    if (hasta) { wa.push('a.fecha <= ?'); pa.push(hasta); }
-    const ajustes = await db.all(`
-      SELECT a.id, a.sucursal_id, a.fecha, a.codigo, a.descripcion, a.conteo, a.stock, a.dif_reporte, a.valor, a.anterior, a.motivo,
-             a.created_at, u.name AS created_by_name
-        FROM conc_ajustes a LEFT JOIN users u ON u.id = a.created_by
-       ${wa.length ? 'WHERE ' + wa.join(' AND ') : ''} ORDER BY a.id`, pa);
-
-    const conteoOut = (c, anterior) => ({
-      id: c.id, sucursal_id: c.sucursal_id, fecha: c.fecha, responsable: c.responsable, archivo: c.archivo,
-      rows: parseJson(c.items_json, []), anterior, created_at: c.created_at, created_by_name: c.created_by_name,
-    });
-    res.json({
-      sucursal_id: sid, desde, hasta,
-      conteos: [...anteriores.map((c) => conteoOut(c, true)), ...conteos.map((c) => conteoOut(c, false))],
-      ventas: ventas.map((v) => ({
-        id: v.id, sucursal_id: v.sucursal_id, desde: v.desde, hasta: v.hasta, archivo: v.archivo,
-        rows: parseJson(v.items_json, []), entradas: parseJson(v.entradas_json, null), excluida: !!Number(v.excluida),
-        created_at: v.created_at, created_by_name: v.created_by_name,
-      })),
-      ajustes,
-    });
+    res.json(await leerDatos(await validarPeriodo(req.query || {})));
   }));
 
   // ---------------- Lo cargado (Ronda C4) ----------------
