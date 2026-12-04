@@ -31,7 +31,11 @@ const db = require('./db');
 const roles = require('./roles');
 const R = require('./controles_rules');
 
-const KIND_LABEL = { carga: 'carga', ph: 'prueba hidráulica' };
+// Ronda 23, punto 3.2: tercer tipo de vencimiento, la vida útil desde la
+// fecha de fabricación (ABC/ABCK 20 años, BC 30 años; ver
+// controles_rules.fabricationExpiry). Mismo criterio de anticipación (un
+// mes) y mismo registro anti-duplicados.
+const KIND_LABEL = { carga: 'carga', ph: 'prueba hidráulica', fabricacion: 'vida útil por fabricación' };
 
 function fmtMonth(iso) {
   if (!iso) return '';
@@ -60,7 +64,7 @@ async function findPendingAlerts(today = R.todayAR()) {
   // registro más nuevo).
   const rows = await db.all(
     `SELECT c.id AS check_id, c.extinguisher_id, c.sucursal_id, c.fecha_control, c.zona, c.descripcion,
-            c.venc_carga, c.venc_prueba_hidr, c.situacion, e.numero, s.name AS sucursal_name
+            c.venc_carga, c.venc_prueba_hidr, c.situacion, e.numero, e.tipo, e.fecha_fabricacion, s.name AS sucursal_name
      FROM ctl_extinguisher_checks c
      JOIN ctl_extinguishers e ON e.id = c.extinguisher_id
      JOIN sucursales s ON s.id = c.sucursal_id
@@ -72,8 +76,14 @@ async function findPendingAlerts(today = R.todayAR()) {
   );
   const pending = [];
   for (const r of rows) {
-    for (const [kind, col] of [['carga', 'venc_carga'], ['ph', 'venc_prueba_hidr']]) {
-      const venc = R.monthDate(r[col]);
+    const vencimientos = [
+      ['carga', R.monthDate(r.venc_carga)],
+      ['ph', R.monthDate(r.venc_prueba_hidr)],
+      // Sin fecha de fabricación (o tipo sin vida útil definida) -> null:
+      // no se avisa nada, no se estima.
+      ['fabricacion', R.fabricationExpiry(r.fecha_fabricacion, r.tipo)],
+    ];
+    for (const [kind, venc] of vencimientos) {
       if (!venc || R.expiryStatus(venc, today) !== 'POR VENCER') continue;
       const already = await db.get(
         'SELECT 1 FROM ctl_expiry_alerts WHERE extinguisher_id = ? AND kind = ? AND venc = ?',
@@ -109,9 +119,10 @@ async function runExpiryAlerts({ today = R.todayAR(), log = false } = {}) {
       : `Vence la ${KIND_LABEL[first.kind]} de ${n} matafuegos · ${first.sucursal_name} (${fmtMonth(first.venc)})`;
     const body = items.map((a) => {
       const ubic = [a.zona, a.descripcion].filter(Boolean).join(' · ');
-      return `• N° ${a.numero}${ubic ? ` — ${ubic}` : ''} — vence ${fmtMonth(a.venc)}`;
+      const fab = a.kind === 'fabricacion' ? ` — tipo ${a.tipo}, fabricado ${fmtMonth(R.monthDate(a.fecha_fabricacion))}` : '';
+      return `• N° ${a.numero}${fab}${ubic ? ` — ${ubic}` : ''} — vence ${fmtMonth(a.venc)}`;
     }).join('\n');
-    const estadoParam = first.kind === 'carga' ? 'estado_carga' : 'estado_ph';
+    const estadoParam = { carga: 'estado_carga', ph: 'estado_ph', fabricacion: 'estado_fabricacion' }[first.kind];
     const link = n === 1
       ? `/controles.html?control=matafuegos&sucursal_id=${first.sucursal_id}&numero=${encodeURIComponent(first.numero)}`
       : `/controles.html?control=matafuegos&sucursal_id=${first.sucursal_id}&${estadoParam}=${encodeURIComponent('POR VENCER')}`;

@@ -238,6 +238,8 @@ const Api = {
     return api(`/api/maintenance${qs ? `?${qs}` : ''}`);
   },
   // Ronda 22, punto 4.5: solo Gerente de Mantenimiento (validado en backend).
+  // Ronda 23, punto 1.2: corregir datos de una observación (Gerente de Mantenimiento / Admin General).
+  updateMaintenanceData: (id, data) => api(`/api/maintenance/${id}/datos`, { method: 'PATCH', body: JSON.stringify(data) }),
   setMaintenanceRead: (id, isRead) => api(`/api/maintenance/${id}/read`, { method: 'PATCH', body: JSON.stringify({ is_read: !!isRead }) }),
   setMaintenanceStatus: (id, status, note) => api(`/api/maintenance/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status, note }) }),
   maintenanceReport: (id) => api(`/api/maintenance/${id}`),
@@ -979,7 +981,7 @@ function navDefinition() {
     { label: 'Calendario', icon: 'cal', href: '/calendario.html', roles: CALENDAR_VIEW_ROLES },
     { label: 'Notificaciones', icon: 'bell', href: '/notificaciones.html', roles: ROLES, badge: true },
     { label: 'Reportes', icon: 'chart', href: '/reportes.html', roles: REPORTS_NAV_ROLES },
-    { label: 'Procedimientos', icon: 'doc', href: '/procedimientos.html', roles: PROC_VIEW_ROLES },
+    { label: 'Procedimientos y manuales', icon: 'doc', href: '/procedimientos.html', roles: PROC_VIEW_ROLES },
     { label: 'Administración', icon: 'gear', href: '/admin.html', roles: ADMIN_NAV_ROLES },
   ];
 }

@@ -88,6 +88,27 @@ function expiryStatus(vencIso, today = todayAR()) {
   return 'VIGENTE';
 }
 
+// Ronda 23, punto 3.1 (valores corregidos después, según IRAM 3517-2):
+// vida útil del cilindro desde su FECHA DE FABRICACIÓN, según el tipo.
+//   ABC, BC, A-B-C-K y AK: 20 años · C3 (gas carbónico, CO2): 30 años.
+// Coincidencia exacta del tipo ignorando guiones y espacios (así "B-C",
+// "ABC-K" o "A-K" de registros históricos también se reconocen). Un tipo
+// que no sea uno de estos (p.ej. "6A-40B-C") NO recibe un vencimiento
+// estimado: devuelve null.
+const FABRICATION_LIFE_YEARS = { ABC: 20, BC: 20, ABCK: 20, AK: 20, C3: 30 };
+function fabricationLifeYears(tipo) {
+  const k = String(tipo || '').toUpperCase().replace(/[\s-]+/g, '');
+  return FABRICATION_LIFE_YEARS[k] || null;
+}
+// Vencimiento por fabricación (AAAA-MM-01), o null si falta la fecha de
+// fabricación o el tipo no tiene una vida útil definida. Nunca se estima.
+function fabricationExpiry(fechaFabricacion, tipo) {
+  const fab = monthDate(fechaFabricacion);
+  const years = fabricationLifeYears(tipo);
+  if (!fab || !years) return null;
+  return addMonths(fab, years * 12);
+}
+
 // Capacidad de matafuego: texto libre ("5 KG", "3,5KG", "6 LTS", "6 LT")
 // -> número decimal + unidad (KG / LTS). Si no se entiende, null.
 function parseCapacity(value) {
@@ -109,4 +130,5 @@ module.exports = {
   upper, emptyish, textOrNull, key, isoDate, monthDate, addMonths,
   suggestedPhExpiry, suggestedChargeExpiry, todayAR, expiryStatus, EXPIRY_WINDOW_DAYS,
   parseCapacity, handyTypeFromCode,
+  FABRICATION_LIFE_YEARS, fabricationLifeYears, fabricationExpiry,
 };

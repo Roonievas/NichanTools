@@ -129,6 +129,9 @@ const MI_TABLERO_ACCESS_ROLES = PERSONAL_TASK_ROLES;
 const MAINT_STATUS_CHANGE_ROLES = MAINT_MANAGE_ROLES;
 // Ronda 22, punto 4.5 (espejo de src/roles.js; el backend valida igual).
 const MAINT_READ_STATE_ROLES = ['gerente_mantenimiento'];
+// Ronda 23, puntos 1.1 y 1.2 (espejo de src/roles.js; el backend valida igual).
+const MAINT_PHOTO_OPTIONAL_ROLES = ['admin_general', 'gerente_mantenimiento'];
+const MAINT_EDIT_DATA_ROLES = ['admin_general', 'gerente_mantenimiento'];
 const CONTROLES_MANAGE_ROLES = MAINT_MANAGE_ROLES;
 const CONTROLES_VIEW_ROLES = MAINT_CREATE_ROLES;
 const CONTROLES_SCOPED_ROLES = MAINT_SCOPED_VIEW_ROLES;

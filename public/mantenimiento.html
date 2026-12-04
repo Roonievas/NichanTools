@@ -169,7 +169,11 @@
 <div class="modal-backdrop" id="newModalBackdrop" style="display:none;">
   <div class="modal">
     <h3>Nueva observación de mantenimiento</h3>
-    <div class="field"><label>Sucursal</label><select id="mSucursal"></select></div>
+    <!-- Ronda 23, punto 1.4: si ya hay una sucursal elegida en la pantalla,
+         la observación se carga en ESA sucursal (sin volver a pedirla). El
+         selector solo aparece si todavía no se eligió ninguna. -->
+    <div class="field" id="mSucursalFixed" style="display:none;"><span class="label">Sucursal</span><div class="pill" id="mSucursalFixedName"></div></div>
+    <div class="field" id="mSucursalField"><label for="mSucursal">Sucursal</label><select id="mSucursal"></select></div>
     <div class="field"><label>Área</label><select id="mArea"></select></div>
     <div class="field"><label>Descripción de lo observado</label><textarea id="mDescription" placeholder="Ej: la canilla del baño de clientes pierde agua"></textarea></div>
     <div class="grid-2">
@@ -182,7 +186,7 @@
     </div>
     <div class="field"><label>Prioridad</label><select id="mPriority"><option value="baja">Baja</option><option value="media" selected>Media</option><option value="alta">Alta</option></select></div>
     <div class="field">
-      <label>Fotos (al menos una, obligatoria)</label>
+      <label id="mPhotoLabel">Fotos (al menos una, obligatoria)</label>
       <div id="mPhotoPreview" class="image-grid" style="margin-bottom:8px;"></div>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
         <label for="mPhotoInput" class="btn secondary small file-label">🖼️ Elegir de la galería</label>
@@ -877,7 +881,18 @@ function openNewModal() {
   document.getElementById('mPriority').value = 'media';
   newReportPhotos.reset();
   document.getElementById('mError').textContent = '';
-  if (sucursales.length) document.getElementById('mSucursal').value = sucursales[0].id;
+  // Ronda 23, punto 1.4: la sucursal es la que ya está elegida en la
+  // pantalla (contexto de trabajo). Solo si no hay ninguna elegida se
+  // ofrece el selector.
+  const ctxSuc = sucursales.find((x) => x.id === maintSucursalId);
+  document.getElementById('mSucursalFixed').style.display = ctxSuc ? '' : 'none';
+  document.getElementById('mSucursalField').style.display = ctxSuc ? 'none' : '';
+  if (ctxSuc) document.getElementById('mSucursalFixedName').textContent = ctxSuc.name;
+  else if (sucursales.length) document.getElementById('mSucursal').value = sucursales[0].id;
+  // Ronda 23, punto 1.1: foto opcional para Gerente de Mantenimiento y
+  // Administrador General.
+  document.getElementById('mPhotoLabel').textContent = MAINT_PHOTO_OPTIONAL_ROLES.includes(currentUser.role)
+    ? 'Fotos (opcional)' : 'Fotos (al menos una, obligatoria)';
   // Sección 4: un token nuevo por cada apertura del formulario — si el
   // guardado de ESTE token ya existe en el servidor (doble click antes de
   // que vuelva la primera respuesta), el backend devuelve la tarea ya
@@ -892,10 +907,11 @@ async function saveReport() {
   const photos = newReportPhotos.getPhotos();
   const description = document.getElementById('mDescription').value.trim();
   if (!description) { errorMsg.textContent = 'La descripción es obligatoria'; return; }
-  if (photos.length === 0) { errorMsg.textContent = 'La foto es obligatoria'; return; }
+  if (photos.length === 0 && !MAINT_PHOTO_OPTIONAL_ROLES.includes(currentUser.role)) { errorMsg.textContent = 'La foto es obligatoria'; return; }
+  const ctxSucId = sucursales.some((x) => x.id === maintSucursalId) ? maintSucursalId : Number(document.getElementById('mSucursal').value);
   try {
     await Api.createMaintenanceReport({
-      sucursal_id: Number(document.getElementById('mSucursal').value),
+      sucursal_id: ctxSucId,
       area: document.getElementById('mArea').value,
       description,
       urgent: document.getElementById('mUrgent').value === '1',
@@ -960,6 +976,8 @@ async function openDetail(id) {
   const canChangeStatus = MAINT_STATUS_CHANGE_ROLES.includes(currentUser.role);
   // Ronda 22, punto 4.5: solo Gerente de Mantenimiento cambia la lectura.
   const canChangeRead = MAINT_READ_STATE_ROLES.includes(currentUser.role);
+  // Ronda 23, punto 1.2: corregir datos (Gerente de Mantenimiento / Admin General).
+  const canEditData = MAINT_EDIT_DATA_ROLES.includes(currentUser.role);
   // Sección 3: agregar más fotos — mismos roles que pueden cargar
   // observaciones (creadores + gerencia).
   const canAddPhotos = roles_maintCreate().includes(currentUser.role);
@@ -973,6 +991,7 @@ async function openDetail(id) {
         <button class="drawer-close" aria-label="Cerrar detalle">&times;</button>
       </div>
       <div class="row tight mb-8">${maintStatusTag(r.status)} <span id="dReadIndicator">${readIndicator(r)}</span>
+        ${canEditData ? '<button type="button" class="btn secondary small" id="dEditDataBtn">Editar datos</button>' : ''}
         ${canChangeRead ? `<button type="button" class="btn ghost small ml-auto" id="dToggleReadBtn">${r.is_read ? 'Marcar como no leída' : 'Marcar como leída'}</button>` : ''}
       </div>
 
@@ -1061,6 +1080,19 @@ async function openDetail(id) {
         </div>
       ` : ''}
 
+      ${(r.edit_history && r.edit_history.length) ? `
+        <div class="drawer-section">
+          <h3>Correcciones de datos</h3>
+          <ul class="timeline">
+            ${r.edit_history.map((e) => `
+              <li>
+                ${e.changes.map((c) => `<div><strong>${escapeHtml(c.label || c.field)}:</strong> ${escapeHtml(String(c.from))} → ${escapeHtml(String(c.to))}</div>`).join('')}
+                <div class="tl-meta">${fmtDateTime(e.created_at)}${e.changed_by_name ? ` · ${escapeHtml(e.changed_by_name)}` : ''}</div>
+              </li>`).join('')}
+          </ul>
+        </div>
+      ` : ''}
+
       ${canDelete ? `
         <div class="drawer-section">
           <button class="btn danger secondary small" id="deleteReportBtn">Eliminar tarea</button>
@@ -1141,6 +1173,23 @@ async function openDetail(id) {
     });
   }
 
+  if (canEditData) {
+    backdrop.querySelector('#dEditDataBtn').addEventListener('click', async () => {
+      const result = await openEditDataDialog(r);
+      if (!result) return;
+      close();
+      const moved = result.sucursal_id !== undefined && Number(result.sucursal_id) !== Number(r.sucursal_id);
+      await loadReports();
+      if (moved) {
+        const to = sucursales.find((x) => x.id === Number(result.sucursal_id));
+        showToast(`Datos corregidos. La observación pasó a ${to ? to.name : 'otra sucursal'}.`, 'success');
+      } else {
+        showToast('Datos corregidos.', 'success');
+        await openDetail(r.id);
+      }
+    });
+  }
+
   if (canChangeRead) {
     const toggleBtn = backdrop.querySelector('#dToggleReadBtn');
     let busy = false;
@@ -1198,6 +1247,66 @@ async function openDetail(id) {
   // marcada como "Leída" en el servidor (ver GET /api/maintenance/:id).
   // Ronda 22, punto 4.5: solo Gerente de Mantenimiento la marca al abrir.
   if (canChangeRead && !r.is_read) await loadReports();
+}
+
+// Ronda 23, punto 1.2: formulario para corregir los datos de una
+// observación ya cargada. Devuelve lo que cambió (o null si se cancela).
+function openEditDataDialog(r) {
+  return new Promise((resolve) => {
+    const bd = document.createElement('div');
+    bd.className = 'modal-backdrop';
+    const yesNo = (id, v) => `<select id="${id}"><option value="0" ${v ? '' : 'selected'}>No</option><option value="1" ${v ? 'selected' : ''}>Sí</option></select>`;
+    // Si el área guardada ya no está en la lista, se conserva como opción.
+    const areas = maintAreas.includes(r.area) ? maintAreas : [r.area, ...maintAreas];
+    bd.innerHTML = `
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="edTitle">
+        <h3 id="edTitle">Editar datos de la observación</h3>
+        <div class="field"><label for="edSucursal">Sucursal</label><select id="edSucursal">${sucursales.map((x) => `<option value="${x.id}" ${x.id === r.sucursal_id ? 'selected' : ''}>${escapeHtml(x.name)}</option>`).join('')}</select></div>
+        <div class="field"><label for="edArea">Área</label><select id="edArea">${areas.map((a) => `<option value="${escapeHtml(a)}" ${a === r.area ? 'selected' : ''}>${escapeHtml(a)}</option>`).join('')}</select></div>
+        <div class="field"><label for="edDescription">Descripción</label><textarea id="edDescription">${escapeHtml(r.description || '')}</textarea></div>
+        <div class="grid-2">
+          <div class="field"><label for="edUrgent">¿Es urgente?</label>${yesNo('edUrgent', r.urgent)}</div>
+          <div class="field"><label for="edDangerous">¿Es peligroso?</label>${yesNo('edDangerous', r.dangerous)}</div>
+        </div>
+        <div class="grid-2">
+          <div class="field"><label for="edVisible">¿A la vista del cliente?</label>${yesNo('edVisible', r.visible_to_client)}</div>
+          <div class="field"><label for="edBlocks">¿Impide operar?</label>${yesNo('edBlocks', r.blocks_operation)}</div>
+        </div>
+        <div class="field"><label for="edPriority">Prioridad</label><select id="edPriority">${['baja', 'media', 'alta'].map((p) => `<option value="${p}" ${p === r.priority ? 'selected' : ''}>${MAINT_PRIORITY_LABEL[p]}</option>`).join('')}</select></div>
+        <div class="error-msg" id="edError" role="alert"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn secondary" id="edCancel">Cancelar</button>
+          <button type="button" class="btn" id="edSave">Guardar cambios</button>
+        </div>
+      </div>`;
+    document.body.appendChild(bd);
+    const done = (v) => { bd.remove(); document.removeEventListener('keydown', onKey); resolve(v); };
+    const onKey = (e) => { if (e.key === 'Escape') done(null); };
+    document.addEventListener('keydown', onKey);
+    bd.addEventListener('click', (e) => { if (e.target === bd) done(null); });
+    bd.querySelector('#edCancel').addEventListener('click', () => done(null));
+    const saveBtn = bd.querySelector('#edSave');
+    saveBtn.addEventListener('click', withButtonLoading(saveBtn, 'Guardando…', async () => {
+      const err = bd.querySelector('#edError');
+      const payload = {
+        sucursal_id: Number(bd.querySelector('#edSucursal').value),
+        area: bd.querySelector('#edArea').value,
+        description: bd.querySelector('#edDescription').value.trim(),
+        urgent: bd.querySelector('#edUrgent').value === '1',
+        dangerous: bd.querySelector('#edDangerous').value === '1',
+        visible_to_client: bd.querySelector('#edVisible').value === '1',
+        blocks_operation: bd.querySelector('#edBlocks').value === '1',
+        priority: bd.querySelector('#edPriority').value,
+      };
+      if (!payload.description) { err.textContent = 'La descripción es obligatoria.'; return; }
+      try {
+        const res = await Api.updateMaintenanceData(r.id, payload);
+        if (res.unchanged) { done(null); showToast('No había cambios para guardar.', 'info'); return; }
+        done(payload);
+      } catch (e) { err.textContent = e.message; }
+    }));
+    setTimeout(() => bd.querySelector('#edSucursal').focus(), 30);
+  });
 }
 
 // Helper chico para no repetir el array de roles en el drawer (coincide

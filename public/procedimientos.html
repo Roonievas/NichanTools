@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Procedimientos · Cine Gestión</title>
+<title>Procedimientos y manuales · Cine Gestión</title>
 <link rel="stylesheet" href="/css/style.css" />
 </head>
 <body>
 <div class="topbar" id="topbar"></div>
 <div class="container">
   <div class="page-head">
-    <h1>Procedimientos</h1>
+    <h1>Procedimientos y manuales</h1>
     <div class="toolbar-actions">
       <button class="btn" id="uploadBtn" style="display:none;">+ Cargar procedimiento</button>
     </div>
@@ -100,7 +100,7 @@ async function load() {
   document.getElementById('uploadBtn').style.display = data.can_manage ? 'inline-flex' : 'none';
   if (data.areas.length === 1) {
     openAreas.add(data.areas[0]);
-    document.getElementById('procSub').textContent = `Procedimientos del área ${PROC_AREA_LABEL[data.areas[0]] || data.areas[0]}.`;
+    document.getElementById('procSub').textContent = `Procedimientos y manuales del área ${PROC_AREA_LABEL[data.areas[0]] || data.areas[0]}.`;
   }
   document.getElementById('procArea').innerHTML = data.areas.map((a) => `<option value="${a}">${escapeHtml(PROC_AREA_LABEL[a] || a)}</option>`).join('');
   renderTree();

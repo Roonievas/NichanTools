@@ -190,6 +190,11 @@ function decorateMf(row, today) {
   parseFlags(row);
   row.estado_carga = R.expiryStatus(row.venc_carga, today);
   row.estado_ph = R.expiryStatus(row.venc_prueba_hidr, today);
+  // Ronda 23, punto 3.1: vencimiento por antigüedad desde la fabricación
+  // (calculado, nunca guardado ni estimado: sin fecha o sin tipo con vida
+  // útil definida queda vacío).
+  row.venc_fabricacion = R.fabricationExpiry(row.fecha_fabricacion, row.tipo);
+  row.estado_fabricacion = row.venc_fabricacion ? R.expiryStatus(row.venc_fabricacion, today) : null;
   return row;
 }
 
@@ -217,6 +222,7 @@ async function queryMatafuegos(user, q = {}) {
   let rows = (await db.all(`${MF_SELECT} ${where} ${MF_ORDER}`, params)).map((r) => decorateMf(r, today));
   if (q.estado_carga) rows = rows.filter((r) => r.estado_carga === q.estado_carga);
   if (q.estado_ph) rows = rows.filter((r) => r.estado_ph === q.estado_ph);
+  if (q.estado_fabricacion) rows = rows.filter((r) => r.estado_fabricacion === q.estado_fabricacion);
   return rows;
 }
 

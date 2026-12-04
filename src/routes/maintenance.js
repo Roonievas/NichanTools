@@ -117,6 +117,18 @@ async function loadReportDetail(id) {
   );
   report.images = images.filter((i) => i.kind === 'inicial');
   report.completion_images = images.filter((i) => i.kind === 'finalizacion');
+  // Ronda 23, punto 1.2: correcciones de datos (más nuevas primero).
+  const edits = await db.all(
+    `SELECT e.id, e.changes, e.created_at, u.name AS changed_by_name
+     FROM maintenance_report_edits e LEFT JOIN users u ON u.id = e.changed_by
+     WHERE e.maintenance_report_id = ? ORDER BY e.id DESC`,
+    [id]
+  );
+  report.edit_history = edits.map((e) => {
+    let changes = [];
+    try { changes = JSON.parse(e.changes) || []; } catch { changes = []; }
+    return { ...e, changes };
+  });
   report.status_history = await db.all(
     `SELECT h.id, h.old_status, h.new_status, h.note, h.created_at, u.name AS changed_by_name
      FROM maintenance_status_history h LEFT JOIN users u ON u.id = h.changed_by
@@ -269,8 +281,15 @@ function register(router) {
     if (!area || !MAINT_AREAS.includes(area)) { res.json({ error: 'Área inválida' }, 400); return; }
     if (!description || !description.trim()) { res.json({ error: 'La descripción es obligatoria' }, 400); return; }
     if (!priority || !MAINT_PRIORITIES.includes(priority)) { res.json({ error: 'Prioridad inválida' }, 400); return; }
-    const photoError = validatePhotos(photos, { label: 'La foto' });
+    // Ronda 23, punto 1.1: foto opcional solo para Gerente de Mantenimiento
+    // y Administrador General (si mandan fotos, se validan igual).
+    const photoRequired = !roles.MAINT_PHOTO_OPTIONAL_ROLES.includes(user.role);
+    const photoError = validatePhotos(photos, { label: 'La foto', required: photoRequired });
     if (photoError) { res.json({ error: photoError }, 400); return; }
+    // Si existe la sucursal (antes no se verificaba que existiera).
+    if (!(await db.get('SELECT 1 FROM sucursales WHERE id = ? AND is_system = 0', [sucursal_id]))) {
+      res.json({ error: 'Sucursal inválida' }, 400); return;
+    }
 
     // Sección 4: si este request_token ya generó una tarea (doble click,
     // reintento de red, etc.), devolvemos la que ya existe en vez de crear
@@ -288,8 +307,10 @@ function register(router) {
            (sucursal_id, area, description, urgent, dangerous, visible_to_client, blocks_operation, priority, photo_data_url, created_by, request_token)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
+          // Sin foto: cadena vacía (la columna es NOT NULL desde su creación;
+          // en pantalla "" se muestra como "sin foto").
           sucursal_id, area, description.trim(), urgent ? 1 : 0, dangerous ? 1 : 0,
-          visible_to_client ? 1 : 0, blocks_operation ? 1 : 0, priority, photos[0], user.id, request_token || null,
+          visible_to_client ? 1 : 0, blocks_operation ? 1 : 0, priority, photos[0] || '', user.id, request_token || null,
         ]
       );
     } catch (e) {
@@ -305,7 +326,81 @@ function register(router) {
       throw e;
     }
     await insertImages(result.lastInsertRowid, photos, 'inicial', user.id);
+    // Ronda 23, punto 1.3: si la carga el propio Gerente de Mantenimiento
+    // (quien tiene a cargo leerlas), nace LEÍDA. Para cualquier otro rol se
+    // mantiene el comportamiento de siempre (nace "No leída").
+    if (roles.MAINT_READ_STATE_ROLES.includes(user.role)) {
+      await db.run('UPDATE maintenance_reports SET is_read = 1, read_at = ?, read_by = ? WHERE id = ?',
+        [new Date().toISOString(), user.id, result.lastInsertRowid]);
+    }
     res.json({ id: result.lastInsertRowid });
+  });
+
+  // Ronda 23, punto 1.2: corregir los DATOS de una observación ya cargada
+  // (sucursal, área, descripción, marcas y prioridad) sin borrarla ni
+  // recrearla: es la misma fila, así que fotos, asignación, estado,
+  // historial de estados y evaluaciones quedan vinculados tal cual. Cada
+  // corrección queda registrada (quién, cuándo, qué cambió: valor anterior
+  // y nuevo) en maintenance_report_edits. Exclusivo de Gerente de
+  // Mantenimiento y Administrador General.
+  const EDIT_FIELD_LABEL = {
+    sucursal_id: 'Sucursal', area: 'Área', description: 'Descripción', urgent: 'Urgente', dangerous: 'Peligroso',
+    visible_to_client: 'A la vista del cliente', blocks_operation: 'Impide operar', priority: 'Prioridad',
+  };
+  router.patch('/api/maintenance/:id/datos', async (req, res) => {
+    const user = requireRole(req, res, roles.MAINT_EDIT_DATA_ROLES);
+    if (!user) return;
+    const report = await db.get('SELECT * FROM maintenance_reports WHERE id = ?', [req.params.id]);
+    if (!report) { res.json({ error: 'No encontrada' }, 404); return; }
+    const body = req.body || {};
+    const next = {};
+    if (body.sucursal_id !== undefined) {
+      const suc = await db.get('SELECT id FROM sucursales WHERE id = ? AND is_system = 0', [Number(body.sucursal_id)]);
+      if (!suc) { res.json({ error: 'Sucursal inválida' }, 400); return; }
+      next.sucursal_id = Number(suc.id);
+    }
+    if (body.area !== undefined) {
+      if (!MAINT_AREAS.includes(body.area)) { res.json({ error: 'Área inválida' }, 400); return; }
+      next.area = body.area;
+    }
+    if (body.description !== undefined) {
+      const d = String(body.description || '').trim();
+      if (!d) { res.json({ error: 'La descripción es obligatoria' }, 400); return; }
+      next.description = d;
+    }
+    if (body.priority !== undefined) {
+      if (!MAINT_PRIORITIES.includes(body.priority)) { res.json({ error: 'Prioridad inválida' }, 400); return; }
+      next.priority = body.priority;
+    }
+    for (const f of ['urgent', 'dangerous', 'visible_to_client', 'blocks_operation']) {
+      if (body[f] !== undefined) next[f] = body[f] ? 1 : 0;
+    }
+    const changes = Object.keys(next)
+      .filter((k) => String(report[k] ?? '') !== String(next[k] ?? ''))
+      .map((k) => ({ field: k, from: report[k], to: next[k] }));
+    if (changes.length === 0) { res.json({ ok: true, unchanged: true }); return; }
+
+    // Para el registro, los ids de sucursal se guardan también con su nombre.
+    const sucName = async (id) => (id ? ((await db.get('SELECT name FROM sucursales WHERE id = ?', [id])) || {}).name || `#${id}` : '—');
+    const fmt = async (field, v) => {
+      if (field === 'sucursal_id') return sucName(v);
+      if (['urgent', 'dangerous', 'visible_to_client', 'blocks_operation'].includes(field)) return Number(v) ? 'Sí' : 'No';
+      return v === null || v === undefined ? '—' : String(v);
+    };
+    const detail = [];
+    for (const c of changes) detail.push({ field: c.field, label: EDIT_FIELD_LABEL[c.field], from: await fmt(c.field, c.from), to: await fmt(c.field, c.to) });
+
+    await db.transaction(async (tx) => {
+      await tx.run(
+        `UPDATE maintenance_reports SET ${changes.map((c) => `${c.field} = ?`).join(', ')} WHERE id = ?`,
+        [...changes.map((c) => c.to), report.id]
+      );
+      await tx.run(
+        'INSERT INTO maintenance_report_edits (maintenance_report_id, changed_by, changes) VALUES (?, ?, ?)',
+        [report.id, user.id, JSON.stringify(detail)]
+      );
+    });
+    res.json({ ok: true, changes: detail });
   });
 
   // Sección 3: agregar más fotos a una tarea ya creada (no solo al

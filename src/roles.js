@@ -272,6 +272,12 @@ const MAINT_STATUS_CHANGE_ROLES = MAINT_MANAGE_ROLES;
 // General ni Directora (que siguen gestionando todo lo demás). Aplica tanto
 // al marcado automático al abrir el detalle como al cambio manual.
 const MAINT_READ_STATE_ROLES = ['gerente_mantenimiento'];
+// Ronda 23, puntos 1.1 y 1.2: Gerente de Mantenimiento y Administrador
+// General pueden (a) cargar una observación sin foto y (b) corregir los
+// datos de una observación ya cargada. El resto de los roles conserva sus
+// requisitos (foto obligatoria) y no edita.
+const MAINT_PHOTO_OPTIONAL_ROLES = ['admin_general', 'gerente_mantenimiento'];
+const MAINT_EDIT_DATA_ROLES = ['admin_general', 'gerente_mantenimiento'];
 
 // Ronda 21, punto 2: Controles periódicos (Matafuegos, Handys, Maquinarias,
 // Luces de emergencia). Mismo esquema que Mantenimiento:
@@ -361,7 +367,7 @@ module.exports = {
   RANKING_SUP_MANAGE_ROLES, RANKING_SUP_SELF_ROLES, PROYECCION_ROLES,
   REPORTS_NAV_ROLES, ADMIN_NAV_ROLES, GERENTE_MANAGEABLE_ROLES,
   RUTINAS_TEMPLATE_MANAGE_ROLES, RUTINAS_NAV_ROLES, RUTINAS_MANAGE_INSTANCE_ROLES, RUTINAS_UNRESTRICTED_ROLES,
-  MAINT_STATUS_CHANGE_ROLES, MAINT_READ_STATE_ROLES,
+  MAINT_STATUS_CHANGE_ROLES, MAINT_READ_STATE_ROLES, MAINT_PHOTO_OPTIONAL_ROLES, MAINT_EDIT_DATA_ROLES,
   CONTROLES_MANAGE_ROLES, CONTROLES_VIEW_ROLES, CONTROLES_SCOPED_ROLES,
   PROC_AREAS, PROC_MANAGE_ROLES, PROC_FULL_VIEW_ROLES, PROC_STAFF_AREAS, procAreasForRole,
   REPORTS_OPS_ROLES,

@@ -160,6 +160,7 @@ const CONTROLS = {
       { name: 'tipo', label: 'Tipo', type: 'select', options: () => cat('mf_tipo') },
       { name: 'estado_carga', label: 'Estado de carga', type: 'select', options: () => ['VENCIDO', 'POR VENCER', 'VIGENTE', 'SIN DATO'].map((v) => ({ value: v, label: v })) },
       { name: 'estado_ph', label: 'Prueba hidráulica', type: 'select', options: () => ['VENCIDO', 'POR VENCER', 'VIGENTE', 'SIN DATO'].map((v) => ({ value: v, label: v })) },
+      { name: 'estado_fabricacion', label: 'Vida útil (fabricación)', type: 'select', options: () => ['VENCIDO', 'POR VENCER', 'VIGENTE'].map((v) => ({ value: v, label: v })) },
       { name: 'situacion', label: 'Situación', type: 'select', options: () => en('mf_situacion') },
       { name: 'presion', label: 'Presión', type: 'select', options: () => en('mf_presion') },
       { name: 'fab_from', label: 'Fabricado desde', type: 'month' },
@@ -173,7 +174,9 @@ const CONTROLS = {
       ['Sucursal', (r) => escapeHtml(r.sucursal_name)],
       ['Zona', (r) => `${dash(r.zona)}${r.descripcion ? `<span class="cell-sub">${escapeHtml(r.descripcion)}</span>` : ''}`],
       ['Tipo / capacidad', (r) => `${dash(r.tipo)}${cap(r) ? `<span class="cell-sub">${escapeHtml(cap(r))}</span>` : ''}`],
-      ['Fabricación', (r) => (r.fecha_fabricacion ? fmtMonth(r.fecha_fabricacion) : '<span class="muted">—</span>')],
+      ['Fabricación', (r) => (r.fecha_fabricacion
+        ? `${fmtMonth(r.fecha_fabricacion)}${r.venc_fabricacion ? `<span class="cell-sub">${statusTag(r.estado_fabricacion)} Vence ${fmtMonth(r.venc_fabricacion)}</span>` : ''}`
+        : '<span class="muted">—</span>')],
       ['Carga', (r) => `${statusTag(r.estado_carga)}${r.venc_carga ? `<span class="cell-sub">Vence ${fmtMonth(r.venc_carga)}</span>` : ''}`],
       ['Prueba hidráulica', (r) => `${statusTag(r.estado_ph)}${r.venc_prueba_hidr ? `<span class="cell-sub">Vence ${fmtMonth(r.venc_prueba_hidr)}</span>` : ''}`],
       ['Situación', (r) => (r.situacion ? statusTag(r.situacion) : '<span class="muted">—</span>')],
@@ -181,7 +184,7 @@ const CONTROLS = {
     ],
     card: (r) => ({ title: `N° ${r.numero || '—'}`, sub: `${r.sucursal_name} · ${r.fecha_control ? fmtDate(r.fecha_control) : 'sin fecha'}`,
       tags: [statusTag(r.estado_carga, `Carga: ${r.estado_carga}`), statusTag(r.estado_ph, `P.H.: ${r.estado_ph}`), r.situacion ? statusTag(r.situacion) : '', flagsTag(r)],
-      dl: [['Zona', [r.zona, r.descripcion].filter(Boolean).join(' · ')], ['Tipo', [r.tipo, cap(r)].filter(Boolean).join(' · ')], ['Fabricación', fmtMonth(r.fecha_fabricacion)], ['Venc. carga', fmtMonth(r.venc_carga)], ['Venc. P.H.', fmtMonth(r.venc_prueba_hidr)], ['Presión', r.estado_presion]] }),
+      dl: [['Zona', [r.zona, r.descripcion].filter(Boolean).join(' · ')], ['Tipo', [r.tipo, cap(r)].filter(Boolean).join(' · ')], ['Fabricación', fmtMonth(r.fecha_fabricacion)], ['Venc. fabricación', r.venc_fabricacion ? fmtMonth(r.venc_fabricacion) : ''], ['Venc. carga', fmtMonth(r.venc_carga)], ['Venc. P.H.', fmtMonth(r.venc_prueba_hidr)], ['Presión', r.estado_presion]] }),
     form: () => [
       { group: 'Control', fields: [
         { name: 'sucursal_id', label: 'Sucursal', type: 'select', options: sucOptions, required: true },
@@ -588,7 +591,7 @@ function showEmpty(html) {
 // Detalle (panel lateral)
 // ---------------------------------------------------------------------
 const DETAIL_FIELDS = {
-  matafuegos: [['Sucursal', 'sucursal_name'], ['Fecha de control', (r) => (r.fecha_control ? fmtDate(r.fecha_control) : '')], ['N° de matafuego', 'numero'], ['Tipo', 'tipo'], ['Capacidad', cap], ['Fecha de fabricación', (r) => fmtMonth(r.fecha_fabricacion)],
+  matafuegos: [['Sucursal', 'sucursal_name'], ['Fecha de control', (r) => (r.fecha_control ? fmtDate(r.fecha_control) : '')], ['N° de matafuego', 'numero'], ['Tipo', 'tipo'], ['Capacidad', cap], ['Fecha de fabricación', (r) => fmtMonth(r.fecha_fabricacion)], ['Vencimiento por fabricación', (r) => (r.venc_fabricacion ? `${fmtMonth(r.venc_fabricacion)} (${r.estado_fabricacion})` : '')],
     ['Zona', 'zona'], ['Descripción de la ubicación', 'descripcion'], ['Prueba hidráulica', (r) => fmtMonth(r.fecha_prueba_hidr)], ['Vencimiento P.H.', (r) => fmtMonth(r.venc_prueba_hidr)],
     ['Última carga', (r) => fmtMonth(r.fecha_ultima_carga)], ['Vencimiento de carga', (r) => fmtMonth(r.venc_carga)], ['Situación', 'situacion'], ['Estado de presión', 'estado_presion'], ['Observaciones', 'observaciones']],
   handys: [['Código', 'codigo'], ['Tipo', (r) => HANDY_TIPO_LABEL[r.tipo] || r.tipo], ['Marca / modelo', 'marca_modelo'], ['Movimiento', 'tipo_movimiento'], ['Fecha', (r) => (r.fecha ? fmtDate(r.fecha) : '')],
