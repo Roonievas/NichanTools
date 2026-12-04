@@ -12,6 +12,16 @@ instalado. Guarda los datos en SQLite (un archivo) por defecto, y también
 puede usar una base PostgreSQL gratuita (Supabase) si querés que los datos
 persistan sí o sí en un hosting gratuito.
 
+## Ajustes de Mantenimiento y Matafuegos (diciembre 2026)
+
+Carga de observaciones sin foto y corrección de datos con historial (Gerente
+de Mantenimiento y Admin General), sucursal de trabajo fija al cargar,
+módulo renombrado a "Procedimientos y manuales", vencimiento de matafuegos
+por fecha de fabricación (IRAM 3517-2) con avisos automáticos, y tipos de
+matafuego ofrecidos: ABC, BC, A-B-C-K, AK y C3. Detalle en
+`INFORME_AJUSTES_MANTENIMIENTO_MATAFUEGOS.md`. Reglas de trabajo para Claude
+Code en `CLAUDE.md`.
+
 ## Ronda 22
 
 Sesiones persistidas en la base (los reinicios de Render ya no desconectan

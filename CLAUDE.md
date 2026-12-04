@@ -1,0 +1,35 @@
+# CLAUDE.md — Cine Gestión (NichanTools)
+
+Reglas de trabajo para cualquier sesión de Claude Code en este repositorio.
+
+## Reglas obligatorias
+
+1. **No rehacer la aplicación.** Se mejora y corrige sobre lo existente; no se reemplazan módulos ni se reescriben pantallas enteras salvo pedido expreso.
+2. **No perder datos existentes.** No se borran tablas, columnas ni filas. Los valores de catálogos (`ctl_catalog_items`) se **desactivan**, nunca se eliminan; los registros históricos conservan sus valores.
+3. **Migraciones seguras y compatibles.**
+   - Solo aditivas (`CREATE TABLE IF NOT EXISTS`, `addColumnIfMissing`, índices `IF NOT EXISTS`).
+   - Idempotentes: pueden correr en cada arranque sin efectos repetidos.
+   - Los cambios de datos (backfills, ajustes de catálogo) corren **una sola vez**, marcados en `schema_migrations` con un nombre único.
+   - Tienen que funcionar en SQLite (local) y en Postgres (producción, Render).
+4. **Validar permisos en frontend y en backend.** El frontend oculta o deshabilita; el backend (`requireRole` / listas de `src/roles.js`) es el que decide. Las listas de roles del frontend (`public/js/roles.js`) son espejo de las del backend y se mantienen iguales.
+5. **No usar datos simulados ni estimados.** Si falta un dato (p. ej. fecha de fabricación), no se inventa un valor.
+6. **No afirmar funcionalidades que no se probaron.** En el informe se distingue entre "probado" (y cómo), "implementado sin probar" y "no implementado".
+7. **Informe final en cada entrega:** archivos creados o modificados, pruebas realizadas (con resultado real) y limitaciones o pendientes.
+8. **No hacer commits ni push sin autorización expresa** del usuario.
+9. Hacer **solo lo pedido**: no cambiar otras partes del módulo ni de la app "de paso".
+
+## Contexto técnico útil
+
+- Node.js 22+ sin dependencias de framework: servidor HTTP propio (`src/http-lite.js`), sin Express.
+- Base: `src/db.js` abstrae SQLite (`node:sqlite`) y Postgres (`pg`). API: `db.run/get/all/exec/transaction`.
+- Migraciones: `src/schema.js` llama en orden a `schema_ronda21.js`, `schema_ronda22.js` y `schema_ronda23.js`.
+- Producción en Render (plan gratuito): el servidor se duerme por inactividad. Por eso las sesiones se guardan en la tabla `auth_sessions` y los trabajos periódicos (p. ej. avisos de vencimiento) solo corren mientras el servidor está despierto.
+- Pruebas locales: `SQLITE_PATH=<base de prueba> PORT=<puerto> node src/server.js`. No usar la base real para pruebas.
+- Nombres de rondas: `INFORME_RONDA_23.md` es la Ronda 23 **del equipo** (Ranking, Objetivos y Proyección). Los ajustes posteriores de Mantenimiento y Matafuegos están en `INFORME_AJUSTES_MANTENIMIENTO_MATAFUEGOS.md`. En el código, algunos comentarios dicen "Ronda 23, punto 1.x / 3.x" y se refieren a esos ajustes, no a la Ronda 23 del equipo.
+
+## Documentación
+
+- `README.md`: resumen por ronda.
+- `INFORME_RONDA_*.md` y `CHECKLIST_PRUEBAS_RONDA_*.md`: detalle de cada ronda.
+- `INFORME_AJUSTES_MANTENIMIENTO_MATAFUEGOS.md`: ajustes de diciembre 2026 (Mantenimiento, Procedimientos y manuales, vida útil de matafuegos).
+- `docs/controles/LEEME.md`: importación de los Excel de Controles.
