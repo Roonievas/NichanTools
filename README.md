@@ -12,6 +12,23 @@ instalado. Guarda los datos en SQLite (un archivo) por defecto, y también
 puede usar una base PostgreSQL gratuita (Supabase) si querés que los datos
 persistan sí o sí en un hosting gratuito.
 
+## Módulo Concesiones (Rondas C1 a C6, diciembre 2026)
+
+Nueva sección **Concesiones** que reemplaza al sistema aparte "Diferencias
+Candy" (Render + Supabase): controla las diferencias de stock de candy por
+sucursal a partir de los Excel de boletería (conteo diario `.xls`,
+catálogo `.xls`, ventas `.xlsx` y planilla de costos) y calcula pérdida a
+costo, venta perdida y porcentaje de pérdida. Seis vistas (Resumen,
+Diferencias diarias, Importar reportes, Costos, Recetas y Cómo se calcula),
+lector propio de `.xls` sin dependencias, ajustes con justificación e
+historial, papelera para todo lo eliminado, descargas a Excel generadas en
+el servidor y paso de datos desde la copia `.json` del sistema anterior.
+Por ahora solo para Administrador General y Directora de Operaciones
+(`CONC_ROLES`); el paso de datos, solo Administrador General. Tablas
+nuevas `conc_*`, todas aditivas. Detalle, pruebas y pendientes en
+`INFORME_CONCESIONES.md`; checklist en `CHECKLIST_PRUEBAS_CONCESIONES.md`;
+plan en `docs/concesiones/PLAN.md`.
+
 ## Ajustes de Mantenimiento y Matafuegos (diciembre 2026)
 
 Carga de observaciones sin foto y corrección de datos con historial (Gerente

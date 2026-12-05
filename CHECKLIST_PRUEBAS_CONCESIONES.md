@@ -1,0 +1,139 @@
+# Checklist de pruebas — Módulo Concesiones
+
+Para hacer después de desplegar, en **computadora** y en **celular real** (idealmente un Android y un iPhone).
+Marcá cada ítem. Si algo falla, anotá el usuario, el equipo, el archivo que subiste y una captura.
+
+**Usuarios:**
+- un **Administrador General**;
+- una **Directora de Operaciones**;
+- un usuario de otro rol (por ejemplo, **Supervisor** o **Gerente de Operaciones**) para comprobar que no entra.
+
+**Archivos para probar:**
+- los tres de `docs/concesiones/muestras/`: conteo `.xls`, catálogo `.xls` y ventas `.xlsx`;
+- uno o dos conteos reales más recientes de otras sucursales.
+
+> **Cuidado con la base real.** Los archivos de muestra son reales, pero corresponden a una prueba. Si probás en producción, después eliminá lo cargado (va a la papelera) o hacé la prueba en una copia de la base.
+
+**Capturas de referencia:** `docs/concesiones/capturas-c4/` (pantallas) y `docs/concesiones/capturas-c5/` (descargas y paso de datos).
+
+---
+
+## 1. Acceso y permisos
+
+- [ ] Como **Administrador General**, el menú lateral muestra el grupo **Concesiones** con: Resumen, Diferencias diarias, Importar reportes, Costos, Recetas y Cómo se calcula.
+- [ ] Como **Directora de Operaciones**, ve lo mismo, salvo el bloque "Pasar datos del sistema anterior" en Importar.
+- [ ] Como **Supervisor** (o cualquier otro rol), **no** aparece Concesiones en el menú.
+- [ ] Con ese mismo usuario, escribí a mano `/concesiones.html?vista=resumen` en la barra de direcciones: te devuelve a tu pantalla de inicio sin mostrar datos.
+- [ ] Cerrá sesión, volvé a entrar como Admin y abrí Concesiones: carga normal.
+
+## 2. Códigos de sucursal (Cómo se calcula)
+
+![Cómo se calcula](docs/concesiones/capturas-c4/escritorio-metodo.png)
+
+- [ ] La tabla de códigos muestra 001 Alto Verde, 002 Ruta 20, 003 Salsipuedes, 004 Alta Gracia y 005 60 Cuadras.
+  - Si falta alguno, es porque esa sucursal no existe en NichanTools con ese nombre exacto. Asociala a mano.
+- [ ] Cambiar la sucursal de un código y volver a dejarla como estaba funciona.
+- [ ] Asignarle a una sucursal un segundo código da un aviso de que ya tiene uno.
+- [ ] Quitar un código lo manda a la papelera (en Importar) y se puede restaurar desde ahí.
+- [ ] Cambiar el método entre **sumar** y **variación** queda guardado al recargar la página.
+
+## 3. Importar reportes
+
+![Importar](docs/concesiones/capturas-c4/escritorio-importar.png)
+
+- [ ] Arrastrar el **catálogo** (`consulta_produtos_anto_2.xls`): informa **95 productos**.
+- [ ] Arrastrar el **conteo** (`contagem_estoque_…xls`): informa Alto Verde, 29/10/2026, **43 ítems (12 sin contar)**.
+- [ ] Volver a subir el mismo conteo: avisa que **reemplazó al anterior**. En el calendario sigue habiendo un solo conteo ese día.
+- [ ] Subir **varios archivos a la vez**: aparece un resultado por archivo.
+- [ ] Subir las **ventas** (`dashboard_vendas_15.xlsx`): pide período y sucursal antes de guardar.
+  - Guardalas.
+  - Volvé a guardarlas con el mismo período: reemplazan a las anteriores.
+- [ ] En el listado de ventas, **Excluir** e **Incluir** cambian el estado y el Resumen se recalcula.
+- [ ] Subir un archivo que no es un reporte (un PDF, una imagen u otro Excel): mensaje claro de que no se reconoce, sin error del servidor.
+- [ ] El **calendario de conteos** muestra el día cargado en la sucursal correcta.
+- [ ] Desde el celular, se pueden elegir los archivos con el botón (sin arrastrar).
+
+## 4. Resumen
+
+![Resumen](docs/concesiones/capturas-c4/escritorio-resumen.png)
+
+- [ ] El selector propio de **sucursal y período** funciona y no depende del selector de la barra superior.
+- [ ] Los atajos **Últimos 7 días**, **Este mes**, **Mes anterior** y **Todo** cambian las fechas.
+- [ ] Los indicadores (pérdida en insumos, venta perdida, % de pérdida) muestran valores cuando hay costos cargados.
+- [ ] Los ítems sin costo aparecen señalados, no se toman como cero.
+- [ ] Los gráficos se ven y muestran el detalle al pasar el mouse o tocar.
+- [ ] Las tablas se ordenan al tocar el encabezado.
+- [ ] **Descargar Excel** baja un archivo con las hojas Resumen, Detalle por ítem, Diferencias diarias, Evolución diaria, Costos y Recetas.
+  - Abrilo en Excel y revisá que los números coincidan con la pantalla.
+
+## 5. Diferencias diarias
+
+![Diarias](docs/concesiones/capturas-c4/escritorio-diarias-editor.png)
+
+- [ ] La matriz muestra los días con conteo de la sucursal elegida.
+- [ ] Los renglones **sin contar** se ven como tales, no como faltante.
+- [ ] Al tocar una celda se abre el editor de ajuste.
+  - Con una justificación de menos de 10 caracteres **no deja guardar**.
+  - Con una justificación válida guarda, y la celda queda marcada como ajustada.
+- [ ] El **historial** del ajuste muestra cada cambio con quién, cuándo y por qué.
+- [ ] **Volver al valor del reporte** crea un registro nuevo (el historial no se borra).
+- [ ] **Descargar Excel** baja las hojas Matriz diaria, Detalle diario y Ajustes manuales.
+
+## 6. Costos
+
+![Costos](docs/concesiones/capturas-c4/escritorio-costos.png)
+
+- [ ] Cargar un costo con fecha.
+  - Si cargás el mismo costo y la misma fecha, no se duplica.
+  - Si cargás otro valor con la misma fecha, el anterior queda anulado en el historial.
+- [ ] Una fecha anterior a 2020 o más de 60 días en el futuro da un aviso.
+- [ ] **Corregir** un costo guarda el valor original, que se ve en el historial.
+- [ ] **Anular** y **reactivar** funcionan. Un costo anulado no se usa en el Resumen.
+- [ ] **Eliminar** un costo lo manda a la papelera, y se puede restaurar.
+- [ ] Cambiar la **unidad** de un ítem queda guardado.
+- [ ] **Descargar planilla de costos**, completarla en Excel y subirla en Importar: se cargan los costos.
+  - Si alguna fecha es inválida, se avisa que quedó vigente desde hoy.
+
+## 7. Recetas
+
+![Recetas](docs/concesiones/capturas-c4/escritorio-recetas.png)
+
+- [ ] Abrir una receta, agregar insumos con cantidad y guardar.
+- [ ] Marcarla como revisada.
+- [ ] Quitar un insumo y guardar: el insumo aparece en la papelera y se puede restaurar.
+- [ ] No deja poner un producto como insumo de sí mismo ni repetir un insumo.
+
+## 8. Papelera (en Importar)
+
+![Papelera](docs/concesiones/capturas-c4/escritorio-importar-papelera.png)
+
+- [ ] Eliminar un conteo, unas ventas, un costo y un ajuste: los cuatro aparecen en la papelera con quién y cuándo.
+- [ ] **Restaurar** cada uno: vuelve a aparecer en su pantalla con los mismos datos.
+- [ ] Eliminá un conteo, subí de nuevo el conteo de ese día y después intentá restaurar el eliminado: avisa que ya hay otro vigente y no restaura.
+- [ ] "Ver también lo restaurado" muestra lo ya restaurado, con quién y cuándo.
+
+## 9. Pasar datos del sistema anterior (solo Administrador General)
+
+![Copia](docs/concesiones/capturas-c5/escritorio-importar-copia.png)
+
+> Hacelo **primero en una copia de la base o en local**, con la copia `.json` real del sistema "Diferencias Candy", y revisá el informe antes de hacerlo en producción.
+
+- [ ] "Pasar datos desde una copia (.json)" muestra al final cuántos registros pasó de cada tipo y la lista de avisos.
+- [ ] Los costos con fechas inválidas (años 0002, 0020, 0202…) aparecen **anulados**, vigentes desde 01/01/2020, con el motivo "fecha inválida en el sistema anterior: …".
+- [ ] Esos costos **no se pueden reactivar** sin corregir antes la fecha.
+- [ ] Los ajustes muestran todo su historial, con las fechas originales.
+- [ ] Volver a pasar **la misma copia** no duplica nada: el informe da 0 pasados.
+- [ ] Compará, para una sucursal y un mes, el Resumen de NichanTools con el del sistema anterior: los totales coinciden.
+
+## 10. Celular (360–390 px)
+
+![Resumen en celular](docs/concesiones/capturas-c4/celular-resumen.png)
+
+- [ ] Las 6 vistas se ven sin desplazamiento horizontal de la página. Las tablas anchas se desplazan dentro de su recuadro.
+- [ ] El selector de sucursal abre como panel desde abajo.
+- [ ] El editor de ajuste de Diferencias diarias entra entero en la pantalla y el teclado no tapa el botón de guardar.
+- [ ] Las descargas de Excel funcionan desde el celular.
+
+## 11. Respaldo
+
+- [ ] En Administración, el respaldo general (JSON) incluye las tablas `conc_*` (buscá `conc_conteos` en el archivo descargado).
