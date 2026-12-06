@@ -7,6 +7,7 @@ const { readReportAoa } = require('../concesiones-lectura');
 const { buildXlsxBuffer } = require('../xlsx-writer');
 const EXP = require('../concesiones-export');
 const { pasarCopia } = require('../concesiones-copia');
+const { validateImageDataUrl } = require('../image-validate');
 // Lectores de reportes y cálculos, compartidos con el navegador.
 const L = require('../../public/js/concesiones-calculo');
 // Ronda C7: reportes R1 a R4 (mismo módulo que la pantalla).
@@ -102,6 +103,8 @@ async function importarConteo(req, user, aoa, nombre) {
     SELECT s.id, s.name FROM conc_sucursal_codigos c JOIN sucursales s ON s.id = c.sucursal_id
      WHERE c.codigo = ?`, [codigo]);
   if (!suc) fail(`${nombre}: el código de sucursal ${codigo} ("${c.cine}") no está asociado a ninguna sucursal. Revisalo en "Cómo se calcula".`);
+  // Ronda C8: el Supervisor solo importa conteos de sus sucursales.
+  if (!enAlcance(await alcanceSucursales(user), suc.id)) fail(`${nombre}: el conteo es de ${suc.name} y no tenés esa sucursal asignada.`, 403);
 
   const items = c.rows.map((r) => ({ c: r.c, d: r.d, conteo: r.conteo, stock: r.stock, dif: r.dif }));
   const now = nowIso();
@@ -348,6 +351,8 @@ const PAPELERA = {
   conc_sucursal_codigos: { pk: 'codigo', label: 'código de sucursal', cols: ['codigo', 'sucursal_id', 'created_by', 'created_at', 'updated_by', 'updated_at'] },
   // Línea de receta: no es una fila propia, es un elemento de comps_json.
   conc_recetas_linea: { label: 'línea de receta' },
+  // Ronda C8: justificación pendiente retirada por quien la cargó.
+  conc_justificaciones: { pk: 'id', label: 'justificación', cols: ['id', 'sucursal_id', 'fecha', 'codigo', 'descripcion', 'diferencia', 'cantidad', 'motivo_id', 'comentario', 'foto_data_url', 'estado', 'motivo_rechazo', 'request_token', 'created_by', 'created_at', 'resuelto_por', 'resuelto_at', 'efecto_aprobado'] },
 };
 const RUTA_A_TABLA = { costos: 'conc_costos', conteos: 'conc_conteos', ventas: 'conc_ventas', ajustes: 'conc_ajustes' };
 
@@ -430,6 +435,7 @@ function resumenPapelera(tabla, reg, sucName) {
     case 'conc_ajustes': return `Ajuste de ${suc(reg.sucursal_id)} del ${fechaCorta(reg.fecha)} · ${reg.codigo} ${reg.descripcion || ''} → ${reg.valor === null ? 'valor del reporte' : reg.valor}`;
     case 'conc_sucursal_codigos': return `Código ${reg.codigo} → ${suc(reg.sucursal_id)}`;
     case 'conc_recetas_linea': return `Receta de ${reg.producto}: ${reg.c} × ${reg.q === null || reg.q === undefined ? 'sin cantidad' : reg.q}`;
+    case 'conc_justificaciones': return `Justificación retirada de ${suc(reg.sucursal_id)} del ${fechaCorta(reg.fecha)} · ${reg.codigo} ${reg.descripcion || ''}: ${reg.cantidad} u`;
     default: return tabla;
   }
 }
@@ -449,6 +455,87 @@ async function validarPeriodo(q) {
   if (hasta && !isoDate(hasta)) fail('La fecha "hasta" no es válida (AAAA-MM-DD)');
   if (desde && hasta && desde > hasta) fail('"Desde" tiene que ser anterior o igual a "hasta"');
   return { sid, desde, hasta };
+}
+
+// =====================================================================
+// Ronda C8 (docs/concesiones/PLAN-2.md): motivos y justificaciones
+// =====================================================================
+// efecto: el guardado al aprobar (ajuste C8); en las no aprobadas, el
+// actual del motivo, solo como referencia (no cuentan en los números).
+const JUST_COLS = `j.id, j.sucursal_id, j.fecha, j.codigo, j.descripcion, j.diferencia, j.cantidad, j.motivo_id,
+  m.nombre AS motivo_nombre, CASE WHEN j.estado = 'aprobada' THEN COALESCE(j.efecto_aprobado, m.efecto) ELSE m.efecto END AS efecto,
+  j.efecto_aprobado, m.efecto AS motivo_efecto, j.comentario, j.estado, j.motivo_rechazo, j.created_by, j.created_at,
+  u.name AS created_by_name, j.resuelto_por, j.resuelto_at, ur.name AS resuelto_por_name`;
+function justOut(j) {
+  return {
+    id: Number(j.id), sucursal_id: Number(j.sucursal_id), fecha: j.fecha, codigo: j.codigo, descripcion: j.descripcion,
+    diferencia: Number(j.diferencia), cantidad: Number(j.cantidad), motivo_id: Number(j.motivo_id), motivo_nombre: j.motivo_nombre,
+    efecto: j.efecto, efecto_aprobado: j.efecto_aprobado || null, motivo_efecto: j.motivo_efecto, comentario: j.comentario, estado: j.estado, motivo_rechazo: j.motivo_rechazo,
+    created_by: j.created_by === null ? null : Number(j.created_by), created_at: j.created_at, created_by_name: j.created_by_name,
+    resuelto_por: j.resuelto_por === null ? null : Number(j.resuelto_por), resuelto_at: j.resuelto_at, resuelto_por_name: j.resuelto_por_name,
+  };
+}
+// Foto: mismo criterio que Mantenimiento (comprimida en el navegador,
+// validada por contenido y tamaño, guardada como data URL).
+const MAX_FOTO_JUST_BYTES = 2_800_000;
+
+// Sucursales a las que el usuario tiene acceso en Concesiones: null = todas
+// (Admin General y Directora); si no, las de user_sucursales.
+async function alcanceSucursales(user) {
+  if (!roles.CONC_SCOPED_ROLES.includes(user.role)) return null;
+  const rows = await db.all('SELECT sucursal_id FROM user_sucursales WHERE user_id = ?', [user.id]);
+  return rows.map((r) => Number(r.sucursal_id));
+}
+function enAlcance(alcance, sid) { return alcance === null || alcance.includes(Number(sid)); }
+async function exigirAlcance(user, sid) {
+  const alcance = await alcanceSucursales(user);
+  if (!enAlcance(alcance, sid)) fail('No tenés esa sucursal asignada.', 403);
+  return alcance;
+}
+
+// Diferencia vigente de un ítem en el conteo vigente de un día: la del
+// último ajuste manual si existe; si no, la del reporte (null = sin contar).
+async function difVigente(sid, fecha, codigo, q = db) {
+  const conteo = await q.get('SELECT id, items_json FROM conc_conteos WHERE sucursal_id = ? AND fecha = ? AND reemplazado = 0', [sid, fecha]);
+  if (!conteo) return { conteo: null };
+  const r = parseJson(conteo.items_json, []).find((x) => x.c === codigo);
+  if (!r) return { conteo, row: null };
+  const last = await q.get('SELECT valor FROM conc_ajustes WHERE sucursal_id = ? AND fecha = ? AND codigo = ? ORDER BY id DESC LIMIT 1', [sid, fecha, codigo]);
+  const ajustada = !!(last && last.valor !== null && last.valor !== undefined);
+  const contado = ajustada || (r.conteo !== null && r.conteo !== undefined);
+  return { conteo, row: r, contado, ajustada, d: !contado ? null : (ajustada ? Number(last.valor) : Number(r.dif)) };
+}
+
+// Notificación del módulo (categoría 'concesiones', visible en la bandeja).
+async function notificar(tx, { senderId, title, body, link, userIds }) {
+  const ids = [...new Set(userIds.map(Number))].filter(Boolean);
+  if (!ids.length) return null;
+  const n = await tx.run("INSERT INTO notifications (sender_id, title, body, category, link_url) VALUES (?, ?, ?, 'concesiones', ?)", [senderId || null, title, body, link]);
+  for (const uid of ids) await tx.run('INSERT INTO notification_recipients (notification_id, user_id) VALUES (?, ?)', [n.lastInsertRowid, uid]);
+  return Number(n.lastInsertRowid);
+}
+// Quiénes aprueban una justificación de esa sucursal: los Gerentes de
+// Operaciones con la sucursal asignada y los Administradores Generales
+// (activos).
+async function aprobadoresDe(sid) {
+  const rows = await db.all(`
+    SELECT DISTINCT u.id FROM users u LEFT JOIN user_sucursales us ON us.user_id = u.id AND us.sucursal_id = ?
+     WHERE u.active = 1 AND (u.role = 'admin_general' OR (u.role = 'gerente_operaciones' AND us.sucursal_id IS NOT NULL))`, [sid]);
+  return rows.map((r) => Number(r.id));
+}
+function puedeAprobar(user, alcance, sid) {
+  if (!roles.CONC_APRUEBA_ROLES.includes(user.role)) return false;
+  return enAlcance(alcance, sid);
+}
+// Costo vigente a una fecha (mismo criterio que L.costAt), para los
+// montos de la lista de justificaciones.
+async function costosDe(codigos) {
+  const out = {};
+  if (!codigos.length) return out;
+  const uniq = [...new Set(codigos)];
+  const rows = await db.all(`SELECT id, codigo, costo, vigente_desde, anulado FROM conc_costos WHERE codigo IN (${uniq.map(() => '?').join(',')}) ORDER BY id`, uniq);
+  for (const c of rows) (out[c.codigo] = out[c.codigo] || { hist: [] }).hist.push({ desde: c.vigente_desde, costo: Number(c.costo), anulado: !!Number(c.anulado) });
+  return out;
 }
 
 async function leerDatos({ sid, desde, hasta }) {
@@ -490,6 +577,19 @@ async function leerDatos({ sid, desde, hasta }) {
       FROM conc_ajustes a LEFT JOIN users u ON u.id = a.created_by
      ${wa.length ? 'WHERE ' + wa.join(' AND ') : ''} ORDER BY a.id`, pa);
 
+  // Ronda C8: justificaciones del mismo rango que los ajustes (sin la foto).
+  // El efecto es el ACTUAL del motivo: si se cambia, cambian los números.
+  const wj = [];
+  const pj = [];
+  if (sid) { wj.push('j.sucursal_id = ?'); pj.push(sid); }
+  if (desdeAjustes) { wj.push('j.fecha >= ?'); pj.push(desdeAjustes); }
+  if (hasta) { wj.push('j.fecha <= ?'); pj.push(hasta); }
+  const justificaciones = await db.all(`
+    SELECT ${JUST_COLS} FROM conc_justificaciones j
+      JOIN conc_motivos m ON m.id = j.motivo_id
+      LEFT JOIN users u ON u.id = j.created_by LEFT JOIN users ur ON ur.id = j.resuelto_por
+     ${wj.length ? 'WHERE ' + wj.join(' AND ') : ''} ORDER BY j.id`, pj);
+
   const conteoOut = (c, anterior) => ({
     id: c.id, sucursal_id: c.sucursal_id, fecha: c.fecha, responsable: c.responsable, archivo: c.archivo,
     rows: parseJson(c.items_json, []), anterior, created_at: c.created_at, created_by_name: c.created_by_name,
@@ -503,6 +603,7 @@ async function leerDatos({ sid, desde, hasta }) {
       created_at: v.created_at, created_by_name: v.created_by_name,
     })),
     ajustes,
+    justificaciones: justificaciones.map(justOut),
   };
 }
 
@@ -552,7 +653,8 @@ function register(router) {
     if (!per.desde || !per.hasta) fail('Indicá el período (desde y hasta)');
     const [base, datos, label] = await Promise.all([leerBaseExport(), leerDatos(per), etiquetaSucursal(per.sid)]);
     const S = EXP.buildState({ ...base, datos });
-    const out = EXP.resumenSheets(S, { desde: per.desde, hasta: per.hasta, cine: per.sid || '', sucursalLabel: label, contados: base.contados, hoy: todayAR() });
+    const sucsRes = per.sid ? [per.sid] : (await db.all('SELECT sucursal_id FROM conc_sucursal_codigos')).map((x) => Number(x.sucursal_id));
+    const out = EXP.resumenSheets(S, { desde: per.desde, hasta: per.hasta, cine: per.sid || '', sucursalLabel: label, contados: base.contados, hoy: todayAR(), sucs: sucsRes });
     await audit.log(req, { action: 'data_export', targetType: 'conc_resumen', detail: `exportó el resumen de Concesiones (${label || 'todas las sucursales'}, ${per.desde} a ${per.hasta})` });
     enviarXlsx(res, `diferencias_candy_${per.desde}_a_${per.hasta}.xlsx`, out.sheets);
   }));
@@ -672,7 +774,9 @@ function register(router) {
   // Importar un reporte: { nombre, contenido (base64) }. El tipo se detecta
   // por el contenido (L.detect), no por el nombre del archivo.
   router.post('/api/concesiones/importar', handle(async (req, res) => {
-    const user = requireRole(req, res, CONC);
+    // Ronda C8: también el Supervisor, pero solo el conteo diario de sus
+    // sucursales (el resto de los reportes, 403).
+    const user = requireRole(req, res, roles.CONC_CONTEO_ROLES);
     if (!user) return;
     const body = req.body || {};
     const nombre = typeof body.nombre === 'string' ? body.nombre.trim().slice(0, 255) : '';
@@ -688,6 +792,7 @@ function register(router) {
       fail(`${nombre}: no se pudo leer el archivo (${e.message}).`);
     }
     const tipo = L.detect(aoa);
+    if (!CONC.includes(user.role) && tipo !== 'conteo') fail(`${nombre}: solo podés importar el conteo diario.`, 403);
     let out;
     if (tipo === 'conteo') out = await importarConteo(req, user, aoa, nombre);
     else if (tipo === 'catalogo') out = await importarCatalogo(req, user, aoa, nombre);
@@ -1142,6 +1247,289 @@ function register(router) {
       detail: `papelera #${id}${conId ? '' : ` (${entrada.registro_id})`}`,
     });
     res.json({ ok: true, tabla: entrada.tabla, registro: reg, mensaje: 'Restaurado' });
+  }));
+
+  // =====================================================================
+  // Ronda C8: motivos, justificaciones y aprobación
+  // =====================================================================
+
+  // Qué puede hacer quien pregunta, sus sucursales, los motivos y los días
+  // con conteo de sus sucursales. Sin costos ni recetas (el Supervisor y el
+  // Gerente de Operaciones no los ven).
+  router.get('/api/concesiones/just/meta', handle(async (req, res) => {
+    const user = requireRole(req, res, roles.CONC_ACCESS_ROLES);
+    if (!user) return;
+    const alcance = await alcanceSucursales(user);
+    const sucursales = (await db.all(`
+      SELECT s.id, s.name, c.codigo FROM conc_sucursal_codigos c JOIN sucursales s ON s.id = c.sucursal_id
+       WHERE s.is_system = 0 ORDER BY c.codigo`)).filter((x) => enAlcance(alcance, x.id))
+      .map((x) => ({ id: Number(x.id), name: x.name, codigo: x.codigo }));
+    const admMotivos = roles.CONC_MOTIVOS_ROLES.includes(user.role);
+    const motivos = (await db.all('SELECT id, nombre, efecto, activo, orden FROM conc_motivos ORDER BY orden, nombre'))
+      .filter((m) => admMotivos || Number(m.activo)).map((m) => ({ id: Number(m.id), nombre: m.nombre, efecto: m.efecto, activo: !!Number(m.activo), orden: Number(m.orden) }));
+    const ids = sucursales.map((x) => x.id);
+    const conteos = ids.length ? (await db.all(`SELECT sucursal_id, fecha FROM conc_conteos WHERE reemplazado = 0 AND sucursal_id IN (${ids.map(() => '?').join(',')}) ORDER BY fecha DESC`, ids))
+      .map((x) => ({ sucursal_id: Number(x.sucursal_id), fecha: x.fecha })) : [];
+    res.json({
+      permisos: {
+        completo: CONC.includes(user.role),
+        importar: roles.CONC_CONTEO_ROLES.includes(user.role),
+        justificar: roles.CONC_JUSTIFICAR_ROLES.includes(user.role),
+        aprobar: roles.CONC_APRUEBA_ROLES.includes(user.role),
+        motivos: admMotivos,
+        montos: !roles.CONC_SCOPED_ROLES.includes(user.role) || user.role === 'gerente_operaciones',
+      },
+      sucursales, motivos, conteos,
+    });
+  }));
+
+  // Ítems contados con diferencia distinta de 0 en el conteo vigente de un
+  // día, con sus justificaciones (para justificar después de importar).
+  router.get('/api/concesiones/just/conteo', handle(async (req, res) => {
+    const user = requireRole(req, res, roles.CONC_ACCESS_ROLES);
+    if (!user) return;
+    const q = req.query || {};
+    const sid = Number(q.sucursal_id);
+    if (!Number.isInteger(sid) || sid <= 0) fail('La sucursal es obligatoria');
+    if (!isoDate(q.fecha)) fail('La fecha no es válida');
+    await exigirAlcance(user, sid);
+    const conteo = await db.get('SELECT id, responsable, archivo, items_json FROM conc_conteos WHERE sucursal_id = ? AND fecha = ? AND reemplazado = 0', [sid, q.fecha]);
+    if (!conteo) fail('No hay un conteo de esa sucursal en esa fecha', 404);
+    const ajustes = await db.all('SELECT codigo, valor FROM conc_ajustes WHERE sucursal_id = ? AND fecha = ? ORDER BY id', [sid, q.fecha]);
+    const ultimo = new Map(); for (const a of ajustes) ultimo.set(a.codigo, a.valor);
+    const just = (await db.all(`SELECT ${JUST_COLS} FROM conc_justificaciones j JOIN conc_motivos m ON m.id = j.motivo_id
+      LEFT JOIN users u ON u.id = j.created_by LEFT JOIN users ur ON ur.id = j.resuelto_por
+      WHERE j.sucursal_id = ? AND j.fecha = ? ORDER BY j.id`, [sid, q.fecha])).map(justOut);
+    const items = [];
+    for (const r of parseJson(conteo.items_json, [])) {
+      const v = ultimo.has(r.c) ? ultimo.get(r.c) : undefined;
+      const ajustada = v !== undefined && v !== null;
+      if (!ajustada && (r.conteo === null || r.conteo === undefined)) continue;
+      const d = ajustada ? Number(v) : Number(r.dif);
+      const js = just.filter((j) => j.codigo === r.c);
+      if (!d && !js.length) continue;
+      const usado = js.filter((j) => j.estado !== 'rechazada' && Math.sign(j.diferencia) === Math.sign(d)).reduce((a, j) => a + j.cantidad, 0);
+      items.push({ c: r.c, d: r.d, conteo: r.conteo, stock: r.stock, dif: d, ajustada, disponible: Math.max(0, Math.round((Math.abs(d) - usado) * 1e6) / 1e6), justificaciones: js });
+    }
+    res.json({ sucursal_id: sid, fecha: q.fecha, responsable: conteo.responsable, archivo: conteo.archivo, items });
+  }));
+
+  // Cargar una justificación: motivo, cantidad (por defecto, toda la
+  // diferencia; nunca más que lo que queda sin justificar), comentario y
+  // foto obligatoria. Notifica a quienes aprueban.
+  router.post('/api/concesiones/justificaciones', handle(async (req, res) => {
+    const user = requireRole(req, res, roles.CONC_JUSTIFICAR_ROLES);
+    if (!user) return;
+    const b = req.body || {};
+    const suc = await sucursalHabilitada(b.sucursal_id);
+    await exigirAlcance(user, suc.id);
+    if (!isoDate(b.fecha)) fail('La fecha no es válida');
+    const codigo = typeof b.codigo === 'string' || typeof b.codigo === 'number' ? String(b.codigo).trim() : '';
+    if (!codigo) fail('Falta el código del ítem');
+    const motivo = await db.get('SELECT id, nombre, efecto, activo FROM conc_motivos WHERE id = ?', [Number(b.motivo_id)]);
+    if (!motivo || !Number(motivo.activo)) fail('Elegí un motivo de la lista.');
+    const cantidad = numOrNull(b.cantidad, 'Cantidad');
+    if (cantidad === null || !(cantidad > 0)) fail('La cantidad justificada tiene que ser mayor que 0.');
+    const comentario = textoOpcional(b.comentario, 500, 'Comentario');
+    if (!b.foto) fail('La foto de prueba es obligatoria.');
+    const errFoto = validateImageDataUrl(b.foto, { maxBytes: MAX_FOTO_JUST_BYTES });
+    if (errFoto) fail(errFoto);
+    const token = typeof b.request_token === 'string' && b.request_token ? b.request_token.slice(0, 100) : null;
+    if (token) {
+      const ya = await db.get('SELECT id FROM conc_justificaciones WHERE request_token = ?', [token]);
+      if (ya) { res.json({ ok: true, id: Number(ya.id), idempotente: true }); return; }
+    }
+    const now = nowIso();
+    let id;
+    try {
+      id = await db.transaction(async (tx) => {
+        const v = await difVigente(suc.id, b.fecha, codigo, tx);
+        if (!v.conteo) fail('No hay un conteo de esa sucursal en esa fecha', 404);
+        if (!v.row) fail(`El conteo de ese día no tiene el ítem ${codigo}`);
+        if (!v.contado) fail('Ese ítem no se contó ese día: no tiene diferencia para justificar.');
+        if (!v.d) fail('Ese ítem no tiene diferencia ese día.');
+        const previas = await tx.all("SELECT diferencia, cantidad FROM conc_justificaciones WHERE sucursal_id = ? AND fecha = ? AND codigo = ? AND estado <> 'rechazada'", [suc.id, b.fecha, codigo]);
+        const usado = previas.filter((p) => Math.sign(Number(p.diferencia)) === Math.sign(v.d)).reduce((a, p) => a + Number(p.cantidad), 0);
+        const disponible = Math.round((Math.abs(v.d) - usado) * 1e6) / 1e6;
+        if (cantidad > disponible + 1e-9) fail(disponible > 0 ? `La cantidad no puede ser mayor que la diferencia sin justificar (${disponible}).` : 'Esa diferencia ya está justificada por completo.');
+        const prod = await tx.get('SELECT descripcion FROM conc_productos WHERE codigo = ?', [codigo]);
+        const desc = (prod && prod.descripcion) || v.row.d || null;
+        const ins = await tx.run(
+          `INSERT INTO conc_justificaciones (sucursal_id, fecha, codigo, descripcion, diferencia, cantidad, motivo_id, comentario, foto_data_url, request_token, created_by, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [suc.id, b.fecha, codigo, desc, v.d, cantidad, motivo.id, comentario, b.foto, token, user.id, now]);
+        const nid = Number(ins.lastInsertRowid);
+        const destinatarios = (await aprobadoresDe(suc.id)).filter((x) => x !== user.id);
+        await notificar(tx, {
+          senderId: user.id, userIds: destinatarios,
+          title: `Justificación para revisar · ${suc.name}`,
+          body: `${user.name} justificó ${cantidad} u de ${desc || codigo} (diferencia ${v.d}) del ${fechaCorta(b.fecha)} con el motivo "${motivo.nombre}".${comentario ? ' Comentario: ' + comentario : ''}`,
+          link: '/concesiones.html?vista=justificaciones',
+        });
+        return nid;
+      });
+    } catch (e) {
+      if (token && isUniqueViolation(e)) {
+        const ya = await db.get('SELECT id FROM conc_justificaciones WHERE request_token = ?', [token]);
+        if (ya) { res.json({ ok: true, id: Number(ya.id), idempotente: true }); return; }
+      }
+      throw e;
+    }
+    await audit.log(req, { action: 'conc_justificacion_cargar', targetType: 'conc_justificaciones', targetId: id, detail: `${suc.name} ${b.fecha} ${codigo}: ${cantidad} u, motivo "${motivo.nombre}"` });
+    res.json({ ok: true, id, mensaje: 'Justificación cargada: queda pendiente de aprobación' });
+  }));
+
+  // Lista con filtros: sucursal_id, desde, hasta, motivo_id, estado, codigo
+  // (código o descripción), created_by. Cada uno ve solo sus sucursales. Los
+  // montos ($ a costo) no se mandan al Supervisor (no ve costos).
+  async function listarJustificaciones(user, q) {
+    const alcance = await alcanceSucursales(user);
+    const w = []; const p = [];
+    if (q.sucursal_id) { const sid = Number(q.sucursal_id); if (!enAlcance(alcance, sid)) fail('No tenés esa sucursal asignada.', 403); w.push('j.sucursal_id = ?'); p.push(sid); }
+    else if (alcance !== null) { if (!alcance.length) return { items: [], montos: false }; w.push(`j.sucursal_id IN (${alcance.map(() => '?').join(',')})`); p.push(...alcance); }
+    if (q.desde) { if (!isoDate(q.desde)) fail('La fecha "desde" no es válida'); w.push('j.fecha >= ?'); p.push(q.desde); }
+    if (q.hasta) { if (!isoDate(q.hasta)) fail('La fecha "hasta" no es válida'); w.push('j.fecha <= ?'); p.push(q.hasta); }
+    if (q.motivo_id) { w.push('j.motivo_id = ?'); p.push(Number(q.motivo_id)); }
+    if (q.estado) { if (!['pendiente', 'aprobada', 'rechazada'].includes(q.estado)) fail('Estado inválido'); w.push('j.estado = ?'); p.push(q.estado); }
+    if (q.created_by) { w.push('j.created_by = ?'); p.push(Number(q.created_by)); }
+    let items = (await db.all(`SELECT ${JUST_COLS} FROM conc_justificaciones j JOIN conc_motivos m ON m.id = j.motivo_id
+      LEFT JOIN users u ON u.id = j.created_by LEFT JOIN users ur ON ur.id = j.resuelto_por
+      ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY j.fecha DESC, j.id DESC LIMIT 2000`, p)).map(justOut);
+    if (q.codigo) { const n = L.norm(q.codigo); items = items.filter((j) => L.norm(j.codigo).includes(n) || L.norm(j.descripcion).includes(n)); }
+    const montos = !roles.CONC_SCOPED_ROLES.includes(user.role) || user.role === 'gerente_operaciones';
+    const costs = montos ? await costosDe(items.map((j) => j.codigo)) : {};
+    const sucName = new Map((await db.all('SELECT id, name FROM sucursales')).map((x) => [Number(x.id), x.name]));
+    for (const j of items) {
+      j.sucursal = sucName.get(j.sucursal_id) || `#${j.sucursal_id}`;
+      j.unidades = Math.sign(j.diferencia) * j.cantidad; // con signo: negativo = faltante
+      if (montos) { const c = L.costAt(costs, j.codigo, j.fecha); j.costo_unit = c; j.monto_costo = c === null ? null : j.unidades * c; }
+      j.puede_resolver = j.estado === 'pendiente' && puedeAprobar(user, alcance, j.sucursal_id) && j.created_by !== user.id; // ajuste C8: nunca la propia
+      j.puede_retirar = j.estado === 'pendiente' && j.created_by === user.id;
+    }
+    return { items, montos };
+  }
+  router.get('/api/concesiones/justificaciones', handle(async (req, res) => {
+    const user = requireRole(req, res, roles.CONC_JUST_VIEW_ROLES);
+    if (!user) return;
+    res.json(await listarJustificaciones(user, req.query || {}));
+  }));
+
+  router.get('/api/concesiones/justificaciones/:id/foto', handle(async (req, res) => {
+    const user = requireRole(req, res, roles.CONC_JUST_VIEW_ROLES);
+    if (!user) return;
+    const j = await db.get('SELECT sucursal_id, foto_data_url FROM conc_justificaciones WHERE id = ?', [idParam(req)]);
+    if (!j) fail('No existe esa justificación', 404);
+    if (!enAlcance(await alcanceSucursales(user), j.sucursal_id)) fail('No tenés esa sucursal asignada.', 403);
+    res.json({ data_url: j.foto_data_url });
+  }));
+
+  // Aprobar o rechazar: Gerente de Operaciones (sus sucursales) y Admin
+  // General. Rechazar exige el motivo. Avisa a quien la cargó.
+  router.post('/api/concesiones/justificaciones/:id/resolver', handle(async (req, res) => {
+    const user = requireRole(req, res, roles.CONC_APRUEBA_ROLES);
+    if (!user) return;
+    const id = idParam(req);
+    const b = req.body || {};
+    if (!['aprobada', 'rechazada'].includes(b.estado)) fail('Indicá estado: aprobada o rechazada');
+    const motivoRechazo = b.estado === 'rechazada' ? (typeof b.motivo_rechazo === 'string' ? b.motivo_rechazo.trim() : '') : null;
+    if (b.estado === 'rechazada' && motivoRechazo.length < 5) fail('Escribí el motivo del rechazo (al menos 5 caracteres).');
+    if (motivoRechazo && motivoRechazo.length > 500) fail('El motivo del rechazo es demasiado largo (máximo 500 caracteres).');
+    const j = await db.get(`SELECT j.*, m.nombre AS motivo_nombre, s.name AS sucursal FROM conc_justificaciones j JOIN conc_motivos m ON m.id = j.motivo_id JOIN sucursales s ON s.id = j.sucursal_id WHERE j.id = ?`, [id]);
+    const alcance = await alcanceSucursales(user);
+    if (!j) fail('No existe esa justificación', 404);
+    if (!enAlcance(alcance, j.sucursal_id)) fail('No tenés esa sucursal asignada.', 403);
+    // Ajuste C8: nadie resuelve una justificación cargada por sí mismo.
+    if (Number(j.created_by) === user.id) fail('No podés aprobar ni rechazar una justificación que cargaste vos: la tiene que resolver otra persona.', 403);
+    const now = nowIso();
+    await db.transaction(async (tx) => {
+      // Ajuste C8: al aprobar se guarda el efecto que tiene el motivo en ese
+      // momento; los cálculos usan ese valor aunque después cambie el motivo.
+      const ef = b.estado === 'aprobada' ? (await tx.get('SELECT efecto FROM conc_motivos WHERE id = ?', [j.motivo_id])).efecto : null;
+      const r = await tx.run("UPDATE conc_justificaciones SET estado = ?, motivo_rechazo = ?, resuelto_por = ?, resuelto_at = ?, efecto_aprobado = ? WHERE id = ? AND estado = 'pendiente'", [b.estado, motivoRechazo, user.id, now, ef, id]);
+      if (!Number(r.changes)) fail('Esa justificación ya estaba resuelta.', 409);
+      const autor = j.created_by ? await tx.get('SELECT id, active FROM users WHERE id = ?', [j.created_by]) : null;
+      if (autor && Number(autor.active) && Number(autor.id) !== user.id) {
+        await notificar(tx, {
+          senderId: user.id, userIds: [autor.id],
+          title: `Justificación ${b.estado} · ${j.sucursal}`,
+          body: `${user.name} ${b.estado === 'aprobada' ? 'aprobó' : 'rechazó'} tu justificación de ${Number(j.cantidad)} u de ${j.descripcion || j.codigo} del ${fechaCorta(j.fecha)} ("${j.motivo_nombre}").${motivoRechazo ? ' Motivo: ' + motivoRechazo : ''}`,
+          link: '/concesiones.html?vista=justificaciones',
+        });
+      }
+    });
+    await audit.log(req, { action: b.estado === 'aprobada' ? 'conc_justificacion_aprobar' : 'conc_justificacion_rechazar', targetType: 'conc_justificaciones', targetId: id, detail: `${j.sucursal} ${j.fecha} ${j.codigo}${motivoRechazo ? ': ' + motivoRechazo : ''}` });
+    res.json({ ok: true, mensaje: b.estado === 'aprobada' ? 'Justificación aprobada' : 'Justificación rechazada' });
+  }));
+
+  // Retirar: solo quien la cargó y solo si está pendiente. Va a la papelera.
+  router.delete('/api/concesiones/justificaciones/:id', handle(async (req, res) => {
+    const user = requireRole(req, res, roles.CONC_JUSTIFICAR_ROLES);
+    if (!user) return;
+    const id = idParam(req);
+    const j = await db.get('SELECT id, estado, created_by, sucursal_id FROM conc_justificaciones WHERE id = ?', [id]);
+    if (!j) fail('No existe esa justificación', 404);
+    if (!enAlcance(await alcanceSucursales(user), j.sucursal_id)) fail('No tenés esa sucursal asignada.', 403);
+    if (Number(j.created_by) !== user.id) fail('Solo quien cargó la justificación puede retirarla.', 403);
+    if (j.estado !== 'pendiente') fail('Una justificación resuelta no se puede retirar.', 409);
+    const out = await db.transaction(async (tx) => {
+      const again = await tx.get("SELECT 1 FROM conc_justificaciones WHERE id = ? AND estado = 'pendiente'", [id]);
+      if (!again) fail('Una justificación resuelta no se puede retirar.', 409);
+      return moverAPapelera(tx, 'conc_justificaciones', id, user.id, nowIso());
+    });
+    await audit.log(req, { action: 'conc_justificacion_retirar', targetType: 'conc_justificaciones', targetId: id, detail: `papelera #${out.papeleraId}` });
+    res.json({ ok: true, papelera_id: out.papeleraId, mensaje: 'Justificación retirada (está en la papelera)' });
+  }));
+
+  // Descarga a Excel de la lista, con los mismos filtros.
+  router.get('/api/concesiones/export/justificaciones', handle(async (req, res) => {
+    const user = requireRole(req, res, roles.CONC_JUST_VIEW_ROLES);
+    if (!user) return;
+    const { items, montos } = await listarJustificaciones(user, req.query || {});
+    const head = ['Fecha', 'Sucursal', 'Código', 'Descripción', 'Diferencia al justificar', 'Cantidad justificada', 'Unidades (con signo)', 'Motivo', 'Efecto', ...(montos ? ['Costo unitario', '$ a costo'] : []), 'Comentario', 'Estado', 'Cargó', 'Cargada', 'Resolvió', 'Resuelta', 'Motivo del rechazo'];
+    const rows = [head, ...items.map((j) => [j.fecha, j.sucursal, j.codigo, j.descripcion, j.diferencia, j.cantidad, j.unidades, j.motivo_nombre, j.efecto === 'descuenta' ? 'Descuenta' : 'Clasifica',
+      ...(montos ? [j.costo_unit, j.monto_costo] : []), j.comentario, j.estado, j.created_by_name, String(j.created_at || '').replace('T', ' ').slice(0, 16), j.resuelto_por_name, String(j.resuelto_at || '').replace('T', ' ').slice(0, 16), j.motivo_rechazo])];
+    const porMotivo = new Map();
+    for (const j of items) { const x = porMotivo.get(j.motivo_nombre) || { u: 0, c: 0, n: 0 }; x.u += j.unidades; x.c += j.monto_costo || 0; x.n++; porMotivo.set(j.motivo_nombre, x); }
+    const tot = [['Motivo', 'Justificaciones', 'Unidades', ...(montos ? ['$ a costo'] : [])], ...[...porMotivo.entries()].map(([m, x]) => [m, x.n, x.u, ...(montos ? [x.c] : [])])];
+    await audit.log(req, { action: 'data_export', targetType: 'conc_justificaciones', detail: `exportó ${items.length} justificación(es) de Concesiones` });
+    enviarXlsx(res, `justificaciones_${todayAR()}.xlsx`, [{ name: 'Justificaciones', rows }, { name: 'Por motivo', rows: tot }]);
+  }));
+
+  // ---------------- Motivos (solo Administrador General) ----------------
+  // Se desactivan, nunca se borran.
+  async function validarMotivo(b, id = null) {
+    const nombre = typeof b.nombre === 'string' ? b.nombre.trim() : '';
+    if (nombre.length < 3 || nombre.length > 60) fail('El nombre del motivo tiene que tener entre 3 y 60 caracteres.');
+    if (!['descuenta', 'clasifica'].includes(b.efecto)) fail('El efecto tiene que ser "descuenta" o "clasifica".');
+    const otro = await db.get('SELECT id FROM conc_motivos WHERE LOWER(nombre) = LOWER(?)', [nombre]);
+    if (otro && Number(otro.id) !== id) fail('Ya hay un motivo con ese nombre.');
+    const orden = b.orden === undefined || b.orden === null || b.orden === '' ? null : Number(b.orden);
+    if (orden !== null && !Number.isInteger(orden)) fail('El orden tiene que ser un número entero.');
+    return { nombre, efecto: b.efecto, orden };
+  }
+  router.post('/api/concesiones/motivos', handle(async (req, res) => {
+    const user = requireRole(req, res, roles.CONC_MOTIVOS_ROLES);
+    if (!user) return;
+    const m = await validarMotivo(req.body || {});
+    const orden = m.orden !== null ? m.orden : Number(((await db.get('SELECT MAX(orden) AS o FROM conc_motivos')) || {}).o || 0) + 1;
+    const r = await db.run('INSERT INTO conc_motivos (nombre, efecto, activo, orden, created_by, created_at) VALUES (?, ?, 1, ?, ?, ?)', [m.nombre, m.efecto, orden, user.id, nowIso()]);
+    await audit.log(req, { action: 'conc_motivo_crear', targetType: 'conc_motivos', targetId: Number(r.lastInsertRowid), detail: `${m.nombre} (${m.efecto})` });
+    res.json({ ok: true, id: Number(r.lastInsertRowid) });
+  }));
+  router.patch('/api/concesiones/motivos/:id', handle(async (req, res) => {
+    const user = requireRole(req, res, roles.CONC_MOTIVOS_ROLES);
+    if (!user) return;
+    const id = idParam(req);
+    const actual = await db.get('SELECT * FROM conc_motivos WHERE id = ?', [id]);
+    if (!actual) fail('No existe ese motivo', 404);
+    const b = req.body || {};
+    const m = await validarMotivo({ nombre: b.nombre ?? actual.nombre, efecto: b.efecto ?? actual.efecto, orden: b.orden ?? actual.orden }, id);
+    let activo = Number(actual.activo);
+    if (b.activo !== undefined) { if (typeof b.activo !== 'boolean') fail('activo tiene que ser true o false'); activo = b.activo ? 1 : 0; }
+    await db.run('UPDATE conc_motivos SET nombre = ?, efecto = ?, orden = ?, activo = ?, updated_by = ?, updated_at = ? WHERE id = ?', [m.nombre, m.efecto, m.orden ?? actual.orden, activo, user.id, nowIso(), id]);
+    const cambios = [actual.nombre !== m.nombre ? `nombre "${actual.nombre}" → "${m.nombre}"` : '', actual.efecto !== m.efecto ? `efecto ${actual.efecto} → ${m.efecto}` : '', Number(actual.activo) !== activo ? (activo ? 'reactivado' : 'desactivado') : ''].filter(Boolean).join(', ');
+    await audit.log(req, { action: 'conc_motivo_editar', targetType: 'conc_motivos', targetId: id, detail: `${m.nombre}: ${cambios || 'sin cambios'}` });
+    res.json({ ok: true });
   }));
 }
 

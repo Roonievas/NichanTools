@@ -74,6 +74,8 @@ const HISTORIAL = [
   ['conc_ventas', 'created_by', 'concesiones'], ['conc_ventas', 'updated_by', 'concesiones'],
   ['conc_ajustes', 'created_by', 'concesiones'], ['conc_config', 'updated_by', 'concesiones'],
   ['conc_papelera', 'eliminado_por', 'concesiones'], ['conc_papelera', 'restaurado_por', 'concesiones'],
+  ['conc_motivos', 'created_by', 'concesiones'], ['conc_motivos', 'updated_by', 'concesiones'],
+  ['conc_justificaciones', 'created_by', 'concesiones'], ['conc_justificaciones', 'resuelto_por', 'concesiones'],
 ];
 
 const NO_HISTORIAL = [

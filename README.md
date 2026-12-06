@@ -12,6 +12,21 @@ instalado. Guarda los datos en SQLite (un archivo) por defecto, y también
 puede usar una base PostgreSQL gratuita (Supabase) si querés que los datos
 persistan sí o sí en un hosting gratuito.
 
+## Concesiones: justificaciones (Ronda C8, diciembre 2026)
+
+Motivos de justificación (administrados por el Administrador General; se
+desactivan, nunca se borran) con dos efectos: **descuenta** (la cantidad
+aprobada deja de contar como diferencia) o **clasifica** (sigue contando,
+explicada por el motivo). Cada justificación guarda el efecto de su motivo
+al aprobarse. El **Supervisor** importa el conteo diario de sus sucursales y
+justifica cada diferencia con motivo, cantidad y foto obligatoria; aprueban
+el **Gerente de Operaciones** de esa sucursal o el **Administrador General**
+(nunca quien la cargó), con avisos en Notificaciones. Solo cuentan las
+aprobadas: el Resumen suma el bloque "Diferencias justificadas por motivo"
+y Diferencias diarias marca las celdas. Tablas nuevas `conc_motivos` y
+`conc_justificaciones`, todas aditivas. Plan en `docs/concesiones/PLAN-2.md`;
+detalle y pruebas en las secciones 2.5 y 5.5 de `INFORME_CONCESIONES.md`.
+
 ## Concesiones: Reportes (Ronda C7, diciembre 2026)
 
 Nueva pestaña **Reportes** dentro de Concesiones, con cuatro reportes y su

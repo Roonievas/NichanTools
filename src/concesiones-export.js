@@ -6,6 +6,8 @@
 // y columnas) y la ruta las escribe con src/xlsx-writer.js. Los cálculos son
 // los del objeto L (public/js/concesiones-calculo.js), sin cambios.
 const L = require('../public/js/concesiones-calculo');
+// Ronda C8: L.compute con los descuentos de las justificaciones aprobadas.
+const CR = require('../public/js/concesiones-reportes');
 
 const fd = (s) => (s ? s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(0, 4) : '');
 function parseJson(text, fallback) {
@@ -33,6 +35,7 @@ function buildState({ productos, costos, recetas, modo, datos }) {
     catalog, costs, recipes, ajustes, settings: { modo },
     counts: datos.conteos.map((c) => ({ id: c.id, cine: Number(c.sucursal_id), fecha: c.fecha, rows: c.rows })),
     sales: datos.ventas.map((v) => ({ id: v.id, cine: Number(v.sucursal_id), desde: v.desde, hasta: v.hasta, rows: v.rows, excluida: v.excluida })),
+    justificaciones: datos.justificaciones || [],
   };
 }
 
@@ -77,8 +80,8 @@ function costosRows(S, contados, hoy) {
 }
 
 // Descarga del Resumen (exportXlsx de la versión anterior).
-function resumenSheets(S, { desde, hasta, cine, sucursalLabel, contados, hoy }) {
-  const R = L.compute(S, { desde, hasta, cine });
+function resumenSheets(S, { desde, hasta, cine, sucursalLabel, contados, hoy, sucs }) {
+  const R = CR.compute(S, { desde, hasta, cine });
   const T = R.totals;
   const res = [
     ['Control de diferencias candy'], ['Cine', sucursalLabel || 'Todos'], ['Período', fd(desde) + ' al ' + fd(hasta)], ['Días con conteo', T.dias],
@@ -108,8 +111,24 @@ function resumenSheets(S, { desde, hasta, cine, sucursalLabel, contados, hoy }) 
       { name: 'Evolución diaria', rows: dd },
       { name: 'Costos', rows: costosRows(S, contados, hoy) },
       { name: 'Recetas', rows: rc },
+      ...justificadasSheet(S, { desde, hasta, sucs }),
     ],
   };
+}
+
+// Ronda C8: hoja "Justificadas por motivo" del Resumen (aprobadas; las que
+// descuentan ya no cuentan en el resto del Resumen).
+function justificadasSheet(S, { desde, hasta, sucs }) {
+  if (!sucs || !sucs.length) return [];
+  const J = CR.justificadasPorMotivo(S, { desde, hasta, sucs });
+  if (!J.motivos.length && !J.pendientes) return []; // sin justificaciones en el período: el Excel queda como antes
+  const rows = [['Diferencias justificadas por motivo (aprobadas)'], ['Unidades con signo: negativo = faltante. "Descuenta": no cuenta como diferencia; "Clasifica": sigue contando, explicada por el motivo.'], [],
+    ['Motivo', 'Efecto', 'Unidades', '$ a costo', '$ a precio de venta', 'Observaciones']];
+  const obs = (x) => [x.sinCosto ? `${x.sinCosto} sin costo` : '', x.sinVenta ? `${x.sinVenta} sin precio de venta` : ''].filter(Boolean).join('; ');
+  for (const m of J.motivos) rows.push([m.motivo, m.efecto === 'descuenta' ? 'Descuenta' : 'Clasifica', m.u, m.costo, m.venta, obs(m)]);
+  rows.push(['Sin justificar', '', J.sinJustificar.u, J.sinJustificar.costo, J.sinJustificar.venta, obs(J.sinJustificar)]);
+  if (J.pendientes) rows.push([], [`${J.pendientes} justificación(es) pendiente(s) de aprobación en el período: todavía no cuentan.`]);
+  return [{ name: 'Justificadas por motivo', rows }];
 }
 
 // Descarga de Diferencias diarias de una sucursal (exportDiarias de la
@@ -128,7 +147,7 @@ function diariasSheets(S, { desde, hasta, cine, sucursalLabel, ajustesPeriodo })
   const map = new Map();
   for (const doc of docs) for (const r of doc.rows) if (!map.has(r.c)) map.set(r.c, { c: r.c, d: (S.catalog[r.c] && S.catalog[r.c].d) || r.d, tipo: tipoLabel(S, r.c, u) });
   const items = [...map.values()].sort((a, b) => a.d.localeCompare(b.d));
-  const R = L.compute(S, { desde, hasta, cine });
+  const R = CR.compute(S, { desde, hasta, cine });
   const byC = Object.fromEntries(R.items.map((i) => [i.c, i]));
 
   const mx = [['Sucursal', sucursalLabel], ['Período', fd(desde) + ' al ' + fd(hasta)], ['Diferencia = conteo − stock del sistema. Valores ajustados a mano marcados en la hoja Detalle diario.'], [], ['Código', 'Descripción', 'Tipo', ...docs.map((d) => fd(d.fecha)), 'Total u', 'Total $ costo']];

@@ -20,7 +20,7 @@
 //    configuración, y así no bloquea borrar una sucursal sin datos.
 // ---------------------------------------------------------------------
 const db = require('./db');
-const { ddl } = require('./schema_ronda22');
+const { ddl, addColumnIfMissing } = require('./schema_ronda22');
 
 async function migrationApplied(name) {
   return !!(await db.get('SELECT 1 FROM schema_migrations WHERE name = ?', [name]));
@@ -201,10 +201,104 @@ async function seedConfig() {
   }
 }
 
+// ---------------------------------------------------------------------
+// Ronda C8 (docs/concesiones/PLAN-2.md): motivos y justificaciones.
+//  - conc_motivos: se desactivan, nunca se borran (CLAUDE.md, regla 2).
+//    efecto: 'descuenta' (la cantidad aprobada deja de contar como
+//    diferencia) o 'clasifica' (sigue contando, pero queda explicada).
+//  - conc_justificaciones: una por ítem, día y sucursal, con foto
+//    obligatoria (data URL, igual que las fotos de Mantenimiento). La
+//    cantidad es positiva y nunca mayor que la diferencia; su sentido es el
+//    de la diferencia (faltante o sobrante). Solo cuentan las aprobadas.
+//    Una pendiente que se retira pasa a la papelera; una resuelta no se borra.
+// ---------------------------------------------------------------------
+async function createTablesC8(isPg) {
+  const { idType, ts, now, num } = concDdl(isPg);
+  const userRef = 'INTEGER REFERENCES users(id) ON DELETE SET NULL';
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS conc_motivos (
+      id ${idType},
+      nombre TEXT NOT NULL,
+      efecto TEXT NOT NULL DEFAULT 'clasifica' CHECK (efecto IN ('descuenta','clasifica')),
+      activo INTEGER NOT NULL DEFAULT 1,
+      orden INTEGER NOT NULL DEFAULT 0,
+      created_by ${userRef},
+      created_at ${ts} DEFAULT ${now},
+      updated_by ${userRef},
+      updated_at ${ts}
+    );
+
+    CREATE TABLE IF NOT EXISTS conc_justificaciones (
+      id ${idType},
+      sucursal_id INTEGER NOT NULL REFERENCES sucursales(id),
+      fecha TEXT NOT NULL,
+      codigo TEXT NOT NULL,
+      descripcion TEXT,
+      diferencia ${num} NOT NULL,
+      cantidad ${num} NOT NULL CHECK (cantidad > 0),
+      motivo_id INTEGER NOT NULL REFERENCES conc_motivos(id),
+      comentario TEXT,
+      foto_data_url TEXT NOT NULL,
+      estado TEXT NOT NULL DEFAULT 'pendiente' CHECK (estado IN ('pendiente','aprobada','rechazada')),
+      motivo_rechazo TEXT,
+      request_token TEXT,
+      created_by ${userRef},
+      created_at ${ts} DEFAULT ${now},
+      resuelto_por ${userRef},
+      resuelto_at ${ts}
+    );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS conc_motivos_nombre_uidx ON conc_motivos(nombre);
+    CREATE INDEX IF NOT EXISTS conc_just_suc_fecha_cod_idx ON conc_justificaciones(sucursal_id, fecha, codigo);
+    CREATE INDEX IF NOT EXISTS conc_just_estado_idx ON conc_justificaciones(estado);
+    CREATE UNIQUE INDEX IF NOT EXISTS conc_just_token_uidx ON conc_justificaciones(request_token);
+  `);
+}
+
+// Carga inicial de motivos (PLAN-2): una sola vez. Error de tickeo
+// descuenta; el resto clasifica. Después se editan desde la pantalla.
+const MOTIVOS_INICIALES = [
+  ['Pedido de gerencia', 'clasifica'],
+  ['Pases cero', 'clasifica'],
+  ['Entrega de combo', 'clasifica'],
+  ['Evento', 'clasifica'],
+  ['Desperdicio', 'clasifica'],
+  ['Error de tickeo', 'descuenta'],
+];
+async function seedMotivos() {
+  const MIGRATION = 'conc_motivos_seed_v1';
+  if (await migrationApplied(MIGRATION)) return;
+  let orden = 0;
+  for (const [nombre, efecto] of MOTIVOS_INICIALES) {
+    orden += 1;
+    if (await db.get('SELECT 1 FROM conc_motivos WHERE nombre = ?', [nombre])) continue;
+    await db.run('INSERT INTO conc_motivos (nombre, efecto, activo, orden) VALUES (?, ?, 1, ?)', [nombre, efecto, orden]);
+  }
+  await markMigrationApplied(MIGRATION);
+}
+
+// Ajuste C8: cada justificación guarda el efecto de su motivo en el momento
+// de aprobarse (efecto_aprobado) y los cálculos usan ese valor. Cambiar el
+// efecto de un motivo vale solo para las que se aprueben después.
+// Las aprobadas antes de este ajuste se completan UNA sola vez con el efecto
+// que tenía su motivo al correr la migración (es el que ya se les venía
+// aplicando).
+async function efectoAprobado(isPg) {
+  await addColumnIfMissing('conc_justificaciones', 'efecto_aprobado', 'TEXT', isPg);
+  const MIGRATION = 'conc_just_efecto_aprobado_v1';
+  if (await migrationApplied(MIGRATION)) return;
+  await db.run(`UPDATE conc_justificaciones SET efecto_aprobado = (SELECT m.efecto FROM conc_motivos m WHERE m.id = conc_justificaciones.motivo_id)
+    WHERE estado = 'aprobada' AND efecto_aprobado IS NULL`);
+  await markMigrationApplied(MIGRATION);
+}
+
 async function run(isPg) {
   await createTables(isPg);
   await seedSucursalCodigos();
   await seedConfig();
+  await createTablesC8(isPg);
+  await seedMotivos();
+  await efectoAprobado(isPg);
 }
 
-module.exports = { run, CODIGOS_INICIALES };
+module.exports = { run, CODIGOS_INICIALES, MOTIVOS_INICIALES };

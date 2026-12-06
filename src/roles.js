@@ -325,6 +325,25 @@ const CONC_ROLES = ADMIN_ROLES;
 // Ronda C5: "Pasar datos desde una copia (.json)" del sistema anterior:
 // solo Administrador General (PLAN.md, punto 7).
 const CONC_COPIA_ROLES = ['admin_general'];
+// Ronda C8 (docs/concesiones/PLAN-2.md): motivos, conteos de supervisores y
+// justificaciones. Los acotados a sucursal (Supervisor y Gerente de
+// Operaciones) solo ven y actúan sobre sus sucursales (user_sucursales).
+//  - CONC_MOTIVOS_ROLES: administrar los motivos de justificación.
+//  - CONC_CONTEO_ROLES: importar el conteo diario (el Supervisor, solo ese
+//    reporte y solo de sus sucursales).
+//  - CONC_JUSTIFICAR_ROLES: cargar justificaciones.
+//  - CONC_APRUEBA_ROLES: aprobar o rechazar (la Directora ve, no aprueba).
+//  - CONC_JUST_VIEW_ROLES: ver justificaciones.
+//  - CONC_SCOPED_ROLES: los que quedan acotados a sus sucursales.
+//  - CONC_ACCESS_ROLES: entran a la página de Concesiones (cada uno ve solo
+//    sus vistas).
+const CONC_MOTIVOS_ROLES = ['admin_general'];
+const CONC_CONTEO_ROLES = [...CONC_ROLES, 'supervisor'];
+const CONC_JUSTIFICAR_ROLES = [...CONC_ROLES, 'supervisor'];
+const CONC_APRUEBA_ROLES = ['admin_general', 'gerente_operaciones'];
+const CONC_JUST_VIEW_ROLES = [...CONC_ROLES, 'gerente_operaciones', 'supervisor'];
+const CONC_SCOPED_ROLES = ['gerente_operaciones', 'supervisor'];
+const CONC_ACCESS_ROLES = CONC_JUST_VIEW_ROLES;
 
 // Jerarquía de Notificaciones: quién puede mandarle un mensaje a quién.
 // Entre sí, sin restricción: Admin, Directora de Operaciones, Gerente de
@@ -386,7 +405,7 @@ module.exports = {
   CONTROLES_MANAGE_ROLES, CONTROLES_VIEW_ROLES, CONTROLES_SCOPED_ROLES, CONTROLES_CREATE_ROLES,
   PROC_AREAS, PROC_MANAGE_ROLES, PROC_FULL_VIEW_ROLES, PROC_STAFF_AREAS, procAreasForRole,
   REPORTS_OPS_ROLES,
-  CONC_ROLES, CONC_COPIA_ROLES,
+  CONC_ROLES, CONC_COPIA_ROLES, CONC_MOTIVOS_ROLES, CONC_CONTEO_ROLES, CONC_JUSTIFICAR_ROLES, CONC_APRUEBA_ROLES, CONC_JUST_VIEW_ROLES, CONC_SCOPED_ROLES, CONC_ACCESS_ROLES,
   isAdmin, isSucursalUnrestricted, isOpsUnrestricted, isMaintUnrestricted, isStaffRole, canManageRutinaTemplates, isRutinasUnrestricted,
   isAboveInObjectiveCascade,
 };

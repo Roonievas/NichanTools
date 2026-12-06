@@ -35,9 +35,11 @@ with sync_playwright() as p:
         ok(not errs, f'{tag}: sin errores de consola', errs[:3])
         b.close()
     b, pg, errs = sesion(p, 't_supervisor', 1366, 860)
-    ok(not pg.evaluate("!!document.querySelector('a[href*=\"concesiones.html\"]')"), 'supervisor: no ve Concesiones en el menú')
+    # Ronda C8: el Supervisor ve Concesiones, pero solo Importar y Justificaciones.
+    hrefs = pg.evaluate("[...document.querySelectorAll('a[href*=\"concesiones.html\"]')].map(a => a.getAttribute('href'))")
+    ok(sorted(hrefs) == ['/concesiones.html?vista=importar', '/concesiones.html?vista=justificaciones'], 'supervisor: en el menú de Concesiones solo Importar y Justificaciones', hrefs)
     pg.goto(BASE + '/concesiones.html?vista=resumen'); pg.wait_for_load_state('networkidle'); pg.wait_for_timeout(500)
-    ok('/concesiones.html' not in pg.url or 'Cargando' not in pg.content() and 'Pérdida' not in pg.inner_text('body'), 'supervisor: entrando por URL no ve datos', pg.url)
+    ok('vista=importar' in pg.url and 'Pérdida' not in pg.inner_text('body'), 'supervisor: entrando por URL al Resumen no ve datos (lo lleva a Importar)', pg.url)
     print('url supervisor:', pg.url)
     b.close()
 print(f'TOTAL: {pasa} PASA, {falla} FALLA')

@@ -70,8 +70,10 @@ const F_VENTAS = 'dashboard_vendas_15.xlsx';
   const rutasProbe = [['get', '/api/concesiones/meta'], ['get', '/api/concesiones/datos'], ['get', '/api/concesiones/cargas'], ['post', '/api/concesiones/importar'], ['get', '/api/concesiones/papelera'], ['delete', '/api/concesiones/conteos/1'], ['get', '/api/concesiones/export/costos'], ['post', '/api/concesiones/restaurar-copia'], ['put', '/api/concesiones/config/modo']];
   for (const [r, c] of Object.entries(otros)) {
     let todos403 = true; const det = [];
-    for (const [m, p] of rutasProbe) { const x = await c[m === 'delete' ? 'del' : m](p, m === 'get' || m === 'delete' ? undefined : {}); if (x.status !== 403) { todos403 = false; det.push([p, x.status]); } }
-    ok(todos403, `${r}: 403 en las ${rutasProbe.length} rutas probadas`, det);
+    // Ronda C8: el Supervisor puede importar el conteo diario de sus sucursales (se prueba en v_justificaciones.js).
+    const probe = r === 'supervisor' ? rutasProbe.filter(([, p]) => p !== '/api/concesiones/importar') : rutasProbe;
+    for (const [m, p] of probe) { const x = await c[m === 'delete' ? 'del' : m](p, m === 'get' || m === 'delete' ? undefined : {}); if (x.status !== 403) { todos403 = false; det.push([p, x.status]); } }
+    ok(todos403, `${r}: 403 en las ${probe.length} rutas probadas`, det);
   }
   const anon = await fetch(BASE + '/api/concesiones/meta');
   ok(anon.status === 401, 'sin sesión: 401', anon.status);

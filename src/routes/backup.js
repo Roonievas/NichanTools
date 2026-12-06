@@ -46,6 +46,8 @@ function register(router) {
       // Módulo Concesiones (Ronda C5): todas sus tablas, incluida la papelera.
       'conc_sucursal_codigos', 'conc_productos', 'conc_costos', 'conc_recetas', 'conc_conteos',
       'conc_ventas', 'conc_ajustes', 'conc_config', 'conc_papelera',
+      // Ronda C8: motivos y justificaciones (con sus fotos).
+      'conc_motivos', 'conc_justificaciones',
     ];
     const extra = {};
     for (const table of extraTables) {

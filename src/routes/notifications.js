@@ -73,10 +73,11 @@ function parseDbDate(v) {
 async function cleanupOldConversations() {
   const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
   // Ronda 22, punto 5.7: los avisos de vencimiento quedan como registro
-  // (no son conversaciones) y no entran en esta limpieza.
+  // (no son conversaciones) y no entran en esta limpieza. Ronda C8 de
+  // Concesiones: tampoco los de justificaciones.
   const rows = await db.all(
     `SELECT n.id, n.created_at FROM notifications n
-     WHERE (n.category IS NULL OR n.category != 'vencimientos') AND n.id NOT IN (
+     WHERE (n.category IS NULL OR n.category NOT IN ('vencimientos', 'concesiones')) AND n.id NOT IN (
        SELECT nr.notification_id FROM notification_recipients nr
        JOIN users u ON u.id = nr.user_id WHERE u.role IN (?, ?)
      )`,
@@ -99,7 +100,10 @@ async function cleanupOldConversations() {
 // src/controles_alerts.js). Se muestran con su propia etiqueta, separados
 // de Newsletter y Calendario, y respetan los permisos de Controles (solo
 // llegan a quienes pueden ver los Controles de esa sucursal).
-const VISIBLE_CATEGORIES = ['newsletter', 'calendario', 'vencimientos'];
+// Ronda C8 de Concesiones: cuarta categoría, 'concesiones' (justificaciones
+// para aprobar y su resolución). Como los vencimientos, quedan como registro
+// y no entran en la limpieza de 30 días.
+const VISIBLE_CATEGORIES = ['newsletter', 'calendario', 'vencimientos', 'concesiones'];
 const CATEGORY_SQL = `n.category IN (${VISIBLE_CATEGORIES.map((c) => `'${c}'`).join(',')})`;
 
 // Ronda 22, punto 6: las notificaciones de cumpleaños no admiten

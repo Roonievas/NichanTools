@@ -1800,6 +1800,13 @@ body.cpk-locked { overflow: hidden; }
 .cc-period { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 10px 10px; margin: 0; }
 .cc-period legend { font-size: var(--fs-xs); font-weight: 700; padding: 0 4px; }
 .cc-table tr.cc-total td { border-top: 2px solid var(--border); }
+/* Ronda C8: justificaciones */
+.cc-cell.just-ok, .cc-cell.just-pend { position: relative; }
+.cc-cell.just-ok::after, .cc-cell.just-pend::after, .cc-jmark { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
+.cc-cell.just-ok::after, .cc-cell.just-pend::after { position: absolute; top: 2px; right: 2px; }
+.cc-cell.just-ok::after, .cc-jmark.ok { background: var(--success, #16a34a); }
+.cc-cell.just-pend::after, .cc-jmark.pend { background: var(--warning, #d97706); }
+.cc-acts { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 
 /* Indicadores */
 .cc-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 16px; }

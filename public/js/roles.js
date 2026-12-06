@@ -155,6 +155,14 @@ const REPORTS_OPS_ROLES = REPORTS_NAV_ROLES.filter((r) => r !== 'gerente_manteni
 const CONC_ROLES = ADMIN_ROLES;
 // Ronda C5 (espejo de src/roles.js): pasar datos desde una copia del sistema anterior.
 const CONC_COPIA_ROLES = ['admin_general'];
+// Ronda C8 (espejo de src/roles.js; el backend valida igual).
+const CONC_MOTIVOS_ROLES = ['admin_general'];
+const CONC_CONTEO_ROLES = [...CONC_ROLES, 'supervisor'];
+const CONC_JUSTIFICAR_ROLES = [...CONC_ROLES, 'supervisor'];
+const CONC_APRUEBA_ROLES = ['admin_general', 'gerente_operaciones'];
+const CONC_JUST_VIEW_ROLES = [...CONC_ROLES, 'gerente_operaciones', 'supervisor'];
+const CONC_SCOPED_ROLES = ['gerente_operaciones', 'supervisor'];
+const CONC_ACCESS_ROLES = CONC_JUST_VIEW_ROLES;
 
 function isAdmin(role) { return ADMIN_ROLES.includes(role); }
 function isOpsUnrestricted(role) { return OPS_UNRESTRICTED_ROLES.includes(role); }

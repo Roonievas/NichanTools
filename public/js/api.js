@@ -986,10 +986,12 @@ function navDefinition() {
       { label: 'Resumen', href: '/concesiones.html?vista=resumen', roles: CONC_ROLES },
       { label: 'Diferencias diarias', href: '/concesiones.html?vista=diarias', roles: CONC_ROLES },
       { label: 'Reportes', href: '/concesiones.html?vista=reportes', roles: CONC_ROLES }, // Ronda C7
-      { label: 'Importar reportes', href: '/concesiones.html?vista=importar', roles: CONC_ROLES },
+      { label: 'Importar reportes', href: '/concesiones.html?vista=importar', roles: CONC_CONTEO_ROLES }, // Ronda C8: también Supervisor (solo el conteo)
+      { label: 'Justificaciones', href: '/concesiones.html?vista=justificaciones', roles: CONC_JUST_VIEW_ROLES }, // Ronda C8
       { label: 'Costos', href: '/concesiones.html?vista=costos', roles: CONC_ROLES },
       { label: 'Recetas', href: '/concesiones.html?vista=recetas', roles: CONC_ROLES },
       { label: 'Cómo se calcula', href: '/concesiones.html?vista=metodo', roles: CONC_ROLES },
+      { label: 'Motivos', href: '/concesiones.html?vista=motivos', roles: CONC_MOTIVOS_ROLES }, // Ronda C8
     ] },
     { label: 'Calendario', icon: 'cal', href: '/calendario.html', roles: CALENDAR_VIEW_ROLES },
     { label: 'Notificaciones', icon: 'bell', href: '/notificaciones.html', roles: ROLES, badge: true },

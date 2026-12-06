@@ -12,15 +12,21 @@
 // (renderComplejoPicker) y concesiones-calculo.js (L).
 // ---------------------------------------------------------------------
 (() => {
+// Ronda C8: cada vista con los roles que la ven (espejo de los permisos del
+// backend, que es quien decide). Supervisor: Importar (solo el conteo de sus
+// sucursales) y Justificaciones. Gerente de Operaciones: Justificaciones.
 const VISTAS = [
-  { key: 'resumen', label: 'Resumen' },
-  { key: 'diarias', label: 'Diferencias diarias' },
-  { key: 'reportes', label: 'Reportes' }, // Ronda C7
-  { key: 'importar', label: 'Importar reportes' },
-  { key: 'costos', label: 'Costos' },
-  { key: 'recetas', label: 'Recetas' },
-  { key: 'metodo', label: 'Cómo se calcula' },
+  { key: 'resumen', label: 'Resumen', roles: CONC_ROLES },
+  { key: 'diarias', label: 'Diferencias diarias', roles: CONC_ROLES },
+  { key: 'reportes', label: 'Reportes', roles: CONC_ROLES }, // Ronda C7
+  { key: 'importar', label: 'Importar reportes', roles: CONC_CONTEO_ROLES },
+  { key: 'justificaciones', label: 'Justificaciones', roles: CONC_JUST_VIEW_ROLES }, // Ronda C8
+  { key: 'costos', label: 'Costos', roles: CONC_ROLES },
+  { key: 'recetas', label: 'Recetas', roles: CONC_ROLES },
+  { key: 'metodo', label: 'Cómo se calcula', roles: CONC_ROLES },
+  { key: 'motivos', label: 'Motivos', roles: CONC_MOTIVOS_ROLES }, // Ronda C8
 ];
+const vistasDe = (role) => VISTAS.filter((v) => v.roles.includes(role));
 const UI_KEY = 'cc_ui_v1';
 const esc = (s) => escapeHtml(s === null || s === undefined ? '' : String(s));
 const $ = (s, root = document) => root.querySelector(s);
@@ -55,6 +61,8 @@ const UI = {
   histOpen: null, open: null, results: [], pendingSales: [], selDay: null, calAll: false, papeleraTodos: false,
   // Ronda C7: reportes (sub-vista, sucursales elegidas y filtros propios).
   rep: 'stock', rSucs: null, rFecha: null, rDato: 'conteo', rTipo: '', rA: null, rB: null,
+  // Ronda C8: filtros de Justificaciones y conteo elegido para justificar.
+  jf: { sucursal_id: '', desde: '', hasta: '', motivo_id: '', estado: '', codigo: '', creador: '' }, jSel: null,
 };
 function loadUi() {
   try { Object.assign(UI, JSON.parse(sessionStorage.getItem(UI_KEY) || '{}')); } catch { /* sin datos */ }
@@ -71,6 +79,12 @@ let DATOS = null;   // /datos del período y sucursal
 let PAPELERA = null;
 let USER = null;
 let S = null;       // estado con el formato que espera L.compute
+// Ronda C8: /just/meta (permisos, sucursales del usuario, motivos, días con
+// conteo), la lista de justificaciones y el conteo elegido para justificar.
+let JM = null;
+let JLIST = null;
+let JCONTEO = null;
+const completo = () => !!(USER && CONC_ROLES.includes(USER.role));
 
 const sucName = (id) => { const s = META.sucursales.find((x) => Number(x.id) === Number(id)); return s ? s.name : `Sucursal #${id}`; };
 const sucLabel = (id) => { const s = META.sucursales.find((x) => Number(x.id) === Number(id)); return s ? `${s.codigo} - ${s.name}` : sucName(id); };
@@ -106,13 +120,15 @@ function buildS() {
     ajustes[k] = a; (ajusteHist[k] = ajusteHist[k] || []).push(a);
   }
   S = {
+    justificaciones: DATOS && DATOS.justificaciones ? DATOS.justificaciones : [], // Ronda C8
     catalog, costs, recipes, ajustes, ajusteHist, settings: { modo: META.modo },
     counts: (DATOS ? DATOS.conteos : []).map((c) => ({ id: c.id, cine: Number(c.sucursal_id), fecha: c.fecha, resp: c.responsable, archivo: c.archivo, rows: c.rows })),
     sales: (DATOS ? DATOS.ventas : []).map((v) => ({ id: v.id, cine: Number(v.sucursal_id), desde: v.desde, hasta: v.hasta, rows: v.rows, entradas: v.entradas, excluida: v.excluida })),
   };
 }
 const cineOf = (suc) => (suc && suc !== 'all' ? Number(suc) : '');
-const compute = (suc) => L.compute(S, { desde: UI.desde, hasta: UI.hasta, cine: cineOf(suc) });
+// Ronda C8: L.compute con los descuentos de las justificaciones aprobadas.
+const compute = (suc) => CR.compute(S, { desde: UI.desde, hasta: UI.hasta, cine: cineOf(suc) });
 
 // ---------------- Período ----------------
 function fechas(suc) {
@@ -272,6 +288,7 @@ function vResumen() {
     <div class="cc-kpi"><span class="k">% de pérdida</span><span class="v">${pct(T.pctCMV)}</span><span class="d">Neto sobre costo de lo vendido (${m$(T.cmv)}) · ${pct(T.pctVentas)} sobre ventas candy (${m$(T.ventasTot)})</span></div>
   </div>
   <div class="cc-notes">${notes.join('')}</div>
+  ${justResumenHtml()}
   <div class="cc-charts">
     <div class="card-panel cc-chart"><h2>Resultado neto por día</h2>${chartDaily(R.daily)}<div class="cc-legend"><span><i class="loss"></i>Pérdida</span><span><i class="gain"></i>Sobrante</span></div><div class="cc-tip" hidden></div></div>
     <div class="card-panel cc-chart"><h2>Ítems con mayor diferencia a costo</h2>${chartTop(R.items)}<div class="cc-legend"><span><i class="loss"></i>Faltante neto</span><span><i class="gain"></i>Sobrante neto</span></div><div class="cc-tip" hidden></div></div>
@@ -302,6 +319,8 @@ function cellOf(doc, r) {
   if (r.conteo === null || r.conteo === undefined) return { v: null, aj, counted: false };
   return { v: r.dif, aj, counted: true };
 }
+// Ronda C8: justificaciones de un ítem y día (todas, sin la foto).
+const justDe = (suc, fecha, c) => (S.justificaciones || []).filter((j) => Number(j.sucursal_id) === Number(suc) && j.fecha === fecha && j.codigo === c);
 function diariasData() {
   const suc = Number(UI.dSuc);
   const docs = S.counts.filter((d) => d.cine === suc && d.fecha >= UI.desde && d.fecha <= UI.hasta).sort((a, b) => (a.fecha < b.fecha ? -1 : 1));
@@ -309,7 +328,7 @@ function diariasData() {
   const u = usedInMap();
   const map = new Map();
   for (const doc of docs) for (const r of doc.rows) if (!map.has(r.c)) map.set(r.c, { c: r.c, d: (S.catalog[r.c] && S.catalog[r.c].d) || r.d, tipo: tipoLabel(r.c, u) });
-  const R = L.compute(S, { desde: UI.desde, hasta: UI.hasta, cine: suc });
+  const R = CR.compute(S, { desde: UI.desde, hasta: UI.hasta, cine: suc });
   const byC = Object.fromEntries(R.items.map((i) => [i.c, i]));
   return { docs, items: [...map.values()].sort((a, b) => a.d.localeCompare(b.d)), byC };
 }
@@ -328,8 +347,12 @@ function vDiarias() {
     const cells = docs.map((doc) => {
       const r = doc._idx[i.c]; if (!r) return '<td></td>';
       const x = cellOf(doc, r); const txt = x.v === null ? 's/c' : x.v === 0 ? '·' : fmtU(x.v);
-      const cls = 'cc-cell ' + (x.v === null ? 'sc' : x.v < 0 ? 'neg' : x.v > 0 ? 'pos' : 'zero') + (adjActive(x.aj) ? ' adj' : '');
-      const title = fd(doc.fecha) + ' · ' + i.d + (x.v === null ? ' · sin contar' : '') + (adjActive(x.aj) ? ' · ajustado: ' + x.aj.motivo : '');
+      // Ronda C8: marca de justificación (pendiente o aprobada).
+      const js = justDe(doc.cine, doc.fecha, i.c).filter((j) => j.estado !== 'rechazada');
+      const jm = js.some((j) => j.estado === 'aprobada') ? ' just-ok' : js.length ? ' just-pend' : '';
+      const cls = 'cc-cell ' + (x.v === null ? 'sc' : x.v < 0 ? 'neg' : x.v > 0 ? 'pos' : 'zero') + (adjActive(x.aj) ? ' adj' : '') + jm;
+      const title = fd(doc.fecha) + ' · ' + i.d + (x.v === null ? ' · sin contar' : '') + (adjActive(x.aj) ? ' · ajustado: ' + x.aj.motivo : '')
+        + js.map((j) => ` · justificación ${j.estado}: ${j.motivo_nombre} ${j.cantidad} u`).join('');
       return `<td class="num"><button type="button" class="${cls}" data-cell="${doc.fecha}|${esc(i.c)}" title="${esc(title)}" aria-label="${esc(title + ' · ' + txt)}">${txt}</button></td>`;
     }).join('');
     return `<tr><td class="first"><span class="cc-code">${esc(i.c)}</span>${esc(i.d)}</td>${cells}<td class="cc-num ${it ? sgn(it.netoU) : ''}"><b>${it ? fmtU(it.netoU) : '—'}</b></td><td class="cc-num ${it ? sgn(it.netoC) : ''}">${it ? m$(it.netoC) : '—'}</td></tr>`;
@@ -340,7 +363,7 @@ function vDiarias() {
     <div class="field"><label for="ccTipo">Tipo</label><select id="ccTipo"><option value="">Todos</option>${['Insumo', 'Reventa'].map((t) => `<option${UI.dTipo === t ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
     <label class="cc-check"><input type="checkbox" id="ccOnly" ${UI.dOnly !== false ? 'checked' : ''}> Solo ítems con alguna diferencia</label>
   </div>
-  <p class="cc-meta">${docs.length} día(s) · ${nAdj} ajuste(s) manual(es) vigentes en el período. Diferencia = conteo − stock del sistema. Tocá un valor para corregirlo: te va a pedir una justificación. <span class="cc-neg">Negativo</span> es faltante, <span class="cc-pos">positivo</span> sobrante, “s/c” sin contar. Los valores con borde naranja fueron ajustados a mano.</p>
+  <p class="cc-meta">${docs.length} día(s) · ${nAdj} ajuste(s) manual(es) vigentes en el período. Marca en la esquina: <span class="cc-jmark ok"></span> justificación aprobada, <span class="cc-jmark pend"></span> pendiente (los totales ya descuentan las aprobadas que descuentan). Diferencia = conteo − stock del sistema. Tocá un valor para corregirlo: te va a pedir una justificación. <span class="cc-neg">Negativo</span> es faltante, <span class="cc-pos">positivo</span> sobrante, “s/c” sin contar. Los valores con borde naranja fueron ajustados a mano.</p>
   ${docs.length ? `<div class="cc-matrix-wrap"><table class="cc-matrix"><thead><tr><th class="first">Ítem</th>${head}<th class="num">Total u</th><th class="num">Total $ costo</th></tr></thead>
     <tbody>${body || `<tr><td class="first muted" colspan="${docs.length + 3}">No hay ítems para mostrar con estos filtros.</td></tr>`}</tbody></table></div>`
     : '<div class="card-panel"><div class="empty-state"><strong>No hay conteos de esta sucursal en el período</strong>Elegí otra sucursal o cambiá las fechas.</div></div>'}`;
@@ -361,6 +384,7 @@ function openEditor(fecha, c) {
     <p class="cc-meta">${esc(sucLabel(suc))} · conteo del ${fd(fecha)}</p>
     <div class="cc-kv"><div><span>Conteo</span><b>${r.conteo === null ? 's/c' : fmtU(r.conteo)}</b></div><div><span>Stock sistema</span><b>${fmtU(r.stock)}</b></div><div><span>Dif. del reporte</span><b class="${r.conteo === null ? '' : sgn(r.dif)}">${r.conteo === null ? 's/c' : fmtU(r.dif)}</b></div></div>
     ${active ? `<div class="callout warn"><b>Ajustada a ${fmtU(Number(aj.valor))}.</b> ${esc(aj.motivo)}</div>` : ''}
+    ${justDe(suc, fecha, c).length ? `<div class="callout info"><b>Justificaciones</b><ul style="margin:6px 0 0;padding-left:18px">${justDe(suc, fecha, c).map((j) => `<li><span class="tag ${ESTADO_TAG[j.estado]}">${j.estado}</span> ${esc(j.motivo_nombre)} (${(EFECTO_TXT[j.efecto] || '').toLowerCase()}): ${fmtU(j.cantidad)} u${j.comentario ? ' · ' + esc(j.comentario) : ''} · ${esc(j.created_by_name || '')}${j.motivo_rechazo ? ' · rechazo: ' + esc(j.motivo_rechazo) : ''}</li>`).join('')}</ul><p class="cc-small" style="margin:6px 0 0">Se ven y se resuelven en <a href="/concesiones.html?vista=justificaciones">Justificaciones</a>.</p></div>` : ''}
     <div class="field"><label for="ccAdjVal">Nueva diferencia (en unidades del stock)</label><input type="number" step="any" id="ccAdjVal" inputmode="decimal" value="${active ? esc(aj.valor) : (r.conteo === null ? '' : esc(r.dif))}"></div>
     <div class="field"><label for="ccAdjMot">Justificación <span class="req">*</span></label><textarea id="ccAdjMot" rows="3" placeholder="Ej.: se contaron 10 vasos que estaban en depósito y no se sumaron al conteo"></textarea><span class="hint">Obligatoria, al menos 10 caracteres.</span></div>
     <p class="error-msg" id="ccAdjErr" role="alert"></p>
@@ -478,6 +502,21 @@ async function handleFiles(files) {
   if (!files.length) return;
   UI.results = files.map((f) => ({ s: `${f.name}: importando…`, busy: true }));
   render();
+  // Ronda C8: el Supervisor solo importa conteos; después se le muestra la
+  // lista de ítems con diferencia del último conteo importado para justificar.
+  if (!completo()) {
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      try {
+        const r = await api('/api/concesiones/importar', { method: 'POST', body: JSON.stringify({ nombre: f.name, contenido: await readAsBase64(f) }) });
+        UI.results[i] = { s: r.mensaje };
+        if (r.tipo === 'conteo') UI.jSel = { sucursal_id: r.sucursal.id, fecha: r.fecha };
+      } catch (e) { UI.results[i] = { err: true, s: e.message.startsWith(f.name) ? e.message : `${f.name}: ${e.message}` }; }
+      render();
+    }
+    await loadJustMeta(); if (UI.jSel) await loadJustConteo(); render();
+    return;
+  }
   const f0 = fechas(UI.sucursal); const last = f0.length ? f0[f0.length - 1] : hoy();
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
@@ -799,6 +838,268 @@ function vReportes() {
   return repTabsHtml() + R[UI.rep]();
 }
 
+// ---------------- Justificaciones y motivos (Ronda C8, docs/concesiones/PLAN-2.md) ----------------
+// El backend decide (alcance por sucursal, quién aprueba, quién retira);
+// la pantalla solo muestra lo que corresponde a cada rol.
+const ESTADO_TAG = { pendiente: 'warn', aprobada: 'ok', rechazada: 'bad' };
+const EFECTO_TXT = { descuenta: 'Descuenta', clasifica: 'Clasifica' };
+const jSucName = (id) => { const x = JM && JM.sucursales.find((s) => Number(s.id) === Number(id)); return x ? `${x.codigo} - ${x.name}` : (META ? sucLabel(id) : `Sucursal #${id}`); };
+async function loadJustMeta() { JM = await api('/api/concesiones/just/meta'); }
+function jfParams() {
+  const p = new URLSearchParams();
+  for (const k of ['sucursal_id', 'desde', 'hasta', 'motivo_id', 'estado', 'codigo']) if (UI.jf[k]) p.set(k, UI.jf[k]);
+  return p;
+}
+async function loadJustList() { JLIST = await api('/api/concesiones/justificaciones?' + jfParams().toString()); }
+async function loadJustConteo() {
+  try { JCONTEO = await api(`/api/concesiones/just/conteo?sucursal_id=${UI.jSel.sucursal_id}&fecha=${UI.jSel.fecha}`); } catch (e) { JCONTEO = { error: e.message }; }
+}
+
+// Panel "Justificar un conteo": elegir sucursal y día, y justificar cada
+// ítem con diferencia. Lo usan Importar (Supervisor) y Justificaciones.
+function justConteoPanelHtml() {
+  if (!JM.permisos.justificar) return '';
+  const sel = UI.jSel || {};
+  const fechasDe = (sid) => [...new Set(JM.conteos.filter((c) => c.sucursal_id === Number(sid)).map((c) => c.fecha))];
+  const fs = sel.sucursal_id ? fechasDe(sel.sucursal_id) : [];
+  let cuerpo = '<p class="muted cc-small">Elegí la sucursal y el día del conteo.</p>';
+  if (JCONTEO && UI.jSel) {
+    if (JCONTEO.error) cuerpo = `<div class="callout warn">${esc(JCONTEO.error)}</div>`;
+    else {
+      const its = JCONTEO.items;
+      cuerpo = `<p class="cc-meta">${esc(jSucName(JCONTEO.sucursal_id))} · conteo del ${fd(JCONTEO.fecha)}${JCONTEO.responsable ? ' · responsable ' + esc(JCONTEO.responsable) : ''} · ${its.filter((i) => i.dif).length} ítem(s) con diferencia</p>
+      ${its.length ? `<div class="table-scroll"><table class="list-table cc-table table-sticky-first"><thead><tr><th>Ítem</th><th class="num">Conteo</th><th class="num">Stock</th><th class="num">Diferencia</th><th class="num">Sin justificar</th><th>Justificaciones</th><th></th></tr></thead><tbody>
+      ${its.map((i) => `<tr><td class="desc"><span class="cc-code">${esc(i.c)}</span>${esc(i.d)}</td><td class="cc-num">${i.conteo === null ? 's/c' : fmtU(i.conteo)}</td><td class="cc-num">${fmtU(i.stock)}</td>
+        <td class="cc-num ${sgn(i.dif)}">${fmtU(i.dif)}${i.ajustada ? ' <span class="tag info" title="Ajustada a mano">aj.</span>' : ''}</td><td class="cc-num">${fmtU(i.disponible)}</td>
+        <td>${i.justificaciones.map((j) => `<span class="tag ${ESTADO_TAG[j.estado]}" title="${esc(j.motivo_nombre + (j.comentario ? ' · ' + j.comentario : ''))}">${esc(j.motivo_nombre)} ${fmtU(j.cantidad)} · ${j.estado}</span>`).join(' ') || '<span class="muted cc-small">—</span>'}</td>
+        <td>${i.disponible > 0 ? `<button type="button" class="btn small" data-justificar="${esc(i.c)}">Justificar</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
+        : '<p class="muted">Ese conteo no tiene ítems con diferencia.</p>'}`;
+    }
+  }
+  return `<div class="card-panel"><h2>Justificar diferencias de un conteo</h2>
+    <div class="cc-row">
+      <div class="field"><label for="ccJSuc">Sucursal</label><select id="ccJSuc"><option value="">Elegí…</option>${JM.sucursales.map((x) => `<option value="${x.id}"${Number(sel.sucursal_id) === x.id ? ' selected' : ''}>${esc(x.codigo + ' - ' + x.name)}</option>`).join('')}</select></div>
+      <div class="field"><label for="ccJFecha">Día del conteo</label><select id="ccJFecha"${sel.sucursal_id ? '' : ' disabled'}><option value="">Elegí…</option>${fs.map((f) => `<option value="${f}"${sel.fecha === f ? ' selected' : ''}>${fd(f)}</option>`).join('')}</select></div>
+    </div>${cuerpo}</div>`;
+}
+
+// Importar del Supervisor: solo el conteo diario de sus sucursales. Después
+// de importar, la lista de ítems con diferencia para justificar.
+function vImportarConteo() {
+  return `<div class="cc-drop" id="ccDrop" tabindex="0" role="button" aria-label="Elegir el conteo diario para importar">
+      <strong>Subí el conteo diario de stock (.xls)</strong>
+      <span class="muted cc-small">Solo el conteo de tus sucursales: ${JM.sucursales.map((x) => esc(x.name)).join(', ') || 'no tenés sucursales asignadas'}. Si ya había un conteo de ese día, queda guardado como reemplazado.</span>
+      <span class="btn">Elegir archivo</span>
+    </div>
+    ${UI.results.length ? `<div class="cc-results">${UI.results.map((r) => `<div class="cc-result${r.err ? ' err' : r.busy ? ' busy' : ''}">${esc(r.s)}</div>`).join('')}</div>` : ''}
+    ${justConteoPanelHtml()}`;
+}
+
+function vJustificaciones() {
+  const L0 = JLIST || { items: [], montos: false };
+  const creadores = [...new Map(L0.items.filter((j) => j.created_by).map((j) => [j.created_by, j.created_by_name])).entries()];
+  const items = UI.jf.creador ? L0.items.filter((j) => String(j.created_by) === String(UI.jf.creador)) : L0.items;
+  const porMotivo = new Map();
+  let totU = 0; let totC = 0;
+  for (const j of items) {
+    const x = porMotivo.get(j.motivo_nombre) || { n: 0, u: 0, c: 0, efecto: j.efecto };
+    x.n++; x.u += j.unidades; x.c += j.monto_costo || 0; porMotivo.set(j.motivo_nombre, x);
+    totU += j.unidades; totC += j.monto_costo || 0;
+  }
+  const f = UI.jf;
+  const opt = (v, l, cur) => `<option value="${esc(v)}"${String(cur) === String(v) ? ' selected' : ''}>${esc(l)}</option>`;
+  return `${justConteoPanelHtml()}
+  <div class="cc-toolbar">
+    <div class="field"><label for="jfSuc">Sucursal</label><select id="jfSuc" data-jf="sucursal_id">${opt('', 'Todas', f.sucursal_id)}${JM.sucursales.map((x) => opt(x.id, x.codigo + ' - ' + x.name, f.sucursal_id)).join('')}</select></div>
+    <div class="field"><label for="jfDesde">Desde</label><input type="date" id="jfDesde" data-jf="desde" value="${esc(f.desde)}"></div>
+    <div class="field"><label for="jfHasta">Hasta</label><input type="date" id="jfHasta" data-jf="hasta" value="${esc(f.hasta)}"></div>
+    <div class="field"><label for="jfMot">Motivo</label><select id="jfMot" data-jf="motivo_id">${opt('', 'Todos', f.motivo_id)}${JM.motivos.map((m) => opt(m.id, m.nombre, f.motivo_id)).join('')}</select></div>
+    <div class="field"><label for="jfEst">Estado</label><select id="jfEst" data-jf="estado">${opt('', 'Todos', f.estado)}${['pendiente', 'aprobada', 'rechazada'].map((e) => opt(e, e.charAt(0).toUpperCase() + e.slice(1), f.estado)).join('')}</select></div>
+    <div class="field"><label for="jfCod">Ítem</label><input type="search" id="jfCod" data-jf="codigo" value="${esc(f.codigo)}" placeholder="Código o descripción"></div>
+    <div class="field"><label for="jfCre">Cargó</label><select id="jfCre" data-jf="creador">${opt('', 'Cualquiera', f.creador)}${creadores.map(([id, n]) => opt(id, n || ('#' + id), f.creador)).join('')}</select></div>
+    <span class="cc-spacer"></span><button type="button" class="btn secondary" data-jexport="1">${uiIcon('download')}Descargar Excel</button>
+  </div>
+  <div class="cc-kpis">
+    <div class="cc-kpi"><span class="k">Justificaciones</span><span class="v">${items.length}</span><span class="d">${items.filter((j) => j.estado === 'pendiente').length} pendiente(s) · ${items.filter((j) => j.estado === 'aprobada').length} aprobada(s)</span></div>
+    <div class="cc-kpi"><span class="k">Unidades</span><span class="v">${fmtU(totU)}</span><span class="d">Con signo: negativo = faltante</span></div>
+    ${L0.montos ? `<div class="cc-kpi"><span class="k">$ a costo</span><span class="v">${m$(totC)}</span><span class="d">Costo vigente a la fecha de cada conteo</span></div>` : ''}
+  </div>
+  ${porMotivo.size ? `<div class="card-panel"><h2>Por motivo</h2><div class="table-scroll"><table class="list-table cc-table"><thead><tr><th>Motivo</th><th>Efecto</th><th class="num">Justificaciones</th><th class="num">Unidades</th>${L0.montos ? '<th class="num">$ a costo</th>' : ''}</tr></thead><tbody>
+    ${[...porMotivo.entries()].map(([m, x]) => `<tr><td>${esc(m)}</td><td>${EFECTO_TXT[x.efecto] || ''}</td><td class="cc-num">${x.n}</td><td class="cc-num">${fmtU(x.u)}</td>${L0.montos ? `<td class="cc-num">${m$(x.c)}</td>` : ''}</tr>`).join('')}</tbody></table></div></div>` : ''}
+  <div class="card-panel"><h2>Lista</h2><div class="table-scroll"><table class="list-table cc-table table-sticky-first">
+    <thead><tr><th>Ítem</th><th>Fecha</th><th>Sucursal</th><th class="num">Diferencia</th><th class="num">Justificado</th><th>Motivo</th>${L0.montos ? '<th class="num">$ a costo</th>' : ''}<th>Estado</th><th>Cargó</th><th>Acciones</th></tr></thead>
+    <tbody>${items.map((j) => `<tr>
+      <td class="desc"><span class="cc-code">${esc(j.codigo)}</span>${esc(j.descripcion || '')}${j.comentario ? `<span class="cell-sub">${esc(j.comentario)}</span>` : ''}</td>
+      <td>${fd(j.fecha)}</td><td>${esc(j.sucursal)}</td><td class="cc-num ${sgn(j.diferencia)}">${fmtU(j.diferencia)}</td><td class="cc-num">${fmtU(j.cantidad)}</td>
+      <td>${esc(j.motivo_nombre)} <span class="cc-small muted">(${(EFECTO_TXT[j.efecto] || '').toLowerCase()})</span></td>${L0.montos ? `<td class="cc-num">${m$(j.monto_costo)}</td>` : ''}
+      <td><span class="tag ${ESTADO_TAG[j.estado]}">${j.estado}</span>${j.estado === 'rechazada' && j.motivo_rechazo ? `<span class="cell-sub">${esc(j.motivo_rechazo)}</span>` : ''}${j.resuelto_por_name ? `<span class="cell-sub">${esc(j.resuelto_por_name)} · ${esc(fmtDateTime(j.resuelto_at))}</span>` : ''}</td>
+      <td>${esc(j.created_by_name || '')}<span class="cell-sub">${esc(fmtDateTime(j.created_at))}</span></td>
+      <td><span class="acts cc-acts"><button type="button" class="btn secondary small" data-jfoto="${j.id}">Ver foto</button>
+        ${j.puede_resolver ? `<button type="button" class="btn small" data-japrobar="${j.id}">Aprobar</button><button type="button" class="btn danger secondary small" data-jrechazar="${j.id}">Rechazar</button>` : ''}
+        ${j.puede_retirar ? `<button type="button" class="btn secondary small" data-jretirar="${j.id}">Retirar</button>` : ''}</span></td></tr>`).join('')
+      || `<tr><td colspan="${L0.montos ? 10 : 9}" class="muted">No hay justificaciones con estos filtros.</td></tr>`}</tbody>
+  </table></div></div>`;
+}
+
+function vMotivos() {
+  return `<div class="card-panel"><h2>Motivos de justificación</h2>
+    <p class="muted cc-small">"Descuenta": la cantidad justificada y aprobada deja de contar como diferencia. "Clasifica": la diferencia sigue contando como pérdida, pero queda explicada por ese motivo. Los motivos no se borran: se desactivan (los registros que ya lo usan lo conservan). Cada justificación guarda el efecto que tenía su motivo al aprobarse: cambiar el efecto vale solo para las que se aprueben de ahora en adelante; las ya aprobadas siguen contando como antes.</p>
+    <div class="table-scroll"><table class="list-table cc-table"><thead><tr><th>Nombre</th><th>Efecto</th><th class="num">Orden</th><th>Estado</th><th></th></tr></thead><tbody>
+    ${JM.motivos.map((m) => `<tr${m.activo ? '' : ' class="muted"'}>
+      <td><input type="text" data-mn="${m.id}" value="${esc(m.nombre)}" maxlength="60" aria-label="Nombre del motivo"></td>
+      <td><select data-me="${m.id}" aria-label="Efecto">${['clasifica', 'descuenta'].map((e) => `<option value="${e}"${m.efecto === e ? ' selected' : ''}>${EFECTO_TXT[e]}</option>`).join('')}</select></td>
+      <td class="cc-num"><input type="number" step="1" data-mo="${m.id}" value="${m.orden}" style="width:5em" aria-label="Orden"></td>
+      <td>${m.activo ? '<span class="tag ok">activo</span>' : '<span class="tag neutral">desactivado</span>'}</td>
+      <td><span class="acts cc-acts"><button type="button" class="btn small" data-msave="${m.id}">Guardar</button><button type="button" class="btn secondary small" data-mact="${m.id}" data-on="${m.activo ? 0 : 1}">${m.activo ? 'Desactivar' : 'Reactivar'}</button></span></td></tr>`).join('')}</tbody></table></div>
+    <h3 style="margin-top:18px;font-size:16px">Agregar un motivo</h3>
+    <div class="cc-row"><div class="field"><label for="ccMNom">Nombre</label><input type="text" id="ccMNom" maxlength="60"></div>
+      <div class="field"><label for="ccMEf">Efecto</label><select id="ccMEf"><option value="clasifica">Clasifica</option><option value="descuenta">Descuenta</option></select></div>
+      <button type="button" class="btn" data-madd="1">Agregar</button></div></div>`;
+}
+
+// Resumen: diferencias justificadas (aprobadas) por motivo y sin justificar.
+function justResumenHtml() {
+  const sucs = UI.sucursal === 'all' ? META.sucursales.map((x) => Number(x.id)) : [Number(UI.sucursal)];
+  const J = CR.justificadasPorMotivo(S, { desde: UI.desde, hasta: UI.hasta, sucs });
+  if (!J.motivos.length && !J.pendientes) return '';
+  const obs = (x) => [x.sinCosto ? `${x.sinCosto} sin costo` : '', x.sinVenta ? `${x.sinVenta} sin precio de venta` : ''].filter(Boolean).join(' · ');
+  const fila = (n, ef, x) => `<tr><td>${esc(n)}</td><td>${ef}</td><td class="cc-num ${sgn(x.u)}">${fmtU(x.u)}</td><td class="cc-num ${sgn(x.costo)}">${m$(x.costo)}</td><td class="cc-num ${sgn(x.venta)}">${m$(x.venta)}</td><td class="cc-small muted">${obs(x)}</td></tr>`;
+  return `<div class="card-panel"><div class="cc-head"><h2>Diferencias justificadas por motivo</h2><a class="link-toggle" href="/concesiones.html?vista=justificaciones">Ver justificaciones</a></div>
+    <p class="cc-small muted">Solo las aprobadas. Las que <b>descuentan</b> ya no cuentan en el resto del Resumen; las que <b>clasifican</b> siguen contando, explicadas por el motivo. Unidades con signo (negativo = faltante), a nivel de la diferencia de cada día.${J.pendientes ? ` Hay <b>${J.pendientes}</b> pendiente(s) de aprobación que todavía no cuentan.` : ''}</p>
+    <div class="table-scroll"><table class="list-table cc-table"><thead><tr><th>Motivo</th><th>Efecto</th><th class="num">Unidades</th><th class="num">$ a costo</th><th class="num">$ a precio de venta</th><th>Observaciones</th></tr></thead>
+    <tbody>${J.motivos.map((m) => fila(m.motivo, EFECTO_TXT[m.efecto], m)).join('')}${fila('Sin justificar', '—', J.sinJustificar)}</tbody></table></div></div>`;
+}
+
+// Formulario de justificación (modal): motivo, cantidad, comentario y foto
+// obligatoria (comprimida en el navegador, igual que Mantenimiento).
+function openJustificar(item) {
+  const motivos = JM.motivos.filter((m) => m.activo);
+  const token = 'cj-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+  let foto = null;
+  const back = document.createElement('div');
+  back.className = 'modal-backdrop';
+  back.innerHTML = `<div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="ccJT">
+    <h3 id="ccJT">Justificar: ${esc(item.d)}</h3>
+    <p class="cc-meta">${esc(jSucName(JCONTEO.sucursal_id))} · conteo del ${fd(JCONTEO.fecha)} · diferencia <b class="${sgn(item.dif)}">${fmtU(item.dif)}</b> · sin justificar ${fmtU(item.disponible)}</p>
+    <div class="field"><label for="ccJMot">Motivo <span class="req">*</span></label><select id="ccJMot"><option value="">Elegí un motivo…</option>${motivos.map((m) => `<option value="${m.id}">${esc(m.nombre)}</option>`).join('')}</select></div>
+    <div class="field"><label for="ccJCant">Cantidad justificada <span class="req">*</span></label><input type="number" id="ccJCant" step="any" min="0" inputmode="decimal" value="${item.disponible}"><span class="hint">Por defecto, toda la diferencia sin justificar. Puede ser parcial, nunca mayor (${fmtU(item.disponible)}).</span></div>
+    <div class="field"><label for="ccJCom">Comentario</label><textarea id="ccJCom" rows="2" maxlength="500"></textarea></div>
+    <div class="field"><label for="ccJFoto">Foto de prueba <span class="req">*</span></label><input type="file" id="ccJFoto" accept="image/*"><span class="hint">Obligatoria. Se comprime antes de subirla.</span><img id="ccJPrev" alt="Vista previa de la foto" hidden style="max-width:220px;margin-top:8px;border-radius:8px"></div>
+    <p class="error-msg" id="ccJErr" role="alert"></p>
+    <div class="modal-actions"><button type="button" class="btn secondary" data-jd="close">Cancelar</button><button type="button" class="btn" data-jd="save">Guardar justificación</button></div>
+  </div>`;
+  const prevFocus = document.activeElement;
+  const close = () => { back.remove(); document.removeEventListener('keydown', onKey, true); if (prevFocus && prevFocus.focus) prevFocus.focus(); };
+  const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
+  document.addEventListener('keydown', onKey, true);
+  const err = (m) => { $('#ccJErr', back).textContent = m; };
+  $('#ccJFoto', back).addEventListener('change', async (e) => {
+    const f = e.target.files[0]; foto = null; $('#ccJPrev', back).hidden = true; err('');
+    if (!f) return;
+    try { foto = await compressImage(f, 1000, 0.6); const im = $('#ccJPrev', back); im.src = foto; im.hidden = false; } catch (ex) { err(ex.message || 'No se pudo leer la foto.'); e.target.value = ''; }
+  });
+  back.addEventListener('click', async (e) => {
+    if (e.target === back) { close(); return; }
+    const b = e.target.closest('[data-jd]'); if (!b) return;
+    if (b.dataset.jd === 'close') { close(); return; }
+    const motivo = $('#ccJMot', back).value; const cant = Number($('#ccJCant', back).value);
+    if (!motivo) { err('Elegí un motivo.'); return; }
+    if (!(cant > 0) || cant > item.disponible + 1e-9) { err(`La cantidad tiene que ser mayor que 0 y no más de ${fmtU(item.disponible)}.`); return; }
+    if (!foto) { err('La foto de prueba es obligatoria.'); return; }
+    b.disabled = true;
+    try {
+      const r = await api('/api/concesiones/justificaciones', { method: 'POST', body: JSON.stringify({ sucursal_id: JCONTEO.sucursal_id, fecha: JCONTEO.fecha, codigo: item.c, motivo_id: Number(motivo), cantidad: cant, comentario: $('#ccJCom', back).value, foto, request_token: token }) });
+      close(); showToast(r.mensaje || 'Justificación cargada', 'success');
+      await refresh();
+    } catch (ex) { err(ex.message); b.disabled = false; }
+  });
+  document.body.appendChild(back);
+  setTimeout(() => $('#ccJMot', back).focus(), 30);
+}
+// Motivo del rechazo (obligatorio).
+function pedirMotivoRechazo() {
+  return new Promise((resolve) => {
+    const back = document.createElement('div');
+    back.className = 'modal-backdrop';
+    back.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="ccRT"><h3 id="ccRT">Rechazar justificación</h3>
+      <div class="field"><label for="ccRMot">Motivo del rechazo <span class="req">*</span></label><textarea id="ccRMot" rows="3" maxlength="500"></textarea><span class="hint">Obligatorio: le llega a quien la cargó.</span></div>
+      <p class="error-msg" id="ccRErr" role="alert"></p>
+      <div class="modal-actions"><button type="button" class="btn secondary" data-r="no">Cancelar</button><button type="button" class="btn danger" data-r="si">Rechazar</button></div></div>`;
+    const done = (v) => { back.remove(); resolve(v); };
+    back.addEventListener('click', (e) => {
+      if (e.target === back) { done(null); return; }
+      const b = e.target.closest('[data-r]'); if (!b) return;
+      if (b.dataset.r === 'no') { done(null); return; }
+      const t = $('#ccRMot', back).value.trim();
+      if (t.length < 5) { $('#ccRErr', back).textContent = 'Escribí el motivo del rechazo (al menos 5 caracteres).'; return; }
+      done(t);
+    });
+    back.addEventListener('keydown', (e) => { if (e.key === 'Escape') done(null); });
+    document.body.appendChild(back);
+    setTimeout(() => $('#ccRMot', back).focus(), 30);
+  });
+}
+async function verFoto(id) {
+  const r = await api(`/api/concesiones/justificaciones/${id}/foto`);
+  const back = document.createElement('div');
+  back.className = 'modal-backdrop';
+  back.innerHTML = `<div class="modal wide" role="dialog" aria-modal="true" aria-label="Foto de la justificación"><img src="${esc(r.data_url)}" alt="Foto de la justificación" style="max-width:100%;border-radius:8px"><div class="modal-actions"><button type="button" class="btn secondary">Cerrar</button></div></div>`;
+  back.addEventListener('click', (e) => { if (e.target === back || e.target.closest('button')) back.remove(); });
+  document.body.appendChild(back);
+}
+async function descargarJust() {
+  const p = jfParams(); if (UI.jf.creador) p.set('created_by', UI.jf.creador);
+  const res = await fetch('/api/concesiones/export/justificaciones?' + p.toString(), { credentials: 'same-origin' });
+  if (!res.ok) { let msg = `Error ${res.status}`; try { msg = (await res.json()).error || msg; } catch { /* */ } throw new Error(msg); }
+  const blob = await res.blob(); const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = (/filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '') || [])[1] || 'justificaciones.xlsx';
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+// Eventos de Justificaciones, Motivos y del panel de justificar.
+function bindJustEvents(el) {
+  el.addEventListener('click', async (e) => {
+    const t = e.target.closest('button'); if (!t) return;
+    const d = t.dataset;
+    if (d.justificar) { const it = JCONTEO && JCONTEO.items.find((x) => x.c === d.justificar); if (it) openJustificar(it); return; }
+    if (d.jfoto) { await run(t, () => verFoto(d.jfoto)); return; }
+    if (d.japrobar) {
+      const ok = await confirmDialog({ title: '¿Aprobar la justificación?', message: 'Pasa a contar en los números. Le llega un aviso a quien la cargó.', confirmText: 'Aprobar' });
+      if (ok) await run(t, async () => { await api(`/api/concesiones/justificaciones/${d.japrobar}/resolver`, { method: 'POST', body: JSON.stringify({ estado: 'aprobada' }) }); await refresh(); }, 'Justificación aprobada');
+      return;
+    }
+    if (d.jrechazar) {
+      const motivo = await pedirMotivoRechazo(); if (motivo === null) return;
+      await run(t, async () => { await api(`/api/concesiones/justificaciones/${d.jrechazar}/resolver`, { method: 'POST', body: JSON.stringify({ estado: 'rechazada', motivo_rechazo: motivo }) }); await refresh(); }, 'Justificación rechazada');
+      return;
+    }
+    if (d.jretirar) {
+      const ok = await confirmDialog({ title: '¿Retirar la justificación?', message: 'Va a la papelera. Mientras esté pendiente la podés volver a cargar.', confirmText: 'Retirar', danger: true });
+      if (ok) await run(t, async () => { await api(`/api/concesiones/justificaciones/${d.jretirar}`, { method: 'DELETE' }); await refresh(); }, 'Justificación retirada');
+      return;
+    }
+    if (d.jexport) { await run(t, descargarJust); return; }
+    if (d.msave) {
+      const id = d.msave;
+      await run(t, async () => { await api(`/api/concesiones/motivos/${id}`, { method: 'PATCH', body: JSON.stringify({ nombre: $(`[data-mn="${id}"]`).value, efecto: $(`[data-me="${id}"]`).value, orden: Number($(`[data-mo="${id}"]`).value) }) }); await loadJustMeta(); render(); }, 'Motivo guardado');
+      return;
+    }
+    if (d.mact) { await run(t, async () => { await api(`/api/concesiones/motivos/${d.mact}`, { method: 'PATCH', body: JSON.stringify({ activo: d.on === '1' }) }); await loadJustMeta(); render(); }, d.on === '1' ? 'Motivo reactivado' : 'Motivo desactivado'); return; }
+    if (d.madd) {
+      await run(t, async () => { await api('/api/concesiones/motivos', { method: 'POST', body: JSON.stringify({ nombre: $('#ccMNom').value, efecto: $('#ccMEf').value }) }); await loadJustMeta(); render(); }, 'Motivo agregado');
+    }
+  });
+  el.addEventListener('change', async (e) => {
+    const t = e.target;
+    if (t.id === 'ccJSuc') { UI.jSel = t.value ? { sucursal_id: Number(t.value), fecha: null } : null; JCONTEO = null; render(); return; }
+    if (t.id === 'ccJFecha') { if (!t.value) return; UI.jSel = { ...UI.jSel, fecha: t.value }; await loadJustConteo(); render(); return; }
+    if (t.dataset && t.dataset.jf) {
+      UI.jf[t.dataset.jf] = t.value;
+      if (t.dataset.jf === 'creador') { render(); return; }
+      await loadJustList(); render();
+    }
+  });
+}
+
 // ---------------- Descargas a Excel (Ronda C5) ----------------
 // El archivo se arma en el servidor. Se pide con fetch (y no navegando a la
 // URL) para que, si el servidor responde con un error, se vea como aviso.
@@ -864,7 +1165,7 @@ async function pasarCopiaDesdeArchivo(file) {
 }
 
 // ---------------- Render y datos por vista ----------------
-const RENDER = { resumen: vResumen, diarias: vDiarias, reportes: vReportes, importar: vImportar, costos: vCostos, recetas: vRecetas, metodo: vMetodo };
+const RENDER = { resumen: vResumen, diarias: vDiarias, reportes: vReportes, importar: (...a) => (completo() ? vImportar(...a) : vImportarConteo()), justificaciones: vJustificaciones, costos: vCostos, recetas: vRecetas, metodo: vMetodo, motivos: vMotivos };
 function render() {
   const el = view();
   const active = document.activeElement;
@@ -881,16 +1182,21 @@ async function refresh() {
     else if (UI.vista === 'diarias') await loadDatos(UI.dSuc);
     else if (UI.vista === 'reportes') { ensureReportes(); await loadDatosReporte(); }
     else DATOS = null;
-    if (UI.vista === 'importar') await loadPapelera();
-    buildS();
+    if (UI.vista === 'importar' && completo()) await loadPapelera();
+    // Ronda C8
+    if (UI.vista === 'justificaciones') await loadJustList();
+    if ((UI.vista === 'justificaciones' || UI.vista === 'importar') && UI.jSel && UI.jSel.fecha) await loadJustConteo();
+    if (completo()) buildS();
     render();
   } catch (e) {
     view().innerHTML = `<div class="callout warn">${esc(e.message)}</div>`;
   }
 }
 async function reloadAll() {
-  await Promise.all([loadMeta(), loadCargas()]);
-  ensureSelection();
+  // Ronda C8: Supervisor y Gerente de Operaciones no cargan /meta ni /cargas
+  // (costos, recetas, todas las sucursales): solo /just/meta.
+  if (completo()) { await Promise.all([loadMeta(), loadCargas(), loadJustMeta()]); ensureSelection(); }
+  else await loadJustMeta();
   await refresh();
 }
 
@@ -901,6 +1207,7 @@ async function run(btn, fn, okMsg) {
 }
 function bindEvents() {
   const el = view();
+  bindJustEvents(el); // Ronda C8
   const fileIn = document.getElementById('ccFileIn');
   fileIn.addEventListener('change', (e) => { handleFiles([...e.target.files]); e.target.value = ''; });
   const copiaIn = document.getElementById('ccCopiaIn');
@@ -1064,7 +1371,8 @@ function sortBy(key) {
 function currentVista() {
   const params = new URLSearchParams(window.location.search);
   const wanted = params.get('vista');
-  const vista = VISTAS.find((v) => v.key === wanted) || VISTAS[0];
+  const propias = vistasDe(USER.role);
+  const vista = propias.find((v) => v.key === wanted) || propias[0];
   if (wanted !== vista.key) {
     params.set('vista', vista.key);
     history.replaceState(null, '', `${window.location.pathname}?${params.toString()}`);
@@ -1072,7 +1380,7 @@ function currentVista() {
   return vista;
 }
 function renderTabs(active) {
-  document.getElementById('concTabs').innerHTML = VISTAS.map((v) => {
+  document.getElementById('concTabs').innerHTML = vistasDe(USER.role).map((v) => {
     const on = v.key === active.key;
     return `<a href="/concesiones.html?vista=${v.key}"${on ? ' class="active" aria-current="page"' : ''}>${esc(v.label)}</a>`;
   }).join('');
@@ -1085,7 +1393,7 @@ function renderTabs(active) {
   const user = await requireSession();
   USER = user;
   if (!user) return;
-  if (!CONC_ROLES.includes(user.role)) { window.location.href = roleHome(user.role); return; }
+  if (!CONC_ACCESS_ROLES.includes(user.role)) { window.location.href = roleHome(user.role); return; }
   const vista = currentVista();
   UI.vista = vista.key;
   if (vista.key === 'reportes') {

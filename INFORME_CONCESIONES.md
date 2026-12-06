@@ -1,4 +1,4 @@
-# Informe — Módulo Concesiones (Rondas C1 a C7)
+# Informe — Módulo Concesiones (Rondas C1 a C8)
 
 Nueva sección **Concesiones** de NichanTools. Reemplaza al sistema aparte "Diferencias Candy", que hoy corre en Render con Supabase.
 
@@ -14,7 +14,7 @@ Todos los cambios de base son **aditivos**: no se borró ni se modificó ninguna
 **Antes de desplegar, leé la sección 7 (pendientes).** Lo más importante:
 - **El paso de la copia real** del sistema anterior se verificó aparte, en Postgres 16 (sección 5.2). En producción todavía no se hizo: al hacerlo, el informe tendría que dar los mismos números.
 - El celular se **emuló** en el navegador (375 px). No se probó en un iPhone ni en un Android reales.
-- **Los reportes de la C7 no se probaron en Postgres** (sección 5.4).
+- **Los reportes de la C7 y las justificaciones de la C8 no se probaron en Postgres** (secciones 5.4 y 5.5).
 
 ---
 
@@ -29,17 +29,20 @@ Todos los cambios de base son **aditivos**: no se borró ni se modificó ninguna
 | C5 · Exportaciones y paso de datos | Excel de Resumen, Diarias y planilla de costos generados en el servidor; `POST /restaurar-copia` | Hecho y probado (copia de prueba en esta ronda; copia real verificada aparte en Postgres 16, ver 5.2) |
 | C6 · Verificación final | Pruebas de punta a punta, este informe, el checklist y el README | Hecho |
 | C7 · Reportes nuevos (PLAN-2) | Pestaña **Reportes** con R1 Stock del día, R2 Insumos vendidos, R3 Composición de ventas y R4 Rendimiento por períodos, cada uno con descarga a Excel desde el servidor | Hecho y probado en SQLite (sección 5.4) |
+| C8 · Motivos y justificaciones (PLAN-2) | Motivos de justificación, importación del conteo por supervisores, justificaciones con foto, aprobación con notificaciones y efecto en los números | Hecho y probado en SQLite (sección 5.5) |
 
 ## 2. Qué hace el módulo
 
 ### 2.1 Pantallas
 
-Una sola página, `public/concesiones.html`, con 7 vistas según `?vista=`. Usa el mismo mecanismo que Mantenimiento.
+Una sola página, `public/concesiones.html`, con 9 vistas según `?vista=`. Usa el mismo mecanismo que Mantenimiento. Cada rol ve solo las suyas (2.3).
 
 | Vista | Qué tiene |
 |---|---|
 | Resumen | Selector propio de sucursal y período, con atajos (últimos 7 días, este mes, mes anterior, todo). Indicadores, gráficos SVG propios, tablas ordenables y descarga a Excel |
 | Diferencias diarias | Matriz de días por ítem. Editor de ajuste con justificación obligatoria e historial. Descarga a Excel |
+| Justificaciones (C8) | Lista con filtros, totales y total por motivo, ver la foto, aprobar o rechazar, descarga a Excel, y el panel para justificar las diferencias de un conteo. Detalle en 2.5 |
+| Motivos (C8) | Alta, edición, orden y desactivación de los motivos (solo Administrador General) |
 | Reportes (C7) | Cuatro sub-vistas (`?vista=reportes&r=stock\|insumos\|composicion\|rendimiento`), con selección de una o más sucursales y descarga a Excel. Detalle en 2.4 |
 | Importar reportes | Arrastrar o elegir archivos, con un resultado por archivo. Ventas con período, calendario de conteos, listado de ventas (excluir o incluir) y papelera. Para el Administrador General, también el paso de datos del sistema anterior |
 | Costos | Historial por ítem: agregar, corregir, anular, reactivar y eliminar. Unidad del ítem. Descarga y subida de la planilla de costos |
@@ -63,12 +66,15 @@ Una sola página, `public/concesiones.html`, con 7 vistas según `?vista=`. Usa 
 
 | Rol | Acceso |
 |---|---|
-| Administrador General | Todo, incluido "Pasar datos desde una copia (.json)" (`CONC_COPIA_ROLES`) |
-| Directora de Operaciones | Todo, menos el paso de datos |
+| Administrador General | Todo, incluidos "Pasar datos desde una copia (.json)" (`CONC_COPIA_ROLES`), Motivos (`CONC_MOTIVOS_ROLES`) y aprobar justificaciones de cualquier sucursal |
+| Directora de Operaciones | Todo, menos el paso de datos y Motivos. Ve las justificaciones, pero no las aprueba |
+| Gerente de Operaciones (C8) | Solo **Justificaciones** de sus sucursales: las ve (con montos) y las aprueba o rechaza |
+| Supervisor (C8) | Solo **Importar** (el conteo diario de sus sucursales) y **Justificaciones** de sus sucursales: carga, ve sin montos y retira las suyas pendientes |
 | Cualquier otro rol | No ve el menú. Si entra por URL, la página lo devuelve a su inicio. La API responde 403 |
 
 - Quien decide es el backend: `requireRole(CONC_ROLES)` en cada ruta.
 - `CONC_ROLES` vale lo mismo que `ADMIN_ROLES`, pero tiene nombre propio en `src/roles.js` y en su espejo `public/js/roles.js`. Así, más adelante se le pueden sumar roles sin tocar el resto.
+- C8: listas nuevas en los dos archivos (`CONC_MOTIVOS_ROLES`, `CONC_CONTEO_ROLES`, `CONC_JUSTIFICAR_ROLES`, `CONC_APRUEBA_ROLES`, `CONC_JUST_VIEW_ROLES`, `CONC_SCOPED_ROLES` y `CONC_ACCESS_ROLES`). Para el Supervisor y el Gerente de Operaciones, el backend filtra por `user_sucursales` en cada ruta.
 
 ### 2.4 Reportes (Ronda C7)
 
@@ -103,6 +109,50 @@ El cálculo está en `public/js/concesiones-reportes.js`. Lo usan la pantalla y 
   - Lo que `L.compute` no pudo valorizar (sin precio, sin costo o receta incompleta) se lista como "sin valorizar".
 - **R4, atajos:** "mes actual vs. anterior" y "mismo mes del año anterior", sobre el mes calendario de hoy. Al abrir la vista por primera vez se proponen el mes del último conteo cargado y el anterior.
 
+### 2.5 Motivos, justificaciones y aprobación (Ronda C8)
+
+**Motivos** (pantalla **Motivos**, solo Administrador General):
+- Tabla `conc_motivos` con nombre, efecto, activo y orden. Se **desactivan**, nunca se borran.
+- **Descuenta:** la cantidad justificada y aprobada deja de contar como diferencia.
+- **Clasifica:** la diferencia sigue contando como pérdida, pero queda explicada por ese motivo.
+- Carga inicial, una sola vez (`conc_motivos_seed_v1`): Pedido de gerencia, Pases cero, Entrega de combo, Evento, Desperdicio y Error de tickeo. Solo "Error de tickeo" descuenta.
+- **Cada justificación guarda el efecto que tenía su motivo al aprobarse** (`efecto_aprobado`), y los cálculos usan ese valor. Cambiar el efecto de un motivo vale solo para las que se aprueben después; las ya aprobadas siguen contando igual. Lo avisa la pantalla Motivos.
+
+**Supervisor, solo en sus sucursales** (`user_sucursales`). Ve únicamente **Importar** y **Justificaciones**:
+- Importa **solo el conteo diario** de sus sucursales. Un conteo de otra sucursal, el catálogo, las ventas o los costos dan 403.
+- Después de importar, la pantalla lista los ítems contados con diferencia distinta de 0. Se puede justificar ahí mismo o más tarde desde Justificaciones (eligiendo sucursal y día).
+- Cada justificación lleva:
+  - **motivo** (solo los activos);
+  - **cantidad**: por defecto toda la diferencia; puede ser parcial. Entre todas las no rechazadas de un ítem y día no pueden pasar la diferencia;
+  - **comentario** opcional;
+  - **foto de prueba obligatoria**, comprimida en el navegador con el mismo método que Mantenimiento, validada por contenido y tamaño en el servidor y guardada igual que esas fotos.
+- No ve Resumen, costos, recetas, reportes ni montos en $ (en Justificaciones ve solo unidades).
+- Puede retirar una justificación suya mientras esté pendiente: va a la papelera, completa con la foto, y se puede restaurar. Una resuelta no se borra.
+
+**Aprobación:**
+- Aprueban o rechazan el **Gerente de Operaciones con esa sucursal asignada** y el **Administrador General**. La Directora ve todo pero no aprueba. Un Gerente de otra sucursal no la ve y recibe 403.
+- **Nadie resuelve una justificación cargada por sí mismo:** 403 con el mensaje "No podés aprobar ni rechazar una justificación que cargaste vos". En la lista, la propia no muestra Aprobar ni Rechazar.
+- Rechazar exige escribir el motivo.
+- **Notificaciones** (categoría nueva "Concesiones" en la bandeja):
+  - al cargar una justificación, a los Gerentes de Operaciones de esa sucursal y a los Administradores Generales (no a quien la cargó);
+  - al resolverla, a quien la cargó, con el motivo si se rechazó.
+  - Como los avisos de vencimientos, no entran en la limpieza automática de 30 días.
+
+**Efecto en los números** (solo cuentan las **aprobadas**):
+- **Descuenta:** se resta de la diferencia del día **al leer los datos**, antes de pasarlos a `L.compute`. No se tocan el conteo ni los ajustes guardados, y no se guarda ningún ajuste.
+  - En los Excel aparece como un ajuste calculado con el texto "Justificación aprobada que descuenta…".
+  - En las observaciones del Resumen se informa como "día(s) con justificación que descuenta", no como ajuste manual.
+  - Solo cuenta en el mismo sentido que la diferencia vigente y nunca más que esa diferencia: si el conteo se reimporta y la diferencia cambia, el descuento se recorta.
+- **Clasifica:** la diferencia queda igual.
+- **Resumen:** bloque nuevo **Diferencias justificadas por motivo**, con unidades, $ a costo y $ a precio de venta por motivo, y la fila **Sin justificar**. También se muestran las pendientes, que todavía no cuentan. El Excel del Resumen suma la hoja "Justificadas por motivo" solo cuando hay justificaciones en el período.
+- **Diferencias diarias:** la celda conserva la diferencia del reporte o del ajuste, con una marca (verde aprobada, naranja pendiente). El editor muestra las justificaciones. Los totales ya descuentan.
+- Los reportes R3 y R4 usan los números con descuento. R1 (Stock del día, dato Diferencia) muestra la diferencia del reporte o del ajuste, sin descuentos.
+
+**Pantalla Justificaciones:**
+- Filtros: sucursal, período, motivo, estado, ítem y quién la cargó.
+- Totales en unidades y en $ a costo (costo vigente a la fecha de cada conteo), y total por motivo. Los montos los ven todos menos el Supervisor.
+- Ver la foto; aprobar o rechazar desde la lista; descarga a Excel con los mismos filtros.
+
 ## 3. Archivos
 
 ### 3.1 Creados
@@ -123,7 +173,9 @@ El cálculo está en `public/js/concesiones-reportes.js`. Lo usan la pantalla y 
 | `CHECKLIST_PRUEBAS_CONCESIONES.md` | C6 | Checklist para después del despliegue |
 | `INFORME_CONCESIONES.md` | C6 | Este informe |
 | `tests/concesiones/` | C6, C7 | Scripts de la verificación (`run-all.sh`, `setup-db.js`, `v_api.js`, `v_browser.py`, `guard.js`; en C7 se sumaron `v_reportes.js` y `v_reportes_browser.py`), con un README de cómo correrlos sobre una base de prueba |
-| `public/js/concesiones-reportes.js` | C7 | Cálculo de los reportes R1 a R4, compartido entre la pantalla y el servidor |
+| `public/js/concesiones-reportes.js` | C7, C8 | Cálculo de los reportes R1 a R4, compartido entre la pantalla y el servidor. En C8, también el descuento de las justificaciones aprobadas antes de `L.compute` y el bloque "justificadas por motivo" |
+| `tests/concesiones/v_justificaciones.js`, `v_justificaciones_browser.py` | C8 | Pruebas de la C8 |
+| `docs/concesiones/capturas-c7/`, `capturas-c8/` | C7, C8 | Capturas de Reportes y de Justificaciones, con datos de prueba |
 
 ### 3.2 Modificados
 
@@ -144,10 +196,20 @@ El cálculo está en `public/js/concesiones-reportes.js`. Lo usan la pantalla y 
 | `public/css/style.css` | C7 | Estilos de las sub-vistas, de las dos fechas de R4 y de la fila de totales |
 | `src/routes/concesiones.js` | C7 | `GET /api/concesiones/export/reporte` (con `CONC_ROLES`, validación de sucursales, fechas y períodos, y auditoría) |
 | `src/concesiones-export.js` | C7 | Hojas de Excel de los 4 reportes |
+| `src/schema_concesiones.js` | C8 | Tablas `conc_motivos` y `conc_justificaciones`, columna `efecto_aprobado`, carga inicial de motivos y relleno único del efecto guardado |
+| `src/roles.js`, `public/js/roles.js` | C8 | Listas de roles nuevas (2.3) |
+| `src/routes/concesiones.js` | C8 | Importar para el Supervisor; rutas de motivos, justificaciones, resolución, retiro, foto y Excel; justificaciones en `GET /datos`; las retiradas van a la papelera |
+| `src/concesiones-export.js` | C8 | El Resumen y Diferencias diarias usan los números con descuento; hoja "Justificadas por motivo" |
+| `public/js/concesiones.js` | C8 | Vistas Justificaciones y Motivos, importación del Supervisor, formulario con foto, bloque del Resumen y marcas en Diferencias diarias; cada rol ve solo sus vistas |
+| `public/js/api.js` | C8 | Menú: Justificaciones y Motivos; Importar también para el Supervisor |
+| `public/css/style.css` | C8 | Marcas de justificación |
+| `src/routes/notifications.js`, `public/notificaciones.html` | C8 | Categoría "Concesiones" visible en la bandeja y fuera de la limpieza de 30 días |
+| `src/routes/backup.js` | C8 | El respaldo incluye `conc_motivos` y `conc_justificaciones` (con las fotos) |
+| `src/user-history.js` | C8 | Las columnas nuevas que apuntan a usuarios cuentan como historial al eliminar usuarios (correcciones de diciembre) |
 
 ## 4. Base de datos
 
-Nueve tablas nuevas, todas con prefijo `conc_`:
+Once tablas nuevas, todas con prefijo `conc_` (las dos últimas, de la C8):
 
 - `conc_sucursal_codigos`
 - `conc_productos`
@@ -158,6 +220,8 @@ Nueve tablas nuevas, todas con prefijo `conc_`:
 - `conc_ajustes`
 - `conc_config`
 - `conc_papelera`
+- `conc_motivos`
+- `conc_justificaciones` (con `efecto_aprobado`, agregado con `addColumnIfMissing`)
 
 El detalle de cada una está en el punto 4 del plan.
 
@@ -166,6 +230,7 @@ El detalle de cada una está en el punto 4 del plan.
   - Nunca pisa un código editado a mano.
   - Si no existe una sucursal con ese nombre, no la inventa.
 - El modo de cálculo se inserta como "sumar" solo si no existe la clave.
+- C8: la carga inicial de motivos corre una sola vez (`conc_motivos_seed_v1`). El relleno de `efecto_aprobado` en las justificaciones ya aprobadas también corre una sola vez (`conc_just_efecto_aprobado_v1`), con el efecto que tenga su motivo al migrar, que es el que se les venía aplicando.
 - Importes en `REAL` (SQLite) o `DOUBLE PRECISION` (Postgres). El `REAL` de Postgres es de 4 bytes y redondearía los precios.
 
 ## 5. Pruebas
@@ -286,6 +351,33 @@ También se probaron:
 
 Los otros dos conjuntos del repositorio siguen pasando: Mantenimiento y Matafuegos 112 de 112, Correcciones 78 de 78.
 
+### 5.5 Ronda C8: motivos y justificaciones (06/12/2026)
+
+Mismo criterio: **base SQLite de prueba nueva**, nunca la real. **No se probó en Postgres** (Docker no tenía el motor corriendo).
+
+Con la C8, `tests/concesiones/run-all.sh` da **332 PASA, 0 FALLA**: a lo de 5.4 se suman 81 pruebas por API (`v_justificaciones.js`) y 37 en el navegador (`v_justificaciones_browser.py`). Tres pruebas anteriores se actualizaron porque la C8 cambia el comportamiento a propósito: el Supervisor ahora importa su conteo y ve Concesiones con Importar y Justificaciones.
+
+Usuarios de prueba acotados a **una** sucursal: un Supervisor de Salsipuedes, uno de Alto Verde, un Gerente de Operaciones de Salsipuedes y uno de Alta Gracia.
+
+| Grupo | Qué se comprobó |
+|---|---|
+| Motivos | Carga inicial (6, solo Error de tickeo descuenta); agregar, nombre repetido (400), desactivar (sigue en la tabla); la Directora y el Supervisor no administran (403); el Supervisor ve solo los activos |
+| Supervisor | 403 en Resumen, datos, cargas, costos, reportes y papelera. Importa su conteo (43 ítems) y recibe 403 con el de otra sucursal, el catálogo o las ventas. Después de importar ve los ítems con diferencia; el conteo de otra sucursal, 403 |
+| Justificar | Sin foto, foto inválida, cantidad mayor que la diferencia, motivo desactivado, ítem sin diferencia: 400; otra sucursal: 403. El mismo token no duplica. Lo que queda sin justificar se descuenta |
+| Notificaciones | Le llega al Gerente de la sucursal y al Admin (y la ven en su bandeja); no al Gerente de otra sucursal ni a quien la cargó. Al resolver, le llega a quien la cargó (con el motivo del rechazo) |
+| Ver y resolver | El Supervisor ve solo su sucursal, sin montos. El Gerente de otra sucursal no ve nada y recibe 403 al filtrar, aprobar o ver la foto. La Directora ve todo con montos y no aprueba (403); el Supervisor tampoco. Rechazar sin motivo: 400. Resolver dos veces: 409. **Nadie resuelve la propia:** el Admin no aprueba ni rechaza una justificación que cargó él (403 con mensaje), la lista no se la ofrece y otra persona con permiso sí la resuelve |
+| Retirar | Otro usuario: 403; una aprobada: 409; quien la cargó la retira y queda en la papelera con la foto; se restaura como pendiente |
+| Efecto en los números | Cuentas a mano (Salsipuedes, septiembre), contra el Excel del Resumen: faltantes a costo −$ 9.900 con pendientes; al aprobar "Error de tickeo" (1 u de maíz × $ 1.000) pasa a −$ 8.900; "Desperdicio" (clasifica) no cambia nada. Bloque por motivo: Error de tickeo −1 u −$ 1.000; Desperdicio −1 u −$ 2.000; sin justificar −12 u −$ 6.900. Diferencias diarias: la celda conserva −1 y el total descuenta; no se guardó ningún ajuste |
+| Efecto guardado | Al aprobar se guarda el efecto (y no en la rechazada). Si "Desperdicio" pasa a descontar, la ya aprobada sigue clasificando (−$ 8.900 sin cambios); otra de Desperdicio aprobada después del cambio descuenta (−$ 8.900 → −$ 7.500); si el motivo vuelve a clasificar, las dos conservan su efecto. El Excel muestra el efecto guardado de cada una |
+| Excel y auditoría | El Excel del Supervisor sin montos y el del Admin con montos y total por motivo. Auditoría de cargar, aprobar, rechazar, retirar y motivos |
+| Navegador | El Supervisor (1366 y 375 px) justifica con una foto real: sin foto no deja guardar, se ve la vista previa, queda pendiente, sin desplazamiento horizontal. El Gerente ve la foto, aprueba y rechaza (pide el motivo). El Admin ve el bloque del Resumen (un motivo sin precio de venta muestra "—", no $ 0), las marcas de Diferencias diarias con el editor y Motivos. La Directora ve con montos y sin Aprobar. Sin errores de consola |
+
+**Migraciones:**
+- Sobre una base creada con el código anterior a la C8 y con datos: crea las dos tablas, carga los 6 motivos una vez y conserva los datos; el segundo arranque no repite nada.
+- Relleno de `efecto_aprobado`, simulando justificaciones aprobadas antes del ajuste: completa solo las aprobadas, no toca pendientes ni rechazadas, y el segundo arranque no hace nada.
+
+Los otros dos conjuntos siguen pasando: Correcciones 78 de 78 (incluye que las columnas nuevas estén en la lista de historial de usuarios) y Mantenimiento y Matafuegos 112 de 112.
+
 ## 6. Implementado sin probar / no implementado
 
 **Implementado, sin probar en esta ronda:**
@@ -293,7 +385,8 @@ Los otros dos conjuntos del repositorio siguen pasando: Mantenimiento y Matafueg
 - Mensaje de un `.xls` protegido con contraseña: el lector lo detecta y avisa, pero no había un archivo así para probarlo.
 - Contenido celda por celda de los Excel descargados frente a los del sistema anterior. En esta ronda se comprobaron las hojas. Aparte se compararon los 8 indicadores del Resumen (5.2). El resto de las hojas del Resumen y el Excel de Diferencias diarias no se compararon valor por valor.
 
-- **C7 en Postgres:** los reportes no se probaron contra Postgres.
+- **C7 y C8 en Postgres:** no se probaron contra Postgres. En la C8 conviene revisar sobre todo aprobar y retirar dentro de una transacción, los avisos y las migraciones (`addColumnIfMissing` y los dos rellenos únicos).
+- **Fotos de iPhone (HEIC):** el formulario usa la misma compresión que Mantenimiento, que ya avisa si el navegador no puede abrir la foto; no se probó con un iPhone real.
 
 **No implementado (fuera del alcance acordado):**
 - Acceso de gerentes en solo lectura a sus sucursales. Quedó preparado: `CONC_ROLES` tiene nombre propio y las tablas guardan `sucursal_id`, para filtrar con `user_sucursales`.
@@ -313,3 +406,8 @@ Los otros dos conjuntos del repositorio siguen pasando: Mantenimiento y Matafueg
    - R2: "Se venden tal cual" se decide por si el producto figura en **algún** conteo cargado, de cualquier sucursal y fecha.
    - R3: un producto de reventa que forma parte de un combo (por ejemplo, la gaseosa del combo) el Resumen lo trata como insumo. Si al combo le falta el costo de alguno de sus productos, su venta perdida no se valoriza y aparece como "sin valorizar". Es el cálculo de siempre de `L.compute`, que no se tocó.
    - R4 acepta una o más sucursales (el plan dice "sucursal"), para usar el mismo selector en los cuatro reportes.
+9. **Justificaciones (C8), para que Rocío confirme:**
+   - El Administrador General y la Directora también pueden cargar justificaciones (el plan solo menciona al Supervisor). Ninguno puede resolver las propias.
+   - El Gerente de Operaciones ve los montos en $ en Justificaciones; el Supervisor, solo unidades.
+   - El relleno de `efecto_aprobado` toma, para las justificaciones aprobadas antes de este ajuste, el efecto que tenga su motivo al migrar. Como la C8 todavía no se subió al repositorio, en producción no debería haber ninguna.
+   - R1 (Stock del día, dato Diferencia) no aplica los descuentos; el Resumen, Diferencias diarias (totales), R3 y R4 sí.

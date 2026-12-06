@@ -29,9 +29,122 @@ const CR = (() => {
   const adjActive = (aj) => !!(aj && aj.valor !== null && aj.valor !== undefined && !Number.isNaN(Number(aj.valor)));
   const tieneReceta = (S, p) => !!(S.recipes[p] && (S.recipes[p].comps || []).some((k) => k.c));
 
-  // L.compute de cada sucursal elegida.
+  // ===================================================================
+  // Ronda C8: justificaciones aprobadas
+  // ===================================================================
+  // S.justificaciones: las del período (sin foto), con estado, cantidad
+  // (positiva), diferencia al justificar y efecto del motivo. Solo cuentan
+  // las APROBADAS. Para cada ítem y día:
+  //  - d = diferencia vigente (ajuste manual si hay; si no, la del reporte);
+  //  - se toman las aprobadas del mismo sentido que d (faltante o sobrante);
+  //  - primero las que DESCUENTAN, después las que CLASIFICAN, cada una hasta
+  //    lo que quede de |d| (nunca más que la diferencia).
+  const MARCA_JUST = 'Justificación aprobada';
+  function repartoJustificaciones(S) {
+    const out = new Map(); // clave sucursal|fecha|código -> {d, desc, clas: [{j, u}], resto}
+    const aprob = (S.justificaciones || []).filter((j) => j.estado === 'aprobada');
+    if (!aprob.length) return out;
+    const porClave = new Map();
+    for (const j of aprob) { const k = `${Number(j.sucursal_id)}|${j.fecha}|${j.codigo}`; (porClave.get(k) || porClave.set(k, []).get(k)).push(j); }
+    const docs = new Map(S.counts.map((d) => [`${d.cine}|${d.fecha}`, d]));
+    for (const [k, js] of porClave) {
+      const [cine, fecha, c] = k.split('|');
+      const doc = docs.get(`${cine}|${fecha}`); if (!doc) continue;
+      const r = doc.rows.find((x) => x.c === c); if (!r) continue;
+      const aj = S.ajustes[k]; const manual = adjActive(aj);
+      if (!manual && (r.conteo === null || r.conteo === undefined)) continue;
+      const d = manual ? Number(aj.valor) : Number(r.dif);
+      if (!d) continue;
+      const sg = Math.sign(d); let resto = Math.abs(d);
+      const mismos = js.filter((j) => Math.sign(Number(j.diferencia)) === sg);
+      let desc = 0; const descs = []; const clas = [];
+      for (const j of mismos.filter((x) => x.efecto === 'descuenta')) { const u = Math.min(Number(j.cantidad), resto); if (u > 0) { desc += u; resto = r6(resto - u); descs.push({ j, u }); } }
+      for (const j of mismos.filter((x) => x.efecto !== 'descuenta')) { const u = Math.min(Number(j.cantidad), resto); if (u > 0) { resto = r6(resto - u); clas.push({ j, u }); } }
+      out.set(k, { cine: Number(cine), fecha, c, d, sg, manual, aj, desc: r6(desc), descs, clas, resto });
+    }
+    return out;
+  }
+  // Estado S con los descuentos aplicados, para pasarle a L.compute. No
+  // toca el conteo ni los ajustes guardados: el descuento entra como un
+  // ajuste calculado al leer (igual que hoy se aplican los ajustes), con el
+  // motivo de la justificación en el texto.
+  function conDescuentos(S) {
+    const rep = repartoJustificaciones(S);
+    let ajustes = null;
+    for (const [k, x] of rep) {
+      if (!x.desc) continue;
+      ajustes = ajustes || { ...S.ajustes };
+      const nuevo = r6(x.d - x.sg * x.desc);
+      const texto = `${MARCA_JUST} que descuenta (${x.descs.map((e) => e.j.motivo_nombre).join(', ')}): ${x.desc} u`;
+      ajustes[k] = x.manual
+        ? { ...x.aj, valor: nuevo, motivo: `${x.aj.motivo} · ${texto}` }
+        : { sucursal_id: x.cine, fecha: x.fecha, codigo: x.c, valor: nuevo, motivo: texto };
+    }
+    return ajustes ? { ...S, ajustes } : S;
+  }
+  // L.compute con los descuentos aplicados. Un día cuyo único "ajuste" es el
+  // descuento de una justificación no se cuenta como ajuste manual: se
+  // informa aparte en las observaciones del ítem.
+  function compute(S, opt) {
+    const R = LL.compute(conDescuentos(S), opt);
+    for (const it of R.items) {
+      const n = it.det.filter((x) => x.ajustado && typeof x.motivo === 'string' && x.motivo.startsWith(MARCA_JUST)).length;
+      if (!n) continue;
+      it.ajustes -= n;
+      it.flags = it.flags.filter((f) => f.t !== 'a');
+      if (it.ajustes) it.flags.unshift({ t: 'a', s: it.ajustes + ' ajuste(s) manual(es)' });
+      it.flags.unshift({ t: 'a', s: n + ' día(s) con justificación que descuenta' });
+    }
+    return R;
+  }
+  // Bloque del Resumen: diferencias justificadas (aprobadas) por motivo y lo
+  // que queda sin justificar, en unidades, $ a costo (costo vigente de cada
+  // fecha) y $ a precio de venta (reventa: precio de venta del período;
+  // insumo: costo × factor de L.compute). Unidades con signo (negativo =
+  // faltante). sucs: ids de sucursal.
+  function justificadasPorMotivo(S, { desde, hasta, sucs }) {
+    const rep = repartoJustificaciones(S);
+    const runs = new Map(sucs.map((cine) => [cine, compute(S, { desde, hasta, cine })]));
+    const filas = new Map();
+    const sinJ = { u: 0, costo: 0, venta: 0, sinCosto: 0, sinVenta: 0, n: 0 };
+    const valorar = (acc, cine, c, fecha, u) => {
+      acc.u = r6(acc.u + u); acc.n++;
+      const cost = LL.costAt(S.costs, c, fecha);
+      if (cost === null) { acc.sinCosto++; } else acc.costo += u * cost;
+      const R = runs.get(cine); const it = R && R.items.find((x) => x.c === c);
+      let pv = null;
+      if (it && it.tipo === 'Insumo') pv = it.factor !== null && it.factor !== undefined && cost !== null ? cost * it.factor : null;
+      else if (R) { const p = R.priceOf(c); pv = p > 0 ? p : null; }
+      if (pv === null) acc.sinVenta++; else acc.venta += u * pv;
+    };
+    const fila = (j) => filas.get(j.motivo_id) || filas.set(j.motivo_id, { motivo_id: j.motivo_id, motivo: j.motivo_nombre, efecto: j.efecto, u: 0, costo: 0, venta: 0, sinCosto: 0, sinVenta: 0, n: 0 }).get(j.motivo_id);
+    let pendientes = 0;
+    for (const j of (S.justificaciones || [])) if (j.estado === 'pendiente' && j.fecha >= desde && j.fecha <= hasta && sucs.includes(Number(j.sucursal_id))) pendientes++;
+    for (const doc of S.counts) {
+      if (doc.fecha < desde || doc.fecha > hasta || !sucs.includes(doc.cine)) continue;
+      for (const r of doc.rows) {
+        const k = `${doc.cine}|${doc.fecha}|${r.c}`;
+        const x = rep.get(k);
+        if (x) {
+          for (const e of [...x.descs, ...x.clas]) valorar(fila(e.j), doc.cine, r.c, doc.fecha, x.sg * e.u);
+          if (x.resto) valorar(sinJ, doc.cine, r.c, doc.fecha, x.sg * x.resto);
+          continue;
+        }
+        const aj = S.ajustes[k]; const manual = adjActive(aj);
+        if (!manual && (r.conteo === null || r.conteo === undefined)) continue;
+        const d = manual ? Number(aj.valor) : Number(r.dif);
+        if (d) valorar(sinJ, doc.cine, r.c, doc.fecha, d);
+      }
+    }
+    // Si ningún renglón se pudo valorizar, el monto queda vacío (no $ 0).
+    const cerrar = (x) => ({ ...x, costo: x.n && x.sinCosto === x.n ? null : x.costo, venta: x.n && x.sinVenta === x.n ? null : x.venta });
+    return { motivos: [...filas.values()].map(cerrar).sort((a, b) => a.motivo.localeCompare(b.motivo)), sinJustificar: cerrar(sinJ), pendientes };
+  }
+
+  // L.compute de cada sucursal elegida (Ronda C8: con los descuentos de las
+  // justificaciones aprobadas).
   function porSucursal(S, sucs, desde, hasta) {
-    return sucs.map((cine) => ({ cine, R: LL.compute(S, { desde, hasta, cine }) }));
+    return sucs.map((cine) => ({ cine, R: compute(S, { desde, hasta, cine }) }));
   }
   // Ventas del período (prorrateadas por L.compute), sumadas entre sucursales.
   function vendidos(runs) {
@@ -239,6 +352,6 @@ const CR = (() => {
     };
   }
 
-  return { stockDelDia, insumosVendidos, composicionVentas, rendimientoPeriodos, tipoLabel, usedInMap };
+  return { stockDelDia, insumosVendidos, composicionVentas, rendimientoPeriodos, tipoLabel, usedInMap, compute, conDescuentos, repartoJustificaciones, justificadasPorMotivo };
 })();
 if (typeof module !== 'undefined') module.exports = CR;
