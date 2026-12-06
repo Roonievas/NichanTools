@@ -7,7 +7,8 @@ const roles = require('../roles');
 //
 // Permisos (validados acá, no solo ocultando botones):
 //  - Ver: cada rol ve únicamente las áreas de roles.procAreasForRole()
-//    (Admin/Directora/Gerentes/Supervisor: todas; Staff: solo OPERACIONES).
+//    (Admin/Directora/Gerentes/Supervisor: todas; Staff de Operaciones:
+//    solo OPERACIONES; Staff de Mantenimiento: solo MANTENIMIENTO).
 //    Eso aplica al listado Y a la descarga del archivo: un Staff que pida
 //    por URL/API el PDF de RRHH recibe 404 (no se le confirma ni que exista).
 //  - Cargar, renombrar, mover de área y eliminar: roles.PROC_MANAGE_ROLES.

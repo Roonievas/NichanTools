@@ -1,6 +1,6 @@
 # Pruebas de validación — Mantenimiento y Matafuegos (pedidos 3 y 4)
 
-Scripts que ejecutaron las **94 pruebas** registradas en la sección 6 de `INFORME_AJUSTES_MANTENIMIENTO_MATAFUEGOS.md` (validación del 04/12/2026). Después de la corrección de vigencias (sección 8 del informe; BC pasó a 30 años y se agregó K) el conjunto quedó en **111 pruebas**: se agregó `v_rules.js` y se ajustaron a los valores nuevos las expectativas que dependían de BC. Se copiaron de la carpeta temporal de trabajo. Lo único que se adaptó son las rutas y la configuración, más una protección para no tocar la base real (ver "Qué se adaptó").
+Scripts que ejecutaron las **94 pruebas** registradas en la sección 6 de `INFORME_AJUSTES_MANTENIMIENTO_MATAFUEGOS.md` (validación del 04/12/2026). Después de la corrección de vigencias (sección 8 del informe; BC pasó a 30 años y se agregó K) el conjunto quedó en **111 pruebas**: se agregó `v_rules.js` y se ajustaron a los valores nuevos las expectativas que dependían de BC. Con las correcciones de diciembre (el Supervisor ya no carga controles) quedó en **112 pruebas**: B-i pasó a usar al Gerente de Operaciones y se agregó B-i2 (el Supervisor recibe 403 al cargar). Se copiaron de la carpeta temporal de trabajo. Lo único que se adaptó son las rutas y la configuración, más una protección para no tocar la base real (ver "Qué se adaptó").
 
 ## ⚠️ Importante antes de correrlas
 
@@ -42,7 +42,7 @@ Desde esta carpeta:
 5. Hace la prueba de migración sobre una copia (`salida/mig.db`).
 
 **Resultado:**
-- Al final muestra el total de PASA y FALLA (esperado: **111 PASA**) y deja el detalle en `salida/resultados.txt`.
+- Al final muestra el total de PASA y FALLA (esperado: **112 PASA**) y deja el detalle en `salida/resultados.txt`.
 - Las capturas quedan en `salida/`.
 - La carpeta `salida/` está ignorada por git.
 
@@ -58,12 +58,12 @@ Desde esta carpeta:
 | `v_api.js` | 60 | Por API: carga sin foto según el rol, validación de fotos y sucursal, estado inicial leído/no leído, corrección de datos (permisos, validaciones, historial, conservación de fotos y estado), filtro por sucursal, tipos ofrecidos, rechazo de tipos desactivados, cálculo y estado del vencimiento por fabricación, filtro `estado_fabricacion`, edición de equipos históricos |
 | `v_alerts.js` | 7 | Ejecuta la detección real de avisos (`src/controles_alerts.js`): a quién se avisa y a quién no, sin duplicados, segunda ejecución sin avisos nuevos, agrupado, texto, destinatarios por rol |
 | `v_alerts_scope.js` | 2 | Destinatarios por sucursal (un Gerente de Operaciones sin la sucursal no recibe el aviso) y aviso visible en la bandeja |
-| `v_browser.py` | 22 | Navegador a 1366 px, con Gerente de Mantenimiento, Admin General y Supervisor: sucursal recordada, formulario de nueva observación, carga sin foto, "Editar datos" y "Correcciones de datos", "Procedimientos y manuales", columna y filtro de fabricación, tipos en "Nuevo control de sucursal", errores de consola |
+| `v_browser.py` | 23 | Navegador a 1366 px, con Gerente de Mantenimiento, Admin General, Supervisor y Gerente de Operaciones: sucursal recordada, formulario de nueva observación, carga sin foto, "Editar datos" y "Correcciones de datos", "Procedimientos y manuales", columna y filtro de fabricación, tipos en "Nuevo control de sucursal" (Gerente de Mantenimiento y Gerente de Operaciones), 403 del Supervisor al cargar un control, errores de consola |
 | `v_mobile.py` | 3 | Celular a 375 px: tarjeta sin foto, diálogo "Editar datos" sin desplazamiento horizontal, errores de consola |
 | `v_restart_a.js` + `v_restart_b.js` | 1 | Un tipo reactivado desde el catálogo sigue activo después de reiniciar el servidor (la migración no lo pisa) |
 | `v_migration.js` | 1 | Migración `ronda24_mf_tipo_opciones` sobre una base con datos previos |
 
-**Total: 111.** `v_mobile.py` repite a propósito la prueba del diálogo en celular que también está al final de `v_browser.py`. Así se contaron en la validación original: 22 + 3.
+**Total: 112.** `v_mobile.py` repite a propósito la prueba del diálogo en celular que también está al final de `v_browser.py`. Así se contaron en la validación original: 22 + 3 (hoy 23 + 3).
 
 **Archivos de apoyo:**
 - `client.js`: cliente HTTP con sesión.

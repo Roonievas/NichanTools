@@ -623,6 +623,9 @@ async function insertLuz(q, sucursalId, p, userId, token) {
 function register(router) {
   const VIEW = roles.CONTROLES_VIEW_ROLES;
   const MANAGE = roles.CONTROLES_MANAGE_ROLES;
+  // Correcciones 2026-12, punto 2: cargar registros nuevos (los 6 POST de
+  // carga). Es VIEW sin Supervisor, que queda solo con consulta.
+  const CREATE = roles.CONTROLES_CREATE_ROLES;
 
   // Datos para armar pantallas y formularios.
   router.get('/api/controles/meta', handle(async (req, res) => {
@@ -740,7 +743,7 @@ function register(router) {
   }));
 
   router.post('/api/controles/matafuegos', handle(async (req, res) => {
-    const user = requireRole(req, res, VIEW);
+    const user = requireRole(req, res, CREATE);
     if (!user) return;
     const body = req.body || {};
     const suc = await requireSucursal(user, body.sucursal_id);
@@ -766,7 +769,7 @@ function register(router) {
   // transacción (o se guardan todas o ninguna). Cada fila queda como un
   // registro real. El token de idempotencia se deriva por fila.
   router.post('/api/controles/matafuegos/ronda', handle(async (req, res) => {
-    const user = requireRole(req, res, VIEW);
+    const user = requireRole(req, res, CREATE);
     if (!user) return;
     const body = req.body || {};
     const suc = await requireSucursal(user, body.sucursal_id);
@@ -879,7 +882,7 @@ function register(router) {
   }));
 
   router.post('/api/controles/handys/movimientos', handle(async (req, res) => {
-    const user = requireRole(req, res, VIEW);
+    const user = requireRole(req, res, CREATE);
     if (!user) return;
     const body = req.body || {};
     const p = await readHandyPayload(user, body);
@@ -957,7 +960,7 @@ function register(router) {
   }));
 
   router.post('/api/controles/maquinarias', handle(async (req, res) => {
-    const user = requireRole(req, res, VIEW);
+    const user = requireRole(req, res, CREATE);
     if (!user) return;
     const body = req.body || {};
     const suc = await requireSucursal(user, body.sucursal_id);
@@ -1037,7 +1040,7 @@ function register(router) {
   }));
 
   router.post('/api/controles/luces', handle(async (req, res) => {
-    const user = requireRole(req, res, VIEW);
+    const user = requireRole(req, res, CREATE);
     if (!user) return;
     const body = req.body || {};
     const suc = await requireSucursal(user, body.sucursal_id);
@@ -1057,7 +1060,7 @@ function register(router) {
   }));
 
   router.post('/api/controles/luces/ronda', handle(async (req, res) => {
-    const user = requireRole(req, res, VIEW);
+    const user = requireRole(req, res, CREATE);
     if (!user) return;
     const body = req.body || {};
     const suc = await requireSucursal(user, body.sucursal_id);

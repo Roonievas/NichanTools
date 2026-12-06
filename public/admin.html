@@ -573,11 +573,36 @@ function renderUsersTable() {
       confirmText: 'Eliminar usuario', danger: true,
     });
     if (!ok) return;
+    // Correcciones 2026-12, punto 1: un usuario con historial no se borra
+    // (409). Se muestra el motivo y, en el mismo aviso, el botón Desactivar.
+    // Se usa fetch directo para leer el código y los datos de la respuesta.
+    let res, data = null;
     try {
-      await Api.deleteUser(btn.dataset.id);
+      res = await fetch(`/api/users/${btn.dataset.id}`, { method: 'DELETE', credentials: 'same-origin' });
+      try { data = await res.json(); } catch { /* sin cuerpo JSON */ }
+    } catch (err) { showToast(err.message, 'error'); return; }
+    if (res.status === 401) { window.location.href = '/login.html?motivo=sesion'; return; }
+    if (res.ok) {
       await loadUsers();
       showToast('Usuario eliminado.', 'success');
-    } catch (err) { showToast(err.message, 'error'); }
+      return;
+    }
+    if (res.status === 409 && data && data.con_historial) {
+      if (!data.activo) { showToast(data.error, 'info'); return; }
+      const desactivar = await confirmDialog({
+        title: `No se puede eliminar a ${btn.dataset.name}`,
+        message: data.error,
+        confirmText: 'Desactivar', cancelText: 'Cerrar',
+      });
+      if (!desactivar) return;
+      try {
+        await Api.updateUser(btn.dataset.id, { active: false });
+        await loadUsers();
+        showToast('Usuario desactivado.', 'success');
+      } catch (err) { showToast(err.message, 'error'); }
+      return;
+    }
+    showToast((data && data.error) || `Error ${res.status}`, 'error');
   }));
 }
 

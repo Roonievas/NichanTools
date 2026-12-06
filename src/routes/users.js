@@ -4,6 +4,7 @@ const { requireAuth, requireRole } = require('../middleware/auth');
 const roles = require('../roles');
 const audit = require('../audit');
 const { normalizePersonName, buildFullName, personNameKey } = require('../names');
+const { historialDeUsuario, mensajeConHistorial, esErrorDeClaveForanea } = require('../user-history');
 
 // Ronda 21, punto 5.3: fecha de nacimiento obligatoria y válida (AAAA-MM-DD,
 // no futura, desde 1900). Devuelve un mensaje de error o null.
@@ -395,10 +396,10 @@ function register(router) {
   });
 
   // Eliminar usuario (Gerencia, con confirmación ya pedida del lado del
-  // navegador). Sus tareas personales (privadas, sin sentido sin dueño) se
-  // borran con él; el resto de los registros que tocó (tareas creadas,
-  // comentarios, fotos, objetivos, mantenimiento) se conservan, solo se
-  // les saca la referencia a este usuario, para no perder historial.
+  // navegador). Correcciones 2026-12, punto 1: solo se elimina un usuario
+  // SIN historial (ningún registro cargado en tablas de datos, ver
+  // src/user-history.js); con historial responde 409 y se desactiva desde
+  // la pantalla. Los pasos de limpieza de abajo se conservan como estaban.
   router.delete('/api/users/:id', async (req, res) => {
     const user = requireRole(req, res, roles.ADMIN_ROLES);
     if (!user) return;
@@ -407,17 +408,39 @@ function register(router) {
     const target = await db.get('SELECT * FROM users WHERE id = ?', [id]);
     if (!target) { res.json({ error: 'Usuario no encontrado' }, 404); return; }
 
-    await db.run('DELETE FROM tasks WHERE is_personal = 1 AND owner_id = ?', [id]);
-    await db.run('UPDATE tasks SET created_by = NULL WHERE created_by = ?', [id]);
-    await db.run('UPDATE task_comments SET user_id = NULL WHERE user_id = ?', [id]);
-    await db.run('UPDATE task_images SET uploaded_by = NULL WHERE uploaded_by = ?', [id]);
-    await db.run('UPDATE objectives SET created_by = NULL WHERE created_by = ?', [id]);
-    await db.run('UPDATE evaluations SET created_by = NULL WHERE created_by = ?', [id]);
-    await db.run('UPDATE maintenance_reports SET created_by = NULL WHERE created_by = ?', [id]);
-    await db.run('UPDATE maintenance_reports SET read_by = NULL WHERE read_by = ?', [id]);
-    await db.run(`UPDATE maintenance_reports SET assigned_to = NULL, status = 'pendiente' WHERE assigned_to = ?`, [id]);
+    // Correcciones 2026-12, punto 1: con historial no se elimina (409 y la
+    // pantalla ofrece Desactivar). Comprobación explícita: ver
+    // src/user-history.js.
+    const tipos = await historialDeUsuario(db, Number(id));
+    if (tipos.length) {
+      res.json({ error: mensajeConHistorial(tipos, !target.active), con_historial: true, tipos, activo: !!target.active }, 409);
+      return;
+    }
 
-    await db.run('DELETE FROM users WHERE id = ?', [id]);
+    // Sin historial: se borra como antes, ahora en una transacción. Si
+    // igual la base rechaza el borrado por una clave foránea (una columna
+    // que no está en la lista), se informa como 409, nunca como 500.
+    try {
+      await db.transaction(async (tx) => {
+        await tx.run('DELETE FROM tasks WHERE is_personal = 1 AND owner_id = ?', [id]);
+        await tx.run('UPDATE tasks SET created_by = NULL WHERE created_by = ?', [id]);
+        await tx.run('UPDATE task_comments SET user_id = NULL WHERE user_id = ?', [id]);
+        await tx.run('UPDATE task_images SET uploaded_by = NULL WHERE uploaded_by = ?', [id]);
+        await tx.run('UPDATE objectives SET created_by = NULL WHERE created_by = ?', [id]);
+        await tx.run('UPDATE evaluations SET created_by = NULL WHERE created_by = ?', [id]);
+        await tx.run('UPDATE maintenance_reports SET created_by = NULL WHERE created_by = ?', [id]);
+        await tx.run('UPDATE maintenance_reports SET read_by = NULL WHERE read_by = ?', [id]);
+        await tx.run(`UPDATE maintenance_reports SET assigned_to = NULL, status = 'pendiente' WHERE assigned_to = ?`, [id]);
+        await tx.run('DELETE FROM users WHERE id = ?', [id]);
+      });
+    } catch (e) {
+      if (esErrorDeClaveForanea(e)) {
+        console.warn(`[users] borrar usuario #${id}: la base lo rechazó por una clave foránea:`, e.message);
+        res.json({ error: mensajeConHistorial([], !target.active), con_historial: true, tipos: [], activo: !!target.active }, 409);
+        return;
+      }
+      throw e;
+    }
     destroySessionsForUser(Number(id));
     await audit.log(req, { action: 'user_delete', targetType: 'user', targetId: Number(id), detail: `borró a "${target.username}" (rol: ${target.role})` });
     res.json({ ok: true });

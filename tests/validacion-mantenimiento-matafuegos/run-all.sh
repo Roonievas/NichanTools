@@ -45,7 +45,7 @@ start_server server1.log
   echo "== API (60)";               node v_api.js
   echo "== Avisos (7)";             node v_alerts.js
   echo "== Avisos por sucursal (2)"; node v_alerts_scope.js
-  echo "== Navegador (22)";         python v_browser.py
+  echo "== Navegador (23)";         python v_browser.py
   echo "== Celular (3)";            python v_mobile.py
   echo "== Reinicio (1)";           node v_restart_a.js
 } 2>&1 | grep -v -E "ExperimentalWarning|--trace-warnings" | tee "$OUT/resultados.txt"
@@ -64,5 +64,5 @@ echo
 echo "== Total"
 PASA=$(grep -c '^PASA' "$OUT/resultados.txt")
 FALLA=$(grep -c '^FALLA' "$OUT/resultados.txt")
-echo "PASA: $PASA | FALLA: $FALLA | (esperado: 111 PASA)"
+echo "PASA: $PASA | FALLA: $FALLA | (esperado: 112 PASA)"
 echo "Detalle: $OUT/resultados.txt"

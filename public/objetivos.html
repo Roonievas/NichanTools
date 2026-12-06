@@ -337,7 +337,9 @@
       const role = document.getElementById('fRole').value;
       const sel = document.getElementById('fUser');
       sel.disabled = !role;
-      sel.innerHTML = '<option value="">Todas</option>' + (role ? allUsers.filter((u) => u.role === role).map((u) => `<option value="${u.id}">${escapeHtml(u.name)}</option>`).join('') : '');
+      // Correcciones 2026-12 (pendiente 2): es un filtro para consultar, así
+      // que los desactivados siguen apareciendo, marcados "(inactivo)".
+      sel.innerHTML = '<option value="">Todas</option>' + (role ? allUsers.filter((u) => u.role === role).map((u) => `<option value="${u.id}">${escapeHtml(u.name)}${u.active ? '' : ' (inactivo)'}</option>`).join('') : '');
     }
 
     // =====================================================================

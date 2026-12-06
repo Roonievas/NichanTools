@@ -1459,6 +1459,14 @@ function register(router) {
     if (['terminada', 'validada'].includes(inst.status)) { res.json({ error: 'Ya fue completada/validada — usá "Rehacer" si hace falta repetirla' }, 400); return; }
     const { assigned_to } = req.body || {};
     if (!assigned_to) { res.json({ error: 'Elegí a quién asignarla' }, 400); return; }
+    // Correcciones 2026-12 (pendiente 1): nunca a un usuario desactivado,
+    // para rutinas de Staff y de Supervisor. La pantalla ya no los ofrece;
+    // esto lo valida en el servidor.
+    const elegido = await db.get('SELECT id, name, active FROM users WHERE id = ?', [assigned_to]);
+    if (elegido && !Number(elegido.active)) {
+      res.json({ error: `${elegido.name} está desactivado: no se le pueden asignar rutinas. Elegí a otra persona.` }, 400);
+      return;
+    }
     if (inst.responsible_type === 'staff') {
       const target = await db.get('SELECT * FROM users WHERE id = ?', [assigned_to]);
       if (!target || target.role !== 'staff_operaciones') { res.json({ error: 'Elegí un Staff de Operaciones válido' }, 400); return; }

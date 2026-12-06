@@ -99,12 +99,25 @@ with sync_playwright() as p:
     page.locator('#reportsBody tr').first.click(); page.wait_for_timeout(700)
     check('A1.2-o', 'Supervisor NO ve "Editar datos"', page.locator('#dEditDataBtn').count() == 0, page.locator('#dEditDataBtn').count())
     page.keyboard.press('Escape'); page.wait_for_timeout(200)
+    # Correcciones 2026-12, punto 2: el Supervisor solo consulta Controles.
+    # La carga se pide por API con su sesión (la pantalla ya no le muestra
+    # el botón): el servidor tiene que responder 403.
+    r = page.request.post(BASE + '/api/controles/matafuegos/ronda', data={'sucursal_id': 1, 'fecha': '2026-12-01', 'filas': []})
+    check('B-i2', 'Supervisor: cargar un control de matafuegos responde 403', r.status == 403, r.status)
+    sup_errs = [e for e in errs3 if '401' not in e and '400' not in e]
+    b.close()
+
+    # ---------- Gerente de Operaciones ----------
+    # B-i (antes con Supervisor): el Supervisor ya no carga controles
+    # (Correcciones 2026-12, punto 2); el Gerente de Operaciones sí.
+    b, page, errs5 = session(p, 'gerente_operaciones')
     page.goto(BASE + '/controles.html?control=matafuegos'); page.wait_for_load_state('networkidle'); page.wait_for_timeout(600)
     page.click('#rondaBtn'); page.wait_for_timeout(500)
     if page.locator('#rondaTable tbody tr').count() == 0: page.click('#rondaAddRowBtn'); page.wait_for_timeout(200)
     opts = page.locator('#rondaTable tbody tr').first.locator('select[data-name="tipo"] option').all_inner_texts()
-    check('B-i', 'Supervisor: "Nuevo control de sucursal" ofrece solo — ABC BC A-B-C-K AK C3', opts == ['—', 'ABC', 'BC', 'A-B-C-K', 'AK', 'C3'], opts)
-    sup_errs = [e for e in errs3 if '401' not in e and '400' not in e]
+    check('B-i', 'Gerente de Operaciones: "Nuevo control de sucursal" ofrece solo — ABC BC A-B-C-K AK C3', opts == ['—', 'ABC', 'BC', 'A-B-C-K', 'AK', 'C3'], opts)
+    page.click('#rondaCancelBtn'); page.wait_for_timeout(200)
+    go_errs = [e for e in errs5 if '401' not in e and '400' not in e]
     b.close()
 
     # ---------- Celular (375 px): diálogo de edición ----------
@@ -118,6 +131,6 @@ with sync_playwright() as p:
     page.screenshot(path=os.path.join(OUT, 'v_edit_mobile.png'))
     b.close()
 
-    allerr = gm_errs + ag_errs + sup_errs + [e for e in errs4 if '401' not in e]
+    allerr = gm_errs + ag_errs + sup_errs + go_errs + [e for e in errs4 if '401' not in e]
     check('UI-err', 'Sin errores de JavaScript en consola', len(allerr) == 0, allerr[:5])
 print('RESUMEN', f'{sum(res)}/{len(res)}')

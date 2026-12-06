@@ -135,11 +135,20 @@ const MAINT_EDIT_DATA_ROLES = ['admin_general', 'gerente_mantenimiento'];
 const CONTROLES_MANAGE_ROLES = MAINT_MANAGE_ROLES;
 const CONTROLES_VIEW_ROLES = MAINT_CREATE_ROLES;
 const CONTROLES_SCOPED_ROLES = MAINT_SCOPED_VIEW_ROLES;
+// Correcciones 2026-12, punto 2 (espejo de src/roles.js; el backend valida igual).
+const CONTROLES_CREATE_ROLES = CONTROLES_VIEW_ROLES.filter((r) => r !== 'supervisor');
 const PROC_AREAS = ['ADMINISTRACION', 'OPERACIONES', 'CONCESIONES', 'MANTENIMIENTO', 'RRHH'];
 const PROC_AREA_LABEL = { ADMINISTRACION: 'Administración', OPERACIONES: 'Operaciones', CONCESIONES: 'Concesiones', MANTENIMIENTO: 'Mantenimiento', RRHH: 'RRHH' };
 const PROC_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_mantenimiento', 'gerente_operaciones'];
 const PROC_FULL_VIEW_ROLES = [...PROC_MANAGE_ROLES, 'supervisor'];
 const PROC_VIEW_ROLES = ROLES;
+// Correcciones 2026-12, punto 3 (espejo de src/roles.js; el backend valida
+// igual y filtra la lista y la descarga): cada Staff ve solo el área de su rol.
+const PROC_STAFF_AREAS = { staff_operaciones: ['OPERACIONES'], staff_mantenimiento: ['MANTENIMIENTO'] };
+function procAreasForRole(role) {
+  if (PROC_FULL_VIEW_ROLES.includes(role)) return PROC_AREAS;
+  return PROC_STAFF_AREAS[role] || [];
+}
 const REPORTS_OPS_ROLES = REPORTS_NAV_ROLES.filter((r) => r !== 'gerente_mantenimiento');
 // Módulo Concesiones, Ronda C1 (espejo de src/roles.js; el backend valida
 // igual). Mismo valor que ADMIN_ROLES, nombrado aparte.

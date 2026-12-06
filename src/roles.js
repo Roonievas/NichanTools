@@ -290,21 +290,26 @@ const MAINT_EDIT_DATA_ROLES = ['admin_general', 'gerente_mantenimiento'];
 const CONTROLES_MANAGE_ROLES = MAINT_MANAGE_ROLES;
 const CONTROLES_VIEW_ROLES = MAINT_CREATE_ROLES;
 const CONTROLES_SCOPED_ROLES = MAINT_SCOPED_VIEW_ROLES;
+// Correcciones 2026-12, punto 2: cargar controles nuevos. Igual que
+// CONTROLES_VIEW_ROLES sin Supervisor (que solo consulta). Gerente de
+// Operaciones sigue cargando solo en sus sucursales.
+const CONTROLES_CREATE_ROLES = CONTROLES_VIEW_ROLES.filter((r) => r !== 'supervisor');
 
 // Ronda 21, punto 3: Procedimientos (PDF por área).
 //  - PROC_MANAGE_ROLES: Administrador General y Gerentes (más Directora,
 //    que comparte los permisos de Admin General) — cargan, titulan,
 //    organizan y eliminan; ven todas las áreas.
 //  - Supervisor: ve todas las áreas (solo lectura).
-//  - Staff (Operaciones y Mantenimiento): SOLO el área OPERACIONES.
+//  - Staff: solo el área de su rol (Correcciones 2026-12, punto 3; antes los
+//    dos Staff veían solo OPERACIONES): Staff de Operaciones -> OPERACIONES,
+//    Staff de Mantenimiento -> MANTENIMIENTO.
 const PROC_AREAS = ['ADMINISTRACION', 'OPERACIONES', 'CONCESIONES', 'MANTENIMIENTO', 'RRHH'];
 const PROC_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_mantenimiento', 'gerente_operaciones'];
 const PROC_FULL_VIEW_ROLES = [...PROC_MANAGE_ROLES, 'supervisor'];
-const PROC_STAFF_AREAS = ['OPERACIONES'];
+const PROC_STAFF_AREAS = { staff_operaciones: ['OPERACIONES'], staff_mantenimiento: ['MANTENIMIENTO'] };
 function procAreasForRole(role) {
   if (PROC_FULL_VIEW_ROLES.includes(role)) return PROC_AREAS;
-  if (isStaffRole(role)) return PROC_STAFF_AREAS;
-  return [];
+  return PROC_STAFF_AREAS[role] || [];
 }
 
 // Ronda 21, punto 4: el Gerente de Mantenimiento ya no ve los reportes de
@@ -378,7 +383,7 @@ module.exports = {
   REPORTS_NAV_ROLES, ADMIN_NAV_ROLES, GERENTE_MANAGEABLE_ROLES,
   RUTINAS_TEMPLATE_MANAGE_ROLES, RUTINAS_NAV_ROLES, RUTINAS_MANAGE_INSTANCE_ROLES, RUTINAS_UNRESTRICTED_ROLES,
   MAINT_STATUS_CHANGE_ROLES, MAINT_READ_STATE_ROLES, MAINT_PHOTO_OPTIONAL_ROLES, MAINT_EDIT_DATA_ROLES,
-  CONTROLES_MANAGE_ROLES, CONTROLES_VIEW_ROLES, CONTROLES_SCOPED_ROLES,
+  CONTROLES_MANAGE_ROLES, CONTROLES_VIEW_ROLES, CONTROLES_SCOPED_ROLES, CONTROLES_CREATE_ROLES,
   PROC_AREAS, PROC_MANAGE_ROLES, PROC_FULL_VIEW_ROLES, PROC_STAFF_AREAS, procAreasForRole,
   REPORTS_OPS_ROLES,
   CONC_ROLES, CONC_COPIA_ROLES,

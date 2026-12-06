@@ -487,10 +487,13 @@ function selectControl(key) {
   document.getElementById('ctlSection').style.display = 'block';
   document.getElementById('ctlPickHint').style.display = 'none';
   document.getElementById('ctlTitle').textContent = current.title;
-  document.getElementById('rondaBtn').style.display = current.ronda ? 'inline-flex' : 'none';
+  // Correcciones 2026-12, punto 2: el Supervisor solo consulta (sin
+  // botones de carga). El backend lo rechaza igual (403).
+  const canCreate = CONTROLES_CREATE_ROLES.includes(currentUser.role);
+  document.getElementById('rondaBtn').style.display = canCreate && current.ronda ? 'inline-flex' : 'none';
   // Ronda 22, punto 5.2: en Matafuegos el único botón de carga es
   // "Nuevo control de sucursal" (y pasa a ser el principal).
-  document.getElementById('newBtn').style.display = current.rondaOnly ? 'none' : 'inline-flex';
+  document.getElementById('newBtn').style.display = canCreate && !current.rondaOnly ? 'inline-flex' : 'none';
   document.getElementById('rondaBtn').classList.toggle('secondary', !current.rondaOnly);
   document.getElementById('handyViewToggle').style.display = key === 'handys' ? 'inline-flex' : 'none';
   document.getElementById('newBtn').textContent = key === 'handys' ? '+ Nuevo movimiento' : key === 'maquinarias' ? '+ Nueva intervención' : '+ Nuevo registro';
@@ -573,7 +576,7 @@ async function loadRows() {
     </div>`;
   }).join('');
   if (data.total === 0) {
-    showEmpty(n ? '<strong>Sin resultados</strong>Ningún registro coincide con los filtros.<div class="mt-8"><button type="button" class="btn secondary small" id="emptyClearFiltersBtn">Limpiar filtros</button></div>' : `<strong>Todavía no hay registros</strong>Cargá el primero con "${escapeHtml((current.rondaOnly ? document.getElementById('rondaBtn') : document.getElementById('newBtn')).textContent.replace('+ ', ''))}".`);
+    showEmpty(n ? '<strong>Sin resultados</strong>Ningún registro coincide con los filtros.<div class="mt-8"><button type="button" class="btn secondary small" id="emptyClearFiltersBtn">Limpiar filtros</button></div>' : (CONTROLES_CREATE_ROLES.includes(currentUser.role) ? `<strong>Todavía no hay registros</strong>Cargá el primero con "${escapeHtml((current.rondaOnly ? document.getElementById('rondaBtn') : document.getElementById('newBtn')).textContent.replace('+ ', ''))}".` : '<strong>Todavía no hay registros</strong>'));
     document.getElementById('emptyClearFiltersBtn')?.addEventListener('click', () => document.getElementById('clearFiltersBtn').click());
   } else {
     document.getElementById('ctlEmpty').style.display = 'none';
@@ -754,8 +757,11 @@ function suggestOnChange(baseId, targetId, months, scope = document) {
 }
 
 function openForm(row) {
-  editing = row;
   const isEdit = !!(row && row.id);
+  // Correcciones 2026-12, punto 2: sin permiso de carga no se abre el
+  // formulario de alta (la edición sigue con su propio permiso, can_manage).
+  if (!isEdit && !CONTROLES_CREATE_ROLES.includes(currentUser.role)) return;
+  editing = row;
   formValues = isEdit ? current.fromRow(row) : defaultValues();
   const titleNew = { matafuegos: 'Nuevo control de matafuego', handys: 'Nuevo movimiento de handy', maquinarias: 'Nueva intervención', luces: 'Nuevo registro de luces de emergencia' };
   document.getElementById('formTitle').textContent = isEdit ? `Editar · ${current.short}` : titleNew[current.key];
@@ -887,6 +893,7 @@ function updateRondaCount() {
 }
 
 function openRonda() {
+  if (!CONTROLES_CREATE_ROLES.includes(currentUser.role)) return; // Correcciones 2026-12, punto 2
   const sel = document.getElementById('rondaSucursal');
   sel.innerHTML = optionsHtml(sucOptions, filterValues().sucursal_id || '', { empty: 'Elegí una sucursal' });
   document.getElementById('rondaFecha').value = meta.today;
