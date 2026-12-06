@@ -76,6 +76,18 @@ const HISTORIAL = [
   ['conc_papelera', 'eliminado_por', 'concesiones'], ['conc_papelera', 'restaurado_por', 'concesiones'],
   ['conc_motivos', 'created_by', 'concesiones'], ['conc_motivos', 'updated_by', 'concesiones'],
   ['conc_justificaciones', 'created_by', 'concesiones'], ['conc_justificaciones', 'resuelto_por', 'concesiones'],
+  // Proyección (quién cargó, editó, autorizó o borró cada dato)
+  ['proy_complejos', 'updated_by', 'proyeccion'], ['proy_salas', 'created_by', 'proyeccion'], ['proy_salas', 'updated_by', 'proyeccion'],
+  ['proy_equipos', 'created_by', 'proyeccion'], ['proy_equipos', 'updated_by', 'proyeccion'], ['proy_equipo_historial', 'created_by', 'proyeccion'],
+  ['proy_trailers', 'created_by', 'proyeccion'], ['proy_trailers', 'updated_by', 'proyeccion'], ['proy_trailer_sucursales', 'created_by', 'proyeccion'],
+  ['proy_discos', 'created_by', 'proyeccion'], ['proy_discos', 'updated_by', 'proyeccion'], ['proy_disco_trailers', 'updated_by', 'proyeccion'],
+  ['proy_publicidades', 'created_by', 'proyeccion'], ['proy_publicidades', 'updated_by', 'proyeccion'],
+  ['proy_publicidad_sucursales', 'retirada_por', 'proyeccion'], ['proy_publicidad_historial', 'created_by', 'proyeccion'],
+  ['proy_servidores', 'libre_por', 'proyeccion'],
+  ['proy_servidor_contenidos', 'autorizado_por', 'proyeccion'], ['proy_servidor_contenidos', 'borrado_por', 'proyeccion'],
+  ['proy_servidor_contenidos', 'created_by', 'proyeccion'], ['proy_servidor_contenidos', 'updated_by', 'proyeccion'],
+  ['proy_lampara_cambios', 'created_by', 'proyeccion'], ['proy_lampara_controles', 'created_by', 'proyeccion'], ['proy_lampara_controles', 'updated_by', 'proyeccion'],
+  ['proy_limpiezas', 'created_by', 'proyeccion'], ['proy_config', 'updated_by', 'proyeccion'],
 ];
 
 const NO_HISTORIAL = [

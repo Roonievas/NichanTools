@@ -12,6 +12,21 @@ instalado. Guarda los datos en SQLite (un archivo) por defecto, y también
 puede usar una base PostgreSQL gratuita (Supabase) si querés que los datos
 persistan sí o sí en un hosting gratuito.
 
+## Módulo Proyección (diciembre 2026)
+
+La sección **Proyección** reemplaza las planillas de la cabina. Tiene Inicio
+con avisos y siete pantallas: Equipos, Trailers, Publicidades, Trailers por
+disco, Servidores, Lámparas y Limpieza. Suma el rol **Proyeccionista** (un
+Staff de Operaciones que además entra a Proyección) y cambia la vista de
+tareas del Staff a tarjetas de tres columnas, con festejo al completar.
+
+- Qué se hizo, permisos, pruebas y pendientes: `INFORME_PROYECCION.md`.
+- Pruebas para hacer después de desplegar: `CHECKLIST_PRUEBAS_PROYECCION.md`.
+- Ronda de ajustes R2 (Proyección en Reportes, máximo de 15" en publicidades,
+  buscar trailers en todos los complejos): `INFORME_PROYECCION_R2.md` y
+  `CHECKLIST_PRUEBAS_PROYECCION_R2.md`.
+- Pedido, bocetos y capturas: `docs/proyeccion/`. Pruebas: `tests/proyeccion/`.
+
 ## Concesiones: justificaciones (Ronda C8, diciembre 2026)
 
 Motivos de justificación (administrados por el Administrador General; se

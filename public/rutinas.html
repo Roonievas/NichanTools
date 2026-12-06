@@ -576,7 +576,7 @@ async function openInstanceDetail(id) {
       // Operaciones (antes solo filtraba por sucursal) — así nunca se puede
       // elegir a alguien a quien, igual, el backend le va a rechazar la
       // asignación por no tener acceso a Operaciones.
-      const candidates = users.filter((u) => u.active && u.role === 'staff_operaciones'
+      const candidates = users.filter((u) => u.active && isOpsStaff(u.role)
         && u.sucursales.some((s) => s.id === inst.sucursal_id)
         && u.areas.some((a) => a.name === 'Operaciones'));
       staffOptions = `

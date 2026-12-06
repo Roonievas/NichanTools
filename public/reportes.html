@@ -15,12 +15,18 @@
        el backend habilita para este rol). Gerente de Mantenimiento no ve
        Operaciones ni Objetivos; el backend lo valida igual. -->
   <div class="tabs" role="tablist" id="moduleTabs" aria-label="Reportes disponibles"></div>
+  <!-- Proyección R2: un reporte por área, dentro de la pestaña Proyección. -->
+  <div class="seg" id="proySubTabs" role="group" aria-label="Área de Proyección" hidden style="flex-wrap:wrap;margin-bottom:12px;"></div>
 
   <button class="btn secondary small filter-toggle-btn" id="filterToggleBtn" aria-controls="filterBar">Filtros</button>
   <div class="filter-bar" id="filterBar">
     <div class="field" id="fSucursalField" style="display:none;">
       <label for="rSucursal">Sucursal</label>
       <select id="rSucursal"><option value="">Todas</option></select>
+    </div>
+    <div class="field" id="fComplejoField" style="display:none;">
+      <span class="label">Complejo</span>
+      <div id="rComplejoPicker"></div>
     </div>
     <div class="field"><label for="rFrom">Desde</label><input type="date" id="rFrom" /></div>
     <span class="hint field-hint-inline" id="rutinasHint" style="display:none;">Sin fechas: semana actual (jue. a mié.)</span>
@@ -33,6 +39,11 @@
         <label class="status-check-item"><input type="checkbox" class="statusCb" value="en_curso" /><span>En curso</span></label>
       </div>
     </div>
+    <div class="field" id="fBuscarField" style="display:none;">
+      <label for="rBuscar">Buscar</label>
+      <input type="search" id="rBuscar" placeholder="Sala, título, DCP, persona…" />
+    </div>
+    <span class="hint field-hint-inline" id="proyHint" style="display:none;"></span>
     <div class="field" id="fNumeroField" style="display:none;">
       <label for="rNumero">Historial de un matafuego (N°)</label>
       <input type="search" id="rNumero" placeholder="Ej: 0-839202" />
@@ -117,8 +128,26 @@ const MODULE_LABEL = {
   operaciones: 'Operaciones', mitablero: 'Mi Tablero', mantenimiento: 'Mantenimiento', objetivos: 'Objetivos',
   ctl_matafuegos: 'Matafuegos', ctl_handys: 'Handys', ctl_maquinarias: 'Maquinarias', ctl_luces: 'Luces de emergencia',
   rutinas: 'Rutinas', ranking: 'Ranking',
+  // Proyección R2: un reporte por área, agrupados en la pestaña "Proyección".
+  proy_equipos: 'Equipos', proy_trailers: 'Trailers', proy_publicidades: 'Publicidades', proy_discos: 'Trailers por disco',
+  proy_servidores: 'Contenido de servidores', proy_lamparas: 'Horas de lámparas', proy_limpieza: 'Limpieza',
 };
-const MODULE_ORDER = ['operaciones', 'mitablero', 'objetivos', 'rutinas', 'ranking', 'mantenimiento', 'ctl_matafuegos', 'ctl_handys', 'ctl_maquinarias', 'ctl_luces'];
+const PROY_ORDER = ['proy_equipos', 'proy_trailers', 'proy_publicidades', 'proy_discos', 'proy_servidores', 'proy_lamparas', 'proy_limpieza'];
+// A qué se aplica el rango de fechas en cada reporte de Proyección.
+const PROY_HINT = {
+  proy_equipos: 'Muestra la ficha actual de cada equipo: las fechas no filtran.',
+  proy_trailers: 'Fechas: cuándo se cargó el trailer en el complejo.',
+  proy_publicidades: 'Fechas: publicidades cuya vigencia toca ese período.',
+  proy_discos: 'Fechas: ingreso del disco.',
+  proy_servidores: 'Fechas: cuándo se autorizó o se borró. El contenido actual se muestra siempre.',
+  proy_lamparas: 'Fechas: controles y cambios de lámpara. El estado actual se muestra siempre.',
+  proy_limpieza: 'Fechas: limpiezas registradas. El estado por sala se muestra siempre.',
+};
+const isProy = (m) => !!m && m.startsWith('proy_');
+let proyModules = [];
+let proyComplejo = 'all';
+let proyPicker = null;
+const MODULE_ORDER = ['operaciones', 'mitablero', 'objetivos', 'rutinas', 'ranking', 'proyeccion', 'mantenimiento', 'ctl_matafuegos', 'ctl_handys', 'ctl_maquinarias', 'ctl_luces'];
 // Módulos que filtran por sucursal (Controles y, desde la Ronda 22, Rutinas).
 const SUCURSAL_MODULES = (m) => !!m && (m.startsWith('ctl_') || m === 'rutinas');
 const STATUS_MODULES = ['operaciones', 'mitablero', 'mantenimiento'];
@@ -126,14 +155,33 @@ const STATUS_MODULES = ['operaciones', 'mitablero', 'mantenimiento'];
 (async () => {
   currentUser = await requireSession();
   if (!currentUser) return;
-  if (!REPORTS_NAV_ROLES.includes(currentUser.role)) { window.location.href = roleHome(currentUser.role); return; }
+  if (!REPORTS_PAGE_ROLES.includes(currentUser.role)) { window.location.href = roleHome(currentUser.role); return; }
   document.body.classList.add('ready');
   renderTopbar(currentUser, '/reportes.html');
 
-  const modules = (await Api.reportModules()).filter((m) => MODULE_LABEL[m]);
+  const habilitados = (await Api.reportModules()).filter((m) => MODULE_LABEL[m]);
+  // Los reportes de Proyección van juntos en una sola pestaña, con su área adentro.
+  proyModules = PROY_ORDER.filter((m) => habilitados.includes(m));
+  const modules = habilitados.filter((m) => !isProy(m));
+  if (proyModules.length) modules.push('proyeccion');
   modules.sort((a, b) => MODULE_ORDER.indexOf(a) - MODULE_ORDER.indexOf(b));
   const tabs = document.getElementById('moduleTabs');
-  tabs.innerHTML = modules.map((m) => `<button role="tab" data-module="${m}" aria-selected="false">${escapeHtml(MODULE_LABEL[m])}</button>`).join('');
+  tabs.innerHTML = modules.map((m) => `<button role="tab" data-module="${m}" aria-selected="false">${escapeHtml(m === 'proyeccion' ? 'Proyección' : MODULE_LABEL[m])}</button>`).join('');
+  if (proyModules.length) {
+    const sub = document.getElementById('proySubTabs');
+    sub.innerHTML = proyModules.map((m) => `<button type="button" data-proy="${m}" aria-pressed="false">${escapeHtml(MODULE_LABEL[m])}</button>`).join('');
+    sub.querySelectorAll('[data-proy]').forEach((b) => b.addEventListener('click', () => selectModule(b.dataset.proy)));
+    try {
+      const meta = await api('/api/proyeccion/meta');
+      const opciones = meta.complejos.map((c) => ({ id: c.id, name: c.name }));
+      proyComplejo = opciones.length === 1 ? opciones[0].id : 'all';
+      proyPicker = renderComplejoPicker(document.getElementById('rComplejoPicker'), {
+        options: opciones, value: proyComplejo, allowAll: opciones.length > 1, allLabel: meta.puede.global ? 'Todos los complejos' : 'Todos mis complejos',
+        userId: currentUser.id, remember: false, onChange: (v) => { proyComplejo = v; },
+      });
+    } catch { /* sin complejos: el reporte avisa */ }
+    document.getElementById('rBuscar').addEventListener('keydown', (e) => { if (e.key === 'Enter') document.getElementById('runReportBtn').click(); });
+  }
   tabs.querySelectorAll('[role="tab"]').forEach((btn) => btn.addEventListener('click', () => selectModule(btn.dataset.module)));
 
   let sucursalesLoaded = false;
@@ -152,7 +200,7 @@ const STATUS_MODULES = ['operaciones', 'mitablero', 'mantenimiento'];
     } catch { /* idem */ }
   }
   const requested = new URLSearchParams(location.search).get('reporte');
-  selectModule(modules.includes(requested) ? requested : modules[0]);
+  selectModule(modules.includes(requested) || proyModules.includes(requested) ? requested : modules[0]);
 
   document.getElementById('filterToggleBtn').addEventListener('click', () => document.getElementById('filterBar').classList.toggle('open'));
   document.getElementById('runReportBtn').addEventListener('click', withButtonLoading(document.getElementById('runReportBtn'), 'Cargando…', runReport));
@@ -160,11 +208,20 @@ const STATUS_MODULES = ['operaciones', 'mitablero', 'mantenimiento'];
 })();
 
 function selectModule(mod) {
+  // La pestaña "Proyección" abre su primera área.
+  if (mod === 'proyeccion') mod = isProy(currentModule) ? currentModule : proyModules[0];
   currentModule = mod;
+  const tabActiva = isProy(mod) ? 'proyeccion' : mod;
   document.querySelectorAll('#moduleTabs [role="tab"]').forEach((b) => {
-    b.classList.toggle('active', b.dataset.module === mod);
-    b.setAttribute('aria-selected', String(b.dataset.module === mod));
+    b.classList.toggle('active', b.dataset.module === tabActiva);
+    b.setAttribute('aria-selected', String(b.dataset.module === tabActiva));
   });
+  document.getElementById('proySubTabs').hidden = !isProy(mod);
+  document.querySelectorAll('#proySubTabs [data-proy]').forEach((b) => { b.classList.toggle('active', b.dataset.proy === mod); b.setAttribute('aria-pressed', String(b.dataset.proy === mod)); });
+  document.getElementById('fComplejoField').style.display = isProy(mod) ? '' : 'none';
+  document.getElementById('fBuscarField').style.display = isProy(mod) ? '' : 'none';
+  document.getElementById('proyHint').style.display = isProy(mod) ? '' : 'none';
+  document.getElementById('proyHint').textContent = PROY_HINT[mod] || '';
   document.getElementById('fSucursalField').style.display = SUCURSAL_MODULES(mod) ? '' : 'none';
   document.getElementById('rutinasHint').style.display = mod === 'rutinas' ? '' : 'none';
   document.getElementById('fStatusField').style.display = STATUS_MODULES.includes(mod) ? '' : 'none';
@@ -342,6 +399,10 @@ function currentFilters() {
   if (currentModule === 'ctl_matafuegos') add('numero', document.getElementById('rNumero').value.trim());
   if (currentModule === 'ctl_handys') add('codigo', document.getElementById('rCodigo').value.trim());
   if (currentModule === 'ctl_maquinarias') add('maquina', document.getElementById('rMaquina').value);
+  if (isProy(currentModule)) {
+    if (proyComplejo && proyComplejo !== 'all') add('sucursal_id', proyComplejo);
+    add('q', document.getElementById('rBuscar').value.trim());
+  }
   return f;
 }
 

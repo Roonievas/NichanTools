@@ -100,14 +100,14 @@ async function setObjectiveAssignees(objectiveId, userIds) {
 async function canAssignObjectiveTo(assigner, targetUser) {
   if (assigner.role === 'admin_general') return true;
   if (assigner.role === 'directora_operaciones') {
-    return ['gerente_operaciones', 'supervisor', 'staff_operaciones'].includes(targetUser.role);
+    return ['gerente_operaciones', 'supervisor', ...roles.OPS_STAFF_ROLES].includes(targetUser.role);
   }
   if (assigner.role === 'gerente_operaciones') {
-    if (targetUser.role !== 'supervisor' && targetUser.role !== 'staff_operaciones') return false;
+    if (targetUser.role !== 'supervisor' && !roles.isOpsStaff(targetUser.role)) return false;
     return sharesSucursalWithGerente(assigner.id, targetUser.id);
   }
   if (assigner.role === 'supervisor') {
-    return targetUser.role === 'staff_operaciones' && (await sharesAreaWithSupervisor(assigner.id, targetUser.id));
+    return roles.isOpsStaff(targetUser.role) && (await sharesAreaWithSupervisor(assigner.id, targetUser.id));
   }
   return false;
 }
@@ -566,7 +566,7 @@ async function hasGerenteScopedAssignee(gerenteId, objId) {
   const rows = await db.all(
     `SELECT 1 FROM users u
      JOIN user_sucursales us ON us.user_id = u.id
-     WHERE u.id IN (${ids.map(() => '?').join(',')}) AND u.role IN ('supervisor', 'staff_operaciones')
+     WHERE u.id IN (${ids.map(() => '?').join(',')}) AND u.role IN ('supervisor', 'staff_operaciones', 'proyeccionista')
        AND us.sucursal_id IN (${gerenteSucursales.map(() => '?').join(',')}) LIMIT 1`,
     [...ids, ...gerenteSucursales]
   );
@@ -647,14 +647,14 @@ function register(router) {
            LEFT JOIN personal_objective_assignees poa ON poa.objective_id = po.id
            LEFT JOIN users u ON u.id = poa.user_id
            LEFT JOIN user_sucursales us ON us.user_id = u.id
-           WHERE (u.role IN ('supervisor', 'staff_operaciones') AND us.sucursal_id IN (${gerenteSucursales.map(() => '?').join(',')}))
+           WHERE (u.role IN ('supervisor', 'staff_operaciones', 'proyeccionista') AND us.sucursal_id IN (${gerenteSucursales.map(() => '?').join(',')}))
               OR po.assigned_by = ?
               OR poa.user_id = ?
            ORDER BY po.id DESC`,
           [...gerenteSucursales, user.id, user.id]
         );
       }
-    } else if (user.role === 'supervisor' || user.role === 'staff_operaciones') {
+    } else if (user.role === 'supervisor' || roles.isOpsStaff(user.role)) {
       rows = await db.all(
         `SELECT DISTINCT po.* FROM personal_objectives po
          LEFT JOIN personal_objective_assignees poa ON poa.objective_id = po.id
@@ -817,7 +817,7 @@ function register(router) {
        LEFT JOIN personal_objective_assignees poa ON poa.objective_id = po.id
        LEFT JOIN users u ON u.id = poa.user_id
        LEFT JOIN user_sucursales us ON us.user_id = u.id
-       WHERE ((u.role IN ('supervisor', 'staff_operaciones') AND us.sucursal_id IN (${gerenteSucursales.map(() => '?').join(',')}))
+       WHERE ((u.role IN ('supervisor', 'staff_operaciones', 'proyeccionista') AND us.sucursal_id IN (${gerenteSucursales.map(() => '?').join(',')}))
           OR po.assigned_by = ? OR poa.user_id = ?)
          AND po.start_date <= ? AND po.end_date >= ? ORDER BY po.id`,
       [...gerenteSucursales, user.id, user.id, monthEnd, monthStart]
@@ -1390,7 +1390,7 @@ function register(router) {
     // foto en su seguimiento diario. Se evalúa según el ROL DE QUIEN CARGA
     // este seguimiento puntual (no un único "el asignado", ahora que puede
     // haber varios con roles distintos).
-    const photoRequired = user.role !== 'staff_operaciones';
+    const photoRequired = !roles.isOpsStaff(user.role);
     if (photoRequired && !photo_data_url) {
       res.json({ error: 'La foto de evidencia es obligatoria' }, 400); return;
     }
@@ -1670,7 +1670,7 @@ function register(router) {
          WHERE se.evaluated_by = ? ORDER BY se.id DESC`,
         [user.id]
       );
-    } else if (user.role === 'staff_operaciones') {
+    } else if (roles.isOpsStaff(user.role)) {
       rows = await db.all(
         `SELECT se.*, u.name AS staff_name FROM staff_evaluations se JOIN users u ON u.id = se.staff_id
          WHERE se.staff_id = ? ORDER BY se.id DESC`,
@@ -1696,7 +1696,7 @@ function register(router) {
       res.json({ error: 'El puntaje debe ser un número entre 0 y 10' }, 400); return;
     }
     const target = await db.get('SELECT * FROM users WHERE id = ? AND active = 1', [staff_id]);
-    if (!target || target.role !== 'staff_operaciones') { res.json({ error: 'Elegí un Staff de Operaciones válido' }, 400); return; }
+    if (!target || !roles.isOpsStaff(target.role)) { res.json({ error: 'Elegí un Staff de Operaciones válido' }, 400); return; }
     // Un Supervisor no puede evaluar Staff que no sea suyo (comparte área);
     // Admin no tiene esta restricción.
     if (user.role === 'supervisor' && !(await sharesAreaWithSupervisor(user.id, target.id))) {
@@ -1750,11 +1750,11 @@ function register(router) {
     } else {
       supRows = [];
     }
-    const staffRows = (roles.isAdmin(user.role) || user.role === 'supervisor' || user.role === 'staff_operaciones')
+    const staffRows = (roles.isAdmin(user.role) || user.role === 'supervisor' || roles.isOpsStaff(user.role))
       ? await db.all(`SELECT se.*, u.name AS user_name, cb.name AS evaluated_by_name FROM staff_evaluations se
                        JOIN users u ON u.id = se.staff_id LEFT JOIN users cb ON cb.id = se.evaluated_by
-                       ${user.role === 'supervisor' ? 'WHERE se.evaluated_by = ?' : (user.role === 'staff_operaciones' ? 'WHERE se.staff_id = ?' : '')}
-                       ORDER BY se.id DESC`, user.role === 'supervisor' ? [user.id] : (user.role === 'staff_operaciones' ? [user.id] : []))
+                       ${user.role === 'supervisor' ? 'WHERE se.evaluated_by = ?' : (roles.isOpsStaff(user.role) ? 'WHERE se.staff_id = ?' : '')}
+                       ORDER BY se.id DESC`, user.role === 'supervisor' ? [user.id] : (roles.isOpsStaff(user.role) ? [user.id] : []))
       : [];
 
     const merged = [
@@ -1799,7 +1799,7 @@ function register(router) {
     // role === 'staff_operaciones'
     if (!roles.EVAL_STAFF_ROLES.includes(user.role)) { res.json({ error: 'No tenés permiso para evaluar Staff de Operaciones' }, 403); return; }
     const target = await db.get('SELECT * FROM users WHERE id = ? AND active = 1', [user_id]);
-    if (!target || target.role !== 'staff_operaciones') { res.json({ error: 'Elegí un Staff de Operaciones válido' }, 400); return; }
+    if (!target || !roles.isOpsStaff(target.role)) { res.json({ error: 'Elegí un Staff de Operaciones válido' }, 400); return; }
     if (user.role === 'supervisor' && !(await sharesAreaWithSupervisor(user.id, target.id))) {
       res.json({ error: 'Ese Staff no pertenece a tu área' }, 403); return;
     }

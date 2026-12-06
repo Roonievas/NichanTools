@@ -108,11 +108,15 @@ async function main() {
   preferenceRoutes.register(router);
   // Módulo Concesiones (docs/concesiones/PLAN.md).
   concesionesRoutes.register(router);
+  // Módulo Proyección (docs/proyeccion/).
+  require('./routes/proyeccion').register(router);
 
   const port = process.env.PORT || 3000;
   // Ronda 22, punto 5.7: detección periódica de vencimientos de matafuegos
   // (no depende de que alguien navegue a Controles).
   require('./controles_alerts').startExpiryAlertsJob();
+  // Módulo Proyección: avisos de publicidades vencidas, lámparas y limpiezas.
+  require('./proyeccion/avisos').startAvisosJob();
 
   server.listen(port, () => {
     console.log(`Cine Gestion escuchando en http://localhost:${port}`);

@@ -44,7 +44,7 @@ async function sendableUserIds(user) {
     if (allowedSucursales.length === 0) return [];
     const scopedIds = [];
     for (const r of rows) {
-      if (r.role === 'supervisor' || r.role === 'staff_operaciones') {
+      if (r.role === 'supervisor' || roles.isOpsStaff(r.role)) {
         const theirSucursales = await userSucursalIds(r.id);
         if (theirSucursales.some((s) => allowedSucursales.includes(s))) scopedIds.push(r.id);
       } else {
@@ -77,11 +77,11 @@ async function cleanupOldConversations() {
   // Concesiones: tampoco los de justificaciones.
   const rows = await db.all(
     `SELECT n.id, n.created_at FROM notifications n
-     WHERE (n.category IS NULL OR n.category NOT IN ('vencimientos', 'concesiones')) AND n.id NOT IN (
+     WHERE (n.category IS NULL OR n.category NOT IN ('vencimientos', 'concesiones', 'proyeccion')) AND n.id NOT IN (
        SELECT nr.notification_id FROM notification_recipients nr
-       JOIN users u ON u.id = nr.user_id WHERE u.role IN (?, ?)
+       JOIN users u ON u.id = nr.user_id WHERE u.role IN (?, ?, ?)
      )`,
-    ['staff_operaciones', 'staff_mantenimiento']
+    ['staff_operaciones', 'staff_mantenimiento', 'proyeccionista']
   );
   for (const n of rows) {
     const created = parseDbDate(n.created_at).getTime();
@@ -103,7 +103,10 @@ async function cleanupOldConversations() {
 // Ronda C8 de Concesiones: cuarta categoría, 'concesiones' (justificaciones
 // para aprobar y su resolución). Como los vencimientos, quedan como registro
 // y no entran en la limpieza de 30 días.
-const VISIBLE_CATEGORIES = ['newsletter', 'calendario', 'vencimientos', 'concesiones'];
+// Módulo Proyección: quinta categoría, 'proyeccion' (publicidades vencidas,
+// lámparas, limpiezas y contenido autorizado para borrar). También quedan
+// como registro.
+const VISIBLE_CATEGORIES = ['newsletter', 'calendario', 'vencimientos', 'concesiones', 'proyeccion'];
 const CATEGORY_SQL = `n.category IN (${VISIBLE_CATEGORIES.map((c) => `'${c}'`).join(',')})`;
 
 // Ronda 22, punto 6: las notificaciones de cumpleaños no admiten

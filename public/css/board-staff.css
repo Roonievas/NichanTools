@@ -1,0 +1,96 @@
+/* =====================================================================
+   Operaciones, vista del Staff (Proyección, punto 10): tareas en tarjetas
+   de tres columnas, con el mismo lenguaje visual que Mi Tablero, barra de
+   subtareas y festejo al completar. Se carga solo en board.html.
+   ===================================================================== */
+.sb-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.sb-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.sb-col { background: var(--panel-2); border: 1px solid var(--border); border-radius: 14px; padding: 12px; min-height: 180px; transition: border-color .15s, background .15s; }
+.sb-col.over { border-color: var(--brand-blue); background: #e7efff; }
+.sb-col header { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 10px; }
+.sb-col h2 { margin: 0; font-family: var(--font-display); font-size: 17px; display: flex; align-items: center; gap: 8px; }
+.sb-col h2::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: #8792ab; }
+.sb-col.en_progreso h2::before { background: var(--brand-blue); border-radius: 3px; }
+.sb-col.completada h2::before { background: #1a9a4b; border-radius: 2px; transform: rotate(45deg); }
+.sb-col header span { background: var(--panel); border: 1px solid var(--border); border-radius: 999px; min-width: 26px; text-align: center; padding: 1px 8px; font-size: var(--fs-sm); font-weight: 700; }
+.sb-list { display: flex; flex-direction: column; gap: 10px; }
+.sb-none { color: var(--muted); font-size: var(--fs-sm); text-align: center; padding: 22px 8px; margin: 0; border: 1.5px dashed var(--border-strong); border-radius: 12px; }
+.sb-card {
+  position: relative; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 13px 14px; cursor: pointer;
+  box-shadow: 0 1px 2px rgba(10, 25, 70, .05); border-left: 4px solid #8792ab;
+  transition: transform .15s cubic-bezier(.2, .7, .2, 1), box-shadow .15s, border-color .15s;
+}
+.sb-card.en_progreso { border-left-color: var(--brand-blue); }
+.sb-card.completada { border-left-color: #1a9a4b; }
+.sb-card:hover { transform: translateY(-2px); box-shadow: 0 10px 22px -12px rgba(10, 40, 120, .35); }
+.sb-card:focus-visible { outline: 3px solid rgba(0, 102, 255, .35); outline-offset: 2px; }
+.sb-card.dragging { opacity: .5; }
+.sb-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.sb-new { background: var(--info-bg); color: var(--info-ink); border-radius: 999px; padding: 2px 8px; font-size: 11px; font-weight: 700; }
+.sb-chat { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; background: #ffe9ef; color: #b3204a; border-radius: 999px; padding: 2px 8px; font-size: var(--fs-xs); font-weight: 800; }
+.sb-card h3 { margin: 0 0 8px; font-size: 16px; line-height: 1.3; font-family: var(--font-body); font-weight: 700; overflow-wrap: anywhere; }
+.sb-card.completada h3 { color: var(--muted); }
+.sb-meta { display: flex; align-items: center; gap: 6px; margin: 3px 0; font-size: var(--fs-sm); color: var(--muted); }
+.sb-meta.late { color: var(--danger); font-weight: 700; }
+.sb-prog { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.sb-bar { flex: 1; height: 8px; border-radius: 999px; background: #e3e8f2; overflow: hidden; }
+.sb-bar i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--brand-blue), var(--brand-violet)); transition: width .6s cubic-bezier(.2, .7, .2, 1); }
+.sb-prog b { font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.sb-btn {
+  display: flex; align-items: center; justify-content: center; gap: 7px; width: 100%; min-height: 46px; margin-top: 12px; border-radius: 10px;
+  border: 1.5px solid var(--brand-blue); background: #f0f5ff; color: var(--accent-ink); font: inherit; font-weight: 700; cursor: pointer; transition: background .15s, transform .1s;
+}
+.sb-btn:hover { background: #e0ebff; }
+.sb-btn:active { transform: translateY(1px); }
+.sb-btn.done { border-color: transparent; color: #fff; background: linear-gradient(95deg, var(--brand-blue), var(--brand-violet)); }
+.sb-btn.done:hover { filter: brightness(1.07); }
+.sb-btn:disabled { opacity: .6; cursor: wait; }
+.sb-empty { color: var(--muted); text-align: center; padding: 40px 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; }
+.sb-empty strong { display: block; color: var(--text); font-family: var(--font-display); font-size: var(--fs-lg); margin-bottom: 4px; }
+.sb-tabs { display: none; }
+
+/* Celular: una columna por pantalla, con pestañas. */
+@media (max-width: 760px) {
+  .sb-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 12px; position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 6px 0; }
+  .sb-tabs button { min-height: 46px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--panel); font: inherit; font-size: var(--fs-sm); font-weight: 700; color: var(--text); cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.15; }
+  .sb-tabs button span { font-size: var(--fs-xs); color: var(--muted); font-weight: 600; }
+  .sb-tabs button[aria-selected="true"] { background: #101a3a; border-color: #101a3a; color: #fff; }
+  .sb-tabs button[aria-selected="true"] span { color: #c9d4f5; }
+  .sb-cols { grid-template-columns: 1fr; }
+  .sb-col { display: none; background: none; border: 0; padding: 0; min-height: 0; }
+  .sb-col header { display: none; }
+  .sb-cols[data-activa="pendiente"] .sb-col.pendiente,
+  .sb-cols[data-activa="en_progreso"] .sb-col.en_progreso,
+  .sb-cols[data-activa="completada"] .sb-col.completada { display: block; }
+  .sb-btn { min-height: 52px; font-size: var(--fs-lg); }
+}
+
+/* ---------- Festejo ---------- */
+.sb-fiesta { position: fixed; inset: 0; z-index: 600; pointer-events: none; display: grid; place-items: center; overflow: hidden; }
+.sb-confeti { position: absolute; inset: 0; }
+.sb-confeti i { position: absolute; top: -20px; display: block; opacity: 0; animation: sb-cae linear forwards; }
+@keyframes sb-cae {
+  0% { transform: translate3d(0, 0, 0) rotate(0); opacity: 1; }
+  100% { transform: translate3d(var(--dx), 105vh, 0) rotate(var(--giro)); opacity: .9; }
+}
+.sb-sticker {
+  pointer-events: auto; cursor: pointer; border: 0; font: inherit; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center;
+  background: #fff; color: var(--text); border-radius: 26px; padding: 22px 30px 20px; max-width: min(86vw, 340px);
+  box-shadow: 0 0 0 5px #fff, 0 0 0 7px rgba(0, 51, 153, .16), 0 26px 50px -18px rgba(20, 30, 110, .55);
+  transform: rotate(-3deg); animation: sb-pop .55s cubic-bezier(.2, 1.4, .4, 1) both;
+}
+.sb-sticker strong { font-family: var(--font-display); font-size: 27px; line-height: 1.15; }
+.sb-sticker span { color: var(--muted); font-size: var(--fs-md); }
+.sb-fiesta.especial .sb-sticker strong { font-size: 30px; background: linear-gradient(95deg, var(--brand-navy), var(--brand-blue), var(--brand-violet)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.sb-sticker svg { animation: sb-giro 2.4s ease-in-out both; }
+@keyframes sb-pop { 0% { transform: scale(.3) rotate(-18deg); opacity: 0; } 100% { transform: scale(1) rotate(-3deg); opacity: 1; } }
+@keyframes sb-giro { 0% { transform: rotate(-30deg) scale(.7); } 35% { transform: rotate(10deg) scale(1.08); } 60%, 100% { transform: rotate(0) scale(1); } }
+.sb-fiesta.sale .sb-sticker { transition: opacity .2s, transform .2s; opacity: 0; transform: scale(.9) rotate(-3deg); }
+.sb-fiesta.sale .sb-confeti { transition: opacity .2s; opacity: 0; }
+.sb-fiesta.quieto .sb-sticker, .sb-fiesta.quieto .sb-sticker svg { animation: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sb-card, .sb-bar i, .sb-btn { transition: none !important; }
+  .sb-card:hover { transform: none; }
+  .sb-sticker, .sb-sticker svg, .sb-confeti i { animation: none !important; }
+}

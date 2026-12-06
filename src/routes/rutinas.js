@@ -1469,7 +1469,7 @@ function register(router) {
     }
     if (inst.responsible_type === 'staff') {
       const target = await db.get('SELECT * FROM users WHERE id = ?', [assigned_to]);
-      if (!target || target.role !== 'staff_operaciones') { res.json({ error: 'Elegí un Staff de Operaciones válido' }, 400); return; }
+      if (!target || !roles.isOpsStaff(target.role)) { res.json({ error: 'Elegí un Staff de Operaciones válido' }, 400); return; }
       // Ronda 10, punto 1: antes de crear/actualizar la tarea vinculada, hay
       // que confirmar que esta persona realmente va a poder verla en su
       // tablero (Operaciones + la sucursal de la rutina) — si no, se avisa

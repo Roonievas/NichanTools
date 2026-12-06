@@ -1,0 +1,407 @@
+// ---------------------------------------------------------------------
+// Módulo Proyección (docs/proyeccion/): rol Proyeccionista y tablas.
+//
+// Mismo criterio que schema_ronda21/22/23 y schema_concesiones: todo
+// aditivo e idempotente (corre en cada arranque), igual en SQLite y
+// Postgres, y la carga inicial de datos corre una sola vez
+// (schema_migrations). No se borra ninguna tabla, columna ni dato.
+//
+// Convenciones:
+//  - Prefijo proy_ en todas las tablas (el pedido sugiere nombres sin
+//    prefijo: salas, equipos, trailers…; se les antepone proy_ para que no
+//    choquen con nada y se reconozcan como del módulo, igual que conc_).
+//  - Fechas de negocio como texto AAAA-MM-DD (hora de Argentina).
+//  - Booleanos como INTEGER 0/1. Números con decimales: REAL en SQLite y
+//    DOUBLE PRECISION en Postgres.
+//  - Quién y cuándo en cada fila (created_*, y updated_* donde se edita).
+//  - Las tablas de datos referencian sucursales(id) SIN cascada: un
+//    complejo con datos de Proyección no se puede borrar por accidente.
+// ---------------------------------------------------------------------
+const db = require('./db');
+const roles = require('./roles');
+const { ddl } = require('./schema_ronda22');
+
+async function migrationApplied(name) {
+  return !!(await db.get('SELECT 1 FROM schema_migrations WHERE name = ?', [name]));
+}
+async function markMigrationApplied(name) {
+  await db.run('INSERT INTO schema_migrations (name) VALUES (?)', [name]);
+}
+
+// ---------------------------------------------------------------------
+// Rol "proyeccionista": hay que sumarlo al CHECK de users.role.
+// Postgres deja sacar y poner el CHECK. SQLite no: se reconstruye la tabla
+// a partir de SU definición actual (no de una lista de columnas escrita a
+// mano, que quedaría vieja con cada columna nueva), conservando ids, filas,
+// índices y disparadores.
+// ---------------------------------------------------------------------
+async function roleCheckAllowsProyeccionista(isPg) {
+  if (isPg) {
+    const row = await db.get(
+      `SELECT cc.check_clause AS def FROM information_schema.check_constraints cc
+       JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = cc.constraint_name
+       WHERE ccu.table_name = 'users' AND ccu.column_name = 'role'`
+    );
+    return !!(row && row.def && row.def.includes('proyeccionista'));
+  }
+  const row = await db.get(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'`);
+  return !!(row && row.sql && row.sql.includes("'proyeccionista'"));
+}
+
+// Devuelve la definición de users con el rol nuevo y otro nombre de tabla, o
+// null si no se reconoce la forma esperada (en ese caso no se toca nada).
+function rebuildUsersSql(sql) {
+  const renamed = sql.replace(/^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["'`[]?users["'`\]]?/i, 'CREATE TABLE users_proy_new');
+  if (renamed === sql) return null;
+  let hits = 0;
+  const out = renamed.replace(/(CHECK\s*\(\s*role\s+IN\s*\()([^)]*)(\))/i, (m, a, list, c) => { hits += 1; return `${a}${list.trim()},'proyeccionista'${c}`; });
+  return hits === 1 ? out : null;
+}
+
+async function migrateRoleProyeccionista(isPg) {
+  if (await roleCheckAllowsProyeccionista(isPg)) return;
+  if (isPg) {
+    await db.exec('ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check');
+    await db.exec(`ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN (${roles.ROLES.map((r) => `'${r}'`).join(',')}))`);
+    return;
+  }
+  const table = await db.get(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'`);
+  const newSql = table && table.sql ? rebuildUsersSql(table.sql) : null;
+  if (!newSql) throw new Error('Proyección: no se pudo leer la definición de la tabla users para sumar el rol proyeccionista');
+  const extras = await db.all(`SELECT sql FROM sqlite_master WHERE tbl_name = 'users' AND type IN ('index', 'trigger') AND sql IS NOT NULL`);
+  const before = await db.get('SELECT COUNT(*) AS n FROM users');
+  await db.exec('PRAGMA foreign_keys = OFF;');
+  try {
+    await db.exec('DROP TABLE IF EXISTS users_proy_new;');
+    await db.exec(`${newSql};`);
+    await db.exec('INSERT INTO users_proy_new SELECT * FROM users;');
+    const copied = await db.get('SELECT COUNT(*) AS n FROM users_proy_new');
+    if (Number(copied.n) !== Number(before.n)) {
+      await db.exec('DROP TABLE users_proy_new;');
+      throw new Error('Proyección: la copia de usuarios no coincide; no se cambió nada');
+    }
+    await db.exec('DROP TABLE users; ALTER TABLE users_proy_new RENAME TO users;');
+    for (const e of extras) await db.exec(`${e.sql};`);
+  } finally {
+    await db.exec('PRAGMA foreign_keys = ON;');
+  }
+}
+
+// ---------------------------------------------------------------------
+// Tablas
+// ---------------------------------------------------------------------
+async function createTables(isPg) {
+  const { idType, ts, now } = ddl(isPg);
+  const num = isPg ? 'DOUBLE PRECISION' : 'REAL';
+  const userRef = 'INTEGER REFERENCES users(id) ON DELETE SET NULL';
+  const sucRef = 'INTEGER NOT NULL REFERENCES sucursales(id)';
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS proy_complejos (
+      sucursal_id INTEGER PRIMARY KEY REFERENCES sucursales(id) ON DELETE CASCADE,
+      tamano TEXT NOT NULL DEFAULT 'chico' CHECK (tamano IN ('grande','chico')),
+      sigla TEXT,
+      umbral_lampara_h INTEGER NOT NULL DEFAULT 100,
+      limp_filtros_meses INTEGER NOT NULL DEFAULT 1,
+      limp_proyector_meses INTEGER NOT NULL DEFAULT 6,
+      updated_by ${userRef},
+      updated_at ${ts}
+    );
+
+    CREATE TABLE IF NOT EXISTS proy_salas (
+      id ${idType},
+      sucursal_id ${sucRef},
+      numero INTEGER NOT NULL,
+      nombre TEXT NOT NULL,
+      activa INTEGER NOT NULL DEFAULT 1,
+      created_by ${userRef},
+      created_at ${ts} DEFAULT ${now},
+      updated_by ${userRef},
+      updated_at ${ts}
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS proy_salas_suc_num_uidx ON proy_salas(sucursal_id, numero);
+
+    CREATE TABLE IF NOT EXISTS proy_equipos (
+      id ${idType},
+      sucursal_id ${sucRef},
+      sala_id INTEGER REFERENCES proy_salas(id),
+      proyector_modelo TEXT,
+      lente TEXT,
+      conversor TEXT,
+      es_3d INTEGER,
+      servidor_modelo TEXT,
+      servidor_serie TEXT,
+      software TEXT,
+      pantalla_m ${num},
+      procesador TEXT,
+      potencias TEXT,
+      potencias_watts TEXT,
+      parlantes TEXT,
+      parlantes_cantidad TEXT,
+      lampara_tipo TEXT,
+      lampara_vida_util_h ${num},
+      activo INTEGER NOT NULL DEFAULT 1,
+      created_by ${userRef},
+      created_at ${ts} DEFAULT ${now},
+      updated_by ${userRef},
+      updated_at ${ts}
+    );
+    CREATE INDEX IF NOT EXISTS proy_equipos_suc_idx ON proy_equipos(sucursal_id, sala_id);
+
+    CREATE TABLE IF NOT EXISTS proy_equipo_historial (
+      id ${idType},
+      equipo_id INTEGER NOT NULL REFERENCES proy_equipos(id) ON DELETE CASCADE,
+      tipo TEXT NOT NULL,
+      detalle TEXT,
+      fecha TEXT NOT NULL,
+      created_by ${userRef},
+      created_at ${ts} DEFAULT ${now}
+    );
+    CREATE INDEX IF NOT EXISTS proy_equipo_historial_idx ON proy_equipo_historial(equipo_id, fecha);
+
+    CREATE TABLE IF NOT EXISTS proy_trailers (
+      id ${idType},
+      dcp TEXT NOT NULL,
+      dcp_norm TEXT NOT NULL,
+      titulo TEXT NOT NULL,
+      titulo_norm TEXT NOT NULL,
+      busqueda TEXT NOT NULL,
+      duracion_seg INTEGER,
+      tipo TEXT,
+      imagen TEXT,
+      dimension TEXT,
+      idioma TEXT,
+      subtitulo TEXT,
+      version TEXT,
+      audio TEXT,
+      resolucion TEXT,
+      created_by ${userRef},
+      created_at ${ts} DEFAULT ${now},
+      updated_by ${userRef},
+      updated_at ${ts}
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS proy_trailers_dcp_uidx ON proy_trailers(dcp_norm);
+    CREATE INDEX IF NOT EXISTS proy_trailers_titulo_idx ON proy_trailers(titulo_norm);
+
+    CREATE TABLE IF NOT EXISTS proy_discos (
+      id ${idType},
+      sucursal_id ${sucRef},
+      codigo TEXT NOT NULL,
+      fecha_ingreso TEXT NOT NULL,
+      recibido_por TEXT,
+      distribuidora TEXT,
+      descripcion TEXT,
+      created_by ${userRef},
+      created_at ${ts} DEFAULT ${now},
+      updated_by ${userRef},
+      updated_at ${ts}
+    );
+    CREATE INDEX IF NOT EXISTS proy_discos_suc_fecha_idx ON proy_discos(sucursal_id, fecha_ingreso);
+
+    CREATE TABLE IF NOT EXISTS proy_trailer_sucursales (
+      trailer_id INTEGER NOT NULL REFERENCES proy_trailers(id) ON DELETE CASCADE,
+      sucursal_id ${sucRef},
+      disco_id INTEGER REFERENCES proy_discos(id) ON DELETE SET NULL,
+      fecha TEXT NOT NULL,
+      created_by ${userRef},
+      created_at ${ts} DEFAULT ${now},
+      PRIMARY KEY (trailer_id, sucursal_id)
+    );
+    CREATE INDEX IF NOT EXISTS proy_trailer_suc_fecha_idx ON proy_trailer_sucursales(sucursal_id, fecha);
+
+    CREATE TABLE IF NOT EXISTS proy_disco_trailers (
+      id ${idType},
+      disco_id INTEGER NOT NULL REFERENCES proy_discos(id) ON DELETE CASCADE,
+      orden INTEGER NOT NULL DEFAULT 0,
+      dcp TEXT NOT NULL,
+      dcp_norm TEXT NOT NULL,
+      titulo TEXT,
+      duracion_seg INTEGER,
+      estado TEXT NOT NULL DEFAULT 'pendiente' CHECK (estado IN ('pendiente','si','no')),
+      donde TEXT,
+      motivo TEXT,
+      trailer_id INTEGER REFERENCES proy_trailers(id) ON DELETE SET NULL,
+      updated_by ${userRef},
+      updated_at ${ts}
+    );
+    CREATE INDEX IF NOT EXISTS proy_disco_trailers_idx ON proy_disco_trailers(disco_id, orden);
+    CREATE INDEX IF NOT EXISTS proy_disco_trailers_dcp_idx ON proy_disco_trailers(dcp_norm);
+
+    CREATE TABLE IF NOT EXISTS proy_publicidades (
+      id ${idType},
+      nombre TEXT NOT NULL,
+      nombre_norm TEXT NOT NULL,
+      anunciante TEXT,
+      duracion_seg INTEGER,
+      desde TEXT NOT NULL,
+      hasta TEXT NOT NULL,
+      dcp TEXT,
+      observaciones TEXT,
+      created_by ${userRef},
+      created_at ${ts} DEFAULT ${now},
+      updated_by ${userRef},
+      updated_at ${ts}
+    );
+    CREATE INDEX IF NOT EXISTS proy_publicidades_hasta_idx ON proy_publicidades(hasta);
+
+    CREATE TABLE IF NOT EXISTS proy_publicidad_sucursales (
+      publicidad_id INTEGER NOT NULL REFERENCES proy_publicidades(id) ON DELETE CASCADE,
+      sucursal_id ${sucRef},
+      salas TEXT,
+      retirada_fecha TEXT,
+      retirada_por ${userRef},
+      retirada_en ${ts},
+      PRIMARY KEY (publicidad_id, sucursal_id)
+    );
+    CREATE INDEX IF NOT EXISTS proy_publicidad_suc_idx ON proy_publicidad_sucursales(sucursal_id);
+
+    CREATE TABLE IF NOT EXISTS proy_publicidad_historial (
+      id ${idType},
+      publicidad_id INTEGER NOT NULL REFERENCES proy_publicidades(id) ON DELETE CASCADE,
+      detalle TEXT NOT NULL,
+      created_by ${userRef},
+      created_at ${ts} DEFAULT ${now}
+    );
+    CREATE INDEX IF NOT EXISTS proy_publicidad_historial_idx ON proy_publicidad_historial(publicidad_id);
+
+    CREATE TABLE IF NOT EXISTS proy_servidores (
+      id ${idType},
+      sucursal_id ${sucRef},
+      tipo TEXT NOT NULL CHECK (tipo IN ('tms','sala')),
+      sala_id INTEGER REFERENCES proy_salas(id),
+      capacidad_gb ${num},
+      libre_gb ${num},
+      libre_por ${userRef},
+      libre_en ${ts},
+      created_at ${ts} DEFAULT ${now}
+    );
+    CREATE INDEX IF NOT EXISTS proy_servidores_suc_idx ON proy_servidores(sucursal_id);
+
+    CREATE TABLE IF NOT EXISTS proy_servidor_contenidos (
+      id ${idType},
+      servidor_id INTEGER NOT NULL REFERENCES proy_servidores(id) ON DELETE CASCADE,
+      sucursal_id ${sucRef},
+      dcp TEXT NOT NULL,
+      tamano_gb ${num},
+      tipo TEXT NOT NULL DEFAULT 'pelicula' CHECK (tipo IN ('pelicula','trailer','publicidad')),
+      nota TEXT,
+      estado TEXT NOT NULL DEFAULT 'activo' CHECK (estado IN ('activo','autorizado','borrado')),
+      autorizado_por ${userRef},
+      autorizado_en ${ts},
+      borrado_por ${userRef},
+      borrado_en ${ts},
+      created_by ${userRef},
+      created_at ${ts} DEFAULT ${now},
+      updated_by ${userRef},
+      updated_at ${ts}
+    );
+    CREATE INDEX IF NOT EXISTS proy_servidor_contenidos_idx ON proy_servidor_contenidos(servidor_id, estado);
+    CREATE INDEX IF NOT EXISTS proy_servidor_contenidos_suc_idx ON proy_servidor_contenidos(sucursal_id, estado);
+
+    CREATE TABLE IF NOT EXISTS proy_lampara_cambios (
+      id ${idType},
+      equipo_id INTEGER NOT NULL REFERENCES proy_equipos(id) ON DELETE CASCADE,
+      sucursal_id ${sucRef},
+      fecha TEXT NOT NULL,
+      potencia TEXT,
+      vida_util_h ${num},
+      horas_iniciales ${num} NOT NULL DEFAULT 0,
+      created_by ${userRef},
+      created_at ${ts} DEFAULT ${now}
+    );
+    CREATE INDEX IF NOT EXISTS proy_lampara_cambios_idx ON proy_lampara_cambios(equipo_id, fecha);
+
+    CREATE TABLE IF NOT EXISTS proy_lampara_controles (
+      id ${idType},
+      equipo_id INTEGER NOT NULL REFERENCES proy_equipos(id) ON DELETE CASCADE,
+      sucursal_id ${sucRef},
+      fecha TEXT NOT NULL,
+      horas ${num} NOT NULL,
+      cambio_id INTEGER REFERENCES proy_lampara_cambios(id) ON DELETE SET NULL,
+      created_by ${userRef},
+      created_at ${ts} DEFAULT ${now},
+      updated_by ${userRef},
+      updated_at ${ts}
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS proy_lampara_controles_uidx ON proy_lampara_controles(equipo_id, fecha);
+    CREATE INDEX IF NOT EXISTS proy_lampara_controles_suc_idx ON proy_lampara_controles(sucursal_id, fecha);
+
+    CREATE TABLE IF NOT EXISTS proy_limpiezas (
+      id ${idType},
+      equipo_id INTEGER NOT NULL REFERENCES proy_equipos(id) ON DELETE CASCADE,
+      sucursal_id ${sucRef},
+      sala_id INTEGER REFERENCES proy_salas(id),
+      proyector INTEGER NOT NULL DEFAULT 0,
+      filtros INTEGER NOT NULL DEFAULT 0,
+      fecha TEXT NOT NULL,
+      hecho_por TEXT,
+      foto_data_url TEXT,
+      observaciones TEXT,
+      created_by ${userRef},
+      created_at ${ts} DEFAULT ${now}
+    );
+    CREATE INDEX IF NOT EXISTS proy_limpiezas_idx ON proy_limpiezas(equipo_id, fecha);
+    CREATE INDEX IF NOT EXISTS proy_limpiezas_suc_idx ON proy_limpiezas(sucursal_id, fecha);
+
+    CREATE TABLE IF NOT EXISTS proy_config (
+      clave TEXT PRIMARY KEY,
+      valor TEXT,
+      updated_by ${userRef},
+      updated_at ${ts}
+    );
+
+    CREATE TABLE IF NOT EXISTS proy_avisos (
+      clave TEXT PRIMARY KEY,
+      sucursal_id INTEGER REFERENCES sucursales(id) ON DELETE CASCADE,
+      notification_id INTEGER,
+      created_at ${ts} DEFAULT ${now}
+    );
+  `);
+}
+
+// ---------------------------------------------------------------------
+// Carga inicial (una sola vez): tamaño de cada complejo y sus salas.
+// Ruta 20 y Alto Verde: 7 salas (grandes). 60 Cuadras, Alta Gracia y
+// Salsipuedes: 2 salas (chicos). Si una sucursal no está en esta lista no
+// se le inventa nada: queda sin salas hasta que se carguen desde la app.
+// Frecuencias por defecto: filtros 1 vez al mes en todos; proyector cada 3
+// meses en los grandes y cada 6 en los chicos.
+// ---------------------------------------------------------------------
+const COMPLEJOS_INICIALES = [
+  { nombre: 'ruta 20', tamano: 'grande', salas: 7, sigla: 'R20' },
+  { nombre: 'alto verde', tamano: 'grande', salas: 7, sigla: 'AV' },
+  { nombre: '60 cuadras', tamano: 'chico', salas: 2, sigla: '60C' },
+  { nombre: 'alta gracia', tamano: 'chico', salas: 2, sigla: 'AG' },
+  { nombre: 'salsipuedes', tamano: 'chico', salas: 2, sigla: 'SALSI' },
+];
+
+async function seedComplejosYSalas() {
+  // Una marca por sucursal (no una sola global): así una sucursal de la lista
+  // que se cree más adelante también recibe sus salas, una única vez.
+  const sucursales = await db.all('SELECT id, name FROM sucursales WHERE is_system = 0');
+  for (const s of sucursales) {
+    const def = COMPLEJOS_INICIALES.find((c) => c.nombre === String(s.name).trim().toLowerCase());
+    if (!def) continue;
+    const MIGRATION = `proy_complejo_seed_v1:${s.id}`;
+    if (await migrationApplied(MIGRATION)) continue;
+    const existing = await db.get('SELECT 1 FROM proy_complejos WHERE sucursal_id = ?', [s.id]);
+    if (!existing) {
+      await db.run(
+        'INSERT INTO proy_complejos (sucursal_id, tamano, sigla, umbral_lampara_h, limp_filtros_meses, limp_proyector_meses) VALUES (?, ?, ?, 100, 1, ?)',
+        [s.id, def.tamano, def.sigla, def.tamano === 'grande' ? 3 : 6]
+      );
+    }
+    for (let n = 1; n <= def.salas; n += 1) {
+      const sala = await db.get('SELECT 1 FROM proy_salas WHERE sucursal_id = ? AND numero = ?', [s.id, n]);
+      if (!sala) await db.run('INSERT INTO proy_salas (sucursal_id, numero, nombre) VALUES (?, ?, ?)', [s.id, n, `Sala ${n}`]);
+    }
+    await markMigrationApplied(MIGRATION);
+  }
+}
+
+async function run(isPg) {
+  await migrateRoleProyeccionista(isPg);
+  await createTables(isPg);
+  await seedComplejosYSalas();
+}
+
+module.exports = { run, rebuildUsersSql, COMPLEJOS_INICIALES };

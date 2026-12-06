@@ -34,6 +34,8 @@ const TYPES = {
   staff: {
     key: 'staff',
     personRole: 'staff_operaciones',
+    // Módulo Proyección, punto 1: el Proyeccionista entra al ranking de staff.
+    roleSql: "'staff_operaciones','proyeccionista'",
     label: 'Staff',
     view: roles.RANKING_VIEW_ROLES,
     manage: roles.RANKING_MANAGE_ROLES,
@@ -43,6 +45,7 @@ const TYPES = {
   supervisores: {
     key: 'supervisores',
     personRole: 'supervisor',
+    roleSql: "'supervisor'",
     label: 'Supervisores',
     view: [...roles.RANKING_SUP_MANAGE_ROLES, ...roles.RANKING_SUP_SELF_ROLES],
     manage: roles.RANKING_SUP_MANAGE_ROLES,
@@ -135,15 +138,15 @@ async function rankedPeopleInScope(sucursalId, type) {
     return db.all(
       `SELECT DISTINCT u.id, u.name FROM users u
        JOIN user_sucursales us ON us.user_id = u.id
-       WHERE u.role = ? AND u.active = 1 ORDER BY u.name`,
-      [type.personRole]
+       WHERE u.role IN (${type.roleSql}) AND u.active = 1 ORDER BY u.name`,
+      []
     );
   }
   return db.all(
     `SELECT DISTINCT u.id, u.name FROM users u
      JOIN user_sucursales us ON us.user_id = u.id
-     WHERE u.role = ? AND u.active = 1 AND us.sucursal_id = ? ORDER BY u.name`,
-    [type.personRole, sucursalId]
+     WHERE u.role IN (${type.roleSql}) AND u.active = 1 AND us.sucursal_id = ? ORDER BY u.name`,
+    [sucursalId]
   );
 }
 
@@ -151,15 +154,15 @@ async function rankedPeopleInScope(sucursalId, type) {
 // cualquiera de sus sucursales?
 async function isPersonInScope(user, targetId, type) {
   if (roles.isSucursalUnrestricted(user.role)) {
-    const row = await db.get('SELECT id FROM users WHERE id = ? AND role = ? AND active = 1', [targetId, type.personRole]);
+    const row = await db.get(`SELECT id FROM users WHERE id = ? AND role IN (${type.roleSql}) AND active = 1`, [targetId]);
     return !!row;
   }
   const accessible = await userSucursalIds(user.id);
   if (accessible.length === 0) return false;
   const row = await db.get(
     `SELECT DISTINCT u.id FROM users u JOIN user_sucursales us ON us.user_id = u.id
-     WHERE u.id = ? AND u.role = ? AND u.active = 1 AND us.sucursal_id IN (${accessible.map(() => '?').join(',')})`,
-    [targetId, type.personRole, ...accessible]
+     WHERE u.id = ? AND u.role IN (${type.roleSql}) AND u.active = 1 AND us.sucursal_id IN (${accessible.map(() => '?').join(',')})`,
+    [targetId, ...accessible]
   );
   return !!row;
 }
@@ -192,7 +195,7 @@ async function getInitialPoints(type) {
 // Congela el valor inicial del mes en curso para todas las personas de este
 // ranking, la primera vez que alguien lo mira o lo toca ese mes.
 async function ensureCurrentMonthRows(month, type) {
-  const people = await db.all('SELECT id FROM users WHERE role = ? AND active = 1', [type.personRole]);
+  const people = await db.all(`SELECT id FROM users WHERE role IN (${type.roleSql}) AND active = 1`);
   if (people.length === 0) return;
   const initial = await getInitialPoints(type);
   for (const u of people) {

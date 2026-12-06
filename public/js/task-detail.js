@@ -78,7 +78,7 @@ const TaskDetail = (() => {
     function delegateCandidates() {
       if (task.is_personal || !peopleCache) return [];
       const unrestricted = isAdmin(currentUser.role) || isOpsUnrestricted(currentUser.role);
-      return peopleCache.filter((p) => p.active && p.role === 'staff_operaciones'
+      return peopleCache.filter((p) => p.active && isOpsStaff(p.role)
         && (unrestricted || (p.areas.some((a) => a.id === task.area_id) && p.sucursales.some((s) => s.id === task.sucursal_id))));
     }
     // Sección 11: por-subtarea — si tiene su propio responsable delegado
@@ -638,7 +638,7 @@ const TaskDetail = (() => {
       // Gerencia/Admin. Mismo criterio que ahora valida el backend
       // (findRestrictedAssignee en tasks.js).
       const assignablePeople = currentUser.role === 'supervisor'
-        ? peopleCache.filter((p) => p.role === 'staff_operaciones')
+        ? peopleCache.filter((p) => isOpsStaff(p.role))
         : peopleCache;
       const assigneesMs = task.is_personal ? null : renderMultiSelect(
         backdrop.querySelector('#editAssigneesWrap'),

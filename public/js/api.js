@@ -973,8 +973,18 @@ function navDefinition() {
       { label: 'Métricas', href: '/objetivos.html?vista=metricas', roles: OBJ_TENDENCIA_ROLES },
       { label: 'Ranking', href: '/ranking.html', roles: RANKING_VIEW_ROLES },
     ] },
-    // Ronda 23, punto 6: sección nueva, por ahora solo la estructura.
-    { label: 'Proyección', icon: 'projector', href: '/proyeccion.html', roles: PROYECCION_ROLES },
+    // Módulo Proyección (docs/proyeccion/): una página con sus vistas según
+    // ?vista= (mismo mecanismo que Concesiones).
+    { label: 'Proyección', icon: 'projector', children: [
+      { label: 'Inicio', href: '/proyeccion.html', roles: PROYECCION_ROLES },
+      { label: 'Equipos', href: '/proyeccion.html?vista=equipos', roles: PROYECCION_ROLES },
+      { label: 'Trailers', href: '/proyeccion.html?vista=trailers', roles: PROYECCION_ROLES },
+      { label: 'Publicidades', href: '/proyeccion.html?vista=publicidades', roles: PROYECCION_ROLES },
+      { label: 'Trailers por disco', href: '/proyeccion.html?vista=discos', roles: PROYECCION_ROLES },
+      { label: 'Servidores', href: '/proyeccion.html?vista=servidores', roles: PROYECCION_ROLES },
+      { label: 'Lámparas', href: '/proyeccion.html?vista=lamparas', roles: PROYECCION_ROLES },
+      { label: 'Limpieza', href: '/proyeccion.html?vista=limpieza', roles: PROYECCION_ROLES },
+    ] },
     { label: 'Mantenimiento', icon: 'maint', children: [
       { label: 'Tareas', href: '/mantenimiento.html', roles: MAINT_NAV_ROLES },
       { label: 'Evaluaciones', href: '/mantenimiento.html?vista=evaluaciones', roles: MAINT_MANAGE_ROLES },
@@ -995,7 +1005,7 @@ function navDefinition() {
     ] },
     { label: 'Calendario', icon: 'cal', href: '/calendario.html', roles: CALENDAR_VIEW_ROLES },
     { label: 'Notificaciones', icon: 'bell', href: '/notificaciones.html', roles: ROLES, badge: true },
-    { label: 'Reportes', icon: 'chart', href: '/reportes.html', roles: REPORTS_NAV_ROLES },
+    { label: 'Reportes', icon: 'chart', href: '/reportes.html', roles: REPORTS_PAGE_ROLES },
     { label: 'Procedimientos y manuales', icon: 'doc', href: '/procedimientos.html', roles: PROC_VIEW_ROLES },
     { label: 'Administración', icon: 'gear', href: '/admin.html', roles: ADMIN_NAV_ROLES },
   ];

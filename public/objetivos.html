@@ -36,7 +36,7 @@
       </div>
       <div class="filter-bar pill-controlled" id="filterBar">
         <div class="field"><label for="fRole">Rol</label>
-          <select id="fRole"><option value="">Todos</option><option value="gerente_operaciones">Gerente de Operaciones</option><option value="supervisor">Supervisor</option><option value="staff_operaciones">Staff de Operaciones</option></select>
+          <select id="fRole"><option value="">Todos</option><option value="gerente_operaciones">Gerente de Operaciones</option><option value="supervisor">Supervisor</option><option value="staff_operaciones">Staff de Operaciones</option><option value="proyeccionista">Proyeccionista</option></select>
         </div>
         <div class="field"><label for="fUser">Persona</label><select id="fUser"><option value="">Todas</option></select></div>
         <div class="field"><label for="fStatus">Estado</label>
@@ -128,8 +128,8 @@
       if (OBJ_ASSIGN_TO_SUPERVISOR_ROLES.includes(currentUser.role)) targets = targets.concat(allUsers.filter((u) => u.role === 'supervisor' && u.active));
       if (OBJ_ASSIGN_TO_STAFF_ROLES.includes(currentUser.role)) {
         targets = targets.concat(currentUser.role === 'supervisor'
-          ? allUsers.filter((u) => u.role === 'staff_operaciones' && u.active && u.areas.some((a) => currentUser.areas && currentUser.areas.some((ca) => ca.id === a.id)))
-          : allUsers.filter((u) => u.role === 'staff_operaciones' && u.active));
+          ? allUsers.filter((u) => isOpsStaff(u.role) && u.active && u.areas.some((a) => currentUser.areas && currentUser.areas.some((ca) => ca.id === a.id)))
+          : allUsers.filter((u) => isOpsStaff(u.role) && u.active));
       }
       return targets;
     }
@@ -469,7 +469,7 @@
       const canEditDeleteObjective = currentUser.role === 'admin_general' || obj.assigned_by === currentUser.id;
       const isAssignee = (obj.assignees || []).some((a) => a.id === currentUser.id);
       const canChangeStatus = isAssigner || isAssignee;
-      const canReview = isAssigner || (currentUser.role === 'gerente_operaciones' && (obj.assignees || []).some((a) => a.role === 'supervisor' || a.role === 'staff_operaciones'));
+      const canReview = isAssigner || (currentUser.role === 'gerente_operaciones' && (obj.assignees || []).some((a) => a.role === 'supervisor' || isOpsStaff(a.role)));
       const todayStr = todayStrArgentinaClient();
       const isEvaluable = obj.status === 'finalizado' || (!!obj.end_date && obj.end_date < todayStr);
       const isPercap = obj.obj_type === 'promedio_diario';
@@ -681,7 +681,7 @@
       }
 
       function followupSectionHtml() {
-        const staff = currentUser.role === 'staff_operaciones';
+        const staff = isOpsStaff(currentUser.role);
         return `
         <div class="drawer-section">
           <h3>Seguimiento diario</h3>
@@ -884,7 +884,7 @@
             // guardaba como si no hubiera foto).
             if (draft.photoPromise) { add.textContent = 'Procesando foto…'; await draft.photoPromise; add.textContent = 'Guardando…'; }
             if (draft.photoError) { err.textContent = draft.photoError; return; }
-            const photoRequired = currentUser.role !== 'staff_operaciones';
+            const photoRequired = !isOpsStaff(currentUser.role);
             if (photoRequired && !draft.photo) { err.textContent = 'La foto de evidencia es obligatoria. Tocá "Sacar foto" o "Elegir de la galería".'; return; }
             let value;
             if (obj.obj_type === 'numeric') {

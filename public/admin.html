@@ -277,7 +277,7 @@ const AUDIT_PAGE_SIZE = 25;
   renderTopbar(user, '/admin.html');
 
   const manageableRoles = isFullAdmin ? ROLES : GERENTE_MANAGEABLE_ROLES;
-  const roleOrder = ['admin_general', 'directora_operaciones', 'gerente_mantenimiento', 'gerente_operaciones', 'supervisor', 'staff_operaciones', 'staff_mantenimiento'];
+  const roleOrder = ['admin_general', 'directora_operaciones', 'gerente_mantenimiento', 'gerente_operaciones', 'supervisor', 'staff_operaciones', 'proyeccionista', 'staff_mantenimiento'];
   const roleOptionsHtml = roleOrder.filter((r) => manageableRoles.includes(r)).map((r) => `<option value="${r}">${escapeHtml(ROLE_LABEL[r])}</option>`).join('');
   document.getElementById('newUserRole').innerHTML = roleOptionsHtml;
   document.getElementById('editUserRole').innerHTML = roleOptionsHtml;

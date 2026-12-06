@@ -193,7 +193,7 @@ function register(router) {
       res.json(reports);
       return;
     }
-    if (user.role === 'staff_operaciones') { res.json([]); return; }
+    if (roles.isOpsStaff(user.role)) { res.json([]); return; }
 
     const clauses = [];
     const params = [];

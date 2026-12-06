@@ -141,7 +141,7 @@ async function userHasSucursalAccess(userId, sucursalId) {
 async function validateSubtaskDelegate(delegator, assignedTo, task) {
   if (!assignedTo) return null; // des-delegar (null) siempre es válido
   const target = await db.get('SELECT * FROM users WHERE id = ? AND active = 1', [assignedTo]);
-  if (!target || target.role !== 'staff_operaciones') return 'Elegí un Staff de Operaciones válido';
+  if (!target || !roles.isOpsStaff(target.role)) return 'Elegí un Staff de Operaciones válido';
   // Ronda 15, punto 1: área y sucursal se chequean por separado — Gerente de
   // Operaciones sigue sin restricción de ÁREA, pero ahora SÍ de sucursal.
   if (!roles.isAdmin(delegator.role) && !roles.isOpsUnrestricted(delegator.role)) {
@@ -165,7 +165,7 @@ async function validateFullTaskDelegate(delegator, assigneeIds, task) {
   if (ids.length === 0) return 'Elegí a quién le delegás la tarea';
   for (const uid of ids) {
     const target = await db.get('SELECT * FROM users WHERE id = ? AND active = 1', [uid]);
-    if (!target || target.role !== 'staff_operaciones') return 'Solo podés delegar la tarea completa a un Staff de Operaciones';
+    if (!target || !roles.isOpsStaff(target.role)) return 'Solo podés delegar la tarea completa a un Staff de Operaciones';
     const okArea = await userHasAreaAccess(uid, task.area_id);
     const okSucursal = await userHasSucursalAccess(uid, task.sucursal_id);
     if (!okArea || !okSucursal) return 'Ese Staff no pertenece a tu área o sucursal';

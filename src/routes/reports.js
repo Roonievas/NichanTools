@@ -4,6 +4,7 @@ const roles = require('../roles');
 const { buildXlsxBuffer } = require('../xlsx-writer');
 const audit = require('../audit');
 const controlesReports = require('../controles_reports');
+const proyReports = require('../proyeccion/reportes');
 
 // ---------------------------------------------------------------------
 // Reportes: 4 paneles (Tablero de Operaciones, Mi Tablero, Tablero de
@@ -174,7 +175,7 @@ async function fetchMantenimientoRows(user, { from, to, statuses }) {
   const params = [];
   if (user.role === 'staff_mantenimiento') {
     clauses.push('m.assigned_to = ?'); params.push(user.id);
-  } else if (user.role === 'staff_operaciones') {
+  } else if (roles.isOpsStaff(user.role)) {
     return [];
   } else if (roles.MAINT_SCOPED_VIEW_ROLES.includes(user.role)) {
     const allowed = await userSucursalIds(user.id);
@@ -288,7 +289,7 @@ async function fetchObjetivosSheets(user, { from, to, statuses }) {
           SELECT 1 FROM personal_objective_assignees poa
           JOIN users u ON u.id = poa.user_id
           JOIN user_sucursales us ON us.user_id = u.id
-          WHERE poa.objective_id = po.id AND u.role IN ('supervisor', 'staff_operaciones')
+          WHERE poa.objective_id = po.id AND u.role IN ('supervisor', 'staff_operaciones', 'proyeccionista')
             AND us.sucursal_id IN (${gerenteSucursales.map(() => '?').join(',')})
         ) OR po.assigned_by = ?)`);
         objParams.push(...gerenteSucursales, user.id);
@@ -406,11 +407,11 @@ async function fetchObjetivosSheets(user, { from, to, statuses }) {
 
   // Hoja 4: evaluaciones de Staff (Supervisor -> Staff de Operaciones).
   let staffEvalRows = [['ID', 'Staff', 'Evaluado por', 'Período', 'Puntaje', 'Notas']];
-  if (canSeeAll || user.role === 'supervisor' || user.role === 'staff_operaciones') {
+  if (canSeeAll || user.role === 'supervisor' || roles.isOpsStaff(user.role)) {
     const clauses = [];
     const params = [];
     if (user.role === 'supervisor') { clauses.push('se.evaluated_by = ?'); params.push(user.id); }
-    if (user.role === 'staff_operaciones') { clauses.push('se.staff_id = ?'); params.push(user.id); }
+    if (roles.isOpsStaff(user.role)) { clauses.push('se.staff_id = ?'); params.push(user.id); }
     if (isGerenteOps) {
       if (gerenteSucursales.length === 0) {
         clauses.push('1 = 0');
@@ -478,6 +479,17 @@ const MODULES = {
   // la pestaña, con los mismos roles de siempre: Supervisor, Gerente,
   // Admin y Directora. Staff no entra.
   ranking: { custom: true, roles: roles.RANKING_MANAGE_ROLES, label: 'Ranking' },
+  // Proyección R2, punto 1: un reporte por área (src/proyeccion/reportes.js).
+  // Mismo alcance que la sección Proyección: Dirección y Administración,
+  // todos los complejos; Gerente, Supervisor y Proyeccionista, los suyos.
+  // El Staff de Operaciones no entra.
+  proy_equipos: { multi: proyReports.equipos, roles: roles.PROY_VIEW_ROLES, label: 'Proyección: equipos' },
+  proy_trailers: { multi: proyReports.trailers, roles: roles.PROY_VIEW_ROLES, label: 'Proyección: trailers' },
+  proy_publicidades: { multi: proyReports.publicidades, roles: roles.PROY_VIEW_ROLES, label: 'Proyección: publicidades' },
+  proy_discos: { multi: proyReports.discos, roles: roles.PROY_VIEW_ROLES, label: 'Proyección: trailers por disco' },
+  proy_servidores: { multi: proyReports.servidores, roles: roles.PROY_VIEW_ROLES, label: 'Proyección: contenido de servidores' },
+  proy_lamparas: { multi: proyReports.lamparas, roles: roles.PROY_VIEW_ROLES, label: 'Proyección: horas de lámparas' },
+  proy_limpieza: { multi: proyReports.limpieza, roles: roles.PROY_VIEW_ROLES, label: 'Proyección: limpieza' },
 };
 
 function readFilters(req) {
@@ -490,12 +502,17 @@ function readFilters(req) {
     numero: req.query.numero ? String(req.query.numero).slice(0, 60) : null,
     codigo: req.query.codigo ? String(req.query.codigo).slice(0, 60) : null,
     maquina: req.query.maquina ? String(req.query.maquina).slice(0, 80) : null,
+    q: req.query.q ? String(req.query.q).slice(0, 80) : null,
   };
 }
 
 // Qué reportes puede pedir este rol (para armar las pestañas).
+// Proyección R2: el Proyeccionista entra a Reportes solo por los reportes de
+// Proyección. A los roles que no tenían Reportes (REPORTS_NAV_ROLES) no se
+// les ofrecen los reportes sin lista de roles propia.
 function modulesForRole(role) {
-  return Object.entries(MODULES).filter(([, m]) => !m.roles || m.roles.includes(role)).map(([k]) => k);
+  const teniaReportes = roles.REPORTS_NAV_ROLES.includes(role);
+  return Object.entries(MODULES).filter(([, m]) => (m.roles ? m.roles.includes(role) : teniaReportes)).map(([k]) => k);
 }
 
 function register(router) {

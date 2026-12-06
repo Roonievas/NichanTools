@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Tableros · Cine Gestión</title>
 <link rel="stylesheet" href="/css/style.css" />
+<link rel="stylesheet" href="/css/board-staff.css" />
 </head>
 <body>
 <div class="topbar" id="topbar"></div>
@@ -85,6 +86,8 @@
     <button class="staff-toggle" id="staffToggleBtn">▸ Ver tareas asignadas al Staff</button>
     <div class="board" id="staffBoard" style="display:none;"></div>
   </div>
+  <!-- Proyección, punto 10: vista del Staff (tarjetas en tres columnas). -->
+  <div id="staffKanban" style="display:none;"></div>
   <div class="card-panel" id="listViewWrap" style="display:none;">
     <div class="table-scroll">
       <table class="list-table">
@@ -118,6 +121,7 @@
 <script src="/js/ui-kit.js"></script>
 <script src="/js/task-detail.js"></script>
 <script src="/js/task-form.js"></script>
+<script src="/js/board-staff.js"></script>
 <script>
 let currentUser = null;
 let currentSucursalId = null;
@@ -150,12 +154,20 @@ let currentView = 'board';
   if (isStaffRole(currentUser.role)) {
     // Staff de Operaciones: solo puede ver sus propias tareas (el backend ya
     // las filtra), en modo Lista únicamente, y no puede crear tareas nuevas.
-    currentView = 'list';
+    // Proyección, punto 10: el Staff ya no ve la lista sino sus tareas en
+    // tarjetas de tres columnas (Pendiente, En progreso, Completada). Son
+    // las mismas tareas y los mismos permisos; solo cambia cómo se ven.
+    currentView = 'staff';
     document.getElementById('newTaskBtn').style.display = 'none';
     document.getElementById('viewBoardBtn').style.display = 'none';
-    document.getElementById('viewListBtn').classList.add('active');
+    document.getElementById('viewListBtn').style.display = 'none';
     document.getElementById('board').style.display = 'none';
-    document.getElementById('listViewWrap').style.display = 'block';
+    document.getElementById('listViewWrap').style.display = 'none';
+    document.getElementById('staffKanban').style.display = 'block';
+    // "Ocultar completadas" no aplica: la columna Completada muestra las de
+    // la última semana (las anteriores siguen en el archivo de abajo).
+    const hideLabel = document.querySelector('.hide-completed-label');
+    if (hideLabel) hideLabel.style.display = 'none';
   }
 
   sucursales = await Api.sucursales();
@@ -389,6 +401,15 @@ function matchesFilters(t) {
 }
 
 function renderCurrentView() {
+  if (currentView === 'staff') {
+    // El filtro "Ocultar completadas" no cuenta acá (ver arriba).
+    const hide = document.getElementById('hideCompleted');
+    const prev = hide.checked; hide.checked = false;
+    const propias = tasks.filter(matchesFilters);
+    hide.checked = prev;
+    StaffBoard.render(document.getElementById('staffKanban'), propias, { abrir: openTaskDetail, recargar: loadAreaData });
+    return;
+  }
   const filtered = tasks.filter(matchesFilters);
   if (currentView === 'board') renderBoard(filtered);
   else renderList(filtered);
@@ -618,7 +639,7 @@ function openNewTaskModal() {
   // Mismo criterio que ahora valida el backend (findRestrictedAssignee en
   // tasks.js).
   const assignablePeople = currentUser.role === 'supervisor'
-    ? people.filter((p) => p.role === 'staff_operaciones')
+    ? people.filter((p) => isOpsStaff(p.role))
     : people;
   TaskForm.open({
     mode: 'board',
