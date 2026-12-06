@@ -1791,6 +1791,15 @@ body.cpk-locked { overflow: hidden; }
 .cc-chip:hover { border-color: var(--brand-blue); color: var(--accent-ink); }
 .cc-chip[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--brand-blue); color: var(--accent-ink); }
 .cc-toolbar .cc-spacer { flex: 1 1 auto; }
+/* Ronda C7: Reportes (sub-vistas, sucursales múltiples y dos períodos) */
+.cc-subtabs { display: flex; gap: 6px; margin: -4px 0 14px; overflow-x: auto; scrollbar-width: thin; padding-bottom: 2px; }
+.cc-subtabs a { flex: 0 0 auto; background: var(--panel-2); border: 1px solid var(--border); color: var(--text); border-radius: 999px; padding: 7px 14px; font: 600 var(--fs-sm)/1.2 var(--font-body); text-decoration: none; min-height: 36px; display: inline-flex; align-items: center; }
+.cc-subtabs a:hover { border-color: var(--brand-blue); color: var(--accent-ink); }
+.cc-subtabs a.active { background: var(--accent-soft); border-color: var(--brand-blue); color: var(--accent-ink); }
+.cc-toolbar .cc-lbl { display: block; font-size: var(--fs-xs); font-weight: 600; margin-bottom: 4px; }
+.cc-period { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 10px 10px; margin: 0; }
+.cc-period legend { font-size: var(--fs-xs); font-weight: 700; padding: 0 4px; }
+.cc-table tr.cc-total td { border-top: 2px solid var(--border); }
 
 /* Indicadores */
 .cc-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 16px; }

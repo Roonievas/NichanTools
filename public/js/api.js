@@ -985,6 +985,7 @@ function navDefinition() {
     { label: 'Concesiones', icon: 'candy', children: [
       { label: 'Resumen', href: '/concesiones.html?vista=resumen', roles: CONC_ROLES },
       { label: 'Diferencias diarias', href: '/concesiones.html?vista=diarias', roles: CONC_ROLES },
+      { label: 'Reportes', href: '/concesiones.html?vista=reportes', roles: CONC_ROLES }, // Ronda C7
       { label: 'Importar reportes', href: '/concesiones.html?vista=importar', roles: CONC_ROLES },
       { label: 'Costos', href: '/concesiones.html?vista=costos', roles: CONC_ROLES },
       { label: 'Recetas', href: '/concesiones.html?vista=recetas', roles: CONC_ROLES },

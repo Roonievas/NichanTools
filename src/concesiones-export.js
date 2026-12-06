@@ -156,4 +156,73 @@ function diariasSheets(S, { desde, hasta, cine, sucursalLabel, ajustesPeriodo })
   };
 }
 
-module.exports = { buildState, costosRows, resumenSheets, diariasSheets, itemsUniverse };
+// =====================================================================
+// Ronda C7 (docs/concesiones/PLAN-2.md): descargas de los reportes R1 a R4.
+// El cálculo es el de public/js/concesiones-reportes.js (el mismo que usa
+// la pantalla); acá solo se arman las filas.
+// =====================================================================
+const DATO_LABEL = { conteo: 'Conteo', stock: 'Stock del sistema', diferencia: 'Diferencia (vigente)' };
+const ESTADO_TXT = { sc: 's/c', no_figura: 'no figura', sin_conteo: 'sin conteo' };
+
+function stockSheets(res, { sucursalLabel, tipo, q }) {
+  const enc = [['Stock del día por sucursal'], ['Fecha', fd(res.fecha)], ['Dato', DATO_LABEL[res.dato]],
+    ['Filtros', [tipo ? `tipo ${tipo}` : null, q ? `búsqueda "${q}"` : null].filter(Boolean).join(' · ') || 'ninguno'],
+    [res.dato === 'stock' ? 'Stock del sistema de todos los ítems del conteo, contados o no (todos suman en el total). "no figura" = el ítem no está en el conteo de esa sucursal.'
+      : 's/c = en el conteo pero sin contar (no suma en el total). "no figura" = el ítem no está en el conteo de esa sucursal.'], []];
+  for (const s of res.sucursales) if (!s.conConteo) enc.splice(enc.length - 1, 0, [`${sucursalLabel(s.id)}: sin conteo ese día`]);
+  const head = ['Código', 'Descripción', 'Tipo', ...res.sucursales.map((s) => sucursalLabel(s.id)), 'Total', 'Con s/c'];
+  const rows = [...enc, head];
+  for (const r of res.rows) {
+    rows.push([r.c, r.d, r.tipo, ...res.sucursales.map((s) => { const x = r.cells[s.id]; return x.estado === 'ok' ? x.v : ESTADO_TXT[x.estado]; }), r.total, r.sc ? 'sí' : '']);
+  }
+  return [{ name: 'Stock del día', rows }];
+}
+
+function insumosSheets(res, { sucursalesTxt }) {
+  const r1 = [['Insumos vendidos (consumo teórico por recetas)'], ['Sucursales', sucursalesTxt], ['Período', fd(res.desde) + ' al ' + fd(res.hasta)],
+    ['Ventas prorrateadas por días, igual que el Resumen. Costo vigente al ' + fd(res.hasta) + '.'], [],
+    ['Código', 'Insumo', 'Tipo', 'Unidad', 'Unidades consumidas', 'Costo vigente', '$ a costo']];
+  for (const r of res.rows) r1.push([r.c, r.d, r.tipo, r.unidad, r.u, r.costo, r.monto]);
+  r1.push([], ['Total $ a costo', null, null, null, null, null, res.total]);
+  if (res.parcial) r1.push(['El total es parcial: hay insumos sin costo o productos con receta incompleta (ver hojas).']);
+  const det = [['Código insumo', 'Insumo', 'Código producto', 'Producto vendido', 'Unidades vendidas', 'Unidades del insumo']];
+  for (const r of res.rows) for (const p of r.prods) det.push([r.c, r.d, p.c, p.d, p.vendidos, p.u]);
+  const inc = [['Código', 'Producto', 'Unidades vendidas', '$ vendido', 'Qué falta', '¿Se sumó al consumo?']];
+  for (const x of res.incompletos) inc.push([x.c, x.d, x.q, x.v, x.motivos.join('; '), x.estimado ? 'sí, sin $ del insumo sin costo' : 'no']);
+  const tc = [['Productos que se cuentan directo en el stock (figuran en los conteos y no son insumos): no necesitan receta.'], [], ['Código', 'Producto', 'Tipo', 'Unidades vendidas', '$ vendido']];
+  for (const x of res.talCual) tc.push([x.c, x.d, x.tipo, x.q, x.v]);
+  const sr = [['Productos vendidos sin receta que no figuran en los conteos: falta cargar la receta (o el producto no se cuenta).'], [], ['Código', 'Producto', 'Tipo', 'Unidades vendidas', '$ vendido']];
+  for (const x of res.sinReceta) sr.push([x.c, x.d, x.tipo, x.q, x.v]);
+  const sheets = [{ name: 'Insumos', rows: r1 }, { name: 'Detalle por producto', rows: det }, { name: 'Recetas incompletas', rows: inc }, { name: 'Se venden tal cual', rows: tc }, { name: 'Sin receta', rows: sr }];
+  if (res.avisos.length) sheets.push({ name: 'Avisos', rows: [['Aviso'], ...res.avisos.map((a) => [a])] });
+  return sheets;
+}
+
+function composicionSheets(res, { sucursalesTxt }) {
+  const g = [['Composición de ventas y venta perdida'], ['Sucursales', sucursalesTxt], ['Período', fd(res.desde) + ' al ' + fd(res.hasta)],
+    ['Venta perdida = la del Resumen (faltantes). La de un insumo se reparte entre los grupos de los productos que lo usan, en proporción a ventas × precio.'], [],
+    ['Grupo', 'Unidades', '$ vendido', '% del total', '$ venta perdida', 'Venta perdida % de lo vendido']];
+  for (const x of res.grupos) g.push([x.grupo, x.q, x.v, x.pct, -x.ventaPerd, x.pctVP]);
+  g.push(['Total', null, res.totalV, res.totalV > 0 ? 1 : null, -res.totalVP, res.pctVP]);
+  const p = [['Código', 'Producto', 'Grupo', 'Unidades', '$ vendido', '% del total']];
+  for (const x of res.productos) p.push([x.c, x.d, x.grupo, x.q, x.v, x.pct]);
+  const sheets = [{ name: 'Por grupo', rows: g }, { name: 'Por producto', rows: p }];
+  if (res.sinAsignar.length) sheets.push({ name: 'Venta perdida sin valorizar', rows: [['Código', 'Ítem', 'Motivo'], ...res.sinAsignar.map((x) => [x.c, x.d, x.motivo])] });
+  return sheets;
+}
+
+function rendimientoSheets(res, { sucursalesTxt }) {
+  const per = (P) => fd(P.desde) + ' al ' + fd(P.hasta);
+  const rows = [['Rendimiento por períodos'], ['Sucursales', sucursalesTxt], ['Período A', per(res.A)], ['Período B', per(res.B)],
+    ['Vendibles valorizados a precio de venta (promedio vendido o de lista); insumos a costo vigente de cada fecha. Mismo cálculo que el Resumen.'], [],
+    ['Código', 'Ítem', 'Tipo', 'Neto A (u)', 'Neto A $', 'Neto B (u)', 'Neto B $', 'Variación $', 'Variación %', 'Observaciones']];
+  for (const r of res.rows) rows.push([r.c, r.d, r.tipo, r.A ? r.A.u : null, r.A ? r.A.v : null, r.B ? r.B.u : null, r.B ? r.B.v : null, r.varV, r.varPct, r.sinValor ? 'sin costo o sin precio: no suma en $' : '']);
+  const t = res.totales;
+  rows.push([], ['Totales', null, null, null, 'Neto A $', null, 'Neto B $', 'Variación $', 'Variación %'],
+    ['Vendibles', null, null, null, t.vendibles.a, null, t.vendibles.b, t.vendibles.varV, t.vendibles.varPct],
+    ['Insumos', null, null, null, t.insumos.a, null, t.insumos.b, t.insumos.varV, t.insumos.varPct],
+    ['Total general', null, null, null, t.general.a, null, t.general.b, t.general.varV, t.general.varPct]);
+  return [{ name: 'Rendimiento', rows }];
+}
+
+module.exports = { buildState, costosRows, resumenSheets, diariasSheets, itemsUniverse, stockSheets, insumosSheets, composicionSheets, rendimientoSheets };

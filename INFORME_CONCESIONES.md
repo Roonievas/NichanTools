@@ -1,4 +1,4 @@
-# Informe — Módulo Concesiones (Rondas C1 a C6)
+# Informe — Módulo Concesiones (Rondas C1 a C7)
 
 Nueva sección **Concesiones** de NichanTools. Reemplaza al sistema aparte "Diferencias Candy", que hoy corre en Render con Supabase.
 
@@ -7,13 +7,14 @@ Controla las diferencias de stock de candy por sucursal a partir de los Excel de
 - la venta perdida;
 - el porcentaje de pérdida.
 
-Plan completo: `docs/concesiones/PLAN.md`. Checklist para después del despliegue: `CHECKLIST_PRUEBAS_CONCESIONES.md`.
+Planes: `docs/concesiones/PLAN.md` (C1 a C6) y `docs/concesiones/PLAN-2.md` (C7 en adelante). Checklist para después del despliegue: `CHECKLIST_PRUEBAS_CONCESIONES.md`.
 
 Todos los cambios de base son **aditivos**: no se borró ni se modificó ninguna tabla, columna ni dato existente.
 
 **Antes de desplegar, leé la sección 7 (pendientes).** Lo más importante:
 - **El paso de la copia real** del sistema anterior se verificó aparte, en Postgres 16 (sección 5.2). En producción todavía no se hizo: al hacerlo, el informe tendría que dar los mismos números.
 - El celular se **emuló** en el navegador (375 px). No se probó en un iPhone ni en un Android reales.
+- **Los reportes de la C7 no se probaron en Postgres** (sección 5.4).
 
 ---
 
@@ -27,17 +28,19 @@ Todos los cambios de base son **aditivos**: no se borró ni se modificó ninguna
 | C4 · Pantallas | Resumen, Diferencias diarias, Importar reportes, Costos, Recetas y Cómo se calcula | Hecho y probado (navegador, escritorio y celular emulado) |
 | C5 · Exportaciones y paso de datos | Excel de Resumen, Diarias y planilla de costos generados en el servidor; `POST /restaurar-copia` | Hecho y probado (copia de prueba en esta ronda; copia real verificada aparte en Postgres 16, ver 5.2) |
 | C6 · Verificación final | Pruebas de punta a punta, este informe, el checklist y el README | Hecho |
+| C7 · Reportes nuevos (PLAN-2) | Pestaña **Reportes** con R1 Stock del día, R2 Insumos vendidos, R3 Composición de ventas y R4 Rendimiento por períodos, cada uno con descarga a Excel desde el servidor | Hecho y probado en SQLite (sección 5.4) |
 
 ## 2. Qué hace el módulo
 
 ### 2.1 Pantallas
 
-Una sola página, `public/concesiones.html`, con 6 vistas según `?vista=`. Usa el mismo mecanismo que Mantenimiento.
+Una sola página, `public/concesiones.html`, con 7 vistas según `?vista=`. Usa el mismo mecanismo que Mantenimiento.
 
 | Vista | Qué tiene |
 |---|---|
 | Resumen | Selector propio de sucursal y período, con atajos (últimos 7 días, este mes, mes anterior, todo). Indicadores, gráficos SVG propios, tablas ordenables y descarga a Excel |
 | Diferencias diarias | Matriz de días por ítem. Editor de ajuste con justificación obligatoria e historial. Descarga a Excel |
+| Reportes (C7) | Cuatro sub-vistas (`?vista=reportes&r=stock\|insumos\|composicion\|rendimiento`), con selección de una o más sucursales y descarga a Excel. Detalle en 2.4 |
 | Importar reportes | Arrastrar o elegir archivos, con un resultado por archivo. Ventas con período, calendario de conteos, listado de ventas (excluir o incluir) y papelera. Para el Administrador General, también el paso de datos del sistema anterior |
 | Costos | Historial por ítem: agregar, corregir, anular, reactivar y eliminar. Unidad del ítem. Descarga y subida de la planilla de costos |
 | Recetas | Insumos y cantidades por producto, y la marca de "revisada" |
@@ -67,6 +70,39 @@ Una sola página, `public/concesiones.html`, con 6 vistas según `?vista=`. Usa 
 - Quien decide es el backend: `requireRole(CONC_ROLES)` en cada ruta.
 - `CONC_ROLES` vale lo mismo que `ADMIN_ROLES`, pero tiene nombre propio en `src/roles.js` y en su espejo `public/js/roles.js`. Así, más adelante se le pueden sumar roles sin tocar el resto.
 
+### 2.4 Reportes (Ronda C7)
+
+Van en una sola pestaña, **Reportes**, con cuatro sub-vistas. Cuatro pestañas más dejarían diez en la tira, demasiadas para el celular.
+
+El cálculo está en `public/js/concesiones-reportes.js`. Lo usan la pantalla y la descarga a Excel del servidor, así los dos dan los mismos números. Se arma **alrededor** del objeto `L`, que no cambió:
+- montos de diferencias, venta perdida, prorrateo de ventas por días y precio de venta salen de `L.compute`;
+- se corre una vez por sucursal y se suma. Así, en el modo "variación", cada sucursal se compara con su propio conteo anterior.
+
+| Reporte | Qué muestra |
+|---|---|
+| R1 · Stock del día | Una fecha y una o más sucursales. Filas = ítems de los conteos de ese día; columnas = sucursales; última columna = total. Dato a elegir: **Conteo** (por defecto), **Stock del sistema** o **Diferencia** (la vigente: si hay un ajuste manual, ese valor, marcado "aj."). Filtro por tipo y búsqueda |
+| R2 · Insumos vendidos | Unidades vendidas de cada producto × cantidad de cada insumo de su receta. Los combos y los productos con receta propia se expanden; un ciclo se corta con aviso. Por insumo: unidades, unidad, costo vigente al final del período, $ a costo y qué productos lo consumieron |
+| R3 · Composición de ventas | Por grupo del catálogo y por producto: unidades, $ vendido y % del total. Venta perdida del Resumen por grupo, y como % de lo vendido |
+| R4 · Rendimiento por períodos | Período A contra B. Por ítem, diferencia neta en unidades y valorizada (vendibles a precio de venta, insumos a costo vigente de cada fecha). Variación en $ y %. Totales de vendibles, de insumos y general |
+
+**Reglas de cada reporte:**
+- **R1, celdas:**
+  - **Conteo y Diferencia:** "s/c" = el ítem está en el conteo pero no se contó; no suma en el total y la fila se marca "con s/c".
+  - **Stock del sistema:** se muestra el stock de **todos** los ítems del conteo, contados o no, y todos suman en el total. Ahí no hay "s/c".
+  - "—" = el ítem no figura en el conteo de esa sucursal. "Sin conteo" = esa sucursal no tiene conteo ese día (también se avisa arriba).
+- **R2, lo que no se estima:**
+  - Si a una receta le falta una cantidad o tiene un ciclo, ese producto no suma nada.
+  - Si falta el costo de un insumo, sus unidades se suman pero su $ no. El total queda marcado como parcial.
+  - Todos esos productos se listan en **Recetas incompletas**.
+- **R2, vendidos sin receta, en dos apartados:**
+  - **Se venden tal cual:** productos que aparecen como ítem en algún conteo y no son insumos. Se cuentan directo en el stock y no necesitan receta.
+  - **Sin receta:** el resto. Falta cargar la receta, o el producto no se cuenta.
+- **R3, reparto de la venta perdida:**
+  - La de un producto de reventa va a su propio grupo.
+  - La de un insumo se reparte entre los grupos de los productos que lo usan, con los pesos del factor de `L.compute`: ventas × precio, o precio de lista si el factor salió de la lista.
+  - Lo que `L.compute` no pudo valorizar (sin precio, sin costo o receta incompleta) se lista como "sin valorizar".
+- **R4, atajos:** "mes actual vs. anterior" y "mismo mes del año anterior", sobre el mes calendario de hoy. Al abrir la vista por primera vez se proponen el mes del último conteo cargado y el anterior.
+
 ## 3. Archivos
 
 ### 3.1 Creados
@@ -86,7 +122,8 @@ Una sola página, `public/concesiones.html`, con 6 vistas según `?vista=`. Usa 
 | `docs/concesiones/capturas-c4/`, `capturas-c5/` | C4, C5 | Capturas de las pantallas |
 | `CHECKLIST_PRUEBAS_CONCESIONES.md` | C6 | Checklist para después del despliegue |
 | `INFORME_CONCESIONES.md` | C6 | Este informe |
-| `tests/concesiones/` | C6 | Scripts de la verificación de la sección 5.1 (`run-all.sh`, `setup-db.js`, `v_api.js`, `v_browser.py`, `guard.js`), con un README de cómo correrlos sobre una base de prueba |
+| `tests/concesiones/` | C6, C7 | Scripts de la verificación (`run-all.sh`, `setup-db.js`, `v_api.js`, `v_browser.py`, `guard.js`; en C7 se sumaron `v_reportes.js` y `v_reportes_browser.py`), con un README de cómo correrlos sobre una base de prueba |
+| `public/js/concesiones-reportes.js` | C7 | Cálculo de los reportes R1 a R4, compartido entre la pantalla y el servidor |
 
 ### 3.2 Modificados
 
@@ -100,7 +137,13 @@ Una sola página, `public/concesiones.html`, con 6 vistas según `?vista=`. Usa 
 | `src/xlsx-reader.js` | C2 | Nueva `readWorkbookBuffer` (leer desde memoria). `readWorkbook` sigue igual y ahora usa esa función |
 | `public/css/style.css` | C4 | Estilos `cc-*` del módulo |
 | `src/routes/backup.js` | C5 | El respaldo general incluye las 9 tablas `conc_*` |
-| `README.md` | C6 | Sección del módulo |
+| `README.md` | C6, C7 | Sección del módulo |
+| `public/js/concesiones.js` | C7 | Pestaña Reportes con sus 4 sub-vistas |
+| `public/concesiones.html` | C7 | Carga `concesiones-reportes.js` |
+| `public/js/api.js` | C7 | Entrada **Reportes** en el menú de Concesiones |
+| `public/css/style.css` | C7 | Estilos de las sub-vistas, de las dos fechas de R4 y de la fila de totales |
+| `src/routes/concesiones.js` | C7 | `GET /api/concesiones/export/reporte` (con `CONC_ROLES`, validación de sucursales, fechas y períodos, y auditoría) |
+| `src/concesiones-export.js` | C7 | Hojas de Excel de los 4 reportes |
 
 ## 4. Base de datos
 
@@ -206,12 +249,51 @@ Es una sola comprobación puntual, no una validación del cálculo completo.
 
 En C4 y C5 se probaron las pantallas en el navegador, en escritorio y celular emulado, con los datos de las muestras. Las capturas están en `docs/concesiones/capturas-c4/` y `capturas-c5/`.
 
+### 5.4 Ronda C7: reportes (06/12/2026)
+
+Mismo criterio que 5.1: **base SQLite de prueba nueva**, nunca la real. **No se probó en Postgres.** Los reportes no agregan consultas nuevas a la base: leen los datos con la misma función que el Resumen.
+
+Con la C7, `tests/concesiones/run-all.sh` da **214 PASA, 0 FALLA**:
+
+| Conjunto | Pruebas |
+|---|---|
+| API (C6) | 96 |
+| Reportes (C7) | 53 |
+| Navegador (C6) | 30 |
+| Reportes en el navegador (C7) | 34 |
+| Segundo arranque sobre la base con datos | 1 |
+
+**Datos de prueba.** Se cargaron con "Pasar datos desde una copia" en dos sucursales que el resto de las pruebas no usa (003 Salsipuedes y 004 Alta Gracia), en agosto y septiembre de 2026:
+- conteos de varios días;
+- ventas de un mes completo y de medio mes;
+- un costo que cambia a mitad de septiembre;
+- recetas con un combo que incluye un producto con receta, un ciclo, una cantidad faltante y un insumo sin costo;
+- un ajuste manual.
+
+Cada reporte se descargó en Excel y se comparó con cuentas hechas **a mano** (están en los comentarios de `tests/concesiones/v_reportes.js`) y con el **Excel del Resumen**:
+
+| Reporte | Caso comparado a mano y contra el Resumen o Diferencias diarias |
+|---|---|
+| R1 | Salsipuedes, 02/09, dato Diferencia: la gaseosa da −4 (ajuste; el reporte decía 0), igual que la matriz de Diferencias diarias. Maíz −1 y −2, total −3. En modo Stock, la sal sin contar muestra su stock (3) y suma; en modo Conteo y Diferencia queda "s/c" |
+| R2 | Salsipuedes, septiembre: maíz 8,4 kg × $ 1.100 (costo vigente al 30/09) = $ 9.240; total $ 30.640, marcado parcial. El consumo coincide con el "Consumo/venta teórica" del Resumen salvo la parte del combo, que el Resumen no expande (aceite 1,95 − 0,25 = 1,7). El prorrateo de medio mes da la mitad; dos sucursales suman. El agua (figura en los conteos) va a "Se venden tal cual" y el chocolate (no figura) a "Sin receta" |
+| R3 | Salsipuedes, septiembre: total vendido $ 196.500; POCHOCLO $ 94.500. Venta perdida: POCHOCLO $ 22.388,06, SNACKS $ 4.975,12, BEBIDAS $ 3.600 (7,5 % de lo vendido). El total de venta perdida y el de ventas son iguales a los del Resumen |
+| R4 | Salsipuedes, agosto contra septiembre: insumos −$ 5.100 → −$ 9.900 (iguales a los Resúmenes de cada mes); vendibles $ 0 → −$ 3.600 (el agua, a precio de venta) |
+
+También se probaron:
+- **Permisos y validaciones:** el Supervisor recibe 403. Sin sucursales, con una fecha inexistente, con un período invertido, con un reporte desconocido o con una sucursal inexistente: 400.
+- **Muestras reales:** R1 del conteo de Alto Verde del 29/10 da 43 ítems; en modo Conteo, 12 "s/c"; en modo Stock, los 43 con su stock. R3 de Alto Verde en octubre coincide con el Resumen. R2 y R4 se descargan.
+- **Navegador (1366 px y 375 px):** las 4 sub-vistas sin desplazamiento horizontal ni errores de consola. Cambiar el dato de R1 (incluido el modo Stock), quitar una sucursal, los dos apartados de R2, los atajos de R4 y la descarga.
+
+Los otros dos conjuntos del repositorio siguen pasando: Mantenimiento y Matafuegos 112 de 112, Correcciones 78 de 78.
+
 ## 6. Implementado sin probar / no implementado
 
 **Implementado, sin probar en esta ronda:**
 - El respaldo general (`/api/backup`) incluye las tablas `conc_*`. El cambio está en el código, pero en esta ronda no se descargó un respaldo para comprobarlo. Está en el checklist.
 - Mensaje de un `.xls` protegido con contraseña: el lector lo detecta y avisa, pero no había un archivo así para probarlo.
 - Contenido celda por celda de los Excel descargados frente a los del sistema anterior. En esta ronda se comprobaron las hojas. Aparte se compararon los 8 indicadores del Resumen (5.2). El resto de las hojas del Resumen y el Excel de Diferencias diarias no se compararon valor por valor.
+
+- **C7 en Postgres:** los reportes no se probaron contra Postgres.
 
 **No implementado (fuera del alcance acordado):**
 - Acceso de gerentes en solo lectura a sus sucursales. Quedó preparado: `CONC_ROLES` tiene nombre propio y las tablas guardan `sucursal_id`, para filtrar con `user_sucursales`.
@@ -226,3 +308,8 @@ En C4 y C5 se probaron las pantallas en el navegador, en escritorio y celular em
 5. **Render gratuito.** El servidor se duerme por inactividad: la primera importación del día puede tardar mientras arranca.
 6. **Sistema anterior.** No se tocó nada del sistema "Diferencias Candy" ni de su base en Supabase. Apagarlo es una decisión aparte, después de pasar los datos y validar.
 7. **Los archivos de muestra** (`docs/concesiones/muestras/`) son reportes reales. Están en el repositorio para las pruebas y no se cargaron en la base real.
+8. **Reportes (C7), para que Rocío confirme:**
+   - R2: si a una receta le falta una cantidad, el producto no suma nada; si falta un costo, suman las unidades y no el $.
+   - R2: "Se venden tal cual" se decide por si el producto figura en **algún** conteo cargado, de cualquier sucursal y fecha.
+   - R3: un producto de reventa que forma parte de un combo (por ejemplo, la gaseosa del combo) el Resumen lo trata como insumo. Si al combo le falta el costo de alguno de sus productos, su venta perdida no se valoriza y aparece como "sin valorizar". Es el cálculo de siempre de `L.compute`, que no se tocó.
+   - R4 acepta una o más sucursales (el plan dice "sucursal"), para usar el mismo selector en los cuatro reportes.

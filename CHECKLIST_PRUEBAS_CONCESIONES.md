@@ -14,13 +14,13 @@ Marcá cada ítem. Si algo falla, anotá el usuario, el equipo, el archivo que s
 
 > **Cuidado con la base real.** Los archivos de muestra son reales, pero corresponden a una prueba. Si probás en producción, después eliminá lo cargado (va a la papelera) o hacé la prueba en una copia de la base.
 
-**Capturas de referencia:** `docs/concesiones/capturas-c4/` (pantallas) y `docs/concesiones/capturas-c5/` (descargas y paso de datos).
+**Capturas de referencia:** `docs/concesiones/capturas-c4/` (pantallas), `docs/concesiones/capturas-c5/` (descargas y paso de datos) y `docs/concesiones/capturas-c7/` (Reportes, con datos de prueba).
 
 ---
 
 ## 1. Acceso y permisos
 
-- [ ] Como **Administrador General**, el menú lateral muestra el grupo **Concesiones** con: Resumen, Diferencias diarias, Importar reportes, Costos, Recetas y Cómo se calcula.
+- [ ] Como **Administrador General**, el menú lateral muestra el grupo **Concesiones** con: Resumen, Diferencias diarias, Reportes, Importar reportes, Costos, Recetas y Cómo se calcula.
 - [ ] Como **Directora de Operaciones**, ve lo mismo, salvo el bloque "Pasar datos del sistema anterior" en Importar.
 - [ ] Como **Supervisor** (o cualquier otro rol), **no** aparece Concesiones en el menú.
 - [ ] Con ese mismo usuario, escribí a mano `/concesiones.html?vista=resumen` en la barra de direcciones: te devuelve a tu pantalla de inicio sin mostrar datos.
@@ -125,15 +125,50 @@ Marcá cada ítem. Si algo falla, anotá el usuario, el equipo, el archivo que s
 - [ ] Volver a pasar **la misma copia** no duplica nada: el informe da 0 pasados.
 - [ ] Compará, para una sucursal y un mes, el Resumen de NichanTools con el del sistema anterior: los totales coinciden.
 
-## 10. Celular (360–390 px)
+## 10. Reportes (Ronda C7)
+
+Conviene tener cargados conteos de **dos o más sucursales del mismo día**, ventas de un mes y costos.
+
+![Reportes: Stock del día](docs/concesiones/capturas-c7/escritorio-stock.png)
+
+**Stock del día**
+- [ ] Elegí una fecha y dos o más sucursales: una columna por sucursal y una de **Total**.
+- [ ] Dato **Conteo**: un ítem que no se contó (por ejemplo, maíz a granel) muestra "s/c", no suma en el total y la fila dice "con s/c".
+- [ ] Dato **Stock del sistema**: ese mismo ítem muestra su stock (sin "s/c") y suma en el total.
+- [ ] Dato **Diferencia**: un ítem con ajuste manual muestra el valor ajustado con "aj." y coincide con Diferencias diarias.
+- [ ] Una sucursal sin conteo ese día lo dice en su columna y en el aviso de arriba.
+- [ ] El filtro por tipo y la búsqueda de ítem funcionan, y quitar una sucursal saca su columna.
+
+**Insumos vendidos**
+
+![Reportes: Insumos vendidos](docs/concesiones/capturas-c7/escritorio-insumos.png)
+
+- [ ] Con un mes con ventas, cada insumo muestra unidades, unidad, costo vigente y $ a costo. "Lo consumieron" detalla los productos.
+- [ ] Un combo con receta suma los insumos de los productos que incluye.
+- [ ] Una receta con una cantidad vacía o un insumo sin costo aparece en **Recetas incompletas**.
+- [ ] Un producto que se cuenta en el stock (por ejemplo, una botella de agua) aparece en **Se venden tal cual**. En **Sin receta** quedan solo los demás.
+- [ ] Revisá a mano un insumo: unidades vendidas de un producto × cantidad de la receta.
+
+**Composición de ventas**
+- [ ] Los grupos suman el total vendido del período (100 %).
+- [ ] El total de **venta perdida** es igual al del Resumen del mismo período y sucursal.
+
+**Rendimiento por períodos**
+- [ ] Elegí el mes anterior como A y el actual como B. Los totales de **insumos** de cada período coinciden con el "Resultado neto" a costo del Resumen de ese mes (si no hay vendibles con diferencia).
+- [ ] Los atajos "Mes actual vs. anterior" y "Mismo mes del año anterior" cambian las fechas.
+
+**Descargas**
+- [ ] Cada reporte baja su Excel con los mismos números que la pantalla.
+
+## 11. Celular (360–390 px)
 
 ![Resumen en celular](docs/concesiones/capturas-c4/celular-resumen.png)
 
-- [ ] Las 6 vistas se ven sin desplazamiento horizontal de la página. Las tablas anchas se desplazan dentro de su recuadro.
+- [ ] Las 7 vistas (y las 4 sub-vistas de Reportes) se ven sin desplazamiento horizontal de la página. Las tablas anchas se desplazan dentro de su recuadro.
 - [ ] El selector de sucursal abre como panel desde abajo.
 - [ ] El editor de ajuste de Diferencias diarias entra entero en la pantalla y el teclado no tapa el botón de guardar.
 - [ ] Las descargas de Excel funcionan desde el celular.
 
-## 11. Respaldo
+## 12. Respaldo
 
 - [ ] En Administración, el respaldo general (JSON) incluye las tablas `conc_*` (buscá `conc_conteos` en el archivo descargado).

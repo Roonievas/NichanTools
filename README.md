@@ -12,6 +12,19 @@ instalado. Guarda los datos en SQLite (un archivo) por defecto, y también
 puede usar una base PostgreSQL gratuita (Supabase) si querés que los datos
 persistan sí o sí en un hosting gratuito.
 
+## Concesiones: Reportes (Ronda C7, diciembre 2026)
+
+Nueva pestaña **Reportes** dentro de Concesiones, con cuatro reportes y su
+descarga a Excel desde el servidor: **Stock del día** por sucursal (conteo,
+stock del sistema o diferencia vigente, con "s/c" para lo no contado),
+**Insumos vendidos** (consumo teórico por recetas, con combos expandidos y
+los faltantes listados aparte), **Composición de ventas** por grupo con la
+venta perdida del Resumen, y **Rendimiento por períodos** (período A
+contra B, vendibles a precio de venta e insumos a costo). Se arman
+alrededor de los cálculos existentes, sin cambiarlos. Mismos permisos que
+el resto del módulo. Plan en `docs/concesiones/PLAN-2.md`; detalle y
+pruebas en la sección 2.4 y 5.4 de `INFORME_CONCESIONES.md`.
+
 ## Módulo Concesiones (Rondas C1 a C6, diciembre 2026)
 
 Nueva sección **Concesiones** que reemplaza al sistema aparte "Diferencias

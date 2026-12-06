@@ -9,6 +9,8 @@ const EXP = require('../concesiones-export');
 const { pasarCopia } = require('../concesiones-copia');
 // Lectores de reportes y cálculos, compartidos con el navegador.
 const L = require('../../public/js/concesiones-calculo');
+// Ronda C7: reportes R1 a R4 (mismo módulo que la pantalla).
+const CR = require('../../public/js/concesiones-reportes');
 
 // ---------------------------------------------------------------------
 // Módulo Concesiones (docs/concesiones/PLAN.md).
@@ -568,6 +570,68 @@ function register(router) {
     const cod = (label && /^\d{3}/.test(label)) ? label.slice(0, 3) : String(per.sid);
     await audit.log(req, { action: 'data_export', targetType: 'conc_diarias', detail: `exportó las diferencias diarias de Concesiones (${label}, ${per.desde} a ${per.hasta})` });
     enviarXlsx(res, `diferencias_diarias_${cod}_${per.desde}_a_${per.hasta}.xlsx`, out.sheets);
+  }));
+
+  // Ronda C7 (docs/concesiones/PLAN-2.md): descarga de los reportes R1 a R4.
+  // ?r=stock|insumos|composicion|rendimiento &sucursales=1,2 (una o más) y:
+  //  - stock: &fecha= &dato=conteo|stock|diferencia [&tipo= &q=]
+  //  - insumos, composicion: &desde= &hasta=
+  //  - rendimiento: &a_desde= &a_hasta= &b_desde= &b_hasta=
+  // Mismo cálculo que la pantalla (public/js/concesiones-reportes.js).
+  router.get('/api/concesiones/export/reporte', handle(async (req, res) => {
+    const user = requireRole(req, res, CONC);
+    if (!user) return;
+    const q = req.query || {};
+    const r = q.r;
+    if (!['stock', 'insumos', 'composicion', 'rendimiento'].includes(r)) fail('Reporte desconocido');
+    const ids = String(q.sucursales || '').split(',').map((s) => s.trim()).filter(Boolean).map(Number);
+    if (!ids.length) fail('Elegí al menos una sucursal');
+    if (ids.length > 50 || ids.some((n) => !Number.isInteger(n) || n <= 0)) fail('Sucursales inválidas');
+    const sucs = [...new Set(ids)];
+    for (const id of sucs) await sucursalHabilitada(id);
+    const fechaOk = (s, campo) => { if (!isoDate(s)) fail(`${campo}: la fecha no es válida (AAAA-MM-DD)`); return s; };
+    const periodo = (d, h, nombre) => {
+      fechaOk(d, `${nombre} desde`); fechaOk(h, `${nombre} hasta`);
+      if (d > h) fail(`${nombre}: "desde" tiene que ser anterior o igual a "hasta"`);
+      return { desde: d, hasta: h };
+    };
+    let rango; let A; let B; let P;
+    if (r === 'stock') { fechaOk(q.fecha, 'Fecha'); rango = { desde: q.fecha, hasta: q.fecha }; }
+    else if (r === 'rendimiento') {
+      A = periodo(q.a_desde, q.a_hasta, 'Período A'); B = periodo(q.b_desde, q.b_hasta, 'Período B');
+      rango = { desde: A.desde < B.desde ? A.desde : B.desde, hasta: A.hasta > B.hasta ? A.hasta : B.hasta };
+    } else { P = periodo(q.desde, q.hasta, 'Período'); rango = P; }
+    const dato = q.dato || 'conteo';
+    if (r === 'stock' && !['conteo', 'stock', 'diferencia'].includes(dato)) fail('Dato inválido');
+    const [base, datos, sucRows] = await Promise.all([
+      leerBaseExport(), leerDatos({ sid: null, desde: rango.desde, hasta: rango.hasta }),
+      db.all('SELECT s.id, s.name, c.codigo FROM sucursales s LEFT JOIN conc_sucursal_codigos c ON c.sucursal_id = s.id'),
+    ]);
+    const S = EXP.buildState({ ...base, datos });
+    const labelMap = new Map(sucRows.map((s) => [Number(s.id), s.codigo ? `${s.codigo} - ${s.name}` : s.name]));
+    const sucursalLabel = (id) => labelMap.get(Number(id)) || `Sucursal #${id}`;
+    const sucursalesTxt = sucs.map(sucursalLabel).join(', ');
+    let sheets; let nombre;
+    if (r === 'stock') {
+      const out = CR.stockDelDia(S, { fecha: q.fecha, sucs, dato });
+      const tipo = ['Insumo', 'Reventa', 'Combo'].includes(q.tipo) ? q.tipo : '';
+      const busca = typeof q.q === 'string' ? q.q.trim().slice(0, 100) : '';
+      const nq = L.norm(busca);
+      out.rows = out.rows.filter((x) => (!tipo || x.tipo === tipo) && (!nq || L.norm(x.d).includes(nq) || L.norm(x.c).includes(nq)));
+      sheets = EXP.stockSheets(out, { sucursalLabel, tipo, q: busca });
+      nombre = `stock_del_dia_${q.fecha}.xlsx`;
+    } else if (r === 'insumos') {
+      sheets = EXP.insumosSheets(CR.insumosVendidos(S, { ...P, sucs, contados: base.contados }), { sucursalesTxt });
+      nombre = `insumos_vendidos_${P.desde}_a_${P.hasta}.xlsx`;
+    } else if (r === 'composicion') {
+      sheets = EXP.composicionSheets(CR.composicionVentas(S, { ...P, sucs }), { sucursalesTxt });
+      nombre = `composicion_ventas_${P.desde}_a_${P.hasta}.xlsx`;
+    } else {
+      sheets = EXP.rendimientoSheets(CR.rendimientoPeriodos(S, { sucs, A, B }), { sucursalesTxt });
+      nombre = `rendimiento_${A.desde}_${A.hasta}_vs_${B.desde}_${B.hasta}.xlsx`;
+    }
+    await audit.log(req, { action: 'data_export', targetType: 'conc_reporte', detail: `exportó el reporte "${r}" de Concesiones (${sucursalesTxt}, ${rango.desde} a ${rango.hasta})` });
+    enviarXlsx(res, nombre, sheets);
   }));
 
   // Planilla de costos para completar y volver a subir en Importar.

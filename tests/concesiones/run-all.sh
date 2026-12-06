@@ -42,6 +42,7 @@ start_server server1.log
 
 {
   echo "== API (96)";       node v_api.js
+  echo "== Reportes C7";    node v_reportes.js
 } 2>&1 | grep -v -E "ExperimentalWarning|--trace-warnings" | tee "$OUT/resultados.txt"
 
 # Segundo arranque sobre la base con datos: las migraciones no tienen que fallar.
@@ -55,6 +56,7 @@ fi
 
 {
   echo "== Navegador (30)"; python v_browser.py
+  echo "== Reportes en el navegador"; python v_reportes_browser.py
 } 2>&1 | tee -a "$OUT/resultados.txt"
 
 stop_server
@@ -63,5 +65,5 @@ echo
 echo "== Total"
 PASA=$(grep -c '^PASA' "$OUT/resultados.txt")
 FALLA=$(grep -c '^FALLA' "$OUT/resultados.txt")
-echo "PASA: $PASA | FALLA: $FALLA | (esperado: 127 PASA)"
+echo "PASA: $PASA | FALLA: $FALLA | (esperado: 214 PASA)"
 echo "Detalle: $OUT/resultados.txt"

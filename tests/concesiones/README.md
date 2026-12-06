@@ -1,6 +1,6 @@
-# Pruebas del módulo Concesiones (Ronda C6)
+# Pruebas del módulo Concesiones (Rondas C6 y C7)
 
-Son los scripts de la verificación final del módulo. Los resultados están en la sección 5.1 de `INFORME_CONCESIONES.md`.
+Son los scripts de la verificación final del módulo (C6; resultados en la sección 5.1 de `INFORME_CONCESIONES.md`) y de los reportes nuevos R1 a R4 (C7, `docs/concesiones/PLAN-2.md`).
 
 ## ⚠️ Antes de correrlas
 
@@ -26,13 +26,15 @@ Desde esta carpeta:
 ./run-all.sh
 ```
 
-Al final muestra el total. Lo esperado es **127 PASA, 0 FALLA**:
+Al final muestra el total. Lo esperado es **214 PASA, 0 FALLA**:
 
 | Conjunto | Pruebas |
 |---|---|
 | API | 96 |
+| Reportes R1 a R4 (C7) | 53 |
 | Segundo arranque del servidor sobre la base con datos | 1 |
 | Navegador | 30 |
+| Reportes en el navegador (C7) | 34 |
 
 El detalle queda en `salida/resultados.txt`, con las capturas de las 6 vistas en escritorio y celular. Git ignora la carpeta `salida/`.
 
@@ -47,5 +49,7 @@ El detalle queda en `salida/resultados.txt`, con las capturas de las 6 vistas en
 | `run-all.sh` | Crea la base de prueba, levanta el servidor, corre los conjuntos, lo reinicia una vez y suma los resultados |
 | `setup-db.js` | Corre el esquema dos veces (tiene que ser idempotente), crea las 4 sucursales que faltan y un usuario `t_<rol>` por cada rol |
 | `v_api.js` | Lectores `.xls` y `.xlsx` con las muestras, permisos por rol, importar, ventas, costos, recetas, ajustes, códigos de sucursal, papelera, exportaciones a Excel, paso de una copia y auditoría |
+| `v_reportes.js` | C7: carga por copia datos de prueba de dos sucursales (003 y 004, agosto y septiembre de 2026) y compara cada reporte descargado en Excel con valores calculados a mano (en los comentarios del script) y con el Excel del Resumen. También corre los reportes con las muestras reales, validaciones y el 403 del Supervisor |
+| `v_reportes_browser.py` | C7: las 4 sub-vistas de Reportes a 1366 px y 375 px (contenido, sin desplazamiento horizontal, cambio de dato y de sucursales, atajo de períodos, descarga del Excel, sin errores de consola) |
 | `v_browser.py` | Las 6 vistas a 1366 px y 375 px con Admin General (contenido, sin desplazamiento horizontal, sin errores de consola) y el bloqueo para Supervisor |
 | `guard.js` | La protección de la base real |

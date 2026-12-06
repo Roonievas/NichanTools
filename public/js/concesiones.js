@@ -15,6 +15,7 @@
 const VISTAS = [
   { key: 'resumen', label: 'Resumen' },
   { key: 'diarias', label: 'Diferencias diarias' },
+  { key: 'reportes', label: 'Reportes' }, // Ronda C7
   { key: 'importar', label: 'Importar reportes' },
   { key: 'costos', label: 'Costos' },
   { key: 'recetas', label: 'Recetas' },
@@ -52,14 +53,16 @@ const UI = {
   vista: 'resumen', sucursal: null, desde: null, hasta: null, dSuc: null,
   sort: { k: 'netoC', dir: 1 }, showZero: false, onlyNoCost: false, filtro: '', dTipo: '', dOnly: true,
   histOpen: null, open: null, results: [], pendingSales: [], selDay: null, calAll: false, papeleraTodos: false,
+  // Ronda C7: reportes (sub-vista, sucursales elegidas y filtros propios).
+  rep: 'stock', rSucs: null, rFecha: null, rDato: 'conteo', rTipo: '', rA: null, rB: null,
 };
 function loadUi() {
   try { Object.assign(UI, JSON.parse(sessionStorage.getItem(UI_KEY) || '{}')); } catch { /* sin datos */ }
   UI.results = []; UI.pendingSales = []; UI.selDay = null; UI.histOpen = null; UI.filtro = '';
 }
 function saveUi() {
-  const { sucursal, desde, hasta, dSuc, sort, showZero, onlyNoCost, dTipo, dOnly } = UI;
-  try { sessionStorage.setItem(UI_KEY, JSON.stringify({ sucursal, desde, hasta, dSuc, sort, showZero, onlyNoCost, dTipo, dOnly })); } catch { /* no disponible */ }
+  const { sucursal, desde, hasta, dSuc, sort, showZero, onlyNoCost, dTipo, dOnly, rSucs, rFecha, rDato, rTipo, rA, rB } = UI;
+  try { sessionStorage.setItem(UI_KEY, JSON.stringify({ sucursal, desde, hasta, dSuc, sort, showZero, onlyNoCost, dTipo, dOnly, rSucs, rFecha, rDato, rTipo, rA, rB })); } catch { /* no disponible */ }
 }
 
 let META = null;    // /meta
@@ -635,6 +638,167 @@ function vMetodo() {
   </div>`;
 }
 
+// ---------------- Reportes (Ronda C7, docs/concesiones/PLAN-2.md) ----------------
+// Cálculo en public/js/concesiones-reportes.js (CR), el mismo que usa la
+// descarga a Excel del servidor. Una sola pestaña "Reportes" con cuatro
+// sub-vistas (?vista=reportes&r=...), para no sumar cuatro pestañas más.
+const REPORTES = [
+  { key: 'stock', label: 'Stock del día' },
+  { key: 'insumos', label: 'Insumos vendidos' },
+  { key: 'composicion', label: 'Composición de ventas' },
+  { key: 'rendimiento', label: 'Rendimiento por períodos' },
+];
+const finDeMes = (iso) => { const d = new Date(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)), 0); return L.toISO(d); };
+const mesDe = (iso, delta) => { const d = new Date(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1 + delta, 1); const a = L.toISO(d); return { desde: a, hasta: finDeMes(a) }; };
+const ultimaFecha = () => { const f = fechas('all'); return f.length ? f[f.length - 1] : hoy(); };
+function ensureReportes() {
+  const ids = META.sucursales.map((s) => Number(s.id));
+  UI.rSucs = Array.isArray(UI.rSucs) ? UI.rSucs.map(Number).filter((id) => ids.includes(id)) : [];
+  if (!UI.rSucs.length) UI.rSucs = ids.slice();
+  const ok = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
+  if (!ok(UI.rFecha)) UI.rFecha = ultimaFecha();
+  if (!['conteo', 'stock', 'diferencia'].includes(UI.rDato)) UI.rDato = 'conteo';
+  const per = (P) => P && ok(P.desde) && ok(P.hasta) && P.desde <= P.hasta;
+  if (!per(UI.rB) || !per(UI.rA)) { const ref = ultimaFecha(); UI.rB = mesDe(ref, 0); UI.rA = mesDe(ref, -1); }
+}
+function reportRango() {
+  if (UI.rep === 'stock') return { desde: UI.rFecha, hasta: UI.rFecha };
+  if (UI.rep === 'rendimiento') return { desde: UI.rA.desde < UI.rB.desde ? UI.rA.desde : UI.rB.desde, hasta: UI.rA.hasta > UI.rB.hasta ? UI.rA.hasta : UI.rB.hasta };
+  return { desde: UI.desde, hasta: UI.hasta };
+}
+async function loadDatosReporte() {
+  const r = reportRango();
+  DATOS = await api('/api/concesiones/datos?' + new URLSearchParams({ desde: r.desde, hasta: r.hasta }).toString());
+}
+function sucChipsHtml() {
+  return `<div class="field cc-rsucs"><span class="cc-lbl">Sucursales</span><div class="cc-chips" role="group" aria-label="Sucursales del reporte">
+    ${META.sucursales.map((s) => { const on = UI.rSucs.includes(Number(s.id)); return `<button type="button" class="cc-chip${on ? ' on' : ''}" data-rsuc="${s.id}" aria-pressed="${on}">${esc(s.codigo + ' - ' + s.name)}</button>`; }).join('')}
+    <button type="button" class="cc-chip" data-rsuc="todas">Todas</button></div></div>`;
+}
+const expBtn = () => `<button type="button" class="btn secondary" data-export="reporte"${UI.rSucs.length ? '' : ' disabled'}>${uiIcon('download')}Descargar Excel</button>`;
+function repTabsHtml() {
+  return `<nav class="cc-subtabs" aria-label="Reportes">${REPORTES.map((r) => `<a href="/concesiones.html?vista=reportes&r=${r.key}"${r.key === UI.rep ? ' class="active" aria-current="page"' : ''}>${esc(r.label)}</a>`).join('')}</nav>`;
+}
+const sinSucursales = '<div class="callout warn">Elegí al menos una sucursal.</div>';
+
+function vRepStock() {
+  const res = CR.stockDelDia(S, { fecha: UI.rFecha, sucs: UI.rSucs, dato: UI.rDato });
+  const nq = L.norm(UI.filtro || '');
+  const rows = res.rows.filter((r) => (!UI.rTipo || r.tipo === UI.rTipo) && (!nq || L.norm(r.d).includes(nq) || L.norm(r.c).includes(nq)));
+  const sinConteo = res.sucursales.filter((s) => !s.conConteo);
+  const cell = (x) => {
+    if (x.estado === 'sc') return '<td class="cc-num"><span class="tag warn" title="En el conteo, pero no se contó">s/c</span></td>';
+    if (x.estado === 'no_figura') return '<td class="cc-num muted" title="El ítem no está en el conteo de esta sucursal">—</td>';
+    if (x.estado === 'sin_conteo') return '<td class="cc-num muted" title="Sin conteo ese día">sin conteo</td>';
+    const cls = UI.rDato === 'diferencia' ? sgn(x.v) : '';
+    return `<td class="cc-num ${cls}"${x.ajustado ? ' title="Ajustado a mano"' : ''}>${fmtU(x.v)}${x.ajustado ? ' <span class="tag info">aj.</span>' : ''}</td>`;
+  };
+  return `<div class="cc-toolbar">
+    ${sucChipsHtml()}
+    <div class="field"><label for="ccRFecha">Fecha</label><input type="date" id="ccRFecha" value="${esc(UI.rFecha)}"></div>
+    <div class="field"><label for="ccRDato">Dato</label><select id="ccRDato">${[['conteo', 'Conteo'], ['stock', 'Stock del sistema'], ['diferencia', 'Diferencia (vigente)']].map(([k, l]) => `<option value="${k}"${UI.rDato === k ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
+    <div class="field"><label for="ccRTipo">Tipo</label><select id="ccRTipo"><option value="">Todos</option>${['Insumo', 'Reventa', 'Combo'].map((t) => `<option${UI.rTipo === t ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
+    <div class="field"><label for="ccFiltro">Buscar ítem</label><input type="search" id="ccFiltro" value="${esc(UI.filtro)}" placeholder="Código o descripción"></div>
+    <span class="cc-spacer"></span>${expBtn()}
+  </div>
+  ${!UI.rSucs.length ? sinSucursales : `
+  <p class="cc-meta">${fd(res.fecha)} · ${rows.length} ítem(s) · ${UI.rDato === 'stock' ? 'stock del sistema de todos los ítems del conteo, contados o no (todos suman en el total)' : '"s/c" = en el conteo pero sin contar (no suma en el total)'} · "—" = el ítem no figura en el conteo de esa sucursal${UI.rDato === 'diferencia' ? ' · diferencia vigente: si hay un ajuste manual, se usa ese valor (aj.)' : ''}</p>
+  ${sinConteo.length ? `<div class="callout warn"><b>Sin conteo ese día:</b> ${sinConteo.map((s) => esc(sucLabel(s.id))).join(', ')}.</div>` : ''}
+  <div class="card-panel"><div class="table-scroll"><table class="list-table cc-table table-sticky-first">
+    <thead><tr><th>Ítem</th><th>Tipo</th>${res.sucursales.map((s) => `<th class="num">${esc(sucLabel(s.id))}${s.conConteo ? '' : '<br><span class="cc-small muted">sin conteo</span>'}</th>`).join('')}<th class="num">Total</th></tr></thead>
+    <tbody>${rows.map((r) => `<tr><td class="desc"><span class="cc-code">${esc(r.c)}</span>${esc(r.d)}</td><td>${r.tipo}</td>${res.sucursales.map((s) => cell(r.cells[s.id])).join('')}
+      <td class="cc-num"><b>${fmtU(r.total)}</b>${r.sc ? ' <span class="tag warn" title="Alguna sucursal no lo contó: el total suma solo lo contado">con s/c</span>' : ''}</td></tr>`).join('')
+      || `<tr><td colspan="${res.sucursales.length + 3}" class="muted">${res.sucursales.some((s) => s.conConteo) ? 'Ningún ítem coincide con los filtros.' : 'No hay conteos de las sucursales elegidas en esa fecha.'}</td></tr>`}</tbody>
+  </table></div></div>`}`;
+}
+
+function vRepInsumos() {
+  const top = `${toolbarHtml(false, expBtn())}<div class="cc-toolbar">${sucChipsHtml()}</div>`;
+  if (!UI.rSucs.length) return top + sinSucursales;
+  const res = CR.insumosVendidos(S, { desde: UI.desde, hasta: UI.hasta, sucs: UI.rSucs, contados: CARGAS.contados });
+  const sinVentas = !res.ventasUsadas.length;
+  return `${top}
+  <p class="cc-meta">Consumo teórico: unidades vendidas de cada producto × cantidad de cada insumo de su receta (los combos y productos con receta se expanden). Ventas prorrateadas por días, igual que el Resumen. Costo vigente al ${fd(UI.hasta)}.</p>
+  ${sinVentas ? '<div class="callout info"><b>Sin ventas del período.</b>Importá el dashboard de ventas de estas fechas.</div>' : ''}
+  ${res.avisos.map((a) => `<div class="callout warn">${esc(a)}</div>`).join('')}
+  <div class="cc-kpis"><div class="cc-kpi"><span class="k">Insumos a costo</span><span class="v">${m$(res.total)}</span><span class="d">${res.rows.length} insumo(s)${res.parcial ? ' · parcial: hay faltantes (ver abajo)' : ''}</span></div></div>
+  <div class="card-panel"><h2>Consumo por insumo</h2><div class="table-scroll"><table class="list-table cc-table table-sticky-first">
+    <thead><tr><th>Insumo</th><th class="num">Unidades</th><th>Unidad</th><th class="num">Costo vigente</th><th class="num">$ a costo</th><th>Lo consumieron</th></tr></thead>
+    <tbody>${res.rows.map((r) => `<tr><td class="desc"><span class="cc-code">${esc(r.c)}</span>${esc(r.d)}</td><td class="cc-num">${fmtU(r.u)}</td><td>${esc(r.unidad || '—')}</td>
+      <td class="cc-num">${r.costo === null ? '<span class="tag bad">sin costo</span>' : m$(r.costo)}</td><td class="cc-num">${m$(r.monto)}</td>
+      <td><details><summary>${r.prods.length} producto(s)</summary><ul class="cc-small">${r.prods.map((p) => `<li>${esc(p.d)}: ${fmtU(p.u)} (${fmtU(p.vendidos)} vendidos)</li>`).join('')}</ul></details></td></tr>`).join('')
+      || '<tr><td colspan="6" class="muted">No hay consumo calculable en el período.</td></tr>'}</tbody>
+  </table></div></div>
+  <div class="card-panel"><h2>Recetas incompletas</h2><p class="cc-small muted">No se estiman: falta una cantidad o hay un ciclo (no se suma nada del producto), o falta el costo de un insumo (las unidades se suman, el $ de ese insumo no).</p>
+    ${res.incompletos.length ? `<div class="table-scroll"><table class="list-table cc-table"><thead><tr><th>Producto</th><th class="num">Vendidos</th><th>Qué falta</th><th>¿Suma unidades?</th></tr></thead><tbody>
+    ${res.incompletos.map((x) => `<tr><td class="desc"><span class="cc-code">${esc(x.c)}</span>${esc(x.d)}</td><td class="cc-num">${fmtU(x.q)}</td><td>${x.motivos.map(esc).join('<br>')}</td><td>${x.estimado ? 'sí' : 'no'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted cc-small">Ninguna.</p>'}
+    <p class="cc-small"><a href="/concesiones.html?vista=recetas">Revisar recetas</a></p></div>
+  ${vendidosTabla('Se venden tal cual', 'Se cuentan directo en el stock (figuran en los conteos y no son insumos): no necesitan receta.', res.talCual)}
+  ${vendidosTabla('Sin receta', 'Vendidos sin receta que no figuran en los conteos: falta cargar la receta (o el producto no se cuenta). No consumen insumos en este cálculo.', res.sinReceta)}`;
+}
+
+function vendidosTabla(titulo, ayuda, lista) {
+  return `<div class="card-panel"><h2>${titulo}</h2><p class="cc-small muted">${ayuda}</p>
+    ${lista.length ? `<div class="table-scroll"><table class="list-table cc-table"><thead><tr><th>Producto</th><th>Tipo</th><th class="num">Vendidos</th><th class="num">$ vendido</th></tr></thead><tbody>
+    ${lista.map((x) => `<tr><td class="desc"><span class="cc-code">${esc(x.c)}</span>${esc(x.d)}</td><td>${x.tipo}</td><td class="cc-num">${fmtU(x.q)}</td><td class="cc-num">${m$(x.v)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted cc-small">Ninguno.</p>'}</div>`;
+}
+
+function vRepComposicion() {
+  const top = `${toolbarHtml(false, expBtn())}<div class="cc-toolbar">${sucChipsHtml()}</div>`;
+  if (!UI.rSucs.length) return top + sinSucursales;
+  const res = CR.composicionVentas(S, { desde: UI.desde, hasta: UI.hasta, sucs: UI.rSucs });
+  return `${top}
+  <p class="cc-meta">Venta perdida = la del Resumen (faltantes a precio de venta). La de un insumo se reparte entre los grupos de los productos que lo usan, en proporción a ventas × precio, como el factor del Resumen.</p>
+  ${res.sinVentas ? '<div class="callout info"><b>Sin ventas del período.</b>Importá el dashboard de ventas de estas fechas.</div>' : ''}
+  ${res.sinAsignar.length ? `<div class="callout warn"><b>Venta perdida sin valorizar.</b>${res.sinAsignar.length} ítem(s) con faltantes no tienen precio, costo o receta completa y no suman: ${res.sinAsignar.slice(0, 8).map((x) => esc(x.d)).join(', ')}${res.sinAsignar.length > 8 ? '…' : ''}.</div>` : ''}
+  <div class="cc-kpis">
+    <div class="cc-kpi"><span class="k">Vendido</span><span class="v">${m$(res.totalV)}</span><span class="d">${res.productos.length} producto(s)</span></div>
+    <div class="cc-kpi loss"><span class="k">Venta perdida</span><span class="v">${m$(-res.totalVP)}</span><span class="d">${pct(res.pctVP)} de lo vendido</span></div>
+  </div>
+  <div class="card-panel"><h2>Por grupo</h2><div class="table-scroll"><table class="list-table cc-table table-sticky-first">
+    <thead><tr><th>Grupo</th><th class="num">Unidades</th><th class="num">$ vendido</th><th class="num">% del total</th><th class="num">Venta perdida</th><th class="num">V. perdida % de lo vendido</th></tr></thead>
+    <tbody>${res.grupos.map((g) => `<tr><td>${esc(g.grupo)}</td><td class="cc-num">${fmtU(g.q)}</td><td class="cc-num">${m$(g.v)}</td><td class="cc-num">${pct(g.pct)}</td><td class="cc-num ${g.ventaPerd ? 'cc-neg' : ''}">${g.ventaPerd ? m$(-g.ventaPerd) : '—'}</td><td class="cc-num">${pct(g.pctVP)}</td></tr>`).join('')
+      || '<tr><td colspan="6" class="muted">Sin ventas ni venta perdida en el período.</td></tr>'}
+    ${res.grupos.length ? `<tr class="cc-total"><td><b>Total</b></td><td></td><td class="cc-num"><b>${m$(res.totalV)}</b></td><td class="cc-num">${res.totalV > 0 ? '100%' : '—'}</td><td class="cc-num"><b>${m$(-res.totalVP)}</b></td><td class="cc-num">${pct(res.pctVP)}</td></tr>` : ''}</tbody>
+  </table></div></div>
+  <div class="card-panel"><details><summary><b>Por producto</b> (${res.productos.length})</summary><div class="table-scroll"><table class="list-table cc-table table-sticky-first">
+    <thead><tr><th>Producto</th><th>Grupo</th><th class="num">Unidades</th><th class="num">$ vendido</th><th class="num">% del total</th></tr></thead>
+    <tbody>${res.productos.map((x) => `<tr><td class="desc"><span class="cc-code">${esc(x.c)}</span>${esc(x.d)}</td><td>${esc(x.grupo)}</td><td class="cc-num">${fmtU(x.q)}</td><td class="cc-num">${m$(x.v)}</td><td class="cc-num">${pct(x.pct)}</td></tr>`).join('')}</tbody>
+  </table></div></details></div>`;
+}
+
+function vRepRendimiento() {
+  const P = (k, P) => `<fieldset class="cc-period"><legend>Período ${k}</legend>
+    <div class="field"><label for="cc${k}Desde">Desde</label><input type="date" id="cc${k}Desde" value="${esc(P.desde)}"></div>
+    <div class="field"><label for="cc${k}Hasta">Hasta</label><input type="date" id="cc${k}Hasta" value="${esc(P.hasta)}"></div></fieldset>`;
+  const top = `<div class="cc-toolbar">${sucChipsHtml()}</div><div class="cc-toolbar">${P('A', UI.rA)}${P('B', UI.rB)}
+    <div class="cc-chips" role="group" aria-label="Atajos de períodos"><button type="button" class="cc-chip" data-rquick="mes">Mes actual vs. anterior</button><button type="button" class="cc-chip" data-rquick="anio">Mismo mes del año anterior</button></div>
+    <span class="cc-spacer"></span>${expBtn()}</div>`;
+  if (!UI.rSucs.length) return top + sinSucursales;
+  const res = CR.rendimientoPeriodos(S, { sucs: UI.rSucs, A: UI.rA, B: UI.rB });
+  const t = res.totales;
+  const tv = (x, lbl) => `<div class="cc-kpi ${x.varV < 0 ? 'loss' : x.varV > 0 ? 'gain' : ''}"><span class="k">${lbl}</span><span class="v">${m$(x.varV)}</span><span class="d">A ${m$(x.a)} → B ${m$(x.b)} · ${pct(x.varPct)}</span></div>`;
+  const u = (p) => (p ? fmtU(p.u) : '—');
+  const v = (p) => (p ? m$(p.v) : '—');
+  return `${top}
+  <p class="cc-meta">Diferencia neta de cada período completo (con ajustes y el modo de acumulación del Resumen). Vendibles a precio de venta (promedio vendido o de lista); insumos a costo vigente de cada fecha. Variación = B − A.</p>
+  ${res.sinValor ? `<div class="callout warn"><b>Sin valorizar.</b>${res.sinValor} ítem(s) no tienen costo o precio de venta en algún período: su $ no suma. <a href="/concesiones.html?vista=costos">Cargar costos</a></div>` : ''}
+  <div class="cc-kpis">${tv(t.vendibles, 'Vendibles (a precio de venta)')}${tv(t.insumos, 'Insumos (a costo)')}${tv(t.general, 'Total general')}</div>
+  <div class="card-panel"><div class="table-scroll"><table class="list-table cc-table table-sticky-first">
+    <thead><tr><th>Ítem</th><th>Tipo</th><th class="num">Neto A (u)</th><th class="num">Neto A $</th><th class="num">Neto B (u)</th><th class="num">Neto B $</th><th class="num">Variación $</th><th class="num">Variación %</th></tr></thead>
+    <tbody>${res.rows.map((r) => `<tr><td class="desc"><span class="cc-code">${esc(r.c)}</span>${esc(r.d)}${r.sinValor ? ' <span class="tag warn">sin valorizar</span>' : ''}</td><td>${r.tipo}</td>
+      <td class="cc-num ${r.A ? sgn(r.A.u) : ''}">${u(r.A)}</td><td class="cc-num ${r.A ? sgn(r.A.v) : ''}">${v(r.A)}</td><td class="cc-num ${r.B ? sgn(r.B.u) : ''}">${u(r.B)}</td><td class="cc-num ${r.B ? sgn(r.B.v) : ''}">${v(r.B)}</td>
+      <td class="cc-num ${sgn(r.varV)}">${m$(r.varV)}</td><td class="cc-num">${pct(r.varPct)}</td></tr>`).join('')
+      || '<tr><td colspan="8" class="muted">No hay diferencias en ninguno de los dos períodos.</td></tr>'}</tbody>
+  </table></div></div>`;
+}
+
+function vReportes() {
+  if (!CARGAS.conteos.length) return emptyNoCounts();
+  const R = { stock: vRepStock, insumos: vRepInsumos, composicion: vRepComposicion, rendimiento: vRepRendimiento };
+  return repTabsHtml() + R[UI.rep]();
+}
+
 // ---------------- Descargas a Excel (Ronda C5) ----------------
 // El archivo se arma en el servidor. Se pide con fetch (y no navegando a la
 // URL) para que, si el servidor responde con un error, se vea como aviso.
@@ -642,6 +806,12 @@ async function descargar(tipo) {
   const p = new URLSearchParams();
   if (tipo === 'resumen') { if (UI.sucursal !== 'all') p.set('sucursal_id', UI.sucursal); p.set('desde', UI.desde); p.set('hasta', UI.hasta); }
   if (tipo === 'diarias') { p.set('sucursal_id', UI.dSuc); p.set('desde', UI.desde); p.set('hasta', UI.hasta); }
+  if (tipo === 'reporte') {
+    p.set('r', UI.rep); p.set('sucursales', UI.rSucs.join(','));
+    if (UI.rep === 'stock') { p.set('fecha', UI.rFecha); p.set('dato', UI.rDato); if (UI.rTipo) p.set('tipo', UI.rTipo); if (UI.filtro) p.set('q', UI.filtro); }
+    else if (UI.rep === 'rendimiento') { p.set('a_desde', UI.rA.desde); p.set('a_hasta', UI.rA.hasta); p.set('b_desde', UI.rB.desde); p.set('b_hasta', UI.rB.hasta); }
+    else { p.set('desde', UI.desde); p.set('hasta', UI.hasta); }
+  }
   const res = await fetch(`/api/concesiones/export/${tipo}?${p.toString()}`, { credentials: 'same-origin' });
   if (!res.ok) {
     let msg = `Error ${res.status}`;
@@ -694,7 +864,7 @@ async function pasarCopiaDesdeArchivo(file) {
 }
 
 // ---------------- Render y datos por vista ----------------
-const RENDER = { resumen: vResumen, diarias: vDiarias, importar: vImportar, costos: vCostos, recetas: vRecetas, metodo: vMetodo };
+const RENDER = { resumen: vResumen, diarias: vDiarias, reportes: vReportes, importar: vImportar, costos: vCostos, recetas: vRecetas, metodo: vMetodo };
 function render() {
   const el = view();
   const active = document.activeElement;
@@ -709,6 +879,7 @@ async function refresh() {
   try {
     if (['resumen', 'recetas'].includes(UI.vista)) await loadDatos(UI.sucursal);
     else if (UI.vista === 'diarias') await loadDatos(UI.dSuc);
+    else if (UI.vista === 'reportes') { ensureReportes(); await loadDatosReporte(); }
     else DATOS = null;
     if (UI.vista === 'importar') await loadPapelera();
     buildS();
@@ -742,7 +913,21 @@ function bindEvents() {
     if (t.matches('th.sortable')) { sortBy(d.sort); return; }
     if (d.export) { await run(t, () => descargar(d.export)); return; }
     if (d.copia) { document.getElementById('ccCopiaIn').click(); return; }
-    if (d.quick) { quick(d.quick, UI.vista === 'diarias' ? UI.dSuc : UI.sucursal); saveUi(); await refresh(); return; }
+    if (d.quick) { quick(d.quick, UI.vista === 'diarias' ? UI.dSuc : UI.vista === 'reportes' ? 'all' : UI.sucursal); saveUi(); await refresh(); return; }
+    if (d.rsuc) {
+      const id = Number(d.rsuc);
+      if (d.rsuc === 'todas') UI.rSucs = META.sucursales.map((s) => Number(s.id));
+      else UI.rSucs = UI.rSucs.includes(id) ? UI.rSucs.filter((x) => x !== id) : [...UI.rSucs, id];
+      saveUi(); render(); return;
+    }
+    if (d.rquick) {
+      // Atajos de R4 (PLAN-2): mes calendario actual contra el anterior, o
+      // contra el mismo mes del año anterior. Al abrir la vista por primera
+      // vez se propone el mes del último conteo (ensureReportes).
+      const ref = hoy();
+      UI.rB = mesDe(ref, 0); UI.rA = mesDe(ref, d.rquick === 'anio' ? -12 : -1);
+      saveUi(); await refresh(); return;
+    }
     if (d.cell) { const [fecha, c] = d.cell.split('|'); openEditor(fecha, c); return; }
     if (d.day) { UI.selDay = { id: Number(d.day) }; render(); return; }
     if (d.closeday) { UI.selDay = null; render(); return; }
@@ -825,6 +1010,15 @@ function bindEvents() {
       UI.desde = desde; UI.hasta = hasta; saveUi(); await refresh(); return;
     }
     if (t.id === 'ccShowZero') { UI.showZero = t.checked; saveUi(); render(); return; }
+    if (t.id === 'ccRFecha') { if (!t.value) return; UI.rFecha = t.value; saveUi(); await refresh(); return; }
+    if (t.id === 'ccRDato') { UI.rDato = t.value; saveUi(); render(); return; }
+    if (t.id === 'ccRTipo') { UI.rTipo = t.value; saveUi(); render(); return; }
+    if (['ccADesde', 'ccAHasta', 'ccBDesde', 'ccBHasta'].includes(t.id)) {
+      const A = { desde: $('#ccADesde').value, hasta: $('#ccAHasta').value }; const B = { desde: $('#ccBDesde').value, hasta: $('#ccBHasta').value };
+      if (!A.desde || !A.hasta || !B.desde || !B.hasta) return;
+      if (A.desde > A.hasta || B.desde > B.hasta) { showToast('En cada período, "desde" tiene que ser anterior o igual a "hasta".', 'error'); return; }
+      UI.rA = A; UI.rB = B; saveUi(); await refresh(); return;
+    }
     if (t.id === 'ccOnlyNo') { UI.onlyNoCost = t.checked; saveUi(); render(); return; }
     if (t.id === 'ccTipo') { UI.dTipo = t.value; saveUi(); render(); return; }
     if (t.id === 'ccOnly') { UI.dOnly = t.checked; saveUi(); render(); return; }
@@ -894,6 +1088,10 @@ function renderTabs(active) {
   if (!CONC_ROLES.includes(user.role)) { window.location.href = roleHome(user.role); return; }
   const vista = currentVista();
   UI.vista = vista.key;
+  if (vista.key === 'reportes') {
+    const r = new URLSearchParams(window.location.search).get('r');
+    UI.rep = REPORTES.some((x) => x.key === r) ? r : 'stock';
+  }
   document.title = `${vista.label} · Concesiones · Cine Gestión`;
   document.body.classList.add('ready');
   renderTopbar(user, '/concesiones.html');
