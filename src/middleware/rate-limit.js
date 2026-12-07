@@ -57,7 +57,14 @@ const apiLimiter = createLimiter({ windowMs: 5 * 60 * 1000, max: envInt('RATE_LI
 // intentos contra UNA cuenta, pero no ve esto).
 const loginLimiter = createLimiter({ windowMs: 10 * 60 * 1000, max: envInt('RATE_LIMIT_LOGIN_MAX', 20) });
 
+// Las miniaturas de Mantenimiento (GET /api/maintenance/:id/photo) no cuentan
+// para el límite general: son una por fila del listado y, detrás de una misma
+// conexión (todo el complejo sale por una IP), agotarían el cupo de 300
+// pedidos con solo recorrer la lista. Siguen exigiendo sesión y permiso.
+const UNMETERED = new RegExp('^/api/maintenance/[0-9]+/photo$');
+
 function rateLimitMiddleware(req, res, pathname) {
+  if (req.method === 'GET' && UNMETERED.test(pathname)) return true;
   const ip = clientIp(req) || 'desconocida';
   const limiter = pathname === '/api/login' ? loginLimiter : apiLimiter;
   const result = limiter(ip);

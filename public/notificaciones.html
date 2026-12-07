@@ -63,7 +63,7 @@ let recipientsMs = null;
     document.getElementById('tabEnviadasBtn').style.display = 'inline-block';
     try {
       const options = await Api.notificationRecipientOptions();
-      recipientsMs = renderMultiSelect(document.getElementById('recipientsWrap'), options.map((o) => ({ id: o.id, name: o.name, role: o.role })), [], { placeholder: 'Elegí destinatarios', groupByRole: true });
+      recipientsMs = renderMultiSelect(document.getElementById('recipientsWrap'), options.map((o) => ({ id: o.id, name: o.name, role: o.role, sucursales: o.sucursales })), [], { placeholder: 'Elegí destinatarios', groupByRole: true });
     } catch (err) {
       document.getElementById('recipientsWrap').innerHTML = `<p class="muted">No se pudo cargar la lista de destinatarios: ${escapeHtml(err.message)}</p>`;
     }

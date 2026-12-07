@@ -17,6 +17,17 @@ const fs = require('node:fs');
 
 const usePg = !!process.env.DATABASE_URL;
 
+// Chequeo de rendimiento: cuenta las consultas de cada request para poder
+// detectar N+1 (consultas dentro de loops). http-lite.js abre un contexto por
+// request (requestContext.run) solo cuando LOG_SLOW=1; sin contexto, contar
+// no hace nada. No cambia ningún resultado.
+const { AsyncLocalStorage } = require('node:async_hooks');
+const requestContext = new AsyncLocalStorage();
+function countQuery() {
+  const ctx = requestContext.getStore();
+  if (ctx) ctx.queries += 1;
+}
+
 let engine;
 
 if (usePg) {
@@ -28,10 +39,16 @@ if (usePg) {
     console.error('\nFalta el paquete "pg". Instalalo con:  npm install pg\n');
     throw e;
   }
+  // Chequeo de rendimiento: tamaño del pool explícito (10, el mismo valor
+  // por defecto de "pg"; se puede cambiar con PG_POOL_MAX) y un manejador de
+  // errores de conexiones ociosas: sin él, si la base corta una conexión que
+  // estaba esperando en el pool, el error sin atender tira abajo el proceso.
   const pool = new Pool({
     connectionString: process.env.DATABASE_URL,
     ssl: { rejectUnauthorized: false },
+    max: Number(process.env.PG_POOL_MAX) > 0 ? Number(process.env.PG_POOL_MAX) : 10,
   });
+  pool.on('error', (err) => console.error('[db] error en una conexión ociosa del pool:', err.message));
 
   // Postgres no devuelve el id insertado a menos que se lo pidamos con
   // RETURNING id, y eso solo tiene sentido si la tabla efectivamente tiene
@@ -66,6 +83,7 @@ if (usePg) {
     return {
       kind: 'pg',
       async run(sql, params = []) {
+        countQuery();
         let pgSql = toPgPlaceholders(sql);
         const insertMatch = /^\s*INSERT\s+INTO\s+(\w+)/i.exec(pgSql);
         if (insertMatch && !/RETURNING/i.test(pgSql) && (await tableHasIdColumn(insertMatch[1]))) {
@@ -75,16 +93,19 @@ if (usePg) {
         return { lastInsertRowid: res.rows[0] ? res.rows[0].id : undefined, changes: res.rowCount };
       },
       async get(sql, params = []) {
+        countQuery();
         const pgSql = toPgPlaceholders(sql);
         const res = await queryable.query(pgSql, params);
         return res.rows[0];
       },
       async all(sql, params = []) {
+        countQuery();
         const pgSql = toPgPlaceholders(sql);
         const res = await queryable.query(pgSql, params);
         return res.rows;
       },
       async exec(sql) {
+        countQuery();
         await queryable.query(sql);
       },
     };
@@ -132,19 +153,23 @@ if (usePg) {
   engine = {
     kind: 'sqlite',
     async run(sql, params = []) {
+      countQuery();
       const stmt = db.prepare(sql);
       const info = stmt.run(...params);
       return { lastInsertRowid: info.lastInsertRowid, changes: info.changes };
     },
     async get(sql, params = []) {
+      countQuery();
       const stmt = db.prepare(sql);
       return stmt.get(...params);
     },
     async all(sql, params = []) {
+      countQuery();
       const stmt = db.prepare(sql);
       return stmt.all(...params);
     },
     async exec(sql) {
+      countQuery();
       db.exec(sql);
     },
   };
@@ -172,5 +197,7 @@ function toPgPlaceholders(sql) {
   let i = 0;
   return sql.replace(/\?/g, () => `$${++i}`);
 }
+
+engine.requestContext = requestContext;
 
 module.exports = engine;

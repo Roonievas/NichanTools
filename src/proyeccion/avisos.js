@@ -30,7 +30,8 @@ async function cargar(ids, hoy) {
     db.all(`SELECT sucursal_id, COUNT(*) AS total, SUM(CASE WHEN fecha >= ? THEN 1 ELSE 0 END) AS nuevos FROM proy_trailer_sucursales WHERE sucursal_id IN (${m}) GROUP BY sucursal_id`, [semana, ...ids]),
     db.all(`SELECT id, sucursal_id, fecha_ingreso FROM proy_discos WHERE sucursal_id IN (${m}) ORDER BY fecha_ingreso DESC, id DESC`, ids),
     db.all(`SELECT d.sucursal_id, dt.disco_id, dt.estado FROM proy_disco_trailers dt JOIN proy_discos d ON d.id = dt.disco_id WHERE d.sucursal_id IN (${m})`, ids),
-    db.all(`SELECT sv.id, sv.sucursal_id, sv.tipo, sv.capacidad_gb, sv.libre_gb, sa.numero AS sala_numero, sa.activa FROM proy_servidores sv LEFT JOIN proy_salas sa ON sa.id = sv.sala_id WHERE sv.sucursal_id IN (${m})`, ids),
+    db.all(`SELECT sv.id, sv.sucursal_id, sv.tipo, sv.nombre, sv.capacidad_gb, sv.libre_gb, sa.numero AS sala_numero, sa.nombre AS sala_nombre, sa.activa, e.servidor_modelo FROM proy_servidores sv LEFT JOIN proy_salas sa ON sa.id = sv.sala_id
+            LEFT JOIN proy_equipos e ON e.sala_id = sv.sala_id AND e.activo = 1 WHERE sv.sucursal_id IN (${m})`, ids),
     db.all(`SELECT servidor_id, sucursal_id, estado, tamano_gb FROM proy_servidor_contenidos WHERE estado != 'borrado' AND sucursal_id IN (${m})`, ids),
   ]);
   return { equipos, salas, pubs, trailers, discos, lineas, servs, contenidos };
@@ -67,7 +68,7 @@ async function resumenComplejos(ids, hoy = C.hoy()) {
       return U.espacioServidor(s.capacidad_gb, s.libre_gb, usado).poco;
     });
     const autorizados = cont.filter((c) => c.estado === 'autorizado');
-    const salasAutorizadas = autorizados.map((c) => { const s = servs.find((x) => Number(x.id) === Number(c.servidor_id)); return s ? (s.tipo === 'tms' ? 'TMS' : `Sala ${s.sala_numero}`) : null; }).filter(Boolean);
+    const salasAutorizadas = autorizados.map((c) => { const s = servs.find((x) => Number(x.id) === Number(c.servidor_id)); return s ? U.nombreServidor(s).titulo : null; }).filter(Boolean);
     // --- discos
     const discos = de(d.discos); const lineas = de(d.lineas);
     const sinCompletar = discos.filter((x) => lineas.some((l) => Number(l.disco_id) === Number(x.id) && l.estado === 'pendiente'));

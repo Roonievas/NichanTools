@@ -302,7 +302,23 @@
 .py-srvgrid.chico { grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); }
 .py-srv { padding: 18px; }
 .py-srv-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
-.py-srv-head h2 { margin: 0; font-size: 21px; }
+.py-srv-head h2 { margin: 0; font-size: 21px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.py-srv-head button, .py-srv-head > span { flex: 0 0 auto; white-space: nowrap; }
+.py-srv-sub { margin: 2px 0 0; height: 1.45em; line-height: 1.45; font-size: var(--fs-xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Pestaña "Todas": tarjetas compactas, misma altura, 3 columnas en PC. */
+.py-srvgrid.todas { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.py-srv-tools { display: flex; justify-content: flex-end; margin: -4px 0 12px; }
+.py-srv-res { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; font-size: var(--fs-sm); color: var(--py-ink-2); }
+.py-srv-res span { min-width: 0; }
+.py-srv-res span.con-aut { color: #a31d1d; }
+.py-srv-res .btn { flex: 0 0 auto; }
+.py-srv.plegable .py-srv-meta { margin-bottom: 10px; }
+.py-srv-body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .26s ease; }
+.py-srv-body > div { min-height: 0; overflow: hidden; visibility: hidden; transition: visibility 0s linear .26s; }
+.py-srv[data-open="true"] .py-srv-body { grid-template-rows: 1fr; }
+.py-srv[data-open="true"] .py-srv-body > div { visibility: visible; transition-delay: 0s; padding-top: 12px; }
+@media (max-width: 1100px) { .py-srvgrid.todas { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (prefers-reduced-motion: reduce) { .py-srv-body, .py-srv-body > div { transition: none; } }
 .py-srv-head button { background: none; border: 0; padding: 4px 2px; font: inherit; color: var(--muted); font-size: var(--fs-sm); cursor: pointer; border-bottom: 1px dashed transparent; min-height: 30px; }
 .py-srv-head button:hover { color: var(--link); border-color: var(--link); }
 .py-srv .py-bar { margin: 10px 0 6px; }
@@ -472,7 +488,7 @@
   .py-stat { flex: 1; }
   .py-hero-acts { flex-direction: row; width: 100%; }
   .py-hero .py-hero-acts .btn { flex: 1; min-height: 44px; justify-content: center; }
-  .py-srvgrid, .py-srvgrid.chico { grid-template-columns: 1fr; }
+  .py-srvgrid, .py-srvgrid.chico, .py-srvgrid.todas { grid-template-columns: minmax(0, 1fr); }
   .py-grid2, .py-grid3 { grid-template-columns: 1fr; }
   /* Tablas a tarjetas */
   .py-table.cards thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }

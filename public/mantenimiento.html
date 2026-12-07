@@ -1398,7 +1398,7 @@ function renderStaffCard(r) {
     <div class="card staff-maint-card" data-id="${r.id}">
       <div class="title">${escapeHtml(r.area)} · ${escapeHtml(r.sucursal_name || '')}</div>
       <div class="desc-readonly" style="margin:6px 0;">${escapeHtml(r.description)}</div>
-      <img src="${r.photo_data_url}" style="width:100%; max-height:160px; object-fit:cover; border-radius:8px; cursor:zoom-in;" />
+      ${r.photo_data_url ? `<img src="${r.photo_data_url}" loading="lazy" alt="Foto de la observación" style="width:100%; max-height:160px; object-fit:cover; border-radius:8px; cursor:zoom-in;" />` : ''}
       <div class="meta-grid" style="margin-top:10px;">
         <div class="field"><label>Materiales</label><div>${r.materials ? escapeHtml(r.materials) : '—'}</div></div>
         <div class="field"><label>Fecha para realizar</label><div>${r.scheduled_date ? fmtDate(r.scheduled_date) : '—'}</div></div>

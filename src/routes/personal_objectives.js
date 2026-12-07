@@ -208,9 +208,30 @@ function daysBetweenInclusive(from, to) {
 // fórmula explícita ("El avance del objetivo es ítems en 'hecho' ÷ ítems
 // totales") — se usa esa, en vez de la de días-con-observación, solo para
 // ese tipo.
-async function computeObjectiveProgress(objective) {
+// Chequeo de rendimiento: el listado calculaba todo esto con 2 a 4 consultas
+// POR OBJETIVO. `pre` (opcional) son las filas de ese objetivo ya traídas de
+// una sola vez para todo el listado (ver preloadObjectiveData); si no se
+// pasa, cada función consulta como siempre. Las cuentas son las mismas.
+async function preloadObjectiveData(ids) {
+  const pre = new Map(ids.map((id) => [id, { items: [], checkins: [], dvals: [] }]));
+  for (let i = 0; i < ids.length; i += 400) {
+    const part = ids.slice(i, i + 400);
+    const ph = part.map(() => '?').join(',');
+    const [items, checkins, dvals] = await Promise.all([
+      db.all(`SELECT objective_id, status FROM personal_objective_items WHERE objective_id IN (${ph})`, part),
+      db.all(`SELECT objective_id, value, created_at FROM personal_objective_checkins WHERE objective_id IN (${ph})`, part),
+      db.all(`SELECT objective_id, value, value_date FROM personal_objective_daily_values WHERE objective_id IN (${ph}) ORDER BY value_date DESC`, part),
+    ]);
+    for (const r of items) pre.get(r.objective_id).items.push(r);
+    for (const r of checkins) pre.get(r.objective_id).checkins.push(r);
+    for (const r of dvals) pre.get(r.objective_id).dvals.push(r);
+  }
+  return pre;
+}
+
+async function computeObjectiveProgress(objective, pre) {
   if (objective.obj_type === 'list') {
-    const items = await db.all('SELECT status FROM personal_objective_items WHERE objective_id = ?', [objective.id]);
+    const items = pre ? pre.items : await db.all('SELECT status FROM personal_objective_items WHERE objective_id = ?', [objective.id]);
     if (items.length === 0) return 0;
     const done = items.filter((i) => i.status === 'hecho').length;
     return Math.min(100, Math.round((done / items.length) * 100));
@@ -223,13 +244,13 @@ async function computeObjectiveProgress(objective) {
     if (!objective.start_date || !objective.end_date) return 0;
     const totalDays = daysBetweenInclusive(objective.start_date, objective.end_date);
     if (totalDays <= 0) return 0;
-    const countRow = await db.get('SELECT COUNT(*) AS c FROM personal_objective_daily_values WHERE objective_id = ?', [objective.id]);
-    return Math.min(100, Math.round((Number(countRow.c) / totalDays) * 100));
+    const loaded = pre ? pre.dvals.length : Number((await db.get('SELECT COUNT(*) AS c FROM personal_objective_daily_values WHERE objective_id = ?', [objective.id])).c);
+    return Math.min(100, Math.round((loaded / totalDays) * 100));
   }
   if (!objective.start_date || !objective.end_date) return 0;
   const totalDays = daysBetweenInclusive(objective.start_date, objective.end_date);
   if (totalDays <= 0) return 0;
-  const checkins = await db.all(
+  const checkins = pre ? pre.checkins : await db.all(
     'SELECT created_at FROM personal_objective_checkins WHERE objective_id = ?',
     [objective.id]
   );
@@ -240,7 +261,7 @@ async function computeObjectiveProgress(objective) {
 // Ronda 16, punto 2: valor del check-in de HOY (el más reciente cargado
 // hoy, si hay más de uno) y su color de semáforo contra la meta. Solo
 // tiene sentido para objetivos 'numeric'.
-async function computeTodayValue(objective) {
+async function computeTodayValue(objective, pre) {
   if (objective.obj_type !== 'numeric') return { today_value: null, semaphore: null };
   const todayStr = new Date().toISOString().slice(0, 10);
   // Ronda 17: se trae todo (nunca son muchas filas por objetivo) y se
@@ -251,7 +272,7 @@ async function computeTodayValue(objective) {
   // criterio que computeAccumulatedValue() de abajo, recortado al día de
   // hoy, para que no se muestre un número de "Hoy" más chico que lo que
   // realmente se sumó al acumulado.
-  const rows = await db.all(
+  const rows = pre ? pre.checkins.filter((r) => r.value !== null && r.value !== undefined) : await db.all(
     `SELECT value, created_at FROM personal_objective_checkins
      WHERE objective_id = ? AND value IS NOT NULL ORDER BY id DESC`,
     [objective.id]
@@ -264,7 +285,7 @@ async function computeTodayValue(objective) {
 // Ronda 16, punto 2: "el acumulado del período se calcula automáticamente
 // a partir de los valores diarios cargados" — suma de todos los "value"
 // de check-ins de este objetivo (usado también en la Tendencia, punto 4).
-async function computeAccumulatedValue(objective) {
+async function computeAccumulatedValue(objective, pre) {
   if (objective.obj_type !== 'numeric') return null;
   // Ronda 21: hasta acá se quedaba con un solo valor por día (el último
   // cargado ese día), pensado para que una corrección del mismo día
@@ -275,7 +296,7 @@ async function computeAccumulatedValue(objective) {
   // sumar TODAS las cargas, sin dedupear por día. Se quita el dedupe por
   // día: ahora suma el "value" de cada check-in, sin importar cuántos
   // haya el mismo día.
-  const rows = await db.all(
+  const rows = pre ? pre.checkins.filter((r) => r.value !== null && r.value !== undefined) : await db.all(
     'SELECT value FROM personal_objective_checkins WHERE objective_id = ? AND value IS NOT NULL',
     [objective.id]
   );
@@ -420,9 +441,9 @@ function validateGoalLevelsOrder({ base, meta, buena, destacada }) {
 // comparan contra este último valor. Se conserva el nombre de la función y
 // el campo "average" de la respuesta por compatibilidad, pero ahora trae el
 // último valor.
-async function computeDailyAverage(objective) {
+async function computeDailyAverage(objective, pre) {
   if (objective.obj_type !== 'promedio_diario') return { average: null, days_loaded: 0, latest_date: null };
-  const rows = await db.all('SELECT value, value_date FROM personal_objective_daily_values WHERE objective_id = ? ORDER BY value_date DESC', [objective.id]);
+  const rows = pre ? pre.dvals : await db.all('SELECT value, value_date FROM personal_objective_daily_values WHERE objective_id = ? ORDER BY value_date DESC', [objective.id]);
   if (rows.length === 0) return { average: null, days_loaded: 0, latest_date: null };
   return { average: Number(rows[0].value), days_loaded: rows.length, latest_date: rows[0].value_date };
 }
@@ -714,7 +735,9 @@ function register(router) {
     // campos nuevos en null (no desaparece de la lista) y se deja
     // constancia en el log del servidor con su id, para poder diagnosticar
     // ese caso puntual sin que le tape la pantalla a nadie más.
+    const preByObj = await preloadObjectiveData(ids);
     for (const o of rows) {
+      const pre = preByObj.get(o.id);
       const assignees = assigneesByObj.get(o.id) || [];
       o.assignees = assignees;
       o.assigned_to_name = assignees[0] ? assignees[0].name : null;
@@ -723,12 +746,12 @@ function register(router) {
       o.comment_count = commentCountByObj.get(o.id) || 0;
       o.unread_comment_count = unreadCommentByObj.get(o.id) || 0;
       try {
-        o.progress = await computeObjectiveProgress(o);
+        o.progress = await computeObjectiveProgress(o, pre);
         o.display_status = computeDisplayStatus(o, todayStr);
         // Ronda 16, punto 2: el listado también necesita tipo/meta/valor de
         // hoy/semáforo para mostrar las nuevas columnas de la tabla, sin
         // tener que abrir el detalle de cada objetivo.
-        const todayInfo = await computeTodayValue(o);
+        const todayInfo = await computeTodayValue(o, pre);
         o.today_value = todayInfo.today_value;
         o.semaphore = todayInfo.semaphore;
         // Ronda 17, punto 3 ("Visualización de objetivos asignados"): el
@@ -738,12 +761,12 @@ function register(router) {
         // acumulado/meta (no o.progress, que mide otra cosa: días con
         // observación cargada) -- mismo acumulado que ya usa Tendencia.
         if (o.obj_type === 'numeric' && o.target_value) {
-          o.accumulated_value = await computeAccumulatedValue(o);
+          o.accumulated_value = await computeAccumulatedValue(o, pre);
           o.completion_pct = Math.min(100, Math.round((o.accumulated_value / o.target_value) * 100));
         } else if (o.obj_type === 'promedio_diario') {
           // Ronda 20, punto 1/2: en el tablero, sin abrir el detalle, ya se
           // ve el promedio actual y su estado/color (los 4 niveles).
-          const { average } = await computeDailyAverage(o);
+          const { average } = await computeDailyAverage(o, pre);
           o.daily_average = average !== null ? Math.round(average * 100) / 100 : null;
           o.current_value = o.daily_average;
           o.level_status = compute4LevelStatus(o.daily_average, { base: o.target_base, meta: o.target_value, buena: o.target_buena, destacada: o.target_destacada });

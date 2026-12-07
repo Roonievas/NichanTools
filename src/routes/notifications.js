@@ -346,6 +346,17 @@ function register(router) {
       `SELECT id, name, role FROM users WHERE id IN (${ids.map(() => '?').join(',')}) AND id != ? ORDER BY name`,
       [...ids, user.id]
     );
+    // Complejos de cada persona (para el filtro y la etiqueta del selector).
+    if (users.length) {
+      const sucRows = await db.all(
+        `SELECT us.user_id AS user_id, s.id AS id, s.name AS name FROM user_sucursales us JOIN sucursales s ON s.id = us.sucursal_id
+         WHERE us.user_id IN (${users.map(() => '?').join(',')}) ORDER BY s.name`,
+        users.map((u) => u.id)
+      );
+      const porUsuario = new Map();
+      for (const r of sucRows) { if (!porUsuario.has(r.user_id)) porUsuario.set(r.user_id, []); porUsuario.get(r.user_id).push({ id: r.id, name: r.name }); }
+      for (const u of users) u.sucursales = porUsuario.get(u.id) || [];
+    }
     res.json(users);
   });
 

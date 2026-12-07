@@ -12,6 +12,17 @@ instalado. Guarda los datos en SQLite (un archivo) por defecto, y también
 puede usar una base PostgreSQL gratuita (Supabase) si querés que los datos
 persistan sí o sí en un hosting gratuito.
 
+## Ajustes de diciembre 2026, segunda tanda
+
+Detalle, pruebas y limitaciones en `INFORME_AJUSTES_DIC_2026_B.md`.
+
+- **Rutinas por número de día:** en Mensual y Quincenal se puede elegir "Por número de día" (grilla del 1 al 31 más "Último día del mes"). Si el mes no tiene ese día, cae el último.
+- **Contenido de servidores:** las tarjetas muestran el servidor ("Sala 3 · Doremi IMS3000"), con nombre propio opcional. La pestaña "Todas" es compacta, con "Ver contenido" y "Desplegar todo".
+- **Reportes → Objetivos:** incluye los objetivos cuyo período se cruza con el rango; hojas nuevas (Cargas diarias, Subtareas, Tendencia) y una pestaña por hoja en pantalla.
+- **Selector de asignados:** buscador, filtro por rol y por complejo, lista agrupada, "Seleccionar todo el grupo", teclado; hoja inferior en el celular.
+- **Rendimiento:** listas sin fotos en base64, consultas agrupadas, compresión y caché. Para medir: `LOG_SLOW=1` y `tests/rendimiento/`.
+- Pruebas: `bash tests/ajustes-dic2026/run.sh`.
+
 ## Módulo Inventario, y Anomalías y Pósters en Proyección (diciembre 2026)
 
 La sección **Inventario** reemplaza las planillas de insumos. Tiene Planillas

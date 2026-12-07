@@ -490,6 +490,9 @@
   // Contenido de servidores
   // =====================================================================
   const TIPO_CONT = { pelicula: 'Película', trailer: 'Trailer', publicidad: 'Publicidad' };
+  // Pestaña "Todas": qué tarjetas quedaron desplegadas en cada complejo. Vive
+  // mientras la pantalla de Proyección está abierta (no se guarda en la base).
+  const srvAbiertas = new Map();
   PY.vistas.servidores = async ({ cont }) => {
     const c = PY.complejo(); const p = PY.puede();
     const salas = c.salas.filter((s) => s.activa);
@@ -497,7 +500,8 @@
     const grupos = [];
     if (salas.length > 4) { const mitad = Math.floor(salas.length / 2); grupos.push(salas.slice(0, mitad), salas.slice(mitad)); } else if (salas.length) grupos.push(salas);
     const tabs = [{ id: 'tms', label: 'TMS' }, ...grupos.map((g, i) => ({ id: `g${i}`, label: g.length === 1 ? g[0].nombre : `Salas ${g[0].numero}–${g[g.length - 1].numero}`, nums: g.map((s) => s.numero) })), { id: 'todas', label: 'Todas' }];
-    const st = { tab: c.tamano === 'chico' ? 'todas' : (grupos.length ? 'g0' : 'tms'), marcados: new Set(), verBorrados: new Set(), data: null };
+    if (!srvAbiertas.has(c.id)) srvAbiertas.set(c.id, new Set());
+    const st = { tab: c.tamano === 'chico' ? 'todas' : (grupos.length ? 'g0' : 'tms'), marcados: new Set(), verBorrados: new Set(), abiertas: srvAbiertas.get(c.id), data: null };
     cont.innerHTML = PY.esqueleto('grid', 3);
 
     const cabecera = () => {
@@ -514,7 +518,9 @@
       });
     };
 
-    function tarjeta(s) {
+    // compacta = pestaña "Todas": se ve el resumen y la lista queda plegada
+    // hasta tocar "Ver contenido". En las demás pestañas va todo desplegado.
+    function tarjeta(s, compacta) {
       const cap = s.capacidad_gb; const libre = s.libre_gb;
       const meta = s.usado_pct != null
         ? `${PY.barra(s.usado_pct, s.poco_espacio ? 'bad' : '', 'thick')}<div class="py-srv-meta"><span>Usado ${s.usado_pct}%</span><b class="${s.poco_espacio ? 'bad' : 'ok'}">${s.poco_espacio ? `${ic('alert', 'py-ic')} ` : ''}${num(libre)} GB libres${s.libre_calculado ? ' (calculado)' : ''}</b></div>`
@@ -529,11 +535,18 @@
         return `<div class="py-cont ${x.estado}">${check}<div class="py-cont-txt"><b>${h(x.dcp)}</b><small>${x.estado === 'autorizado' ? '<span class="py-sr">Autorizado para borrar. </span>' : ''}${h(sub)}</small></div>${acc}</div>`;
       };
       const activos = s.contenidos.filter((x) => x.estado === 'activo');
-      return `<section class="py-card py-srv" data-srv="${s.id}">
-        <div class="py-srv-head"><h2>${h(s.nombre)}${s.modelo ? ` <small style="font-family:var(--font-body);font-size:var(--fs-sm);color:var(--muted);font-weight:400">(${h(s.modelo)})</small>` : ''}</h2>${p.editar ? `<button type="button" data-cap="${s.id}" title="Cambiar capacidad y espacio disponible">${cap != null ? `${num(cap)} GB` : 'Capacidad'} ${ic('edit', 'py-ic')}</button>` : `<span style="color:var(--muted);font-size:var(--fs-sm)">${cap != null ? `${num(cap)} GB` : ''}</span>`}</div>
+      const autorizados = s.contenidos.length - activos.length;
+      const abierta = !compacta || st.abiertas.has(s.id);
+      const sub = [s.nombre_propio && s.modelo ? s.modelo : null, s.serie ? `N.º de serie ${s.serie}` : null].filter(Boolean).join(' · ');
+      const cuerpo = `<div class="py-conts">${s.contenidos.length ? s.contenidos.map(fila).join('') : '<p class="note" style="margin:4px 0">Todavía no hay contenidos cargados en este servidor.</p>'}${st.verBorrados.has(s.id) ? s.borrados.map(fila).join('') : ''}</div>
+        <div class="py-srv-foot">${p.editar ? `<button type="button" class="btn secondary small" data-add="${s.id}">${ic('plus')}Cargar contenido</button>` : ''}${p.autorizar && activos.length > 1 ? `<button type="button" class="btn ghost small" data-all="${s.id}">${activos.every((x) => st.marcados.has(x.id)) ? 'Quitar selección' : 'Seleccionar todos'}</button>` : ''}${s.borrados.length ? `<button type="button" class="btn ghost small" data-hist="${s.id}">${st.verBorrados.has(s.id) ? 'Ocultar borrados' : `Ver borrados (${s.borrados.length})`}</button>` : ''}</div>`;
+      const resumen = `${s.contenidos.length} ${s.contenidos.length === 1 ? 'contenido' : 'contenidos'} · ${autorizados} ${autorizados === 1 ? 'autorizado' : 'autorizados'} para borrar`;
+      return `<section class="py-card py-srv${compacta ? ' plegable' : ''}" data-srv="${s.id}" data-open="${abierta}">
+        <div class="py-srv-head"><h2 title="${h(s.nombre)}">${h(s.nombre)}</h2>${p.editar ? `<button type="button" data-cap="${s.id}" title="Cambiar nombre, capacidad y espacio disponible">${cap != null ? `${num(cap)} GB` : 'Capacidad'} ${ic('edit', 'py-ic')}</button>` : `<span style="color:var(--muted);font-size:var(--fs-sm)">${cap != null ? `${num(cap)} GB` : ''}</span>`}</div>
+        <p class="py-srv-sub">${h(sub)}</p>
         ${meta}
-        <div class="py-conts">${s.contenidos.length ? s.contenidos.map(fila).join('') : '<p class="note" style="margin:4px 0">Todavía no hay contenidos cargados en este servidor.</p>'}${st.verBorrados.has(s.id) ? s.borrados.map(fila).join('') : ''}</div>
-        <div class="py-srv-foot">${p.editar ? `<button type="button" class="btn secondary small" data-add="${s.id}">${ic('plus')}Cargar contenido</button>` : ''}${p.autorizar && activos.length > 1 ? `<button type="button" class="btn ghost small" data-all="${s.id}">${activos.every((x) => st.marcados.has(x.id)) ? 'Quitar selección' : 'Seleccionar todos'}</button>` : ''}${s.borrados.length ? `<button type="button" class="btn ghost small" data-hist="${s.id}">${st.verBorrados.has(s.id) ? 'Ocultar borrados' : `Ver borrados (${s.borrados.length})`}</button>` : ''}</div>
+        ${compacta ? `<div class="py-srv-res"><span class="${autorizados ? 'con-aut' : ''}">${resumen}</span><button type="button" class="btn ghost small" data-ver="${s.id}" aria-expanded="${abierta}" aria-controls="srvBody${s.id}">${abierta ? 'Ocultar contenido' : 'Ver contenido'}</button></div>
+        <div class="py-srv-body" id="srvBody${s.id}" ${abierta ? '' : 'inert'}><div>${cuerpo}</div></div>` : cuerpo}
       </section>`;
     }
 
@@ -542,9 +555,31 @@
       const tab = tabs.find((t) => t.id === st.tab) || tabs[0];
       const visibles = st.data.servidores.filter((s) => (tab.id === 'todas' ? true : tab.id === 'tms' ? s.tipo === 'tms' : s.tipo === 'sala' && tab.nums.includes(s.sala_numero)));
       cont.innerHTML = `<div class="py-tabs" role="tablist" aria-label="Servidores">${tabs.map((t) => `<button type="button" class="py-filter" role="tab" aria-selected="${t.id === tab.id}" aria-pressed="${t.id === tab.id}" data-tab="${t.id}">${h(t.label)}</button>`).join('')}</div>
-        <div class="py-srvgrid ${c.tamano === 'chico' ? 'chico' : ''}">${visibles.map(tarjeta).join('')}</div>
+        ${tab.id === 'todas' && visibles.length ? `<div class="py-srv-tools"><button type="button" class="btn secondary small" id="svTodo" aria-pressed="${visibles.every((s) => st.abiertas.has(s.id))}">${visibles.every((s) => st.abiertas.has(s.id)) ? 'Plegar todo' : 'Desplegar todo'}</button></div>` : ''}
+        <div class="py-srvgrid ${tab.id === 'todas' ? 'todas' : (c.tamano === 'chico' ? 'chico' : '')}">${visibles.map((s) => tarjeta(s, tab.id === 'todas')).join('')}</div>
         <p class="py-legend"><span><i></i>Autorizado para borrar</span><span><i class="gris"></i>Ya borrado por el proyeccionista</span><span>Dirección o Gerencia tildan lo que se puede borrar; el proyeccionista confirma cuando lo borró y se actualiza el espacio.</span></p>`;
       cont.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { st.tab = b.dataset.tab; pintar(); }));
+      // Desplegar / plegar sin repintar la pantalla, para que la animación se vea.
+      const abrir = (sec, abierta) => {
+        const id = Number(sec.dataset.srv);
+        if (abierta) st.abiertas.add(id); else st.abiertas.delete(id);
+        sec.dataset.open = String(abierta);
+        const btn = sec.querySelector('[data-ver]'); const body = sec.querySelector('.py-srv-body');
+        if (btn) { btn.setAttribute('aria-expanded', String(abierta)); btn.textContent = abierta ? 'Ocultar contenido' : 'Ver contenido'; }
+        if (body) body.toggleAttribute('inert', !abierta);
+      };
+      const botonTodo = () => {
+        const bt = cont.querySelector('#svTodo'); if (!bt) return;
+        const todas = [...cont.querySelectorAll('.py-srv.plegable')].every((sec) => sec.dataset.open === 'true');
+        bt.textContent = todas ? 'Plegar todo' : 'Desplegar todo'; bt.setAttribute('aria-pressed', String(todas));
+      };
+      cont.querySelectorAll('[data-ver]').forEach((b) => b.addEventListener('click', () => { const sec = b.closest('.py-srv'); abrir(sec, sec.dataset.open !== 'true'); botonTodo(); }));
+      const bTodo = cont.querySelector('#svTodo');
+      if (bTodo) bTodo.addEventListener('click', () => {
+        const secs = [...cont.querySelectorAll('.py-srv.plegable')];
+        const todas = secs.every((sec) => sec.dataset.open === 'true');
+        secs.forEach((sec) => abrir(sec, !todas)); botonTodo();
+      });
       cont.querySelectorAll('[data-chk]').forEach((cb) => cb.addEventListener('change', () => { const id = Number(cb.dataset.chk); if (cb.checked) st.marcados.add(id); else st.marcados.delete(id); pintar(); }));
       cont.querySelectorAll('[data-all]').forEach((b) => b.addEventListener('click', () => { const s = st.data.servidores.find((x) => x.id === Number(b.dataset.all)); const act = s.contenidos.filter((x) => x.estado === 'activo'); const todos = act.every((x) => st.marcados.has(x.id)); act.forEach((x) => (todos ? st.marcados.delete(x.id) : st.marcados.add(x.id))); pintar(); }));
       cont.querySelectorAll('[data-hist]').forEach((b) => b.addEventListener('click', () => { const id = Number(b.dataset.hist); if (st.verBorrados.has(id)) st.verBorrados.delete(id); else st.verBorrados.add(id); pintar(); }));
@@ -567,12 +602,13 @@
 
     function capacidad(s) {
       const dlg = PY.dialogo({
-        titulo: `Espacio de ${s.nombre}`, sub: 'Si dejás vacío el espacio disponible, se calcula restando los tamaños de lo cargado.',
-        cuerpo: `<div class="py-grid2"><div class="field"><label for="scCap">Capacidad del disco (GB)</label><input id="scCap" inputmode="decimal" value="${s.capacidad_gb != null ? num(s.capacidad_gb) : ''}" placeholder="2.000" /></div><div class="field"><label for="scLib">Espacio disponible (GB)</label><input id="scLib" inputmode="decimal" value="${s.libre_gb != null && !s.libre_calculado ? num(s.libre_gb) : ''}" placeholder="295" /></div></div>`,
+        titulo: `Servidor de ${s.sala}`, sub: 'Si dejás vacío el espacio disponible, se calcula restando los tamaños de lo cargado.',
+        cuerpo: `<div class="field"><label for="scNom">Nombre del servidor</label><input id="scNom" maxlength="80" value="${h(s.nombre_propio || '')}" placeholder="${h(s.modelo || 'Ej.: Doremi IMS3000')}" /><span class="hint">${s.tipo === 'tms' ? 'Opcional. Es el nombre con el que lo conocen ustedes.' : (s.modelo ? `Opcional. Si lo dejás vacío se muestra el modelo de la ficha del equipo (${h(s.modelo)}).` : 'Opcional. Si lo dejás vacío se muestra el modelo de servidor de la ficha del equipo, cuando esté cargado.')}</span></div>
+          <div class="py-grid2"><div class="field"><label for="scCap">Capacidad del disco (GB)</label><input id="scCap" inputmode="decimal" value="${s.capacidad_gb != null ? num(s.capacidad_gb) : ''}" placeholder="2.000" /></div><div class="field"><label for="scLib">Espacio disponible (GB)</label><input id="scLib" inputmode="decimal" value="${s.libre_gb != null && !s.libre_calculado ? num(s.libre_gb) : ''}" placeholder="295" /></div></div>`,
         acciones: '<button type="button" class="btn py-cta" data-ok>Guardar</button>',
       });
       dlg.el.querySelector('[data-ok]').addEventListener('click', (ev) => PY.ocupado(ev.currentTarget, async () => {
-        try { await PY.patch(`/servidores/${s.id}`, { capacidad_gb: dlg.el.querySelector('#scCap').value, libre_gb: dlg.el.querySelector('#scLib').value }); dlg.cerrar(); showToast('Espacio actualizado', 'success'); await cargar(); } catch (e) { dlg.error(e.message); }
+        try { await PY.patch(`/servidores/${s.id}`, { nombre: dlg.el.querySelector('#scNom').value, capacidad_gb: dlg.el.querySelector('#scCap').value, libre_gb: dlg.el.querySelector('#scLib').value }); dlg.cerrar(); showToast('Servidor actualizado', 'success'); await cargar(); } catch (e) { dlg.error(e.message); }
       }));
     }
     function agregar(s) {

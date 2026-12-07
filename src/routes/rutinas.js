@@ -167,6 +167,64 @@ async function userSucursalIds(userId) {
 // nunca dependen de qué instancia se haya generado último — mismo
 // criterio que computeNextDueDate de tasks.js).
 // ---------------------------------------------------------------------
+// ---------------------------------------------------------------------
+// "Por número de día" (ajustes de diciembre 2026). Una plantilla Mensual o
+// Quincenal puede caer en fechas fijas del mes en vez de en días de semana:
+// monthly_mode = 'dia_mes' y month_days = días elegidos separados por coma
+// (1 a 31, y "L" = último día del mes). Si el mes no tiene ese día (31 en
+// abril, 30 en febrero) cae el último día de ese mes. Las plantillas sin
+// monthly_mode (todas las anteriores) o con 'ordinal' siguen exactamente
+// como antes.
+// ---------------------------------------------------------------------
+const RUTINA_MONTHLY_MODES = ['ordinal', 'dia_mes'];
+const QUINCENAL_MONTH_DAYS_DEFAULT = '15,L';
+// Acepta un array ([1, 15, 'L']) o un texto ("1,15,L"). Devuelve el texto
+// canónico (números en orden y "L" al final, sin repetidos) o null si hay
+// algún valor inválido o no queda ninguno.
+function normalizeMonthDays(input) {
+  const raw = Array.isArray(input) ? input : String(input === null || input === undefined ? '' : input).split(',');
+  const nums = new Set();
+  let last = false;
+  for (const item of raw) {
+    const t = String(item).trim().toUpperCase();
+    if (!t) continue;
+    if (t === 'L') { last = true; continue; }
+    const n = Number(t);
+    if (!Number.isInteger(n) || n < 1 || n > 31) return null;
+    nums.add(n);
+  }
+  const out = [...nums].sort((a, b) => a - b).map(String);
+  if (last) out.push('L');
+  return out.length ? out.join(',') : null;
+}
+function usesMonthDays(tpl) {
+  return (tpl.frequency_type === 'mensual' || tpl.frequency_type === 'quincenal') && tpl.monthly_mode === 'dia_mes';
+}
+// Fechas (Date UTC, en orden y sin repetir) de un mes para una lista de días.
+function monthDayDates(year, month, monthDaysStr) {
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const days = new Set();
+  for (const t of String(monthDaysStr || '').split(',')) {
+    if (!t) continue;
+    days.add(t === 'L' ? lastDay : Math.min(Number(t), lastDay));
+  }
+  return [...days].filter((d) => Number.isInteger(d) && d >= 1).sort((a, b) => a - b).map((d) => new Date(Date.UTC(year, month - 1, d)));
+}
+// Texto resumen: "Todos los 1 y 15 del mes", "El 15 y el último día de cada mes".
+function monthDaysSummary(monthDaysStr) {
+  const parts = String(monthDaysStr || '').split(',').filter(Boolean);
+  if (parts.length === 0) return '';
+  const nums = parts.filter((p) => p !== 'L');
+  const last = parts.includes('L');
+  const join = (arr) => (arr.length <= 1 ? arr.join('') : `${arr.slice(0, -1).join(', ')} y ${arr[arr.length - 1]}`);
+  if (!last) return nums.length === 1 ? `Todos los ${nums[0]} del mes` : `Todos los ${join(nums)} del mes`;
+  if (nums.length === 0) return 'El último día de cada mes';
+  return `${nums.length === 1 ? 'El' : 'Los'} ${join(nums)} y el último día de cada mes`;
+}
+function frequencySummary(tpl) {
+  return usesMonthDays(tpl) ? monthDaysSummary(tpl.month_days) : null;
+}
+
 const MAX_ITER_DAYS = 2000; // resguardo (~5 años) contra un bucle infinito
 function computeOccurrenceDates(tpl, fromStr, toStrInclusive) {
   const start = parseDateUTC(tpl.start_date);
@@ -176,6 +234,22 @@ function computeOccurrenceDates(tpl, fromStr, toStrInclusive) {
   if (start > from) from = start;
   if (from > rangeTo) return [];
   const dates = [];
+
+  if (usesMonthDays(tpl)) {
+    // Fechas fijas del mes (mensual o quincenal "por fecha").
+    let year = from.getUTCFullYear();
+    let month = from.getUTCMonth() + 1;
+    let iter = 0;
+    while (iter < 240 && new Date(Date.UTC(year, month - 1, 1)) <= rangeTo) {
+      iter += 1;
+      for (const d of monthDayDates(year, month, tpl.month_days)) {
+        if (d >= from && d <= rangeTo) dates.push(toDateStr(d));
+      }
+      month += 1;
+      if (month > 12) { month = 1; year += 1; }
+    }
+    return dates;
+  }
 
   if (tpl.frequency_type === 'semanal' || tpl.frequency_type === 'quincenal') {
     const weekdays = (tpl.weekdays || '').split(',').map((n) => Number(n)).filter((n) => !Number.isNaN(n));
@@ -875,8 +949,11 @@ async function computeOverloadWarnings(sucursalId, excludeTemplateId) {
   );
   const countByWeekday = [0, 0, 0, 0, 0, 0, 0];
   for (const tpl of templates) {
+    // Las rutinas "por número de día" no tienen un día de semana fijo (el 15
+    // cae cada mes en un día distinto): no entran en este conteo.
+    if (usesMonthDays(tpl)) continue;
     if (tpl.frequency_type === 'semanal' || tpl.frequency_type === 'quincenal') {
-      const weekdays = (tpl.weekdays || '').split(',').map(Number).filter((n) => !Number.isNaN(n));
+      const weekdays = (tpl.weekdays || '').split(',').filter(Boolean).map(Number).filter((n) => !Number.isNaN(n));
       for (const w of weekdays) countByWeekday[w] += 1;
     } else if (tpl.frequency_type === 'mensual' && tpl.monthly_weekday != null) {
       countByWeekday[Number(tpl.monthly_weekday)] += 1;
@@ -922,6 +999,16 @@ function validateTemplatePayload(body) {
   if (!RUTINA_FREQUENCIES.includes(frequency_type)) return 'Elegí una frecuencia válida';
   if (!start_date) return 'La fecha de inicio es obligatoria';
   if (moment && !RUTINA_MOMENTS.includes(moment)) return 'Elegí un momento del día válido';
+  if (body.monthly_mode !== undefined && body.monthly_mode !== null && body.monthly_mode !== '' && !RUTINA_MONTHLY_MODES.includes(body.monthly_mode)) {
+    return 'Elegí "Por día de la semana" o "Por número de día"';
+  }
+  if (usesMonthDays(body)) {
+    const days = normalizeMonthDays(body.month_days);
+    if (!days) return 'Elegí al menos un día del mes (del 1 al 31, o "Último día del mes")';
+    if (frequency_type === 'quincenal' && days.split(',').length !== 2) return 'Una rutina quincenal por fecha lleva exactamente dos días del mes (por defecto, el 15 y el último día)';
+    if (ab_enabled && !body.ab_anchor_date) return 'Si activás contenido A/B, elegí la fecha que marca la primera "semana A"';
+    return null;
+  }
   if (frequency_type === 'semanal' || frequency_type === 'quincenal') {
     if (!Array.isArray(weekdays) || weekdays.length === 0) return 'Elegí al menos un día de la semana';
     if (frequency_type === 'quincenal' && !['A', 'B'].includes(quincenal_week)) return 'Elegí si esta rutina cae en la semana "A" o "B"';
@@ -934,6 +1021,24 @@ function validateTemplatePayload(body) {
   }
   if (ab_enabled && !body.ab_anchor_date) return 'Si activás contenido A/B, elegí la fecha que marca la primera "semana A"';
   return null;
+}
+
+// Valores de las columnas que definen el calendario de una plantilla, en el
+// orden: weekdays, quincenal_week, monthly_week_ordinal, monthly_weekday,
+// monthly_mode, month_days. En modo "por número de día" solo quedan cargados
+// monthly_mode y month_days; en los modos de siempre, lo mismo que antes
+// (monthly_mode 'ordinal' para mensual/quincenal, vacío para semanal).
+function scheduleColumns(t) {
+  if (usesMonthDays(t)) return [null, null, null, null, 'dia_mes', normalizeMonthDays(t.month_days)];
+  const weekdays = Array.isArray(t.weekdays) ? (t.weekdays.join(',') || null) : (t.weekdays || null);
+  return [
+    weekdays,
+    t.frequency_type === 'quincenal' ? t.quincenal_week : null,
+    t.frequency_type === 'mensual' ? Number(t.monthly_week_ordinal) : null,
+    t.frequency_type === 'mensual' ? Number(t.monthly_weekday) : null,
+    t.frequency_type === 'semanal' ? null : 'ordinal',
+    null,
+  ];
 }
 
 function register(router) {
@@ -978,6 +1083,7 @@ function register(router) {
       }
       for (const t of templates) {
         const all = itemsByTemplate.get(t.id) || [];
+        t.frequency_summary = frequencySummary(t);
         t.items = all.filter((i) => !t.ab_enabled || i.version === 'A' || i.version == null).map((i) => ({ id: i.id, title: i.title }));
         t.items_b = t.ab_enabled ? all.filter((i) => i.version === 'B').map((i) => ({ id: i.id, title: i.title })) : [];
       }
@@ -1018,6 +1124,7 @@ function register(router) {
       tpl.created_by_name = null;
     }
     tpl.can_edit = canEditTemplate(tpl, user);
+    tpl.frequency_summary = frequencySummary(tpl);
     res.json(tpl);
   });
 
@@ -1054,13 +1161,12 @@ function register(router) {
     const result = await db.run(
       `INSERT INTO rutina_templates
         (title, description, sucursal_id, sector, responsible_type, frequency_type, weekdays, quincenal_week,
-         monthly_week_ordinal, monthly_weekday, ab_enabled, ab_anchor_date, description_b, backup_weekday,
+         monthly_week_ordinal, monthly_weekday, monthly_mode, month_days, ab_enabled, ab_anchor_date, description_b, backup_weekday,
          moment, shift, photo_required, active, start_date, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         body.title.trim(), body.description || null, Number(body.sucursal_id), body.sector, body.responsible_type, body.frequency_type,
-        Array.isArray(body.weekdays) ? body.weekdays.join(',') : null, body.frequency_type === 'quincenal' ? body.quincenal_week : null,
-        body.frequency_type === 'mensual' ? Number(body.monthly_week_ordinal) : null, body.frequency_type === 'mensual' ? Number(body.monthly_weekday) : null,
+        ...scheduleColumns(body),
         body.ab_enabled ? 1 : 0, body.ab_enabled ? body.ab_anchor_date : null, body.ab_enabled ? (body.description_b || null) : null,
         body.backup_weekday !== undefined && body.backup_weekday !== null && body.backup_weekday !== '' ? Number(body.backup_weekday) : null,
         body.moment || 'durante_dia', body.shift || null, body.photo_required ? 1 : 0, body.active === false ? 0 : 1, body.start_date, user.id,
@@ -1120,14 +1226,12 @@ function register(router) {
     await db.run(
       `UPDATE rutina_templates SET
         title = ?, description = ?, sucursal_id = ?, sector = ?, responsible_type = ?, frequency_type = ?, weekdays = ?,
-        quincenal_week = ?, monthly_week_ordinal = ?, monthly_weekday = ?, ab_enabled = ?, ab_anchor_date = ?,
+        quincenal_week = ?, monthly_week_ordinal = ?, monthly_weekday = ?, monthly_mode = ?, month_days = ?, ab_enabled = ?, ab_anchor_date = ?,
         description_b = ?, backup_weekday = ?, moment = ?, shift = ?, photo_required = ?, active = ?, start_date = ?
        WHERE id = ?`,
       [
         merged.title.trim(), merged.description || null, Number(merged.sucursal_id), merged.sector, merged.responsible_type, merged.frequency_type,
-        Array.isArray(merged.weekdays) ? merged.weekdays.join(',') : (merged.weekdays || null),
-        merged.frequency_type === 'quincenal' ? merged.quincenal_week : null,
-        merged.frequency_type === 'mensual' ? Number(merged.monthly_week_ordinal) : null, merged.frequency_type === 'mensual' ? Number(merged.monthly_weekday) : null,
+        ...scheduleColumns(merged),
         merged.ab_enabled ? 1 : 0, merged.ab_enabled ? merged.ab_anchor_date : null, merged.ab_enabled ? (merged.description_b || null) : null,
         merged.backup_weekday !== undefined && merged.backup_weekday !== null && merged.backup_weekday !== '' ? Number(merged.backup_weekday) : null,
         merged.moment || 'durante_dia', merged.shift || null, merged.photo_required ? 1 : 0, merged.active === false ? 0 : 1, merged.start_date, tpl.id,
@@ -1941,5 +2045,5 @@ async function buildRutinasReport(user, { from: fromIn, to: toIn, sucursal_id } 
   };
 }
 
-module.exports = { register, buildRutinasReport, operationalTodayStr };
+module.exports = { register, buildRutinasReport, operationalTodayStr, computeOccurrenceDates, normalizeMonthDays, monthDaysSummary };
 

@@ -23,6 +23,8 @@ async function open({ profileDir, port = 9334 }) {
   await send('Page.enable'); await send('Runtime.enable'); await send('Network.enable'); await send('DOM.enable'); await send('Log.enable');
   const S = {
     errors, send,
+    // Escuchar eventos del navegador (p. ej. pedidos de red).
+    on(fn) { listeners.push(fn); },
     async eval(expr) { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.result.exceptionDetails) throw new Error('eval: ' + JSON.stringify(r.result.exceptionDetails.exception?.description || r.result.exceptionDetails.text)); return r.result.result.value; },
     async viewport(width, height, mobile = false) { S.vp = { width, height, mobile }; await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile }); await send('Emulation.setTouchEmulationEnabled', { enabled: mobile }); },
     async cookie(base, cookie) { await send('Network.clearBrowserCookies'); const [name, value] = cookie.split('='); await send('Network.setCookie', { name, value, url: base }); },

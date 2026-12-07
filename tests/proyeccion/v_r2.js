@@ -125,7 +125,8 @@ async function excel(u, query) {
   const dsc = hojas.proy_discos.sheets;
   check('Trailers por disco: discos recibidos, trailers que traían y cuáles se descargaron', dsc[0].rows.length === 1 && dsc[0].rows[0][col(dsc[0], 'Trailers')] === 6 && dsc[0].rows[0][col(dsc[0], 'Descargados')] === 4 && dsc[1].rows.length === 6 && dsc[1].rows.filter((r) => r[col(dsc[1], '¿Se descargó?')] === 'Descargado').length === 4 && dsc[1].rows.some((r) => r[col(dsc[1], 'Motivo')] === 'sin espacio'), dsc[0].rows);
   const srv = hojas.proy_servidores.sheets;
-  const sala1 = srv[0].rows.find((r) => r[1] === 'Sala 1');
+  // El servidor se nombra "Sala 1 · <modelo del servidor>" o, sin modelo cargado, "Servidor sala 1" (ajustes dic. 2026).
+  const sala1 = srv[0].rows.find((r) => String(r[1]).split(' · ')[0] === 'Sala 1' || r[1] === 'Servidor sala 1');
   check('Servidores: espacio libre por servidor', srv[0].rows.length === 8 && sala1[col(srv[0], 'Capacidad (GB)')] === 1844 && sala1[col(srv[0], 'Libre (GB)')] === 592, sala1);
   check('Servidores: qué se autorizó borrar, quién y cuándo, y qué se borró', srv[2].rows.some((r) => r[col(srv[2], 'Estado')] === 'Borrado' && r[col(srv[2], 'Autorizó')] === ger.user.name && r[col(srv[2], 'Lo borró')] === proy.user.name && /^\d\d\/\d\d\/\d{4}$/.test(r[col(srv[2], 'Autorizado el')]) && /^\d\d\/\d\d\/\d{4}$/.test(r[col(srv[2], 'Borrado el')])) && srv[2].rows.some((r) => r[col(srv[2], 'Estado')] === 'Pendiente de borrar'), srv[2].rows);
   const lam = hojas.proy_lamparas.sheets;

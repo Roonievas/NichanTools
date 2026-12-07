@@ -301,7 +301,7 @@
           document.getElementById('poTitle').focus();
         });
         document.getElementById('cancelPersonalObjBtn').addEventListener('click', closeNewObjPanel);
-        poAssigneeMs = renderMultiSelect(document.getElementById('poAssigneeWrap'), assignable.map((u) => ({ id: u.id, name: `${u.name} (${ROLE_LABEL[u.role] || u.role})` })), [], { placeholder: 'Elegí una o más personas' });
+        poAssigneeMs = renderMultiSelect(document.getElementById('poAssigneeWrap'), assignable.map((u) => ({ id: u.id, name: u.name, role: u.role, sucursales: u.sucursales })), [], { placeholder: 'Elegí una o más personas' });
         const createBtn = document.getElementById('createPersonalObjBtn');
         createBtn.addEventListener('click', withButtonLoading(createBtn, 'Asignando…', createPersonalObjective));
         document.getElementById('poType').addEventListener('change', updatePoTypeFields);
@@ -652,7 +652,7 @@
           const already = obj.assignees || [];
           const merged = [...objectiveAssignableTargets()];
           for (const a of already) { if (!merged.some((t) => t.id === a.id)) merged.push(a); }
-          assigneesMs = renderMultiSelect(backdrop.querySelector('#objAssigneesWrap'), merged.map((u) => ({ id: u.id, name: `${u.name} (${ROLE_LABEL[u.role] || u.role})` })), already.map((a) => a.id), { placeholder: 'Elegí una o más personas' });
+          assigneesMs = renderMultiSelect(backdrop.querySelector('#objAssigneesWrap'), merged.map((u) => ({ id: u.id, name: u.name, role: u.role, sucursales: u.sucursales })), already.map((a) => a.id), { placeholder: 'Elegí una o más personas' });
         }
         if (editObjMode && obj.obj_type !== 'list') {
           [['eLvBase', 'eLvBasePrev'], ['eLvMeta', 'eLvMetaPrev'], ['eLvBuena', 'eLvBuenaPrev'], ['eLvDest', 'eLvDestPrev']].forEach(([i, p]) => wireArMoneyPreview(backdrop.querySelector(`#${i}`), backdrop.querySelector(`#${p}`), () => isPercap));
@@ -802,7 +802,7 @@
             backdrop.querySelector('#newObjTaskPanel').hidden = false;
             backdrop.querySelector('#otArea').innerHTML = areasCacheObj.map((a) => `<option value="${a.id}">${escapeHtml(a.name)}</option>`).join('');
             backdrop.querySelector('#otSucursal').innerHTML = sucursalesCacheObj.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
-            newTaskAssigneesMs = renderMultiSelect(backdrop.querySelector('#otAssigneesWrap'), (obj.assignees || []).map((a) => ({ id: a.id, name: a.name })), [], { placeholder: 'Elegí quién la va a hacer' });
+            newTaskAssigneesMs = renderMultiSelect(backdrop.querySelector('#otAssigneesWrap'), (obj.assignees || []).map((a) => ({ id: a.id, name: a.name, role: a.role })), [], { placeholder: 'Elegí quién la va a hacer' });
           });
           backdrop.querySelector('#cancelObjTaskBtn').addEventListener('click', () => { backdrop.querySelector('#newObjTaskPanel').hidden = true; });
           const st = backdrop.querySelector('#saveObjTaskBtn');

@@ -5,6 +5,27 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Reportes · Cine Gestión</title>
 <link rel="stylesheet" href="/css/style.css" />
+<style>
+  /* Pestañas de hoja (Objetivos) y paginación de la vista previa. Al
+     imprimir / exportar a PDF se ven todas las hojas y todas las filas. */
+  .sheet-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+  .sheet-tabs button {
+    display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; border: 1px solid var(--border);
+    border-radius: 999px; background: var(--panel); color: var(--text); font: inherit; font-weight: 600; cursor: pointer;
+  }
+  .sheet-tabs button:hover { border-color: var(--brand-blue); }
+  .sheet-tabs button:focus-visible { outline: 2px solid var(--brand-blue); outline-offset: 2px; }
+  .sheet-tabs button[aria-selected="true"] { background: var(--brand-navy); border-color: var(--brand-navy); color: #fff; }
+  .sheet-tabs .count { font-size: 12px; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: var(--panel-2); color: var(--muted); font-variant-numeric: tabular-nums; }
+  .sheet-tabs button[aria-selected="true"] .count { background: rgba(255, 255, 255, .22); color: #fff; }
+  .pager { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .pager .pager-nav { display: flex; gap: 6px; }
+  @media print {
+    .sheet-tabs, .pager .pager-nav { display: none !important; }
+    #resultsSheets [data-sheet][hidden] { display: block !important; }
+    #resultsSheets tr[hidden] { display: table-row !important; }
+  }
+</style>
 </head>
 <body>
 <div class="topbar" id="topbar"></div>
@@ -447,18 +468,69 @@ function currentFilters() {
   return f;
 }
 
+// Paginación de la vista previa: se muestran de a PAGE_SIZE filas (el Excel
+// y el PDF llevan siempre todas). Las filas de las otras páginas quedan en
+// la tabla, ocultas, para que la impresión las incluya.
+const PAGE_SIZE = 100;
+function pagerLabel(page, total) {
+  if (total <= PAGE_SIZE) return `${total} fila${total === 1 ? '' : 's'}`;
+  return `Filas ${page * PAGE_SIZE + 1} a ${Math.min(total, (page + 1) * PAGE_SIZE)} de ${total}`;
+}
+function showPage(panel, page) {
+  const rows = panel.querySelectorAll('tbody tr');
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  page = Math.max(0, Math.min(pages - 1, page));
+  panel.dataset.page = String(page);
+  rows.forEach((tr, i) => { tr.hidden = Math.floor(i / PAGE_SIZE) !== page; });
+  panel.querySelector('.pager-label').textContent = pagerLabel(page, rows.length);
+  const prev = panel.querySelector('[data-page-step="-1"]'); const next = panel.querySelector('[data-page-step="1"]');
+  if (prev) prev.disabled = page === 0;
+  if (next) next.disabled = page === pages - 1;
+}
+document.addEventListener('click', (e) => {
+  const step = e.target.closest('#resultsSheets [data-page-step]');
+  if (step) { const panel = step.closest('.card-panel'); showPage(panel, Number(panel.dataset.page || 0) + Number(step.dataset.pageStep)); panel.scrollIntoView({ block: 'nearest' }); return; }
+  const tab = e.target.closest('#resultsSheets .sheet-tabs [role="tab"]');
+  if (tab) selectSheet(Number(tab.dataset.sheetTab), true);
+});
+document.addEventListener('keydown', (e) => {
+  const tab = e.target.closest && e.target.closest('#resultsSheets .sheet-tabs [role="tab"]');
+  if (!tab || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+  const tabs = [...tab.parentElement.querySelectorAll('[role="tab"]')];
+  const i = tabs.indexOf(tab);
+  const to = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+  e.preventDefault();
+  selectSheet(to, true);
+});
+// Vista por pestañas de hoja (Objetivos): una hoja a la vez, como en el Excel.
+let activeSheet = 0;
+function selectSheet(i, focus) {
+  activeSheet = i;
+  document.querySelectorAll('#resultsSheets .sheet-tabs [role="tab"]').forEach((b) => {
+    const on = Number(b.dataset.sheetTab) === i;
+    b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1;
+    if (on && focus) b.focus();
+  });
+  document.querySelectorAll('#resultsSheets [data-sheet]').forEach((p) => { p.hidden = Number(p.dataset.sheet) !== i; });
+}
+function renderSheetTabs(sheets) {
+  if (activeSheet >= sheets.length) activeSheet = 0;
+  return `<div class="sheet-tabs" role="tablist" aria-label="Hojas del reporte">${sheets.map((s, i) => `<button type="button" role="tab" id="sheetTab${i}" data-sheet-tab="${i}" aria-controls="sheetPanel${i}" aria-selected="${i === activeSheet}" tabindex="${i === activeSheet ? 0 : -1}">${escapeHtml(s.name)}<span class="count">${s.rows.length}</span></button>`).join('')}</div>`
+    + sheets.map((s, i) => `<div data-sheet="${i}" id="sheetPanel${i}" role="tabpanel" aria-labelledby="sheetTab${i}" ${i === activeSheet ? '' : 'hidden'}>${renderSheet(s.name, s.header, s.rows, s.empty)}</div>`).join('');
+}
+
 function renderSheet(name, header, rows, emptyText) {
   return `
-    <div class="card-panel">
+    <div class="card-panel" data-page="0">
       ${name ? `<h2>${escapeHtml(name)}</h2>` : ''}
       ${rows.length ? `
         <div class="table-scroll">
           <table class="list-table">
             <thead><tr>${header.map((h) => `<th>${escapeHtml(String(h))}</th>`).join('')}</tr></thead>
-            <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${typeof c === 'number' ? `<span style="font-variant-numeric:tabular-nums">${escapeHtml(String(c))}</span>` : escapeHtml(c === null || c === undefined ? '' : String(c))}</td>`).join('')}</tr>`).join('')}</tbody>
+            <tbody>${rows.map((r, i) => `<tr${i >= PAGE_SIZE ? ' hidden' : ''}>${r.map((c) => `<td>${typeof c === 'number' ? `<span style="font-variant-numeric:tabular-nums">${escapeHtml(String(c))}</span>` : escapeHtml(c === null || c === undefined ? '' : String(c))}</td>`).join('')}</tr>`).join('')}</tbody>
           </table>
         </div>
-        <div class="pager"><span>${rows.length} fila${rows.length === 1 ? '' : 's'}</span></div>
+        <div class="pager"><span class="pager-label">${pagerLabel(0, rows.length)}</span>${rows.length > PAGE_SIZE ? '<span class="pager-nav"><button type="button" class="btn secondary small" data-page-step="-1" disabled>Anterior</button><button type="button" class="btn secondary small" data-page-step="1">Siguiente</button></span>' : ''}</div>
       ` : `<div class="empty-state">${escapeHtml(emptyText || 'No hay resultados para estos filtros.')}</div>`}
     </div>
   `;
@@ -471,7 +543,11 @@ async function runReport() {
   try {
     const data = await Api.reportData(currentFilters());
     if (data.sheets) {
-      wrap.innerHTML = data.sheets.map((s) => renderSheet(s.name, s.header, s.rows, s.empty)).join('')
+      // Objetivos: una pestaña por hoja (son varias y largas). El resto de los
+      // reportes sigue mostrando sus hojas una debajo de la otra.
+      wrap.innerHTML = (currentModule === 'objetivos' && data.sheets.length > 1
+        ? renderSheetTabs(data.sheets)
+        : data.sheets.map((s) => renderSheet(s.name, s.header, s.rows, s.empty)).join(''))
         || '<div class="card-panel"><div class="empty-state">No hay resultados para estos filtros.</div></div>';
     } else {
       wrap.innerHTML = renderSheet(null, data.header, data.rows, 'No hay resultados para estos filtros.');

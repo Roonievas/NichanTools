@@ -71,6 +71,31 @@ async function userSucursalIds(userId) {
   return rows.map((r) => r.sucursal_id);
 }
 
+// Rendimiento: trae en una sola consulta (por bloques de 400 ids) las filas
+// hijas de muchos registros y las agrupa por `key`, en vez de una consulta
+// por registro. `sqlFor(placeholders)` arma el SELECT.
+async function groupByIds(ids, key, sqlFor) {
+  const map = new Map();
+  for (let i = 0; i < ids.length; i += 400) {
+    const part = ids.slice(i, i + 400);
+    const ph = part.map(() => '?').join(',');
+    const rows = await db.all(sqlFor(ph), part);
+    for (const r of rows) {
+      if (!map.has(r[key])) map.set(r[key], []);
+      map.get(r[key]).push(r);
+    }
+  }
+  return map;
+}
+async function attachSubtaskCounts(rows) {
+  const byTask = await groupByIds(rows.map((t) => t.id), 'task_id', (ph) => `SELECT task_id, completed FROM subtasks WHERE task_id IN (${ph})`);
+  for (const t of rows) {
+    const subtasks = byTask.get(t.id) || [];
+    t.subtask_total = subtasks.length;
+    t.subtask_done = subtasks.filter((s) => s.completed).length;
+  }
+}
+
 // ---------------------------------------------------------------------
 // Tablero de Operaciones (tasks, is_personal = 0). Mismo criterio de
 // alcance por área/sucursal que ya usa el tablero (routes/tasks.js).
@@ -110,16 +135,11 @@ async function fetchOperacionesRows(user, { from, to, statuses }) {
      ${where} ORDER BY t.created_at DESC`,
     params
   );
-  for (const t of rows) {
-    const assignees = await db.all(
-      `SELECT u.name FROM users u JOIN task_assignees ta ON ta.user_id = u.id WHERE ta.task_id = ?`,
-      [t.id]
-    );
-    t.assignee_names = assignees.map((a) => a.name).join(', ');
-    const subtasks = await db.all('SELECT completed FROM subtasks WHERE task_id = ?', [t.id]);
-    t.subtask_total = subtasks.length;
-    t.subtask_done = subtasks.filter((s) => s.completed).length;
-  }
+  // Rendimiento: antes eran 2 consultas por tarea (asignados y subtareas).
+  const assigneesByTask = await groupByIds(rows.map((t) => t.id), 'task_id',
+    (ph) => `SELECT ta.task_id, u.name FROM users u JOIN task_assignees ta ON ta.user_id = u.id WHERE ta.task_id IN (${ph}) ORDER BY ta.task_id, ta.user_id`);
+  await attachSubtaskCounts(rows);
+  for (const t of rows) t.assignee_names = (assigneesByTask.get(t.id) || []).map((a) => a.name).join(', ');
   return rows;
 }
 function operacionesToSheetRows(rows) {
@@ -150,11 +170,7 @@ async function fetchMiTableroRows(user, { from, to, statuses }) {
      WHERE ${clauses.join(' AND ')} ORDER BY t.created_at DESC`,
     params
   );
-  for (const t of rows) {
-    const subtasks = await db.all('SELECT completed FROM subtasks WHERE task_id = ?', [t.id]);
-    t.subtask_total = subtasks.length;
-    t.subtask_done = subtasks.filter((s) => s.completed).length;
-  }
+  await attachSubtaskCounts(rows);
   return rows;
 }
 function miTableroToSheetRows(rows) {
@@ -191,8 +207,11 @@ async function fetchMantenimientoRows(user, { from, to, statuses }) {
     if (mapped.length > 0) { clauses.push(`m.status IN (${mapped.map(() => '?').join(',')})`); params.push(...mapped); }
   }
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+  // Rendimiento: sin las fotos en base64 (el reporte no las usa y arrastraba
+  // megas por fila). Mismas columnas que el listado de Mantenimiento.
+  const cols = require('./maintenance').MAINT_LIST_COLUMNS.map((c) => `m.${c}`).join(', ');
   return db.all(
-    `SELECT m.*, s.name AS sucursal_name, cb.name AS created_by_name, ab.name AS assigned_to_name
+    `SELECT ${cols}, s.name AS sucursal_name, cb.name AS created_by_name, ab.name AS assigned_to_name
      FROM maintenance_reports m
      LEFT JOIN sucursales s ON s.id = m.sucursal_id
      LEFT JOIN users cb ON cb.id = m.created_by
@@ -236,13 +255,14 @@ async function fetchObjetivosSheets(user, { from, to, statuses }) {
   const periodRows = [['ID', 'Período', '% Percap objetivo', '% Percap actual', 'Notas']];
   for (const p of periods) periodRows.push([p.id, p.period_label, p.percap_target ?? '', p.percap_actual ?? '', p.notes || '']);
 
+  // Estas dos hojas son los períodos del sistema anterior (ya no se crean
+  // períodos nuevos). La tabla no guarda fechas de inicio y fin (solo un texto
+  // libre "período"), así que no se pueden filtrar por rango: se muestran todas.
   const subRows = [['ID', 'Período', 'Área', 'Nombre', 'Meta', 'Actual']];
+  const subsByPeriod = await groupByIds(periods.map((p) => p.id), 'objective_id',
+    (ph) => `SELECT so.*, a.name AS area_name FROM sub_objectives so LEFT JOIN areas a ON a.id = so.area_id WHERE so.objective_id IN (${ph}) ORDER BY so.id`);
   for (const p of periods) {
-    const subs = await db.all(
-      `SELECT so.*, a.name AS area_name FROM sub_objectives so LEFT JOIN areas a ON a.id = so.area_id WHERE so.objective_id = ?`,
-      [p.id]
-    );
-    for (const s of subs) subRows.push([s.id, p.period_label, s.area_name || '', s.name, s.target || '', s.actual || '']);
+    for (const sub of (subsByPeriod.get(p.id) || [])) subRows.push([sub.id, p.period_label, sub.area_name || '', sub.name, sub.target || '', sub.actual || '']);
   }
 
   // Hoja 2: evaluaciones de Supervisor (Ger.Op -> Supervisor).
@@ -302,8 +322,13 @@ async function fetchObjetivosSheets(user, { from, to, statuses }) {
       objParams.push(user.id, user.id);
     }
   }
-  if (from) { objClauses.push('po.start_date >= ?'); objParams.push(from); }
-  if (to) { objClauses.push('po.end_date <= ?'); objParams.push(to); }
+  // Superposición de rangos: entra todo objetivo que estuvo ACTIVO en algún
+  // momento del período pedido (empezó antes del "hasta" y terminó después
+  // del "desde"). Antes se exigía que empezara Y terminara dentro del rango,
+  // y un objetivo de noviembre a fin de diciembre no salía si el "hasta" era
+  // hoy (ni uno que había arrancado en octubre).
+  if (to) { objClauses.push('(po.start_date IS NULL OR po.start_date <= ?)'); objParams.push(to); }
+  if (from) { objClauses.push('(po.end_date IS NULL OR po.end_date >= ?)'); objParams.push(from); }
   const objWhere = objClauses.length ? `WHERE ${objClauses.join(' AND ')}` : '';
   const objectives = await db.all(
     `SELECT po.*, ub.name AS assigned_by_name
@@ -312,19 +337,21 @@ async function fetchObjetivosSheets(user, { from, to, statuses }) {
      ${objWhere} ORDER BY po.id DESC`,
     objParams
   );
+  // Todo lo que cuelga de estos objetivos se trae agrupado (una consulta por
+  // tabla), no una consulta por objetivo. Las fotos de las observaciones no
+  // se leen: solo si tienen o no.
   const objIds = objectives.map((o) => o.id);
-  const objAssigneeNames = new Map();
-  if (objIds.length > 0) {
-    const assigneeRows = await db.all(
-      `SELECT poa.objective_id, u.name FROM personal_objective_assignees poa
-       JOIN users u ON u.id = poa.user_id WHERE poa.objective_id IN (${objIds.map(() => '?').join(',')}) ORDER BY u.name`,
-      objIds
-    );
-    for (const r of assigneeRows) {
-      if (!objAssigneeNames.has(r.objective_id)) objAssigneeNames.set(r.objective_id, []);
-      objAssigneeNames.get(r.objective_id).push(r.name);
-    }
-  }
+  const [assigneesByObj, subsByObj, itemsByObj, dvalsByObj, checkinsByObj] = await Promise.all([
+    groupByIds(objIds, 'objective_id', (ph) => `SELECT poa.objective_id, u.id AS user_id, u.name FROM personal_objective_assignees poa
+       JOIN users u ON u.id = poa.user_id WHERE poa.objective_id IN (${ph}) ORDER BY u.name`),
+    groupByIds(objIds, 'objective_id', (ph) => `SELECT objective_id, id, title, completed FROM personal_objective_subtasks WHERE objective_id IN (${ph}) ORDER BY position, id`),
+    groupByIds(objIds, 'objective_id', (ph) => `SELECT i.objective_id, i.id, i.text, i.status, i.status_changed_at, u.name AS changed_by_name FROM personal_objective_items i
+       LEFT JOIN users u ON u.id = i.status_changed_by WHERE i.objective_id IN (${ph}) ORDER BY i.position, i.id`),
+    groupByIds(objIds, 'objective_id', (ph) => `SELECT dv.objective_id, dv.value, dv.value_date, u.name AS created_by_name FROM personal_objective_daily_values dv
+       LEFT JOIN users u ON u.id = dv.created_by WHERE dv.objective_id IN (${ph}) ORDER BY dv.value_date DESC`),
+    groupByIds(objIds, 'objective_id', (ph) => `SELECT c.objective_id, c.id, c.note, c.value, c.created_at, CASE WHEN c.photo_data_url IS NULL THEN 0 ELSE 1 END AS has_photo, u.name AS created_by_name
+       FROM personal_objective_checkins c LEFT JOIN users u ON u.id = c.created_by WHERE c.objective_id IN (${ph}) ORDER BY c.id`),
+  ]);
   // Ronda 20, punto 2: se agregan los 4 niveles de meta + (para "Promedio
   // diario") el promedio actual y su estado -- deben verse "en la pantalla
   // de detalle, tablero de Objetivos, Tendencia Y exportación a Excel"
@@ -334,77 +361,123 @@ async function fetchObjetivosSheets(user, { from, to, statuses }) {
     'Meta base', 'Meta', 'Meta buena', 'Meta destacada', 'Percap actual (último valor)', 'Estado (meta)']];
   const today = new Date().toISOString().slice(0, 10);
   const OBJ_TYPE_LABEL = { numeric: 'Numérico diario', list: 'Lista', promedio_diario: 'Percap' };
+  // Filtro de estado. Sin nada tildado, o con los tres tildados ("todos"),
+  // no se filtra. Un objetivo "vencido" (terminó sin llegar al 100%) no está
+  // completado ni en curso: entra con "Pendientes". Antes no entraba con
+  // ninguna opción y desaparecía apenas se tildaba cualquier estado.
+  const ESTADOS_POR_FILTRO = { completadas: ['completado'], pendientes: ['pendiente', 'vencido'], en_curso: ['en_curso'] };
+  const pedidos = statuses.filter((st) => ESTADOS_POR_FILTRO[st]);
+  const estadosPedidos = pedidos.length > 0 && pedidos.length < 3 ? new Set(pedidos.flatMap((st) => ESTADOS_POR_FILTRO[st])) : null;
+  const enRango = (day) => (!from || day >= from) && (!to || day <= to);
+  const incluidos = [];
   for (const o of objectives) {
-    o.assigned_to_name = (objAssigneeNames.get(o.id) || []).join(', ');
-    const subs = await db.all('SELECT completed FROM personal_objective_subtasks WHERE objective_id = ?', [o.id]);
+    const assignees = assigneesByObj.get(o.id) || [];
+    o.assigned_to_name = assignees.map((a) => a.name).join(', ');
+    const subs = subsByObj.get(o.id) || [];
     const totalDays = (() => {
       const a = new Date(`${o.start_date}T00:00:00Z`); const b = new Date(`${o.end_date}T00:00:00Z`);
       return isNaN(a) || isNaN(b) || b < a ? 0 : Math.round((b - a) / 86400000) + 1;
     })();
     // Ronda 20, punto 1: 'promedio_diario' no usa personal_objective_checkins
     // (esa tabla exige nota/foto) -- sus cargas viven en
-    // personal_objective_daily_values, una fila por día (no hace falta
-    // dedupear por fecha acá, UNIQUE(objective_id, value_date) ya lo
-    // garantiza en el origen).
-    let daysLoadedCount, progress, dailyAverage = null;
+    // personal_objective_daily_values, una fila por día.
+    const dvRows = dvalsByObj.get(o.id) || [];
+    const checkinRows = checkinsByObj.get(o.id) || [];
+    let daysLoadedCount; let dailyAverage = null;
     if (o.obj_type === 'promedio_diario') {
       // Ronda 23, punto 4.2: el Percap vigente es el ÚLTIMO valor cargado
       // (fecha más reciente), nunca un promedio.
-      const dvRows = await db.all('SELECT value, value_date FROM personal_objective_daily_values WHERE objective_id = ? ORDER BY value_date DESC', [o.id]);
       daysLoadedCount = dvRows.length;
-      progress = totalDays > 0 ? Math.min(100, Math.round((daysLoadedCount / totalDays) * 100)) : 0;
       dailyAverage = dvRows.length > 0 ? Number(dvRows[0].value) : null;
     } else {
-      const checkinRows = await db.all('SELECT created_at FROM personal_objective_checkins WHERE objective_id = ?', [o.id]);
-      const distinctDays = new Set(checkinRows.map((r) => toDayStr(r.created_at)));
-      daysLoadedCount = distinctDays.size;
-      progress = totalDays > 0 ? Math.min(100, Math.round((daysLoadedCount / totalDays) * 100)) : 0;
+      daysLoadedCount = new Set(checkinRows.map((r) => toDayStr(r.created_at))).size;
     }
+    const progress = totalDays > 0 ? Math.min(100, Math.round((daysLoadedCount / totalDays) * 100)) : 0;
     // Estado estimado (no hay un campo de estado guardado para objetivos
     // individuales): antes de la fecha de inicio = "pendiente"; después de
     // la fecha de fin = "completado" si llegó a 100%, si no "vencido"; en
-    // el medio = "en curso". Es un criterio propio, documentado acá y en
-    // el informe final (no había ninguna lógica de estado previa a seguir).
+    // el medio = "en curso".
     let estado = 'en_curso';
     if (today < o.start_date) estado = 'pendiente';
     else if (today > o.end_date) estado = progress >= 100 ? 'completado' : 'vencido';
-    if (statuses.length > 0) {
-      const wants = statuses.includes('completadas') ? 'completado' : statuses.includes('pendientes') ? 'pendiente' : statuses.includes('en_curso') ? 'en_curso' : null;
-      // Filtro simple: si se tildó algo y no calza con ninguno de los
-      // estados pedidos, se omite la fila.
-      const requestedEstados = statuses.map((s) => STATUS_MAP.tasks[s] === 'completada' ? 'completado' : s === 'pendientes' ? 'pendiente' : s === 'en_curso' ? 'en_curso' : null).filter(Boolean);
-      if (requestedEstados.length > 0 && !requestedEstados.includes(estado)) continue;
-    }
+    if (estadosPedidos && !estadosPedidos.has(estado)) continue;
     const isMoney = !!o.target_is_money;
-    // Punto 2: el estado de meta (columna "Estado (meta)") se calcula sobre
-    // el promedio para 'promedio_diario', y sobre el acumulado real para
-    // 'numeric' -- en ambos casos, SOLO si hay al menos un nivel
-    // base/buena/destacada cargado (si no, queda vacío; 'numeric' sin esos
-    // niveles sigue usando únicamente su semáforo de 3 colores de siempre,
-    // que no se exporta a Excel ni se tocó en esta ronda).
+    // El estado de meta se calcula sobre el último valor para 'promedio_diario'
+    // y sobre el acumulado real para 'numeric' -- en ambos casos, SOLO si hay
+    // al menos un nivel base/buena/destacada cargado.
     const hasLevels = o.target_base != null || o.target_buena != null || o.target_destacada != null;
     let estadoMeta = '';
     if (o.obj_type === 'promedio_diario' && dailyAverage !== null) {
       estadoMeta = goalLevelStatusLabel(dailyAverage, o.target_base, o.target_buena, o.target_destacada);
     } else if (o.obj_type === 'numeric' && hasLevels) {
-      // Ronda 21: mismo cambio que computeAccumulatedValue() en
-      // personal_objectives.js -- se suman TODAS las cargas del objetivo
-      // (ya no se queda con una sola por día), para que el Excel coincida
-      // con el acumulado que se ve en la pantalla.
-      const checkinRows = await db.all('SELECT value FROM personal_objective_checkins WHERE objective_id = ? AND value IS NOT NULL', [o.id]);
-      let acc = 0; for (const r of checkinRows) acc += Number(r.value);
+      // Ronda 21: se suman TODAS las cargas del objetivo, igual que en pantalla.
+      let acc = 0; for (const r of checkinRows) if (r.value !== null && r.value !== undefined) acc += Number(r.value);
       estadoMeta = goalLevelStatusLabel(acc, o.target_base, o.target_buena, o.target_destacada);
     }
     objRows.push([
       o.id, o.title, o.description || '', OBJ_TYPE_LABEL[o.obj_type] || o.obj_type, o.assigned_to_name || '', o.assigned_by_name || '',
       o.start_date, o.end_date, o.external_link || '',
-      subs.filter((s) => s.completed).length, subs.length, daysLoadedCount, progress, estado,
+      subs.filter((sub) => sub.completed).length, subs.length, daysLoadedCount, progress, estado,
       fmtGoalNumber(o.target_base, isMoney), fmtGoalNumber(o.target_value, isMoney),
       fmtGoalNumber(o.target_buena, isMoney), fmtGoalNumber(o.target_destacada, isMoney),
       o.obj_type === 'promedio_diario' ? fmtGoalNumber(dailyAverage !== null ? Math.round(dailyAverage * 100) / 100 : null, isMoney) : '',
       estadoMeta,
     ]);
+    incluidos.push({ o, assignees, subs, dvRows, checkinRows, progress, estadoMeta });
   }
+
+  // Hoja "Cargas diarias": cada valor diario de Percap y cada carga u
+  // observación de los demás objetivos, dentro del rango pedido.
+  const cargas = [];
+  for (const { o, dvRows, checkinRows } of incluidos) {
+    const tipo = OBJ_TYPE_LABEL[o.obj_type] || o.obj_type;
+    for (const d of dvRows) {
+      if (enRango(d.value_date)) cargas.push([d.value_date, o.id, o.title, tipo, d.created_by_name || '', Number(d.value), '', '']);
+    }
+    for (const c of checkinRows) {
+      const day = toDayStr(c.created_at);
+      if (enRango(day)) cargas.push([day, o.id, o.title, tipo, c.created_by_name || '', c.value === null || c.value === undefined ? '' : Number(c.value), c.note || '', Number(c.has_photo) ? 'Sí' : 'No']);
+    }
+  }
+  cargas.sort((a, b) => String(b[0]).localeCompare(String(a[0])) || b[1] - a[1]);
+  const cargasRows = [['Fecha', 'ID objetivo', 'Objetivo', 'Tipo', 'Cargó', 'Valor', 'Nota', 'Foto'], ...cargas];
+
+  // Hoja "Subtareas": los ítems de los objetivos de lista (con su estado y la
+  // fecha en que se marcaron) y las subtareas de cualquier objetivo. Las
+  // subtareas no guardan cuándo se completaron: esa fecha queda vacía.
+  const ITEM_ESTADO = { pendiente: 'Pendiente', hecho: 'Hecho', volvio_a_pasar: 'Volvió a pasar' };
+  const subtareasRows = [['ID objetivo', 'Objetivo', 'Tipo de objetivo', 'Asignado a', 'Clase', 'Subtarea', 'Estado', 'Completada el', 'Marcó el estado']];
+  for (const { o, subs } of incluidos) {
+    const tipo = OBJ_TYPE_LABEL[o.obj_type] || o.obj_type;
+    for (const it of (itemsByObj.get(o.id) || [])) {
+      subtareasRows.push([o.id, o.title, tipo, o.assigned_to_name || '', 'Ítem de lista', it.text, ITEM_ESTADO[it.status] || it.status,
+        it.status === 'hecho' && it.status_changed_at ? toDayStr(it.status_changed_at) : '', it.changed_by_name || '']);
+    }
+    for (const sub of subs) subtareasRows.push([o.id, o.title, tipo, o.assigned_to_name || '', 'Subtarea', sub.title, sub.completed ? 'Hecha' : 'Pendiente', '', '']);
+  }
+
+  // Hoja "Tendencia": resumen por persona asignada. Un objetivo con varios
+  // asignados cuenta para cada uno.
+  const NIVELES = ['Debajo de la meta base', 'Meta cumplida', 'Meta buena', 'Meta destacada'];
+  const porPersona = new Map();
+  for (const { assignees, progress, estadoMeta } of incluidos) {
+    for (const a of assignees) {
+      if (!porPersona.has(a.user_id)) porPersona.set(a.user_id, { name: a.name, n: 0, suma: 0, niveles: [0, 0, 0, 0], sin: 0 });
+      const pp = porPersona.get(a.user_id);
+      pp.n += 1; pp.suma += progress;
+      const k = NIVELES.indexOf(estadoMeta);
+      if (k >= 0) pp.niveles[k] += 1; else pp.sin += 1;
+    }
+  }
+  const tendenciaRows = [['Persona', 'Objetivos', 'Avance promedio (%)', ...NIVELES, 'Sin estado de meta'],
+    ...[...porPersona.values()].sort((a, b) => a.name.localeCompare(b.name, 'es')).map((pp) => [pp.name, pp.n, Math.round(pp.suma / pp.n), ...pp.niveles, pp.sin])];
+
+  // Mensaje cuando no hay objetivos: dice el rango que se pidió.
+  const dm = (d) => { const [y, m, dd] = d.split('-'); return from && to && from.slice(0, 4) !== to.slice(0, 4) ? `${dd}/${m}/${y}` : `${dd}/${m}`; };
+  const sinObjetivos = from && to ? `No hay objetivos activos entre el ${dm(from)} y el ${dm(to)}.`
+    : from ? `No hay objetivos activos desde el ${dm(from)}.`
+      : to ? `No hay objetivos activos hasta el ${dm(to)}.` : 'No hay objetivos cargados.';
+  const enPeriodo = from || to ? ' en ese período' : '';
 
   // Hoja 4: evaluaciones de Staff (Supervisor -> Staff de Operaciones).
   let staffEvalRows = [['ID', 'Staff', 'Evaluado por', 'Período', 'Puntaje', 'Notas']];
@@ -433,11 +506,14 @@ async function fetchObjetivosSheets(user, { from, to, statuses }) {
   }
 
   return [
-    { name: 'Percap', rows: periodRows },
-    { name: 'Sub-objetivos', rows: subRows },
-    { name: 'Eval. Supervisores', rows: evalRows },
-    { name: 'Objetivos individuales', rows: objRows },
-    { name: 'Eval. Staff', rows: staffEvalRows },
+    { name: 'Objetivos individuales', rows: objRows, empty: sinObjetivos },
+    { name: 'Cargas diarias', rows: cargasRows, empty: objRows.length > 1 ? `Esos objetivos no tienen cargas ni observaciones${enPeriodo}.` : sinObjetivos },
+    { name: 'Subtareas', rows: subtareasRows, empty: objRows.length > 1 ? 'Esos objetivos no tienen subtareas ni ítems de lista.' : sinObjetivos },
+    { name: 'Tendencia', rows: tendenciaRows, empty: sinObjetivos },
+    { name: 'Eval. Supervisores', rows: evalRows, empty: `No hay evaluaciones de supervisores cargadas${enPeriodo}.` },
+    { name: 'Eval. Staff', rows: staffEvalRows, empty: `No hay evaluaciones de staff cargadas${enPeriodo}.` },
+    { name: 'Percap', rows: periodRows, empty: 'No hay períodos de Percap cargados.' },
+    { name: 'Sub-objetivos', rows: subRows, empty: 'No hay sub-objetivos cargados.' },
   ];
 }
 

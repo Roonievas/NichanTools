@@ -100,6 +100,29 @@ async function findByRequestToken(request_token) {
   return db.get('SELECT * FROM maintenance_reports WHERE request_token = ?', [request_token]);
 }
 
+// Chequeo de rendimiento: el listado traía "m.*", que incluye las fotos en
+// base64 (photo_data_url y completion_photo_data_url): con 300 observaciones
+// eran más de 50 MB por cada apertura de la pantalla. El listado ahora pide
+// todas las columnas MENOS esas dos, y en "photo_data_url" devuelve la
+// dirección de la foto de portada (GET /api/maintenance/:id/photo), que el
+// navegador pide aparte, solo para las filas visibles, y guarda en caché.
+// El detalle (GET /api/maintenance/:id) sigue trayendo las fotos completas.
+// Si se agrega una columna a maintenance_reports y hace falta en el listado,
+// hay que sumarla acá.
+const MAINT_LIST_COLUMNS = [
+  'id', 'sucursal_id', 'area', 'description', 'urgent', 'dangerous', 'visible_to_client', 'blocks_operation', 'priority',
+  'created_by', 'created_at', 'is_read', 'read_at', 'read_by', 'materials', 'scheduled_date', 'due_date', 'manager_notes',
+  'assigned_to', 'assigned_at', 'status', 'staff_notes', 'completed_at', 'request_token', 'self_reported',
+];
+const MAINT_LIST_SELECT = `${MAINT_LIST_COLUMNS.map((c) => `m.${c}`).join(', ')}, CASE WHEN m.photo_data_url IS NULL OR m.photo_data_url = '' THEN 0 ELSE 1 END AS has_photo`;
+function withPhotoUrl(rows) {
+  for (const r of rows) {
+    r.photo_data_url = Number(r.has_photo) ? `/api/maintenance/${r.id}/photo` : null;
+    delete r.has_photo;
+  }
+  return rows;
+}
+
 async function loadReportDetail(id) {
   const report = await db.get(
     `SELECT m.*, s.name AS sucursal_name, cb.name AS created_by_name, ab.name AS assigned_to_name
@@ -185,12 +208,12 @@ function register(router) {
     const estadoSql = estadoClause(req.query.estado);
     if (user.role === 'staff_mantenimiento') {
       const reports = await db.all(
-        `SELECT m.*, s.name AS sucursal_name FROM maintenance_reports m
+        `SELECT ${MAINT_LIST_SELECT}, s.name AS sucursal_name FROM maintenance_reports m
          LEFT JOIN sucursales s ON s.id = m.sucursal_id
          WHERE m.assigned_to = ?${estadoSql ? ` AND ${estadoSql}` : ''} ORDER BY m.created_at DESC, m.id DESC`,
         [user.id]
       );
-      res.json(reports);
+      res.json(withPhotoUrl(reports));
       return;
     }
     if (roles.isOpsStaff(user.role)) { res.json([]); return; }
@@ -210,7 +233,7 @@ function register(router) {
     }
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
     const reports = await db.all(
-      `SELECT m.*, s.name AS sucursal_name, cb.name AS created_by_name, ab.name AS assigned_to_name
+      `SELECT ${MAINT_LIST_SELECT}, s.name AS sucursal_name, cb.name AS created_by_name, ab.name AS assigned_to_name
        FROM maintenance_reports m
        LEFT JOIN sucursales s ON s.id = m.sucursal_id
        LEFT JOIN users cb ON cb.id = m.created_by
@@ -219,7 +242,26 @@ function register(router) {
        ORDER BY m.created_at DESC, m.id DESC`,
       params
     );
-    res.json(reports);
+    res.json(withPhotoUrl(reports));
+  });
+
+  // Foto de portada de una observación, como imagen (no JSON), para las
+  // miniaturas del listado. Mismo permiso que el detalle. "private" + ETag:
+  // el navegador la guarda y no la vuelve a bajar en cada apertura.
+  router.get('/api/maintenance/:id/photo', async (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const row = await db.get('SELECT id, sucursal_id, assigned_to, photo_data_url FROM maintenance_reports WHERE id = ?', [req.params.id]);
+    if (!row) { res.json({ error: 'No encontrada' }, 404); return; }
+    if (!(await canAccessReport(user, row))) { res.json({ error: 'No tenés acceso a esta observación' }, 403); return; }
+    const m = /^data:(image\/[a-z0-9.+-]+);base64,(.*)$/is.exec(row.photo_data_url || '');
+    if (!m) { res.json({ error: 'Esta observación no tiene foto' }, 404); return; }
+    const etag = `"m${row.id}-${m[2].length}-${m[2].slice(-16).replace(/[^A-Za-z0-9]/g, '')}"`;
+    const headers = { 'Cache-Control': 'private, max-age=3600', ETag: etag };
+    if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); res.end(); return; }
+    const buf = Buffer.from(m[2], 'base64');
+    res.writeHead(200, { ...headers, 'Content-Type': m[1].toLowerCase(), 'Content-Length': buf.length });
+    res.end(buf);
   });
 
   // IMPORTANTE: esta ruta de path fijo tiene que registrarse ANTES que
@@ -698,4 +740,4 @@ function register(router) {
   });
 }
 
-module.exports = { register };
+module.exports = { register, MAINT_LIST_COLUMNS };

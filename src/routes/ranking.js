@@ -198,9 +198,11 @@ async function ensureCurrentMonthRows(month, type) {
   const people = await db.all(`SELECT id FROM users WHERE role IN (${type.roleSql}) AND active = 1`);
   if (people.length === 0) return;
   const initial = await getInitialPoints(type);
+  // Rendimiento: una sola consulta para saber quién ya tiene fila este mes
+  // (antes era una consulta por persona en cada vista del ranking).
+  const ya = new Set((await db.all('SELECT user_id FROM ranking_points WHERE month = ? AND ranking_type = ?', [month, type.key])).map((r) => Number(r.user_id)));
   for (const u of people) {
-    const existing = await db.get('SELECT id FROM ranking_points WHERE user_id = ? AND month = ? AND ranking_type = ?', [u.id, month, type.key]);
-    if (existing) continue;
+    if (ya.has(Number(u.id))) continue;
     await db.run('INSERT INTO ranking_points (user_id, month, points, ranking_type) VALUES (?, ?, ?, ?)', [u.id, month, initial, type.key]);
   }
 }
@@ -505,10 +507,11 @@ function register(router) {
     if (!selection.ok) { sendErr(res, selection); return; }
     const scope = await rankedPeopleInScope(selection.sucursalId, type);
     const rows = [];
+    // Rendimiento: los puntos del mes de todo el ranking en una sola consulta.
+    const ptsByUser = new Map((await db.all('SELECT user_id, points FROM ranking_points WHERE month = ? AND ranking_type = ?', [month, type.key])).map((r) => [Number(r.user_id), r.points]));
     for (const u of scope) {
-      const pts = await getPoints(u.id, month, type);
-      if (pts === null) continue;
-      rows.push({ user_id: u.id, name: u.name, points: pts });
+      if (!ptsByUser.has(Number(u.id))) continue;
+      rows.push({ user_id: u.id, name: u.name, points: ptsByUser.get(Number(u.id)) });
     }
     rows.sort((a, b) => b.points - a.points || a.name.localeCompare(b.name));
     withPositions(rows);

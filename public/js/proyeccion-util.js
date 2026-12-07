@@ -250,7 +250,24 @@
     return { capacidad: cap, libre: lib, usadoPct: usadoPct, poco: lib / cap < 0.20, calculado: calculado };
   }
 
+  // Nombre con el que se muestra un servidor en todas las vistas (tarjetas,
+  // reportes y avisos). Para una sala: el nombre propio si está cargado; si
+  // no, el modelo de servidor de la ficha del equipo de esa sala; si tampoco,
+  // "Servidor sala N". El TMS lleva su nombre propio si lo tiene.
+  //   s: { tipo, nombre, servidor_modelo, sala_nombre, sala_numero }
+  //   -> { sala, servidor, titulo }  ("Sala 3 · Doremi IMS3000")
+  function nombreServidor(s) {
+    const propio = String(s.nombre == null ? '' : s.nombre).trim();
+    const modelo = String(s.servidor_modelo == null ? '' : s.servidor_modelo).trim();
+    if (s.tipo === 'tms') return { sala: 'TMS', servidor: propio || null, titulo: propio ? 'TMS · ' + propio : 'TMS' };
+    const sala = s.sala_nombre || (s.sala_numero != null ? 'Sala ' + s.sala_numero : 'Sin sala');
+    const servidor = propio || modelo || null;
+    if (servidor) return { sala: sala, servidor: servidor, titulo: sala + ' · ' + servidor };
+    return { sala: sala, servidor: null, titulo: s.sala_numero != null ? 'Servidor sala ' + s.sala_numero : 'Servidor · ' + sala };
+  }
+
   return {
+    nombreServidor,
     sinTildes, normBusqueda, palabrasBusqueda, normDcp, parseDcp, tituloSugerido, formatoLabel, TIPOS,
     parseDuracion, fmtDuracion, parseNumeroAR, fmtNumero,
     esFecha, diasEntre, sumarDias, sumarMeses, fechaCorta,

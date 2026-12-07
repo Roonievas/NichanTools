@@ -6,7 +6,23 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { URL } = require('node:url');
+const zlib = require('node:zlib');
+const crypto = require('node:crypto');
 const { rateLimitMiddleware } = require('./middleware/rate-limit');
+
+// Chequeo de rendimiento: con LOG_SLOW=1 se escribe una línea por cada pedido
+// a /api con método, ruta, milisegundos, cantidad de consultas a la base y
+// tamaño de la respuesta. Las de más de SLOW_MS (500 ms por defecto) se marcan
+// con "LENTA" y las de muchas consultas con "N+1?". Apagado por defecto.
+const LOG_SLOW = process.env.LOG_SLOW === '1';
+const SLOW_MS = Number(process.env.SLOW_MS) || 500;
+const MANY_QUERIES = Number(process.env.SLOW_QUERIES) || 30;
+function logRequest(req, res, pathname, startedAt, ctx) {
+  const ms = Math.round(Number(process.hrtime.bigint() - startedAt) / 1e4) / 100;
+  const bytes = Number(res.getHeader('Content-Length')) || res._loggedBytes || 0;
+  const flags = `${ms >= SLOW_MS ? ' LENTA' : ''}${ctx.queries >= MANY_QUERIES ? ' N+1?' : ''}`;
+  console.log(`[req] ${req.method} ${pathname} ${res.statusCode} ${ms}ms q=${ctx.queries} ${bytes}b${flags}`);
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -90,6 +106,47 @@ function readBody(req) {
   });
 }
 
+// Chequeo de rendimiento: los archivos de /public se mandaban enteros y sin
+// comprimir en cada navegación (api.js y style.css pesan cientos de KB).
+//  - gzip para texto (html, css, js, json, svg) si el navegador lo acepta.
+//  - ETag: si el archivo no cambió, se responde 304 sin cuerpo.
+//  - Cache-Control: /img se guarda una semana; /css y /js se revalidan
+//    siempre con el ETag ("no-cache"), así un deploy nuevo se ve al instante
+//    y no queda nunca un .js viejo en el navegador; el HTML igual.
+// Lo comprimido se guarda en memoria por archivo (se recalcula si cambia).
+const COMPRESSIBLE = new Set(['.html', '.css', '.js', '.json', '.svg']);
+const staticCache = new Map(); // filePath -> { mtimeMs, size, etag, raw, gz }
+function loadStatic(filePath, stat) {
+  const hit = staticCache.get(filePath);
+  if (hit && hit.mtimeMs === stat.mtimeMs && hit.size === stat.size) return hit;
+  const raw = fs.readFileSync(filePath);
+  const entry = {
+    mtimeMs: stat.mtimeMs, size: stat.size, raw,
+    etag: `"${crypto.createHash('sha1').update(raw).digest('base64url').slice(0, 20)}"`,
+    gz: COMPRESSIBLE.has(path.extname(filePath)) && raw.length > 1024 ? zlib.gzipSync(raw, { level: 6 }) : null,
+  };
+  staticCache.set(filePath, entry);
+  return entry;
+}
+function acceptsGzip(req) { return String(req.headers['accept-encoding'] || '').toLowerCase().includes('gzip'); }
+function sendStatic(req, res, filePath, stat, urlPath) {
+  const ext = path.extname(filePath);
+  const f = loadStatic(filePath, stat);
+  const headers = {
+    'Content-Type': MIME[ext] || 'application/octet-stream',
+    ETag: f.etag,
+    'Cache-Control': urlPath.startsWith('/img/') ? 'public, max-age=604800' : 'no-cache',
+    Vary: 'Accept-Encoding',
+  };
+  if (req.headers['if-none-match'] === f.etag) { res.writeHead(304, headers); res.end(); return; }
+  const gz = f.gz && acceptsGzip(req);
+  if (gz) headers['Content-Encoding'] = 'gzip';
+  const body = gz ? f.gz : f.raw;
+  headers['Content-Length'] = body.length;
+  res.writeHead(200, headers);
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
+
 function serveStatic(staticDir) {
   return async (req, res) => {
     let urlPath = decodeURIComponent(new URL(req.url, 'http://x').pathname);
@@ -100,10 +157,9 @@ function serveStatic(staticDir) {
       res.end('Forbidden');
       return true;
     }
-    if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
-      const ext = path.extname(filePath);
-      res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
-      fs.createReadStream(filePath).pipe(res);
+    const stat = fs.existsSync(filePath) ? fs.statSync(filePath) : null;
+    if (stat && stat.isFile()) {
+      sendStatic(req, res, filePath, stat, urlPath);
       return true;
     }
     return false;
@@ -159,11 +215,22 @@ function createApp({ staticDir }) {
       // caché HTTP en un reload, mostrando datos que ya cambiaron en el
       // servidor (ej. una fila borrada que "reaparece" hasta que se hace un
       // hard refresh). No había ningún header de cache configurado antes.
-      res.writeHead(status, {
-        'Content-Type': 'application/json; charset=utf-8',
-        'Cache-Control': 'no-store',
-      });
-      res.end(JSON.stringify(obj));
+      // Rendimiento: las respuestas JSON de más de 1 KB viajan comprimidas
+      // (gzip) si el navegador lo acepta. El contenido es el mismo.
+      const payload = JSON.stringify(obj);
+      const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
+      if (payload.length > 1024 && acceptsGzip(req)) {
+        zlib.gzip(payload, { level: 5 }, (err, gz) => {
+          if (err) { res.writeHead(status, headers); res.end(payload); return; }
+          if (LOG_SLOW) res._loggedBytes = gz.length;
+          res.writeHead(status, { ...headers, 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding', 'Content-Length': gz.length });
+          res.end(gz);
+        });
+        return;
+      }
+      if (LOG_SLOW) res._loggedBytes = Buffer.byteLength(payload);
+      res.writeHead(status, headers);
+      res.end(payload);
     };
     res.setCookie = (name, value, opts = {}) => {
       const parts = [`${name}=${encodeURIComponent(value)}`, 'Path=/', 'HttpOnly', 'SameSite=Lax'];
@@ -200,6 +267,13 @@ function createApp({ staticDir }) {
         } else {
           req.body = {};
         }
+        if (LOG_SLOW) {
+          const ctx = { queries: 0 };
+          const startedAt = process.hrtime.bigint();
+          res.on('finish', () => logRequest(req, res, parsedUrl.pathname, startedAt, ctx));
+          await require('./db').requestContext.run(ctx, () => match.handler(req, res));
+          return;
+        }
         await match.handler(req, res);
         return;
       }
@@ -208,8 +282,7 @@ function createApp({ staticDir }) {
       if (!served) {
         // SPA fallback -> index.html para rutas de front (login, board, etc.)
         const indexPath = path.join(staticDir, 'index.html');
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        fs.createReadStream(indexPath).pipe(res);
+        sendStatic(req, res, indexPath, fs.statSync(indexPath), '/index.html');
       }
     } catch (err) {
       console.error(err);

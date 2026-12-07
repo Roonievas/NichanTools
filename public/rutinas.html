@@ -930,7 +930,7 @@ async function loadTemplates() {
       <div class="column-body">
         <div class="card" data-id="${t.id}" style="cursor:pointer;">
           <div class="meta">${RUTINA_SECTOR_LABEL[t.sector]} · ${RUTINA_RESPONSIBLE_LABEL[t.responsible_type]}</div>
-          <div class="meta" style="margin-top:4px;">${RUTINA_FREQUENCY_LABEL[t.frequency_type]}${t.ab_enabled ? ' · A/B' : ''}</div>
+          <div class="meta" style="margin-top:4px;">${t.frequency_summary ? `${t.frequency_type === 'quincenal' ? 'Quincenal' : 'Mensual'} · ${escapeHtml(t.frequency_summary)}` : RUTINA_FREQUENCY_LABEL[t.frequency_type]}${t.ab_enabled ? ' · A/B' : ''}</div>
           <div class="meta" style="margin-top:4px;">${t.items.length} ítem(s) de checklist${t.ab_enabled ? ` (A) / ${t.items_b.length} (B)` : ''}</div>
           <div class="meta" style="margin-top:4px;">Creada por ${escapeHtml(t.created_by_name || 'Desconocido')}${t.can_edit ? '' : ' <span style="opacity:.75;">(solo lectura)</span>'}</div>
         </div>
@@ -987,6 +987,8 @@ async function openTemplateForm(templateId = null) {
   function close() { backdrop.remove(); }
 
   const weekdays = tpl ? (tpl.weekdays || '').split(',').filter(Boolean).map(Number) : [];
+  // Rutinas anteriores (sin monthly_mode) quedan en "Por día de la semana".
+  let monthlyMode = isEdit && tpl.monthly_mode === 'dia_mes' ? 'dia_mes' : 'ordinal';
 
   backdrop.innerHTML = `
     <div class="drawer">
@@ -1025,6 +1027,21 @@ async function openTemplateForm(templateId = null) {
         <h3>Frecuencia</h3>
         <div class="field"><label>Tipo</label>
           <select id="tplFreq">${RUTINA_FREQUENCIES.map((f) => `<option value="${f}" ${isEdit && tpl.frequency_type === f ? 'selected' : ''}>${RUTINA_FREQUENCY_LABEL[f]}</option>`).join('')}</select>
+        </div>
+        <div class="field" id="tplModeField">
+          <span class="label" id="tplModeLabel">¿Cómo se repite?</span>
+          <div class="seg" id="tplModeSeg" role="group" aria-labelledby="tplModeLabel">
+            <button type="button" data-mode="ordinal" aria-pressed="${monthlyMode === 'ordinal'}">Por día de la semana</button>
+            <button type="button" data-mode="dia_mes" aria-pressed="${monthlyMode === 'dia_mes'}">Por número de día</button>
+          </div>
+        </div>
+        <div class="field" id="tplMonthDaysField">
+          <span class="label" id="tplMonthDaysLabel">Días del mes</span>
+          <div class="monthday-grid" id="tplMonthDays" role="group" aria-labelledby="tplMonthDaysLabel">
+            ${Array.from({ length: 31 }, (_, i) => `<button type="button" class="monthday" data-day="${i + 1}" aria-pressed="false">${i + 1}</button>`).join('')}
+            <button type="button" class="monthday monthday-last" data-day="L" aria-pressed="false">Último día del mes</button>
+          </div>
+          <span class="hint" id="tplMonthDaysHint"></span>
         </div>
         <div class="field" id="tplWeekdaysField">
           <label>Días de la semana</label>
@@ -1107,18 +1124,55 @@ async function openTemplateForm(templateId = null) {
   // cargados y sus botones de "agregar"/"quitar") — la única acción
   // disponible queda "Cerrar".
   if (readOnly) {
-    backdrop.querySelectorAll('input, select, textarea').forEach((el) => { el.disabled = true; });
+    backdrop.querySelectorAll('input, select, textarea, #tplModeSeg button, #tplMonthDays button').forEach((el) => { el.disabled = true; });
     backdrop.querySelectorAll('#tplAddItemBtn, #tplAddItemBBtn, .tplRemoveItemBtn').forEach((el) => { el.style.display = 'none'; });
   }
 
+  // "Por número de día" (Mensual y Quincenal): grilla 1 a 31 + "Último día
+  // del mes". Lo elegido se guarda aparte para cada frecuencia, así cambiar
+  // de Mensual a Quincenal y volver no pierde lo marcado.
+  const monthDaysSel = { mensual: new Set(), quincenal: new Set(['15', 'L']) };
+  if (isEdit && tpl.monthly_mode === 'dia_mes' && tpl.month_days && monthDaysSel[tpl.frequency_type]) {
+    monthDaysSel[tpl.frequency_type] = new Set(String(tpl.month_days).split(',').filter(Boolean));
+  }
+  const monthDaysValue = (set) => [...set].filter((d) => d !== 'L').map(Number).sort((a, b) => a - b).map(String).concat(set.has('L') ? ['L'] : []);
+  function monthDaysText(list) {
+    if (!list.length) return '';
+    const nums = list.filter((d) => d !== 'L'); const last = list.includes('L');
+    const join = (arr) => (arr.length <= 1 ? arr.join('') : `${arr.slice(0, -1).join(', ')} y ${arr[arr.length - 1]}`);
+    if (!last) return `Todos los ${join(nums)} del mes`;
+    if (!nums.length) return 'El último día de cada mes';
+    return `${nums.length === 1 ? 'El' : 'Los'} ${join(nums)} y el último día de cada mes`;
+  }
   function updateFreqUI() {
     const freq = backdrop.querySelector('#tplFreq').value;
-    backdrop.querySelector('#tplWeekdaysField').style.display = (freq === 'semanal' || freq === 'quincenal') ? 'block' : 'none';
-    backdrop.querySelector('#tplQuincenalField').style.display = freq === 'quincenal' ? 'block' : 'none';
-    backdrop.querySelector('#tplMonthlyField').style.display = freq === 'mensual' ? 'flex' : 'none';
+    const conModo = freq === 'mensual' || freq === 'quincenal';
+    const porDia = conModo && monthlyMode === 'dia_mes';
+    backdrop.querySelector('#tplModeField').style.display = conModo ? 'block' : 'none';
+    backdrop.querySelectorAll('#tplModeSeg button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === monthlyMode)));
+    backdrop.querySelector('#tplMonthDaysField').style.display = porDia ? 'block' : 'none';
+    backdrop.querySelector('#tplWeekdaysField').style.display = (freq === 'semanal' || freq === 'quincenal') && !porDia ? 'block' : 'none';
+    backdrop.querySelector('#tplQuincenalField').style.display = freq === 'quincenal' && !porDia ? 'block' : 'none';
+    backdrop.querySelector('#tplMonthlyField').style.display = freq === 'mensual' && !porDia ? 'flex' : 'none';
+    if (porDia) {
+      const set = monthDaysSel[freq];
+      backdrop.querySelectorAll('#tplMonthDays .monthday').forEach((b) => b.setAttribute('aria-pressed', String(set.has(b.dataset.day))));
+      const list = monthDaysValue(set);
+      const hint = backdrop.querySelector('#tplMonthDaysHint');
+      const aviso = list.some((d) => d !== 'L' && Number(d) > 28) ? ' Si el mes no tiene ese día, cae el último día del mes.' : '';
+      if (freq === 'quincenal' && list.length !== 2) hint.textContent = 'Elegí exactamente dos días (por defecto, el 15 y el último día del mes).';
+      else hint.textContent = list.length ? `${monthDaysText(list)}.${aviso}` : 'Tocá los días en los que cae la rutina.';
+    }
   }
   updateFreqUI();
   backdrop.querySelector('#tplFreq').addEventListener('change', updateFreqUI);
+  backdrop.querySelectorAll('#tplModeSeg button').forEach((b) => b.addEventListener('click', () => { monthlyMode = b.dataset.mode; updateFreqUI(); }));
+  backdrop.querySelectorAll('#tplMonthDays .monthday').forEach((b) => b.addEventListener('click', () => {
+    const set = monthDaysSel[backdrop.querySelector('#tplFreq').value];
+    if (!set) return;
+    if (set.has(b.dataset.day)) set.delete(b.dataset.day); else set.add(b.dataset.day);
+    updateFreqUI();
+  }));
   backdrop.querySelector('#tplAbEnabled').addEventListener('change', (e) => {
     backdrop.querySelector('#tplAbAnchorField').style.display = e.target.checked ? 'block' : 'none';
     backdrop.querySelector('#tplDescBField').style.display = e.target.checked ? 'block' : 'none';
@@ -1179,6 +1233,8 @@ async function openTemplateForm(templateId = null) {
       quincenal_week: backdrop.querySelector('#tplQuincenalWeek').value,
       monthly_week_ordinal: Number(backdrop.querySelector('#tplMonthlyOrdinal').value),
       monthly_weekday: Number(backdrop.querySelector('#tplMonthlyWeekday').value),
+      monthly_mode: ['mensual', 'quincenal'].includes(backdrop.querySelector('#tplFreq').value) ? monthlyMode : null,
+      month_days: monthDaysSel[backdrop.querySelector('#tplFreq').value] && monthlyMode === 'dia_mes' ? monthDaysValue(monthDaysSel[backdrop.querySelector('#tplFreq').value]).join(',') : null,
       backup_weekday: backdrop.querySelector('#tplBackupWeekday').value || null,
       photo_required: backdrop.querySelector('#tplPhotoRequired').checked,
       ab_enabled: abEnabled,

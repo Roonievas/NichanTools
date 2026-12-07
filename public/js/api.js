@@ -1,13 +1,30 @@
 // Helpers comunes para todas las páginas.
 
-async function api(path, options = {}) {
-  const res = await fetch(path, {
+// Chequeo de rendimiento: varias partes de una misma pantalla (la barra de
+// arriba, el aviso de notificaciones, la pantalla en sí) pedían lo mismo al
+// mismo tiempo. Si ya hay una lectura (GET) idéntica en curso, se comparte
+// esa respuesta en vez de pedirla otra vez. Solo mientras está en curso: no
+// se guarda nada, así que los datos son siempre los del momento. Cada quien
+// recibe su propia copia (el texto se interpreta por separado).
+const apiInFlight = new Map();
+function apiFetchText(path, options) {
+  const send = () => fetch(path, {
     ...options,
     headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
     credentials: 'same-origin',
-  });
+  }).then(async (res) => ({ status: res.status, ok: res.ok, text: await res.text() }));
+  const esLectura = !options.method || String(options.method).toUpperCase() === 'GET';
+  if (!esLectura || options.body || options.headers || options.signal) return send();
+  if (apiInFlight.has(path)) return apiInFlight.get(path);
+  const p = send().finally(() => apiInFlight.delete(path));
+  apiInFlight.set(path, p);
+  return p;
+}
+
+async function api(path, options = {}) {
+  const res = await apiFetchText(path, options);
   let data = null;
-  try { data = await res.json(); } catch { /* respuesta no-JSON */ }
+  try { data = JSON.parse(res.text); } catch { /* respuesta no-JSON */ }
   // Sección 17: si el backend ya cerró la sesión (por inactividad o
   // cualquier otro motivo), ninguna pantalla protegida puede seguir
   // mostrándose como si la sesión siguiera activa — se redirige a Login
@@ -219,8 +236,18 @@ const Api = {
   // Ronda 22, punto 6: threadUserId solo lo usa el remitente (a qué destinatario responde).
   replyToNotification: (id, body, threadUserId) => api(`/api/notifications/${id}/replies`, { method: 'POST', body: JSON.stringify({ body, thread_user_id: threadUserId || undefined }) }),
 
-  settings: () => api('/api/settings'),
-  updateSettings: (s) => api('/api/settings', { method: 'PATCH', body: JSON.stringify(s) }),
+  // La configuración (trae el logo) se pide desde varios lugares al abrir una
+  // pantalla: se reutiliza la misma respuesta durante unos segundos. Al
+  // guardar cambios se descarta.
+  settings: () => {
+    const c = Api._settingsCache;
+    if (c && Date.now() - c.at < 10000) return c.promise.then((d) => JSON.parse(JSON.stringify(d)));
+    const promise = api('/api/settings');
+    Api._settingsCache = { at: Date.now(), promise };
+    promise.catch(() => { if (Api._settingsCache && Api._settingsCache.promise === promise) Api._settingsCache = null; });
+    return promise.then((d) => JSON.parse(JSON.stringify(d)));
+  },
+  updateSettings: (s) => { Api._settingsCache = null; return api('/api/settings', { method: 'PATCH', body: JSON.stringify(s) }).finally(() => { Api._settingsCache = null; }); },
 
   calendarEvents: (year, month) => api(`/api/calendar-events?year=${year}&month=${month}`),
   calendarEvent: (id) => api(`/api/calendar-events/${id}`),
@@ -642,244 +669,317 @@ function multiselectColor(id) {
   return MULTISELECT_PALETTE[n % MULTISELECT_PALETTE.length];
 }
 
-// Ronda 7, punto 3: cuando los ítems traen ".role" (los selectores de
-// asignación de TAREAS, no el de objetivos, que sigue mandando nombres con
-// el rol ya escrito adentro y no pasa "groupByRole") y se pide
-// opts.groupByRole, el panel se arma en dos pasos: primero se elige el TIPO
-// de usuario (rol) y recién ahí aparece la lista de personas de ese rol,
-// con un buscador por nombre (sin distinguir mayúsculas/minúsculas) para no
-// tener que desplazarse por una lista larga. La jerarquía en sí (quién
-// puede ver a quién) NO se decide acá — eso sigue viniendo de afuera, en la
-// lista "items" que ya llega filtrada (ver board.html/task-detail.js) — este
-// componente solo agrupa y busca sobre lo que ya le pasaron.
+// Selector de personas (asignados, destinatarios). Se usa en tareas,
+// objetivos y notificaciones.
+//   items: [{ id, name, role?, sucursales?: [{ id, name }] }]
+//   opts:  { placeholder }
+// Lo que se ve:
+//   - Arriba, las personas elegidas como chips (avatar con iniciales, nombre
+//     y "×"); si son muchas, "+N más" las despliega.
+//   - Un panel (popover en PC, hoja inferior en el celular) con: buscador,
+//     filtro por rol en píldoras con contador, filtro por complejo (solo si
+//     la lista trae gente de más de un complejo), la lista agrupada por rol
+//     con "Seleccionar todo el grupo", y un pie fijo con el total elegido,
+//     "Limpiar" y "Listo".
+// Qué personas se pueden elegir NO se decide acá: la lista "items" ya llega
+// filtrada por permisos desde cada pantalla (y el backend vuelve a validar).
+// La selección vive en el Set "selected" y getSelected() sale de ahí, nunca
+// del DOM: ningún control auxiliar ("Seleccionar todo el grupo", filtros)
+// puede terminar enviado como si fuera el id de una persona.
+const MS_ROLE_PILL = {
+  admin_general: 'Administración',
+  directora_operaciones: 'Dirección',
+  gerente_operaciones: 'Gerencia',
+  gerente_mantenimiento: 'Gerencia Mant.',
+  supervisor: 'Supervisores',
+  staff_operaciones: 'Staff',
+  staff_mantenimiento: 'Staff Mant.',
+  proyeccionista: 'Proyección',
+  staff_inventario: 'Inventario',
+};
+// Orden de los grupos y de las píldoras: primero a quienes más se les asigna.
+const MS_ROLE_ORDER = ['supervisor', 'staff_operaciones', 'proyeccionista', 'staff_inventario', 'staff_mantenimiento', 'gerente_operaciones', 'gerente_mantenimiento', 'directora_operaciones', 'admin_general'];
+const MS_CHIPS_MAX = 6;
+let msSeq = 0;
+
+function msInitials(name) {
+  const words = String(name || '').replace(/[()]/g, ' ').trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return '?';
+  const first = [...words[0]][0] || '';
+  const second = words.length > 1 ? ([...words[words.length - 1]][0] || '') : '';
+  return (first + second).toLocaleUpperCase();
+}
+function msNorm(text) {
+  return String(text || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLocaleLowerCase().trim();
+}
+
 function renderMultiSelect(container, items, selectedIds, opts = {}) {
   const placeholder = opts.placeholder || 'Elegí una o más personas';
-  const groupByRole = !!opts.groupByRole;
+  const uid = `ms${++msSeq}`;
+  items = (items || []).map((it) => ({ ...it, id: Number(it.id), _norm: msNorm(it.name) }));
+  const validIds = new Set(items.map((it) => it.id));
   let selected = new Set((selectedIds || []).map(Number));
   let activeRole = '';
+  let activeSucursal = '';
   let searchText = '';
+  let chipsExpanded = false;
 
-  const rolesPresent = groupByRole
-    ? [...new Set(items.map((it) => it.role).filter(Boolean))]
-      .sort((a, b) => (typeof ROLES !== 'undefined' ? ROLES.indexOf(a) - ROLES.indexOf(b) : 0))
-    : [];
+  const roleOrder = (r) => { const i = MS_ROLE_ORDER.indexOf(r); return i < 0 ? 999 : i; };
+  const roleLabel = (r) => (typeof ROLE_LABEL !== 'undefined' && ROLE_LABEL[r]) || r;
+  const rolesPresent = [...new Set(items.map((it) => it.role).filter(Boolean))].sort((a, b) => roleOrder(a) - roleOrder(b));
+  const grouped = rolesPresent.length > 0;
+  const sucursalMap = new Map();
+  for (const it of items) for (const s of (it.sucursales || [])) sucursalMap.set(String(s.id), s.name);
+  const sucursales = [...sucursalMap].map(([id, name]) => ({ id, name })).sort((a, b) => String(a.name).localeCompare(String(b.name), 'es'));
+  const multiSucursal = sucursales.length > 1;
 
-  function roleLabel(role) {
-    return (typeof ROLE_LABEL !== 'undefined' && ROLE_LABEL[role]) || role;
-  }
-
-  function renderOptionRow(it) {
-    return `
-      <label>
-        <input type="checkbox" value="${it.id}" ${selected.has(Number(it.id)) ? 'checked' : ''}/>
-        <span class="ms-dot" style="background:${multiselectColor(it.id)}"></span>
-        <span class="ms-name">${escapeHtml(it.name)}</span>
-      </label>
-    `;
-  }
-
+  const inSucursal = (it) => !activeSucursal || (it.sucursales || []).some((s) => String(s.id) === activeSucursal);
   function visibleItems() {
-    let list = items;
-    if (groupByRole) list = activeRole ? list.filter((it) => it.role === activeRole) : [];
-    if (searchText) {
-      const q = searchText.trim().toLocaleLowerCase();
-      if (q) list = list.filter((it) => it.name.toLocaleLowerCase().includes(q));
+    const q = msNorm(searchText);
+    return items.filter((it) => (!activeRole || it.role === activeRole) && inSucursal(it) && (!q || it._norm.includes(q)));
+  }
+  function visibleGroups() {
+    const list = visibleItems();
+    if (!grouped) return list.length ? [{ key: '', label: 'Personas', list }] : [];
+    const out = [];
+    for (const r of rolesPresent) {
+      const sub = list.filter((it) => it.role === r);
+      if (sub.length) out.push({ key: r, label: roleLabel(r), list: sub });
     }
-    return list;
+    const sinRol = list.filter((it) => !it.role);
+    if (sinRol.length) out.push({ key: '_', label: 'Otros', list: sinRol });
+    return out;
   }
 
-  // Ronda 15, punto 6: fila "Seleccionar todos" — tilda/destilda TODO lo
-  // que esté visible en ese momento (respeta el filtro de rol y el
-  // buscador activos, nunca lo que no se está mostrando), con estado
-  // intermedio cuando hay una mezcla, y un contador al lado. Reusa
-  // visibleItems(), la MISMA lista que ya decide qué checkboxes se
-  // dibujan — así "todos" siempre significa "todos los que se ven".
-  function selectAllRowHtml(visible) {
-    if (visible.length === 0) return '';
-    const selectedCount = visible.filter((it) => selected.has(Number(it.id))).length;
+  const avatar = (it) => `<span class="ms-avatar" style="background:${multiselectColor(it.id)}" aria-hidden="true">${escapeHtml(msInitials(it.name))}</span>`;
+  function sucursalBadge(it) {
+    const list = it.sucursales || [];
+    if (!list.length) return '';
+    const text = list.length > 2 ? `${list.length} complejos` : list.map((s) => s.name).join(' · ');
+    return `<span class="ms-badge" title="${escapeHtml(list.map((s) => s.name).join(', '))}">${escapeHtml(text)}</span>`;
+  }
+  function rowHtml(it) {
+    const on = selected.has(it.id);
     return `
-      <label class="ms-select-all">
-        <input type="checkbox" class="ms-select-all-cb" />
-        <span>Seleccionar todos</span>
-        <span class="ms-select-all-count">${selectedCount} de ${visible.length} seleccionados</span>
-      </label>
-    `;
+      <label class="ms-row${on ? ' is-on' : ''}">
+        <input type="checkbox" class="ms-cb" value="${it.id}" ${on ? 'checked' : ''} />
+        ${avatar(it)}
+        <span class="ms-row-text">
+          <span class="ms-name">${escapeHtml(it.name)}</span>
+          ${it.role || (it.sucursales || []).length ? `<span class="ms-row-meta">${it.role ? `<span>${escapeHtml(roleLabel(it.role))}</span>` : ''}${sucursalBadge(it)}</span>` : ''}
+        </span>
+      </label>`;
   }
-
-  // Ronda 15, punto 6: atajos por grupo para listas de personas agrupadas
-  // por rol (pedido explícito: "Todos los supervisores" y "Todo el
-  // staff") — un clic elige ese rol Y tilda a todos sus integrantes de
-  // una vez, sin pisar lo que ya estuviera tildado de otros roles.
-  const ROLE_SHORTCUT_LABEL = { supervisor: 'Todos los supervisores', staff_operaciones: 'Todo el staff' };
-  function roleShortcutsHtml() {
+  function groupActionLabel(g) {
+    return g.list.every((it) => selected.has(it.id)) ? 'Quitar todo el grupo' : 'Seleccionar todo el grupo';
+  }
+  function groupCountLabel(g) {
+    return `${g.list.filter((it) => selected.has(it.id)).length} de ${g.list.length}`;
+  }
+  function listHtml() {
+    const groups = visibleGroups();
+    if (!groups.length) {
+      return `<div class="ms-empty">${items.length ? 'Nadie coincide con la búsqueda o los filtros.' : 'No hay personas para elegir.'}</div>`;
+    }
+    return groups.map((g, i) => `
+      <div class="ms-group" role="group" aria-labelledby="${uid}g${i}" data-group="${escapeHtml(g.key)}">
+        <div class="ms-group-head">
+          <span class="ms-group-name" id="${uid}g${i}">${escapeHtml(g.label)}</span>
+          <span class="ms-group-count">${groupCountLabel(g)}</span>
+          <button type="button" class="ms-group-all">${groupActionLabel(g)}</button>
+        </div>
+        ${g.list.map(rowHtml).join('')}
+      </div>`).join('');
+  }
+  function pillsHtml() {
     if (rolesPresent.length < 2) return '';
-    return `
-      <div class="ms-role-shortcuts">
-        ${rolesPresent.map((r) => `<button type="button" class="btn secondary small ms-role-shortcut" data-role="${escapeHtml(r)}">${escapeHtml(ROLE_SHORTCUT_LABEL[r] || `Todos: ${roleLabel(r)}`)}</button>`).join('')}
-      </div>
-    `;
+    const base = items.filter(inSucursal);
+    const pill = (value, label, count) => `<button type="button" class="ms-pill" data-role="${escapeHtml(value)}" aria-pressed="${activeRole === value}">${escapeHtml(label)}<span class="ms-pill-count">${count}</span></button>`;
+    return pill('', 'Todos', base.length) + rolesPresent
+      .map((r) => [r, base.filter((it) => it.role === r).length])
+      .filter(([r, n]) => n > 0 || r === activeRole)
+      .map(([r, n]) => pill(r, MS_ROLE_PILL[r] || roleLabel(r), n)).join('');
   }
-
-  function panelBodyHtml() {
-    if (!groupByRole) {
-      const visible = visibleItems();
-      return selectAllRowHtml(visible) + (visible.map(renderOptionRow).join('') || '<div class="empty-state" style="padding:8px 4px;">Sin opciones</div>');
-    }
-    const roleStep = `
-      ${roleShortcutsHtml()}
-      <div class="field" style="margin:0 0 8px;">
-        <select class="ms-role-filter">
-          <option value="">Elegí un tipo de usuario...</option>
-          ${rolesPresent.map((r) => `<option value="${escapeHtml(r)}" ${activeRole === r ? 'selected' : ''}>${escapeHtml(roleLabel(r))}</option>`).join('')}
-        </select>
-      </div>
-    `;
-    if (!activeRole) {
-      return roleStep + '<div class="empty-state" style="padding:8px 4px;">Elegí primero un tipo de usuario para ver a las personas.</div>';
-    }
-    const searchStep = `<input type="text" class="ms-search" placeholder="Buscar por nombre..." value="${escapeHtml(searchText)}" />`;
-    const rows = visibleItems();
-    const rowsHtml = selectAllRowHtml(rows) + (rows.map(renderOptionRow).join('') || '<div class="empty-state" style="padding:8px 4px;">Nadie con ese nombre.</div>');
-    return roleStep + searchStep + rowsHtml;
+  function sucursalChipsHtml() {
+    if (!multiSucursal) return '';
+    const chip = (value, label) => `<button type="button" class="ms-pill ms-pill-suc" data-sucursal="${escapeHtml(value)}" aria-pressed="${activeSucursal === value}">${escapeHtml(label)}</button>`;
+    return chip('', 'Todos los complejos') + sucursales.map((s) => chip(s.id, s.name)).join('');
   }
 
   container.innerHTML = `
     <div class="multiselect">
-      <div class="multiselect-tags"></div>
-      <button type="button" class="multiselect-toggle">+ ${escapeHtml(placeholder)}</button>
-      <div class="multiselect-panel">${panelBodyHtml()}</div>
+      <div class="multiselect-tags" aria-live="polite"></div>
+      <button type="button" class="multiselect-toggle" aria-haspopup="dialog" aria-expanded="false" aria-controls="${uid}panel"></button>
+      <div class="ms-scrim"></div>
+      <div class="multiselect-panel" id="${uid}panel" role="dialog" aria-label="${escapeHtml(placeholder)}">
+        <div class="ms-head">
+          <div class="ms-searchbox">
+            <svg class="ms-search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M21 21l-4.3-4.3"></path></svg>
+            <input type="search" class="ms-search" placeholder="Buscar por nombre" aria-label="Buscar por nombre" autocomplete="off" />
+          </div>
+          <div class="ms-pills ms-pills-suc" role="group" aria-label="Filtrar por complejo"></div>
+          <div class="ms-pills ms-pills-role" role="group" aria-label="Filtrar por rol"></div>
+        </div>
+        <div class="ms-list"></div>
+        <div class="ms-foot">
+          <span class="ms-foot-count" aria-live="polite"></span>
+          <button type="button" class="btn secondary small ms-clear">Limpiar</button>
+          <button type="button" class="btn primary small ms-done">Listo</button>
+        </div>
+      </div>
     </div>
   `;
   const root = container.querySelector('.multiselect');
   const tagsWrap = root.querySelector('.multiselect-tags');
   const toggle = root.querySelector('.multiselect-toggle');
   const panel = root.querySelector('.multiselect-panel');
+  const searchInput = panel.querySelector('.ms-search');
+  const listEl = panel.querySelector('.ms-list');
+  const rolePills = panel.querySelector('.ms-pills-role');
+  const sucPills = panel.querySelector('.ms-pills-suc');
 
-  function wirePanelInputs() {
-    panel.querySelectorAll('input[type=checkbox]:not(.ms-select-all-cb)').forEach((cb) => {
-      cb.addEventListener('change', () => {
-        const id = Number(cb.value);
-        if (cb.checked) selected.add(id); else selected.delete(id);
-        renderTags();
-        syncSelectAllCheckbox();
-      });
+  function renderPills() {
+    rolePills.innerHTML = pillsHtml(); rolePills.hidden = !rolePills.innerHTML;
+    sucPills.innerHTML = sucursalChipsHtml(); sucPills.hidden = !sucPills.innerHTML;
+  }
+  function renderList() { listEl.innerHTML = listHtml(); }
+  function syncFoot() {
+    const n = [...selected].filter((id) => validIds.has(id)).length;
+    panel.querySelector('.ms-foot-count').textContent = n === 1 ? '1 seleccionado' : `${n} seleccionados`;
+    panel.querySelector('.ms-clear').disabled = n === 0;
+  }
+  // Refresca tildes y contadores sin rearmar la lista (no se pierde el foco
+  // ni la posición del scroll al tildar).
+  function syncList() {
+    const groups = visibleGroups();
+    listEl.querySelectorAll('.ms-group').forEach((el, i) => {
+      const g = groups[i];
+      if (!g) return;
+      el.querySelector('.ms-group-count').textContent = groupCountLabel(g);
+      el.querySelector('.ms-group-all').textContent = groupActionLabel(g);
     });
-    // Ronda 15, punto 6: "Seleccionar todos" opera SOLO sobre visibleItems()
-    // (lo que el buscador/filtro de rol está mostrando en este momento),
-    // nunca sobre la lista completa sin filtrar -- tildar todo no debe
-    // agregar gente que ni siquiera se está viendo. Destildar uno después
-    // sigue funcionando normal (es el mismo checkbox de siempre).
-    const selectAllCb = panel.querySelector('.ms-select-all-cb');
-    if (selectAllCb) {
-      selectAllCb.addEventListener('change', () => {
-        const visible = visibleItems();
-        if (selectAllCb.checked) {
-          visible.forEach((it) => selected.add(Number(it.id)));
-        } else {
-          visible.forEach((it) => selected.delete(Number(it.id)));
-        }
-        panel.querySelectorAll('input[type=checkbox]:not(.ms-select-all-cb)').forEach((cb) => {
-          cb.checked = selected.has(Number(cb.value));
-        });
-        renderTags();
-        syncSelectAllCheckbox();
-      });
-    }
-    panel.querySelectorAll('.ms-role-shortcut').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const role = btn.dataset.role;
-        items.filter((it) => it.role === role).forEach((it) => selected.add(Number(it.id)));
-        activeRole = role;
-        searchText = '';
-        renderTags();
-        renderPanelBody();
-      });
+    listEl.querySelectorAll('.ms-cb').forEach((cb) => {
+      const on = selected.has(Number(cb.value));
+      cb.checked = on;
+      cb.closest('.ms-row').classList.toggle('is-on', on);
     });
-    const roleSel = panel.querySelector('.ms-role-filter');
-    if (roleSel) {
-      roleSel.addEventListener('change', () => {
-        activeRole = roleSel.value;
-        searchText = '';
-        renderPanelBody();
-      });
-    }
-    const searchInput = panel.querySelector('.ms-search');
-    if (searchInput) {
-      searchInput.addEventListener('click', (e) => e.stopPropagation());
-      searchInput.addEventListener('input', () => {
-        searchText = searchInput.value;
-        renderPanelBody();
-        panel.querySelector('.ms-search').focus();
-      });
-    }
-    syncSelectAllCheckbox();
   }
-
-  // Estado del checkbox "Seleccionar todos": tildado si TODO lo visible
-  // está elegido, indeterminado (el guioncito de "algunos sí, algunos no")
-  // si hay una mezcla, vacío si no hay ninguno -- y el contador al lado se
-  // actualiza junto con eso, siempre en base a lo visible, no al total.
-  function syncSelectAllCheckbox() {
-    const selectAllCb = panel.querySelector('.ms-select-all-cb');
-    if (!selectAllCb) return;
-    const visible = visibleItems();
-    const selectedCount = visible.filter((it) => selected.has(Number(it.id))).length;
-    selectAllCb.checked = visible.length > 0 && selectedCount === visible.length;
-    selectAllCb.indeterminate = selectedCount > 0 && selectedCount < visible.length;
-    const countEl = panel.querySelector('.ms-select-all-count');
-    if (countEl) countEl.textContent = `${selectedCount} de ${visible.length} seleccionados`;
-  }
-
-  function renderPanelBody() {
-    panel.innerHTML = panelBodyHtml();
-    wirePanelInputs();
-    // Si quedó un buscador con texto, el foco se pierde al rearmar el HTML —
-    // se lo devuelve, con el cursor al final, para poder seguir escribiendo.
-    const searchInput = panel.querySelector('.ms-search');
-    if (searchInput && document.activeElement !== searchInput && searchText) {
-      searchInput.focus();
-      searchInput.setSelectionRange(searchInput.value.length, searchInput.value.length);
-    }
-  }
-
   function renderTags() {
-    const chosen = items.filter((it) => selected.has(Number(it.id)));
-    tagsWrap.innerHTML = chosen.map((it) => `
-      <span class="ms-tag" style="background:${multiselectColor(it.id)}22; color:${multiselectColor(it.id)}; border-color:${multiselectColor(it.id)}55;" data-id="${it.id}">
-        ${escapeHtml(it.name)}
-        <button type="button" class="ms-tag-remove" data-id="${it.id}" title="Quitar">&times;</button>
-      </span>
-    `).join('');
+    const chosen = items.filter((it) => selected.has(it.id));
+    const shown = chipsExpanded ? chosen : chosen.slice(0, MS_CHIPS_MAX);
+    const extra = chosen.length - shown.length;
+    tagsWrap.innerHTML = shown.map((it) => `
+      <span class="ms-tag" data-id="${it.id}">
+        ${avatar(it)}<span class="ms-tag-name">${escapeHtml(it.name)}</span>
+        <button type="button" class="ms-tag-remove" data-id="${it.id}" aria-label="Quitar a ${escapeHtml(it.name)}" title="Quitar">&times;</button>
+      </span>`).join('')
+      + (extra > 0 ? `<button type="button" class="ms-tag-more" aria-expanded="false">+${extra} más</button>` : '')
+      + (chipsExpanded && chosen.length > MS_CHIPS_MAX ? '<button type="button" class="ms-tag-more" aria-expanded="true">Ver menos</button>' : '');
     tagsWrap.style.display = chosen.length ? 'flex' : 'none';
-    toggle.textContent = chosen.length ? `+ Agregar más` : `+ ${placeholder}`;
-    tagsWrap.querySelectorAll('.ms-tag-remove').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const id = Number(btn.dataset.id);
-        selected.delete(id);
-        const cb = panel.querySelector(`input[value="${id}"]`);
-        if (cb) cb.checked = false;
-        renderTags();
-      });
-    });
+    toggle.textContent = chosen.length ? '+ Agregar más' : `+ ${placeholder}`;
   }
-  renderTags();
-  wirePanelInputs();
+  function syncAll() { renderTags(); syncList(); syncFoot(); }
 
-  toggle.addEventListener('click', (e) => {
-    e.stopPropagation();
-    document.querySelectorAll('.multiselect-panel.open').forEach((p) => { if (p !== panel) p.classList.remove('open'); });
-    panel.classList.toggle('open');
+  function isOpen() { return panel.classList.contains('open'); }
+  // composedPath (y no root.contains): una píldora de filtro se redibuja al
+  // tocarla, así que para cuando llega este aviso ya no está en la página.
+  function onDocClick(e) {
+    const dentro = e.composedPath ? e.composedPath().includes(root) : root.contains(e.target);
+    if (!dentro || e.target.classList.contains('ms-scrim')) close(false);
+  }
+  function open() {
+    if (isOpen()) return;
+    // Un solo panel abierto a la vez.
+    document.querySelectorAll('.multiselect-panel.open').forEach((p) => p.dispatchEvent(new CustomEvent('ms-close')));
+    panel.classList.add('open'); root.classList.add('is-open');
+    toggle.setAttribute('aria-expanded', 'true');
+    renderPills(); renderList(); syncFoot();
+    listEl.scrollTop = 0;
+    // El listener global vive solo mientras el panel está abierto (antes
+    // quedaba uno por cada selector creado, para siempre).
+    setTimeout(() => { if (isOpen()) document.addEventListener('click', onDocClick); }, 0);
+    searchInput.focus({ preventScroll: true });
+    // En PC el panel se abre debajo del botón: si no entra en la pantalla,
+    // se desplaza lo justo para que se vea entero (con su pie).
+    if (getComputedStyle(panel).position !== 'fixed') panel.scrollIntoView({ block: 'nearest' });
+  }
+  function close(returnFocus) {
+    if (!isOpen()) return;
+    panel.classList.remove('open'); root.classList.remove('is-open');
+    toggle.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('click', onDocClick);
+    if (returnFocus) toggle.focus();
+  }
+  panel.addEventListener('ms-close', () => close(false));
+
+  toggle.addEventListener('click', () => { if (isOpen()) close(false); else open(); });
+  panel.querySelector('.ms-done').addEventListener('click', () => close(true));
+  panel.querySelector('.ms-clear').addEventListener('click', () => { selected = new Set(); syncAll(); searchInput.focus(); });
+
+  tagsWrap.addEventListener('click', (e) => {
+    const rm = e.target.closest('.ms-tag-remove');
+    if (rm) { selected.delete(Number(rm.dataset.id)); syncAll(); toggle.focus(); return; }
+    if (e.target.closest('.ms-tag-more')) {
+      chipsExpanded = !chipsExpanded; renderTags();
+      const more = tagsWrap.querySelector('.ms-tag-more'); if (more) more.focus(); else toggle.focus();
+    }
   });
-  panel.addEventListener('click', (e) => e.stopPropagation());
-  document.addEventListener('click', () => panel.classList.remove('open'));
+
+  searchInput.addEventListener('input', () => { searchText = searchInput.value; renderList(); listEl.scrollTop = 0; });
+  panel.addEventListener('click', (e) => {
+    const pill = e.target.closest('.ms-pill');
+    if (pill) {
+      const esRol = pill.dataset.role !== undefined;
+      if (esRol) activeRole = pill.dataset.role; else activeSucursal = pill.dataset.sucursal;
+      renderPills(); renderList(); listEl.scrollTop = 0;
+      const again = [...panel.querySelectorAll('.ms-pill')].find((b) => (esRol ? b.dataset.role === activeRole : b.dataset.sucursal === activeSucursal));
+      if (again) again.focus();
+      return;
+    }
+    const all = e.target.closest('.ms-group-all');
+    if (all) {
+      const idx = [...listEl.querySelectorAll('.ms-group')].indexOf(all.closest('.ms-group'));
+      const g = visibleGroups()[idx];
+      if (!g) return;
+      const quitar = g.list.every((it) => selected.has(it.id));
+      g.list.forEach((it) => { if (quitar) selected.delete(it.id); else selected.add(it.id); });
+      syncAll();
+    }
+  });
+  listEl.addEventListener('change', (e) => {
+    const cb = e.target.closest('.ms-cb');
+    if (!cb) return;
+    const id = Number(cb.value);
+    if (!validIds.has(id)) return;
+    if (cb.checked) selected.add(id); else selected.delete(id);
+    syncAll();
+  });
+
+  // Teclado: flechas para moverse por la lista (desde el buscador, flecha
+  // abajo entra a la lista), Inicio/Fin, Espacio o Enter para tildar, Esc
+  // cierra y devuelve el foco al botón.
+  panel.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); return; }
+    const rows = [...listEl.querySelectorAll('.ms-cb')];
+    const onSearch = e.target === searchInput;
+    const cb = e.target.classList && e.target.classList.contains('ms-cb') ? e.target : null;
+    const focusRow = (i) => { const r = rows[i]; if (r) { r.focus(); r.closest('.ms-row').scrollIntoView({ block: 'nearest' }); } };
+    if (e.key === 'ArrowDown' && (onSearch || cb)) { e.preventDefault(); focusRow(onSearch ? 0 : Math.min(rows.length - 1, rows.indexOf(cb) + 1)); return; }
+    if (e.key === 'ArrowUp' && cb) { e.preventDefault(); const i = rows.indexOf(cb); if (i <= 0) searchInput.focus(); else focusRow(i - 1); return; }
+    if (e.key === 'Home' && cb) { e.preventDefault(); focusRow(0); return; }
+    if (e.key === 'End' && cb) { e.preventDefault(); focusRow(rows.length - 1); return; }
+    if (e.key === 'Enter' && cb) { e.preventDefault(); cb.click(); return; }
+    // Enter en el buscador no envía el formulario; si quedó una sola persona, la tilda.
+    if (e.key === 'Enter' && onSearch) { e.preventDefault(); if (rows.length === 1) rows[0].click(); }
+  });
+
+  renderTags(); renderPills(); renderList(); syncFoot();
 
   return {
     getSelected: () => [...selected],
     setSelected: (ids) => {
       selected = new Set((ids || []).map(Number));
-      panel.querySelectorAll('input[type=checkbox]').forEach((cb) => { cb.checked = selected.has(Number(cb.value)); });
-      renderTags();
+      syncAll();
     },
   };
 }

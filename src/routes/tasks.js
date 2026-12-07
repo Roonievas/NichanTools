@@ -583,13 +583,28 @@ async function deleteSingleRecurrenceOccurrence(task) {
 // TODAS las tareas raíz recurrentes del sistema (son pocas — una app de un
 // solo cine) y genera lo que les falte. Idempotente: si ya estaban todas
 // generadas, no hace nada.
+// Chequeo de rendimiento: este barrido corría en CADA apertura de un tablero
+// y hacía 2 consultas por cada serie recurrente. Lo que genera depende solo
+// de las series y de la fecha de hoy, así que alcanza con correrlo una vez
+// por día y volver a correrlo cuando cambia algo de tareas (cualquier
+// POST/PATCH/DELETE de este archivo llama a invalidateRecurrenceSweep). El
+// resultado es el mismo que antes.
+let recurrenceSweptDay = null;
+// Cuenta los cambios: si entra uno mientras un barrido está corriendo, ese
+// barrido no se da por bueno y el próximo pedido lo repite.
+let recurrenceSweepGen = 0;
+function invalidateRecurrenceSweep() { recurrenceSweptDay = null; recurrenceSweepGen += 1; }
 async function ensureAllRecurrencesUpToDate() {
+  const today = toDateStr(new Date());
+  if (recurrenceSweptDay === today) return;
+  const gen = recurrenceSweepGen;
   const roots = await db.all(
     `SELECT * FROM tasks WHERE recurrence_freq IS NOT NULL AND recurrence_root_id IS NULL AND due_date IS NOT NULL`
   );
   for (const root of roots) {
     await ensureRecurrenceOccurrences(root);
   }
+  if (gen === recurrenceSweepGen) recurrenceSweptDay = today;
 }
 
 // Ronda 5, sección 15 (rendimiento): esta función hacía 4 queries POR
@@ -885,7 +900,17 @@ async function notifyRutinaTerminadaFromTask(inst, actingUser) {
   }
 }
 
-function register(router) {
+function register(realRouter) {
+  // Toda ruta que modifica tareas invalida el barrido diario de recurrencias
+  // (ver ensureAllRecurrencesUpToDate): la próxima lectura lo vuelve a correr.
+  const mutating = (h) => async (req, res) => { invalidateRecurrenceSweep(); try { return await h(req, res); } finally { invalidateRecurrenceSweep(); } };
+  const router = {
+    get: (p, h) => realRouter.get(p, h),
+    post: (p, h) => realRouter.post(p, mutating(h)),
+    patch: (p, h) => realRouter.patch(p, mutating(h)),
+    put: (p, h) => realRouter.put(p, mutating(h)),
+    delete: (p, h) => realRouter.delete(p, mutating(h)),
+  };
   // ---------------------------------------------------------------------
   // Tareas
   // ---------------------------------------------------------------------

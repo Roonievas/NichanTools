@@ -652,7 +652,7 @@ function register(router) {
     await asegurarServidores(suc.id);
     const [servs, contenidos] = await Promise.all([
       db.all(
-        `SELECT sv.*, sa.numero AS sala_numero, sa.nombre AS sala_nombre, sa.activa AS sala_activa, e.proyector_modelo, u.name AS libre_por_nombre
+        `SELECT sv.*, sa.numero AS sala_numero, sa.nombre AS sala_nombre, sa.activa AS sala_activa, e.servidor_modelo, e.servidor_serie, u.name AS libre_por_nombre
          FROM proy_servidores sv LEFT JOIN proy_salas sa ON sa.id = sv.sala_id
          LEFT JOIN proy_equipos e ON e.sala_id = sv.sala_id AND e.activo = 1 LEFT JOIN users u ON u.id = sv.libre_por
          WHERE sv.sucursal_id = ?`, [suc.id]),
@@ -670,7 +670,10 @@ function register(router) {
       const esp = U.espacioServidor(s.capacidad_gb, s.libre_gb, usado);
       return {
         id: Number(s.id), tipo: s.tipo, sala_id: s.sala_id == null ? null : Number(s.sala_id), sala_numero: s.sala_numero == null ? null : Number(s.sala_numero),
-        nombre: s.tipo === 'tms' ? 'TMS' : s.sala_nombre, modelo: s.proyector_modelo || null,
+        // Se muestra el SERVIDOR (antes salía el modelo del proyector). "nombre"
+        // es el título de la tarjeta: "Sala 3 · Doremi IMS3000".
+        nombre: U.nombreServidor(s).titulo, sala: U.nombreServidor(s).sala, servidor: U.nombreServidor(s).servidor,
+        nombre_propio: s.nombre || null, modelo: s.servidor_modelo || null, serie: s.servidor_serie || null,
         capacidad_gb: esp.capacidad, libre_gb: esp.libre, libre_calculado: esp.calculado, usado_pct: esp.usadoPct, poco_espacio: esp.poco,
         libre_por: s.libre_por_nombre, libre_en: s.libre_en, contenidos: activos, borrados: todos.filter((c) => c.estado === 'borrado').reverse().slice(0, 50),
       };
@@ -682,6 +685,8 @@ function register(router) {
     const s = await exigirServidor(user, req.params.id);
     const b = req.body || {};
     const sets = []; const params = [];
+    // Nombre propio del servidor (opcional). Vacío = se vuelve a mostrar el modelo.
+    if ('nombre' in b) { sets.push('nombre = ?'); params.push(C.texto(b.nombre, 80)); }
     if ('capacidad_gb' in b) { sets.push('capacidad_gb = ?'); params.push(C.numero(b.capacidad_gb, 'Capacidad', { max: 1000000 })); }
     if ('libre_gb' in b) { const libre = C.numero(b.libre_gb, 'Espacio disponible', { max: 1000000 }); sets.push('libre_gb = ?', 'libre_por = ?', 'libre_en = ?'); params.push(libre, user.id, C.nowIso()); }
     if (!sets.length) fail('No hay nada para guardar');
@@ -691,7 +696,7 @@ function register(router) {
       await db.run('UPDATE proy_servidores SET capacidad_gb = ?, libre_gb = ?, libre_por = ?, libre_en = ? WHERE id = ?', [s.capacidad_gb, s.libre_gb, s.libre_por, s.libre_en, s.id]);
       fail('El espacio disponible no puede ser mayor que la capacidad del disco');
     }
-    await C.registrar(req, 'proy_servidor_editar', 'proy_servidor', s.id, 'capacidad o espacio disponible');
+    await C.registrar(req, 'proy_servidor_editar', 'proy_servidor', s.id, 'nombre' in b ? `nombre: ${C.texto(b.nombre, 80) || '(sin nombre propio)'}; capacidad o espacio disponible` : 'capacidad o espacio disponible');
     res.json({ ok: true });
   }));
 

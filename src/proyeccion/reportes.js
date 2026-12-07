@@ -164,7 +164,8 @@ async function servidores(user, f) {
   if (!a.ids.length) return [hoja('Servidores', ['Aviso'], [], a.aviso || 'Sin complejos.')];
   const m = C.marcas(a.ids.length);
   const [servs, conts] = await Promise.all([
-    db.all(`SELECT sv.*, sa.numero AS sala_numero, sa.nombre AS sala_nombre, sa.activa FROM proy_servidores sv LEFT JOIN proy_salas sa ON sa.id = sv.sala_id WHERE sv.sucursal_id IN (${m})`, a.ids),
+    db.all(`SELECT sv.*, sa.numero AS sala_numero, sa.nombre AS sala_nombre, sa.activa, e.servidor_modelo FROM proy_servidores sv LEFT JOIN proy_salas sa ON sa.id = sv.sala_id
+            LEFT JOIN proy_equipos e ON e.sala_id = sv.sala_id AND e.activo = 1 WHERE sv.sucursal_id IN (${m})`, a.ids),
     db.all(
       `SELECT c.*, ua.name AS autorizo, ub.name AS borro, uc.name AS cargo FROM proy_servidor_contenidos c
        LEFT JOIN users ua ON ua.id = c.autorizado_por LEFT JOIN users ub ON ub.id = c.borrado_por LEFT JOIN users uc ON uc.id = c.created_by
@@ -172,7 +173,8 @@ async function servidores(user, f) {
   ]);
   const vivos = servs.filter((s) => s.tipo === 'tms' || Number(s.activa) === 1);
   vivos.sort((x, y) => (a.orden(x.sucursal_id) - a.orden(y.sucursal_id)) || ((x.tipo === 'tms' ? 0 : Number(x.sala_numero)) - (y.tipo === 'tms' ? 0 : Number(y.sala_numero))));
-  const nombreSrv = (s) => (s.tipo === 'tms' ? 'TMS' : s.sala_nombre);
+  // Mismo nombre que la pantalla de Contenido de servidores.
+  const nombreSrv = (s) => U.nombreServidor(s).titulo;
   const porSrv = new Map(vivos.map((s) => [Number(s.id), s]));
   const espacio = vivos.map((s) => {
     const mios = conts.filter((c) => Number(c.servidor_id) === Number(s.id) && c.estado !== 'borrado');
