@@ -8,10 +8,8 @@
 const db = require('./db');
 
 async function columnExists(table, column, isPg) {
-  const exists = isPg
-    ? await db.get('SELECT 1 FROM information_schema.columns WHERE table_name = ? AND column_name = ?', [table, column])
-    : await db.get(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`, [column]);
-  return !!exists;
+  // Misma respuesta que antes, con memoria para no repetir la consulta (ver schema_cache.js).
+  return require('./schema_cache').columnExists(table, column, isPg);
 }
 async function addColumnIfMissing(table, column, ddlText, isPg) {
   if (!(await columnExists(table, column, isPg))) {
@@ -130,7 +128,7 @@ async function migrateMaintenanceReportEdits(isPg) {
 const MF_TIPOS_OFRECIDOS = ['ABC', 'BC', 'A-B-C-K', 'AK', 'C3'];
 async function limitExtinguisherTypes() {
   const MIGRATION = 'ronda24_mf_tipo_opciones';
-  if (await db.get('SELECT 1 FROM schema_migrations WHERE name = ?', [MIGRATION])) return;
+  if (await require('./schema_cache').migrationApplied(MIGRATION)) return;
   const rows = await db.all("SELECT id, value FROM ctl_catalog_items WHERE catalog = 'mf_tipo'");
   const byValue = new Map(rows.map((r) => [String(r.value).toUpperCase(), r]));
   let order = 1;

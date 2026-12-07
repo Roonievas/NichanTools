@@ -47,6 +47,13 @@ if (usePg) {
     connectionString: process.env.DATABASE_URL,
     ssl: { rejectUnauthorized: false },
     max: Number(process.env.PG_POOL_MAX) > 0 ? Number(process.env.PG_POOL_MAX) : 10,
+    // Por defecto "pg" cierra cada conexión a los 10 segundos sin uso, y
+    // abrir una nueva contra una base remota (con TLS) cuesta cientos de
+    // milisegundos: se notaba como un pedido lento cada vez que alguien
+    // volvía a tocar algo tras una pausa corta. Se las deja abiertas 10
+    // minutos (PG_IDLE_MS para cambiarlo) y con keep-alive.
+    idleTimeoutMillis: Number(process.env.PG_IDLE_MS) > 0 ? Number(process.env.PG_IDLE_MS) : 10 * 60 * 1000,
+    keepAlive: true,
   });
   pool.on('error', (err) => console.error('[db] error en una conexión ociosa del pool:', err.message));
 

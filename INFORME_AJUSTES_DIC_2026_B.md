@@ -177,3 +177,32 @@ La suite nueva cubre, entre otras cosas:
 
 - **Evaluaciones en el reporte de Objetivos:** se siguen filtrando por la fecha en que se cargaron, no por el período evaluado. Avisar si se prefiere lo segundo.
 - **Paginación de Tareas e historiales:** cambia cómo se ve y se usa la pantalla; conviene definir dónde hace falta antes de hacerlo.
+
+## 10. Seguimiento: "sigue lento" (arranque del servidor)
+
+No se pudo medir producción (no hay acceso al servicio de Render ni a su base). Se simuló una base remota agregando 40 ms a cada consulta sobre la base de prueba.
+
+- **Hallazgo:** al arrancar, el servidor hacía **333 consultas en fila** antes de atender el primer pedido (revisión de columnas, migraciones y catálogos). Con 40 ms por consulta son 17 s, que se suman a lo que tarda Render en despertar el servicio.
+- **Arreglo:** `src/schema_cache.js` lee una sola vez las columnas de cada tabla, las migraciones aplicadas y los valores de catálogo. De memoria solo se responde "ya existe"; si algo no figura, se consulta la base igual que antes. El orden de las sucursales se reescribe solo si cambió.
+- **Resultado simulado:** 333 → 139 consultas; 17,2 s → 7,4 s de arranque con 40 ms por consulta.
+- **Probado (SQLite):** una base nueva creada con el commit anterior y con este código queda con el mismo esquema y los mismos datos de siembra (397 de 398 comparaciones iguales; la restante son las contraseñas de prueba, que llevan sal aleatoria). Suites de API: ajustes 52/0, Proyección 181/0, Inventario 184/0, incluido el segundo arranque.
+- **Sin probar:** Postgres.
+- **Con la misma simulación**, las pantallas cargan en 0,25 a 0,9 s, salvo Rutinas en vista mensual (3 s la primera vez que se abre un mes: genera las rutinas de ese mes). Eso no explica un "muy lento" general: hacen falta datos de producción (ver el mensaje de entrega).
+
+## 11. Seguimiento: medición en producción (registro `LOG_SLOW=1`)
+
+Con el registro encendido en Render (servicio en Oregon) se vio:
+
+| Hallazgo | Evidencia en el registro | Arreglo |
+|---|---|---|
+| Cada consulta a la base tarda unos 65 ms | `/api/me/preferences`: 1 consulta, 65–71 ms siempre; `/api/notifications`: 2 consultas, ~130 ms | **No es de código:** el servicio y la base están en regiones distintas. Ponerlos en la misma región (ver "Para decidir") |
+| La configuración (logo y marca de agua) pesa 215 KB y se pide en cada pantalla | `/api/settings`: 350–700 ms, 215.231 bytes | Se guarda en memoria del servidor y lleva ETag: si no cambió, responde 304 sin cuerpo |
+| La conexión a la base se cerraba a los 10 s sin uso | Primer pedido tras una pausa: `/api/me` 465–522 ms (normal: 71 ms), `/api/sucursales` 478 ms | Las conexiones quedan abiertas 10 minutos (`PG_IDLE_MS`) con keep-alive |
+| El Inicio de Proyección recalculaba los avisos en cada apertura | `/api/proyeccion/inicio`: 25 consultas, 1,2 s | Se recalculan a lo sumo cada 2 minutos por complejo, y siempre después de cualquier cambio en Proyección |
+
+- **Probado (SQLite):** configuración — 304 si no cambió, un logo nuevo se ve en el pedido siguiente, permisos. Suites completas: Proyección 272/2 (las 2 de siempre), ajustes 107/0, Inventario API 184/0.
+- **Sin probar:** el ajuste de conexiones (solo aplica a Postgres) y el efecto real en producción. Para verificarlo: desplegar y volver a mirar el registro.
+
+### Para decidir
+
+- **Región.** Es la causa principal: con la base en la misma región que el servicio, cada consulta pasa de ~65 ms a unos pocos. Hay que crear el servicio de Render en la región de la base (o mover la base a Oregon). Render no permite cambiar la región de un servicio existente.

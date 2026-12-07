@@ -30,13 +30,32 @@ const hoy = todayAR;
 
 // Envuelve un handler con el rol exigido: 401/403 los resuelve requireRole;
 // las ValidationError salen con su mensaje y su código.
+// Rendimiento: el Inicio recalculaba los avisos (vencimientos, lámparas,
+// limpiezas) en cada apertura. Lo que generan depende de la fecha y de los
+// datos de Proyección, así que alcanza con recalcular una vez cada 2 minutos
+// por complejo, y siempre después de cualquier cambio hecho en Proyección
+// (toda ruta que no sea de lectura vacía este registro).
+const AVISOS_CADA_MS = 2 * 60 * 1000;
+const avisosRecientes = new Map(); // clave -> momento del último cálculo
+function avisosAlDia(ids, dia) {
+  const clave = `${dia}|${[...ids].sort((a, b) => a - b).join(',')}`;
+  const t = avisosRecientes.get(clave);
+  if (t && Date.now() - t < AVISOS_CADA_MS) return { alDia: true, clave };
+  return { alDia: false, clave };
+}
+function marcarAvisos(clave) { avisosRecientes.set(clave, Date.now()); }
+
 function ruta(rolesPermitidos, fn) {
   return async (req, res) => {
     const user = requireRole(req, res, rolesPermitidos);
     if (!user) return;
+    const escribe = req.method !== 'GET' && req.method !== 'HEAD';
+    if (escribe) avisosRecientes.clear();
     try {
       await fn(req, res, user);
+      if (escribe) avisosRecientes.clear();
     } catch (e) {
+      if (escribe) avisosRecientes.clear();
       if (e instanceof ValidationError) { res.json({ error: e.message }, e.status); return; }
       throw e;
     }
@@ -226,7 +245,7 @@ function celdaTexto(v) {
 }
 
 module.exports = {
-  db, roles, U, ValidationError, fail, ruta, isUniqueViolation, nowIso, hoy,
+  db, roles, U, ValidationError, fail, ruta, avisosAlDia, marcarAvisos, isUniqueViolation, nowIso, hoy,
   texto, textoLargo, entero, numero, fecha, marcas,
   esGlobal, sucursalesPermitidas, exigirSucursal, exigirAlcance, complejo, configGeneral,
   registrar, destinatarios, notificar, ROLES_AVISO,

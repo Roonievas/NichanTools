@@ -14,10 +14,8 @@ const { splitFullName, normalizePersonName } = require('./names');
 const controlesCatalog = require('./controles_catalog');
 
 async function columnExists(table, column, isPg) {
-  const exists = isPg
-    ? await db.get('SELECT 1 FROM information_schema.columns WHERE table_name = ? AND column_name = ?', [table, column])
-    : await db.get(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`, [column]);
-  return !!exists;
+  // Misma respuesta que antes, con memoria para no repetir la consulta (ver schema_cache.js).
+  return require('./schema_cache').columnExists(table, column, isPg);
 }
 async function addColumnIfMissing(table, column, ddl, isPg) {
   if (!(await columnExists(table, column, isPg))) {
@@ -25,7 +23,7 @@ async function addColumnIfMissing(table, column, ddl, isPg) {
   }
 }
 async function migrationApplied(name) {
-  return !!(await db.get('SELECT 1 FROM schema_migrations WHERE name = ?', [name]));
+  return require('./schema_cache').migrationApplied(name);
 }
 async function markMigrationApplied(name) {
   await db.run('INSERT INTO schema_migrations (name) VALUES (?)', [name]);
@@ -353,7 +351,20 @@ async function seedControlesCatalogs() {
     if (!existing) await db.run('INSERT INTO ctl_sucursal_config (sucursal_id, luces_sistema) VALUES (?, ?)', [sucId, sistema]);
   }
 }
+// Arranque más rápido: los valores de catálogo que ya están cargados se leen
+// una sola vez (antes era una consulta por valor en cada inicio). Si un valor
+// no figura en memoria, se consulta la base igual que antes.
+let catalogoCargado = null;
+const claveCatalogo = (catalog, value, scope) => JSON.stringify([String(catalog), String(value), Number(scope)]);
 async function insertCatalogIfMissing(catalog, value, scopeSucursalId, order) {
+  if (!catalogoCargado) {
+    catalogoCargado = new Map();
+    const rows = await db.all('SELECT id, catalog, value, scope_sucursal_id FROM ctl_catalog_items WHERE scope_sucursal_id IS NOT NULL ORDER BY id');
+    for (const r of rows) { const k = claveCatalogo(r.catalog, r.value, r.scope_sucursal_id); if (!catalogoCargado.has(k)) catalogoCargado.set(k, r.id); }
+  }
+  if (scopeSucursalId != null && catalogoCargado.has(claveCatalogo(catalog, value, scopeSucursalId))) {
+    return catalogoCargado.get(claveCatalogo(catalog, value, scopeSucursalId));
+  }
   const existing = await db.get(
     'SELECT id FROM ctl_catalog_items WHERE catalog = ? AND value = ? AND scope_sucursal_id = ?',
     [catalog, value, scopeSucursalId]

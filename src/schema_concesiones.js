@@ -23,7 +23,7 @@ const db = require('./db');
 const { ddl, addColumnIfMissing } = require('./schema_ronda22');
 
 async function migrationApplied(name) {
-  return !!(await db.get('SELECT 1 FROM schema_migrations WHERE name = ?', [name]));
+  return require('./schema_cache').migrationApplied(name);
 }
 async function markMigrationApplied(name) {
   await db.run('INSERT INTO schema_migrations (name) VALUES (?)', [name]);

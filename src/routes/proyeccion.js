@@ -54,7 +54,10 @@ function register(router) {
   // Inicio: avisos y resumen de un complejo, o una fila por complejo ('all').
   router.get('/api/proyeccion/inicio', ruta(VIEW, async (req, res, user) => {
     const alcance = await C.exigirAlcance(user, (req.query || {}).sucursal_id);
-    await avisos.generarAvisos(alcance.ids).catch((err) => console.error('[proyeccion] avisos:', err.message));
+    const estado = C.avisosAlDia(alcance.ids, C.hoy());
+    if (!estado.alDia) {
+      await avisos.generarAvisos(alcance.ids).then(() => C.marcarAvisos(estado.clave)).catch((err) => console.error('[proyeccion] avisos:', err.message));
+    }
     const datos = await avisos.resumenComplejos(alcance.ids);
     if (alcance.todas) {
       const sucs = await C.sucursalesPermitidas(user);

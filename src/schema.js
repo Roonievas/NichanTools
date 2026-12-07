@@ -420,13 +420,8 @@ async function init() {
 // app (bases ya existentes en Supabase u otro Postgres, o un data/cine.db
 // viejo). Es seguro correrlo siempre: si la columna ya existe, no hace nada.
 async function columnExists(table, column, isPg) {
-  const exists = isPg
-    ? await db.get(
-        `SELECT 1 FROM information_schema.columns WHERE table_name = ? AND column_name = ?`,
-        [table, column]
-      )
-    : await db.get(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`, [column]);
-  return !!exists;
+  // Misma respuesta que antes, con memoria para no repetir la consulta (ver schema_cache.js).
+  return require('./schema_cache').columnExists(table, column, isPg);
 }
 
 async function migrateNewTaskColumns(isPg) {
@@ -920,10 +915,12 @@ async function migrateSucursalDisplayOrder(isPg) {
   if (!(await columnExists('sucursales', 'display_order', isPg))) {
     await db.exec('ALTER TABLE sucursales ADD COLUMN display_order INTEGER NOT NULL DEFAULT 999');
   }
-  const rows = await db.all('SELECT id, name FROM sucursales');
+  const rows = await db.all('SELECT id, name, display_order FROM sucursales');
   for (const r of rows) {
     const idx = SUCURSAL_ORDER.findIndex((n) => n.toLowerCase() === String(r.name).trim().toLowerCase());
     const order = idx === -1 ? 999 : idx;
+    // Solo se escribe si cambió (antes se reescribía cada sucursal en cada arranque).
+    if (Number(r.display_order) === order) continue;
     await db.run('UPDATE sucursales SET display_order = ? WHERE id = ?', [order, r.id]);
   }
 }
@@ -1698,8 +1695,7 @@ async function cleanupOrphanUnassignedRecurrenceOccurrences() {
 // la base, nunca más — se registra acá para no repetirla en el próximo
 // arranque.
 async function migrationApplied(name) {
-  const row = await db.get('SELECT 1 FROM schema_migrations WHERE name = ?', [name]);
-  return !!row;
+  return require('./schema_cache').migrationApplied(name);
 }
 async function markMigrationApplied(name) {
   // Ronda 13, Punto 1: antes este INSERT tenía un .catch(() => {}) que
