@@ -13,6 +13,7 @@ const ROLES = [
   'staff_mantenimiento',
   'directora_operaciones',
   'proyeccionista',
+  'staff_inventario',
 ];
 
 const ROLE_LABEL = {
@@ -24,6 +25,7 @@ const ROLE_LABEL = {
   staff_mantenimiento: 'Staff de Mantenimiento',
   directora_operaciones: 'Directora de Operaciones',
   proyeccionista: 'Proyeccionista',
+  staff_inventario: 'Staff de operaciones e inventario',
 };
 
 // Ronda 6, sección 5: "Directora de Operaciones" tiene EXACTAMENTE los
@@ -44,7 +46,7 @@ function isSucursalUnrestricted(role) { return SUCURSAL_UNRESTRICTED_ROLES.inclu
 const ADMIN_NAV_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
 // Roles que un Gerente de Operaciones puede crear/editar/dar de baja desde
 // Administración (nunca Gerentes/Admin/Directora).
-const GERENTE_MANAGEABLE_ROLES = ['supervisor', 'staff_operaciones', 'proyeccionista'];
+const GERENTE_MANAGEABLE_ROLES = ['supervisor', 'staff_operaciones', 'proyeccionista', 'staff_inventario'];
 // Ronda 15, punto 2: quién puede cambiar su PROPIA contraseña de forma
 // voluntaria (fuera del cambio obligatorio de primer ingreso, que sigue
 // abierto a cualquiera). Supervisor/Staff: si la olvidan, se la resetea su
@@ -63,14 +65,14 @@ const MAINT_SCOPED_VIEW_ROLES = ['gerente_operaciones', 'supervisor'];
 // Quiénes ven el módulo de Mantenimiento en la navegación (todos salvo Staff de Operaciones).
 const MAINT_NAV_ROLES = ['admin_general', 'directora_operaciones', 'gerente_mantenimiento', 'gerente_operaciones', 'supervisor', 'staff_mantenimiento'];
 const NOTIF_CHAT_ROLES = ['admin_general', 'directora_operaciones', 'gerente_mantenimiento', 'gerente_operaciones', 'supervisor'];
-const NOTIF_REACT_ROLES = ['staff_operaciones', 'staff_mantenimiento', 'proyeccionista'];
+const NOTIF_REACT_ROLES = ['staff_operaciones', 'staff_mantenimiento', 'proyeccionista', 'staff_inventario'];
 // Ven Tableros de Operaciones / Calendario / Objetivos (funcionalidad de
 // Operaciones no tocada por este pedido: se conserva para
 // Admin/Directora de Operaciones/GteOps/Supervisor/StaffOps; Gerente de
 // Mantenimiento y Staff de Mantenimiento quedan fuera de estas pantallas de
 // GESTIÓN, aunque desde la ronda 6 sí entran al Calendario en solo lectura
 // — ver CALENDAR_READONLY_ROLES/CALENDAR_VIEW_ROLES).
-const OPS_NAV_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor', 'staff_operaciones', 'proyeccionista'];
+const OPS_NAV_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor', 'staff_operaciones', 'proyeccionista', 'staff_inventario'];
 // Un Supervisor no puede asignar tareas a estos roles, ni borrar tareas creadas por ellos.
 const OPS_SUPERVISOR_RESTRICTED_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
 // Ronda 6, sección 3: acceso de SOLO LECTURA al Calendario para Mantenimiento.
@@ -94,7 +96,7 @@ const OBJ_TENDENCIA_ROLES = ['admin_general', 'directora_operaciones', 'gerente_
 // Ronda 17, punto 1: Ranking Mensual — mismo alcance que Objetivos
 // personales (circuito de Operaciones). Ver el comentario largo en
 // src/roles.js.
-const RANKING_VIEW_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor', 'staff_operaciones', 'proyeccionista'];
+const RANKING_VIEW_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor', 'staff_operaciones', 'proyeccionista', 'staff_inventario'];
 const RANKING_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor'];
 // Ronda 19: administrar el catálogo de ítems (crear/editar puntos/
 // reordenar/desactivar, categorías) -- más restringido que evaluar, nunca
@@ -105,7 +107,7 @@ const RANKING_SUP_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'ger
 const RANKING_SUP_SELF_ROLES = ['supervisor'];
 // Módulo Proyección (espejo de src/roles.js): el Proyeccionista es un Staff
 // de Operaciones que además entra a Proyección.
-const OPS_STAFF_ROLES = ['staff_operaciones', 'proyeccionista'];
+const OPS_STAFF_ROLES = ['staff_operaciones', 'proyeccionista', 'staff_inventario'];
 function isOpsStaff(role) { return OPS_STAFF_ROLES.includes(role); }
 const PROY_VIEW_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor', 'proyeccionista'];
 const PROY_EDIT_ROLES = PROY_VIEW_ROLES;
@@ -114,11 +116,16 @@ const PROY_CONFIG_ROLES = ['admin_general', 'directora_operaciones', 'gerente_op
 const PROY_SCOPED_ROLES = ['gerente_operaciones', 'supervisor', 'proyeccionista'];
 const PROY_GLOBAL_ROLES = ['admin_general', 'directora_operaciones'];
 const PROYECCION_ROLES = PROY_VIEW_ROLES;
+const PROY_BORRA_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
+// Módulo Inventario (espejo de src/roles.js): staff_inventario es un Staff de
+// Operaciones que además entra a Inventario.
+const INV_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor', 'staff_inventario'];
+const INV_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor'];
 // Espejo de OBJ_CASCADE_RANK/isAboveInObjectiveCascade (src/roles.js) —
 // solo para mostrar/ocultar "Editar"/"Eliminar objetivo" en la pantalla;
 // el backend vuelve a validar esto en cada request, nunca es el único
 // control real de permisos.
-const OBJ_CASCADE_RANK = { staff_operaciones: 0, proyeccionista: 0, supervisor: 1, gerente_operaciones: 2, directora_operaciones: 3 };
+const OBJ_CASCADE_RANK = { staff_operaciones: 0, proyeccionista: 0, staff_inventario: 0, supervisor: 1, gerente_operaciones: 2, directora_operaciones: 3 };
 function isAboveInObjectiveCascade(userRole, assignerRole) {
   if (!(userRole in OBJ_CASCADE_RANK) || !(assignerRole in OBJ_CASCADE_RANK)) return false;
   return OBJ_CASCADE_RANK[userRole] > OBJ_CASCADE_RANK[assignerRole];
@@ -126,7 +133,7 @@ function isAboveInObjectiveCascade(userRole, assignerRole) {
 const REPORTS_NAV_ROLES = ['admin_general', 'directora_operaciones', 'gerente_mantenimiento', 'gerente_operaciones', 'supervisor'];
 // Proyección R2: quiénes entran a la pantalla Reportes. Los de siempre más el
 // Proyeccionista, que ve solo los reportes de Proyección.
-const REPORTS_PAGE_ROLES = [...REPORTS_NAV_ROLES, 'proyeccionista'];
+const REPORTS_PAGE_ROLES = [...REPORTS_NAV_ROLES, 'proyeccionista', 'staff_inventario'];
 
 // Rutinas (Ronda 8, parte B) — espejo de src/roles.js.
 const RUTINAS_TEMPLATE_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
@@ -159,7 +166,7 @@ const PROC_FULL_VIEW_ROLES = [...PROC_MANAGE_ROLES, 'supervisor'];
 const PROC_VIEW_ROLES = ROLES;
 // Correcciones 2026-12, punto 3 (espejo de src/roles.js; el backend valida
 // igual y filtra la lista y la descarga): cada Staff ve solo el área de su rol.
-const PROC_STAFF_AREAS = { staff_operaciones: ['OPERACIONES'], proyeccionista: ['OPERACIONES'], staff_mantenimiento: ['MANTENIMIENTO'] };
+const PROC_STAFF_AREAS = { staff_operaciones: ['OPERACIONES'], proyeccionista: ['OPERACIONES'], staff_inventario: ['OPERACIONES'], staff_mantenimiento: ['MANTENIMIENTO'] };
 function procAreasForRole(role) {
   if (PROC_FULL_VIEW_ROLES.includes(role)) return PROC_AREAS;
   return PROC_STAFF_AREAS[role] || [];
@@ -182,7 +189,7 @@ const CONC_ACCESS_ROLES = CONC_JUST_VIEW_ROLES;
 function isAdmin(role) { return ADMIN_ROLES.includes(role); }
 function isOpsUnrestricted(role) { return OPS_UNRESTRICTED_ROLES.includes(role); }
 function isMaintUnrestricted(role) { return MAINT_UNRESTRICTED_VIEW_ROLES.includes(role); }
-function isStaffRole(role) { return role === 'staff_operaciones' || role === 'staff_mantenimiento' || role === 'proyeccionista'; }
+function isStaffRole(role) { return role === 'staff_operaciones' || role === 'staff_mantenimiento' || role === 'proyeccionista' || role === 'staff_inventario'; }
 function canManageRutinaTemplates(role) { return RUTINAS_TEMPLATE_MANAGE_ROLES.includes(role); }
 
 // Página a la que mandar a alguien que entró (por link directo o botón

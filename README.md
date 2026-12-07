@@ -12,6 +12,19 @@ instalado. Guarda los datos en SQLite (un archivo) por defecto, y también
 puede usar una base PostgreSQL gratuita (Supabase) si querés que los datos
 persistan sí o sí en un hosting gratuito.
 
+## Módulo Inventario, y Anomalías y Pósters en Proyección (diciembre 2026)
+
+La sección **Inventario** reemplaza las planillas de insumos. Tiene Planillas
+(Candy por día, y gavetas y sectores que conservan sus cantidades), Stock
+general, Desperdicios, Vencimientos y Notas del equipo, con importación desde
+Excel. Suma el rol **Staff de operaciones e inventario**. En Proyección se
+agregan **Anomalías** por sala y **Pósters y banners**. Todo sale en Reportes,
+con Excel y PDF.
+
+- Qué se hizo, permisos, pruebas y pendientes: `INFORME_INVENTARIO.md`.
+- Pruebas para hacer después de desplegar: `CHECKLIST_PRUEBAS_INVENTARIO.md`.
+- Pruebas automáticas: `tests/inventario/`.
+
 ## Módulo Proyección (diciembre 2026)
 
 La sección **Proyección** reemplaza las planillas de la cabina. Tiene Inicio

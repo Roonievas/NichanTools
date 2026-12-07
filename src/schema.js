@@ -403,6 +403,9 @@ async function init() {
   // Módulo Proyección: rol Proyeccionista (CHECK de users.role), tablas
   // proy_* y salas iniciales de cada complejo. Ver src/schema_proyeccion.js.
   await require('./schema_proyeccion').run(isPg);
+  // Módulo Inventario: tablas inv_* y planillas iniciales de cada complejo.
+  // Ver src/schema_inventario.js.
+  await require('./schema_inventario').run(isPg);
   // El orden fijo de sucursales se recalcula al final también: en una base
   // nueva, seed.js crea las sucursales DESPUÉS de la primera llamada a
   // migrateSucursalDisplayOrder, y quedaban todas con 999 hasta el

@@ -88,6 +88,18 @@ const HISTORIAL = [
   ['proy_servidor_contenidos', 'created_by', 'proyeccion'], ['proy_servidor_contenidos', 'updated_by', 'proyeccion'],
   ['proy_lampara_cambios', 'created_by', 'proyeccion'], ['proy_lampara_controles', 'created_by', 'proyeccion'], ['proy_lampara_controles', 'updated_by', 'proyeccion'],
   ['proy_limpiezas', 'created_by', 'proyeccion'], ['proy_config', 'updated_by', 'proyeccion'],
+  ['proy_anomalias', 'created_by', 'proyeccion'], ['proy_anomalias', 'updated_by', 'proyeccion'], ['proy_anomalias', 'resuelta_por', 'proyeccion'],
+  ['proy_posters', 'created_by', 'proyeccion'], ['proy_posters', 'updated_by', 'proyeccion'],
+  // Inventario
+  ['inv_planillas', 'created_by', 'inventario'], ['inv_planillas', 'updated_by', 'inventario'],
+  ['inv_productos', 'created_by', 'inventario'], ['inv_productos', 'updated_by', 'inventario'],
+  ['inv_planilla_items', 'actualizado_por', 'inventario'],
+  ['inv_conteos', 'guardado_por', 'inventario'], ['inv_conteos', 'corregido_por', 'inventario'],
+  ['inv_cambios', 'created_by', 'inventario'],
+  ['inv_lotes', 'created_by', 'inventario'], ['inv_lotes', 'updated_by', 'inventario'], ['inv_lotes', 'cerrado_por', 'inventario'],
+  ['inv_desperdicios', 'cargado_por', 'inventario'], ['inv_desperdicios', 'updated_by', 'inventario'],
+  ['inv_carpetas', 'created_by', 'inventario'],
+  ['inv_notas', 'autor_id', 'inventario'], ['inv_notas', 'updated_by', 'inventario'],
 ];
 
 const NO_HISTORIAL = [

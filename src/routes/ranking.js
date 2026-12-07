@@ -35,7 +35,7 @@ const TYPES = {
     key: 'staff',
     personRole: 'staff_operaciones',
     // Módulo Proyección, punto 1: el Proyeccionista entra al ranking de staff.
-    roleSql: "'staff_operaciones','proyeccionista'",
+    roleSql: "'staff_operaciones','proyeccionista','staff_inventario'",
     label: 'Staff',
     view: roles.RANKING_VIEW_ROLES,
     manage: roles.RANKING_MANAGE_ROLES,

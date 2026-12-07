@@ -43,6 +43,11 @@
       <label for="rBuscar">Buscar</label>
       <input type="search" id="rBuscar" placeholder="Sala, título, DCP, persona…" />
     </div>
+    <div class="field" id="fCategoriaField" style="display:none;">
+      <label for="rCategoria">Categoría</label>
+      <input type="search" id="rCategoria" list="rCategoriaL" placeholder="Todas" />
+      <datalist id="rCategoriaL"><option value="Golosinas"><option value="Bebidas"><option value="Descartables"><option value="Insumos"><option value="Comida"><option value="Combos"><option value="Pochoclo"></datalist>
+    </div>
     <span class="hint field-hint-inline" id="proyHint" style="display:none;"></span>
     <div class="field" id="fNumeroField" style="display:none;">
       <label for="rNumero">Historial de un matafuego (N°)</label>
@@ -60,10 +65,12 @@
       <div class="row tight">
         <button class="btn" id="runReportBtn">Ver reporte</button>
         <button class="btn secondary" id="exportReportBtn">Exportar a Excel</button>
+        <button class="btn secondary" id="printReportBtn" title="Abre la impresión del navegador: elegí &quot;Guardar como PDF&quot;">Exportar a PDF</button>
       </div>
     </div>
   </div>
 
+  <h2 id="printTitle" class="print-only"></h2>
   <div id="resultsPanel">
     <div class="card-panel"><div class="empty-state" id="resultsEmpty"><strong>Todavía no hay datos en pantalla</strong>Elegí un reporte y tocá "Ver reporte".</div></div>
     <div id="resultsSheets"></div>
@@ -131,8 +138,13 @@ const MODULE_LABEL = {
   // Proyección R2: un reporte por área, agrupados en la pestaña "Proyección".
   proy_equipos: 'Equipos', proy_trailers: 'Trailers', proy_publicidades: 'Publicidades', proy_discos: 'Trailers por disco',
   proy_servidores: 'Contenido de servidores', proy_lamparas: 'Horas de lámparas', proy_limpieza: 'Limpieza',
+  proy_anomalias: 'Anomalías', proy_posters: 'Pósters y banners',
+  // Inventario: un reporte por área, agrupados en la pestaña "Inventario".
+  inv_planillas: 'Planillas', inv_stock: 'Stock general', inv_desperdicios: 'Desperdicios', inv_vencimientos: 'Vencimientos', inv_notas: 'Notas',
 };
-const PROY_ORDER = ['proy_equipos', 'proy_trailers', 'proy_publicidades', 'proy_discos', 'proy_servidores', 'proy_lamparas', 'proy_limpieza'];
+const INV_ORDER = ['inv_planillas', 'inv_stock', 'inv_desperdicios', 'inv_vencimientos', 'inv_notas'];
+let invModules = [];
+const PROY_ORDER = ['proy_equipos', 'proy_anomalias', 'proy_posters', 'proy_trailers', 'proy_publicidades', 'proy_discos', 'proy_servidores', 'proy_lamparas', 'proy_limpieza'];
 // A qué se aplica el rango de fechas en cada reporte de Proyección.
 const PROY_HINT = {
   proy_equipos: 'Muestra la ficha actual de cada equipo: las fechas no filtran.',
@@ -142,8 +154,19 @@ const PROY_HINT = {
   proy_servidores: 'Fechas: cuándo se autorizó o se borró. El contenido actual se muestra siempre.',
   proy_lamparas: 'Fechas: controles y cambios de lámpara. El estado actual se muestra siempre.',
   proy_limpieza: 'Fechas: limpiezas registradas. El estado por sala se muestra siempre.',
+  proy_anomalias: 'Fechas: cuándo pasó. Las persistentes se muestran siempre.',
+  proy_posters: 'Fechas: ingreso del póster o banner.',
+  inv_planillas: 'Fechas: historial de cambios y conteos de Candy (sin fechas, los últimos 7 días). El estado actual se muestra siempre.',
+  inv_stock: 'Muestra el stock de este momento: las fechas no filtran.',
+  inv_desperdicios: 'Fechas: día del desperdicio (sin fechas, los últimos 30 días).',
+  inv_vencimientos: 'Fechas: cuándo se pasó el lote a desperdicio. Los lotes activos se muestran siempre.',
+  inv_notas: 'Fechas: cuándo se escribió la nota.',
 };
-const isProy = (m) => !!m && m.startsWith('proy_');
+// Reportes agrupados (Proyección e Inventario): comparten el selector de
+// complejo, la búsqueda y la categoría.
+const isProy = (m) => !!m && (m.startsWith('proy_') || m.startsWith('inv_'));
+const isInv = (m) => !!m && m.startsWith('inv_');
+const CON_CATEGORIA = ['inv_planillas', 'inv_stock', 'inv_desperdicios', 'inv_vencimientos', 'proy_posters'];
 let proyModules = [];
 let proyComplejo = 'all';
 let proyPicker = null;
@@ -162,17 +185,20 @@ const STATUS_MODULES = ['operaciones', 'mitablero', 'mantenimiento'];
   const habilitados = (await Api.reportModules()).filter((m) => MODULE_LABEL[m]);
   // Los reportes de Proyección van juntos en una sola pestaña, con su área adentro.
   proyModules = PROY_ORDER.filter((m) => habilitados.includes(m));
+  invModules = INV_ORDER.filter((m) => habilitados.includes(m));
   const modules = habilitados.filter((m) => !isProy(m));
   if (proyModules.length) modules.push('proyeccion');
+  if (invModules.length) modules.push('inventario');
   modules.sort((a, b) => MODULE_ORDER.indexOf(a) - MODULE_ORDER.indexOf(b));
   const tabs = document.getElementById('moduleTabs');
-  tabs.innerHTML = modules.map((m) => `<button role="tab" data-module="${m}" aria-selected="false">${escapeHtml(m === 'proyeccion' ? 'Proyección' : MODULE_LABEL[m])}</button>`).join('');
-  if (proyModules.length) {
+  tabs.innerHTML = modules.map((m) => `<button role="tab" data-module="${m}" aria-selected="false">${escapeHtml(m === 'proyeccion' ? 'Proyección' : m === 'inventario' ? 'Inventario' : MODULE_LABEL[m])}</button>`).join('');
+  if (proyModules.length || invModules.length) {
     const sub = document.getElementById('proySubTabs');
-    sub.innerHTML = proyModules.map((m) => `<button type="button" data-proy="${m}" aria-pressed="false">${escapeHtml(MODULE_LABEL[m])}</button>`).join('');
+    sub.innerHTML = [...proyModules, ...invModules].map((m) => `<button type="button" data-proy="${m}" aria-pressed="false">${escapeHtml(MODULE_LABEL[m])}</button>`).join('');
     sub.querySelectorAll('[data-proy]').forEach((b) => b.addEventListener('click', () => selectModule(b.dataset.proy)));
     try {
-      const meta = await api('/api/proyeccion/meta');
+      // Los complejos salen del módulo al que la persona tiene acceso.
+      const meta = await api(proyModules.length ? '/api/proyeccion/meta' : '/api/inventario/meta');
       const opciones = meta.complejos.map((c) => ({ id: c.id, name: c.name }));
       proyComplejo = opciones.length === 1 ? opciones[0].id : 'all';
       proyPicker = renderComplejoPicker(document.getElementById('rComplejoPicker'), {
@@ -200,7 +226,8 @@ const STATUS_MODULES = ['operaciones', 'mitablero', 'mantenimiento'];
     } catch { /* idem */ }
   }
   const requested = new URLSearchParams(location.search).get('reporte');
-  selectModule(modules.includes(requested) || proyModules.includes(requested) ? requested : modules[0]);
+  selectModule(modules.includes(requested) || proyModules.includes(requested) || invModules.includes(requested) ? requested : modules[0]);
+  document.getElementById('printReportBtn').addEventListener('click', async () => { if (!document.querySelector('#resultsSheets .card-panel')) await runReport(); window.print(); });
 
   document.getElementById('filterToggleBtn').addEventListener('click', () => document.getElementById('filterBar').classList.toggle('open'));
   document.getElementById('runReportBtn').addEventListener('click', withButtonLoading(document.getElementById('runReportBtn'), 'Cargando…', runReport));
@@ -209,15 +236,18 @@ const STATUS_MODULES = ['operaciones', 'mitablero', 'mantenimiento'];
 
 function selectModule(mod) {
   // La pestaña "Proyección" abre su primera área.
-  if (mod === 'proyeccion') mod = isProy(currentModule) ? currentModule : proyModules[0];
+  if (mod === 'proyeccion') mod = isProy(currentModule) && !isInv(currentModule) ? currentModule : proyModules[0];
+  if (mod === 'inventario') mod = isInv(currentModule) ? currentModule : invModules[0];
   currentModule = mod;
-  const tabActiva = isProy(mod) ? 'proyeccion' : mod;
+  const tabActiva = isInv(mod) ? 'inventario' : isProy(mod) ? 'proyeccion' : mod;
   document.querySelectorAll('#moduleTabs [role="tab"]').forEach((b) => {
     b.classList.toggle('active', b.dataset.module === tabActiva);
     b.setAttribute('aria-selected', String(b.dataset.module === tabActiva));
   });
   document.getElementById('proySubTabs').hidden = !isProy(mod);
-  document.querySelectorAll('#proySubTabs [data-proy]').forEach((b) => { b.classList.toggle('active', b.dataset.proy === mod); b.setAttribute('aria-pressed', String(b.dataset.proy === mod)); });
+  document.querySelectorAll('#proySubTabs [data-proy]').forEach((b) => { b.hidden = isInv(b.dataset.proy) !== isInv(mod); b.classList.toggle('active', b.dataset.proy === mod); b.setAttribute('aria-pressed', String(b.dataset.proy === mod)); });
+  document.getElementById('fCategoriaField').style.display = CON_CATEGORIA.includes(mod) ? '' : 'none';
+  document.getElementById('printTitle').textContent = isProy(mod) ? `${isInv(mod) ? 'Inventario' : 'Proyección'} · ${MODULE_LABEL[mod]}` : (MODULE_LABEL[mod] || '');
   document.getElementById('fComplejoField').style.display = isProy(mod) ? '' : 'none';
   document.getElementById('fBuscarField').style.display = isProy(mod) ? '' : 'none';
   document.getElementById('proyHint').style.display = isProy(mod) ? '' : 'none';
@@ -402,6 +432,7 @@ function currentFilters() {
   if (isProy(currentModule)) {
     if (proyComplejo && proyComplejo !== 'all') add('sucursal_id', proyComplejo);
     add('q', document.getElementById('rBuscar').value.trim());
+    if (CON_CATEGORIA.includes(currentModule)) add('categoria', document.getElementById('rCategoria').value.trim());
   }
   return f;
 }

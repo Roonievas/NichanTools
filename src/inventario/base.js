@@ -1,0 +1,82 @@
+// ---------------------------------------------------------------------
+// Módulo Inventario: piezas comunes a sus rutas.
+//
+// Permisos (validados en el servidor, en cada ruta de /api/inventario/*):
+//  - INV_ROLES ven y modifican todo. Admin General y Directora, todos los
+//    complejos; Gerente de Operaciones, Supervisor y Staff de operaciones e
+//    inventario, solo sus sucursales (user_sucursales).
+//  - Staff de Operaciones, Proyeccionista y Mantenimiento: 403.
+// Reutiliza los ayudantes generales de Proyección (validación de entradas,
+// alcance por sucursal, auditoría).
+// ---------------------------------------------------------------------
+const C = require('../proyeccion/core');
+const { db, roles, U, fail } = C;
+
+const INV = roles.INV_ROLES;
+const ruta = (fn) => C.ruta(INV, fn);
+const norm = (s) => U.normBusqueda(s);
+
+const CATEGORIAS = ['Golosinas', 'Bebidas', 'Descartables', 'Insumos', 'Comida', 'Combos', 'Pochoclo', 'Limpieza', 'Otros'];
+const UNIDADES = ['un.', 'kg', 'g', 'L', 'cajas', 'paquetes', 'bolsas'];
+const MOTIVOS = ['Se quemó', 'Se cayó', 'Vencido', 'Mal estado', 'Otro'];
+
+// Cantidad: número no negativo, con coma o punto ("2,86"). Hasta 3 decimales.
+function cantidad(v, etiqueta = 'Cantidad', { vacioEsCero = false } = {}) {
+  if (v === null || v === undefined || v === '') { if (vacioEsCero) return 0; fail(`${etiqueta}: falta el valor`); }
+  const n = typeof v === 'number' ? v : U.parseNumeroAR(String(v).trim());
+  if (n === null || !Number.isFinite(n) || n < 0 || n > 100000000) fail(`${etiqueta}: "${v}" no es una cantidad válida`);
+  return Math.round(n * 1000) / 1000;
+}
+function categoria(v) {
+  const t = C.texto(v, 40);
+  if (!t) return 'Insumos';
+  const igual = CATEGORIAS.find((c) => norm(c) === norm(t));
+  return igual || (t.charAt(0).toUpperCase() + t.slice(1));
+}
+
+async function exigirPlanilla(user, rawId) {
+  const p = await db.get('SELECT * FROM inv_planillas WHERE id = ?', [C.entero(rawId) || 0]);
+  if (!p) fail('La planilla no existe', 404);
+  await C.exigirSucursal(user, p.sucursal_id);
+  return p;
+}
+async function exigirProducto(rawId) {
+  const p = await db.get('SELECT * FROM inv_productos WHERE id = ?', [C.entero(rawId) || 0]);
+  if (!p) fail('El producto no existe', 404);
+  return p;
+}
+
+// Busca un producto por nombre (sin distinguir mayúsculas ni acentos) o, si
+// se pasa, por código externo.
+async function buscarProducto(tx, nombre, codigo) {
+  const n = norm(nombre);
+  if (n) { const p = await tx.get('SELECT * FROM inv_productos WHERE nombre_norm = ?', [n]); if (p) return p; }
+  if (codigo) { const p = await tx.get('SELECT * FROM inv_productos WHERE codigo_externo = ?', [codigo]); if (p) return p; }
+  return null;
+}
+async function crearProducto(tx, d, userId) {
+  const r = await tx.run('INSERT INTO inv_productos (nombre, nombre_norm, categoria, unidad, codigo_externo, minimo, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [d.nombre, norm(d.nombre), d.categoria, d.unidad || 'un.', d.codigo_externo || null, d.minimo ?? null, userId]);
+  return Number(r.lastInsertRowid);
+}
+async function registrarCambio(tx, { planilla, productoId, tipo, antes = null, despues = null, motivo = null, userId }) {
+  await tx.run('INSERT INTO inv_cambios (planilla_id, sucursal_id, producto_id, tipo, antes, despues, motivo, fecha, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [planilla.id, planilla.sucursal_id, productoId, tipo, antes, despues, motivo, C.hoy(), userId]);
+}
+
+// Estado de un lote según los días que faltan para su vencimiento (hora de
+// Argentina): vencido / crítico (15 o menos) / atención (16 a 30) / ok.
+function estadoLote(fechaVenc, hoy) {
+  const dias = U.diasEntre(hoy, fechaVenc);
+  if (dias < 0) return { estado: 'vencido', dias, texto: dias === -1 ? 'Venció ayer' : `Venció hace ${-dias} días` };
+  if (dias <= 15) return { estado: 'critico', dias, texto: dias === 0 ? 'Crítico · vence hoy' : `Crítico · ${dias} d` };
+  if (dias <= 30) return { estado: 'atencion', dias, texto: `${dias} días` };
+  return { estado: 'ok', dias, texto: `${dias} días` };
+}
+
+// Hora de Argentina "HH:MM" de este momento.
+function horaAR() {
+  return new Intl.DateTimeFormat('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
+}
+
+module.exports = { C, db, roles, U, fail, INV, ruta, norm, CATEGORIAS, UNIDADES, MOTIVOS, cantidad, categoria, exigirPlanilla, exigirProducto, buscarProducto, crearProducto, registrarCambio, estadoLote, horaAR };

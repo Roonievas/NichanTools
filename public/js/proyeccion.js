@@ -47,9 +47,9 @@ const PY = (() => {
 
   const S = { user: null, meta: null, sid: null, vista: 'inicio', picker: null, seq: 0 };
   const vistas = {};
-  const VISTAS = ['inicio', 'equipos', 'trailers', 'publicidades', 'discos', 'servidores', 'lamparas', 'limpieza'];
+  const VISTAS = ['inicio', 'equipos', 'anomalias', 'posters', 'trailers', 'publicidades', 'discos', 'servidores', 'lamparas', 'limpieza'];
   // Vistas que Dirección y Admin pueden ver para todos los complejos a la vez.
-  const CON_TODOS = ['inicio', 'trailers', 'publicidades'];
+  const CON_TODOS = ['inicio', 'trailers', 'publicidades', 'posters'];
 
   // ---------- llamadas ----------
   const P = '/api/proyeccion';

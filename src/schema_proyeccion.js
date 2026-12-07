@@ -42,10 +42,10 @@ async function roleCheckAllowsProyeccionista(isPg) {
        JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = cc.constraint_name
        WHERE ccu.table_name = 'users' AND ccu.column_name = 'role'`
     );
-    return !!(row && row.def && row.def.includes('proyeccionista'));
+    return !!(row && row.def) && roles.ROLES.every((r) => row.def.includes(`'${r}'`));
   }
   const row = await db.get(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'`);
-  return !!(row && row.sql && row.sql.includes("'proyeccionista'"));
+  return !!(row && row.sql) && roles.ROLES.every((r) => row.sql.includes(`'${r}'`));
 }
 
 // Devuelve la definición de users con el rol nuevo y otro nombre de tabla, o
@@ -54,7 +54,13 @@ function rebuildUsersSql(sql) {
   const renamed = sql.replace(/^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["'`[]?users["'`\]]?/i, 'CREATE TABLE users_proy_new');
   if (renamed === sql) return null;
   let hits = 0;
-  const out = renamed.replace(/(CHECK\s*\(\s*role\s+IN\s*\()([^)]*)(\))/i, (m, a, list, c) => { hits += 1; return `${a}${list.trim()},'proyeccionista'${c}`; });
+  // Se suman los roles que falten (proyeccionista, staff_inventario y los que
+  // se agreguen después a roles.ROLES).
+  const out = renamed.replace(/(CHECK\s*\(\s*role\s+IN\s*\()([^)]*)(\))/i, (m, a, list, c) => {
+    hits += 1;
+    const faltan = roles.ROLES.filter((r) => !list.includes(`'${r}'`));
+    return `${a}${list.trim()}${faltan.map((r) => `,'${r}'`).join('')}${c}`;
+  });
   return hits === 1 ? out : null;
 }
 
@@ -341,6 +347,49 @@ async function createTables(isPg) {
     );
     CREATE INDEX IF NOT EXISTS proy_limpiezas_idx ON proy_limpiezas(equipo_id, fecha);
     CREATE INDEX IF NOT EXISTS proy_limpiezas_suc_idx ON proy_limpiezas(sucursal_id, fecha);
+
+    CREATE TABLE IF NOT EXISTS proy_anomalias (
+      id ${idType},
+      sucursal_id ${sucRef},
+      sala_id INTEGER NOT NULL REFERENCES proy_salas(id),
+      fecha TEXT NOT NULL,
+      hora TEXT,
+      que_paso TEXT NOT NULL,
+      como_se_soluciono TEXT,
+      anotado_por TEXT,
+      persistente INTEGER NOT NULL DEFAULT 0,
+      persistente_de INTEGER REFERENCES proy_anomalias(id) ON DELETE SET NULL,
+      estado TEXT NOT NULL DEFAULT 'abierta' CHECK (estado IN ('abierta','esperando_tecnico','resuelta')),
+      resuelta_fecha TEXT,
+      resuelta_comentario TEXT,
+      resuelta_por ${userRef},
+      created_by ${userRef},
+      created_at ${ts} DEFAULT ${now},
+      updated_by ${userRef},
+      updated_at ${ts}
+    );
+    CREATE INDEX IF NOT EXISTS proy_anomalias_suc_idx ON proy_anomalias(sucursal_id, sala_id, fecha);
+
+    CREATE TABLE IF NOT EXISTS proy_posters (
+      id ${idType},
+      sucursal_id ${sucRef},
+      pelicula TEXT NOT NULL,
+      pelicula_norm TEXT NOT NULL,
+      tipo TEXT NOT NULL DEFAULT 'poster' CHECK (tipo IN ('poster','banner')),
+      cantidad TEXT,
+      categoria TEXT,
+      fecha_ingreso TEXT,
+      fecha_estreno TEXT,
+      etapa TEXT CHECK (etapa IN ('proximos','cartel','pasados')),
+      estado TEXT NOT NULL DEFAULT 'disponible' CHECK (estado IN ('disponible','destacado','cerrado')),
+      nota TEXT,
+      created_by ${userRef},
+      created_at ${ts} DEFAULT ${now},
+      updated_by ${userRef},
+      updated_at ${ts}
+    );
+    CREATE INDEX IF NOT EXISTS proy_posters_suc_idx ON proy_posters(sucursal_id, fecha_estreno);
+    CREATE INDEX IF NOT EXISTS proy_posters_peli_idx ON proy_posters(pelicula_norm);
 
     CREATE TABLE IF NOT EXISTS proy_config (
       clave TEXT PRIMARY KEY,

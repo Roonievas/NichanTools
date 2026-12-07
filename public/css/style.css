@@ -1951,3 +1951,17 @@ button.cc-day:hover, button.cc-day[aria-pressed="true"] { background: var(--bran
   .cc-chip, .cc-check { min-height: 44px; }
   .cc-cell { min-height: 40px; min-width: 52px; }
 }
+
+/* Reportes: "Exportar a PDF" usa la impresión del navegador (Guardar como PDF). */
+.print-only { display: none; }
+@media print {
+  .print-only { display: block; font-family: var(--font-display); margin: 0 0 8px; }
+  .tabs, .seg, .filter-toggle-btn, .pager, #rankingReport .btn { display: none !important; }
+  .list-table { font-size: 10px; }
+  .list-table th, .list-table td { padding: 3px 5px; border: 1px solid #c4ccdc; }
+  .table-scroll { overflow: visible !important; }
+  .card-panel { break-inside: auto; box-shadow: none; margin-bottom: 10px; }
+  .card-panel h2 { font-size: 14px; margin: 8px 0 4px; }
+  body { background: #fff; }
+  @page { size: A4 landscape; margin: 10mm; }
+}

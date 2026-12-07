@@ -110,6 +110,8 @@ async function main() {
   concesionesRoutes.register(router);
   // Módulo Proyección (docs/proyeccion/).
   require('./routes/proyeccion').register(router);
+  // Módulo Inventario.
+  require('./routes/inventario').register(router);
 
   const port = process.env.PORT || 3000;
   // Ronda 22, punto 5.7: detección periódica de vencimientos de matafuegos
@@ -117,6 +119,8 @@ async function main() {
   require('./controles_alerts').startExpiryAlertsJob();
   // Módulo Proyección: avisos de publicidades vencidas, lámparas y limpiezas.
   require('./proyeccion/avisos').startAvisosJob();
+  // Módulo Inventario: aviso diario de lotes por vencer.
+  require('./inventario/otros').startAvisosJob();
 
   server.listen(port, () => {
     console.log(`Cine Gestion escuchando en http://localhost:${port}`);

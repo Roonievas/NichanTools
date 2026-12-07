@@ -954,6 +954,8 @@ const NAV_ICONS = {
   projector: '<path d="M3 9h13v8H3z"/><circle cx="7.5" cy="13" r="2"/><path d="M16 11l5-3v10l-5-3M12 13h1"/>',
   // Módulo Concesiones: balde de pochoclo.
   candy: '<path d="M5.5 9h13L17 21H7z"/><path d="M10 9l.5 12M14 9l-.5 12"/><path d="M6.5 9a2 2 0 0 1 1.8-3.2 2.4 2.4 0 0 1 3.7-1.6 2.4 2.4 0 0 1 3.7 1.6A2 2 0 0 1 17.5 9"/>',
+  // Módulo Inventario: caja.
+  box: '<path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/>',
   chevron: '<path d="M9 6l6 6-6 6"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
 };
@@ -973,11 +975,22 @@ function navDefinition() {
       { label: 'Métricas', href: '/objetivos.html?vista=metricas', roles: OBJ_TENDENCIA_ROLES },
       { label: 'Ranking', href: '/ranking.html', roles: RANKING_VIEW_ROLES },
     ] },
+    // Módulo Inventario: una página con sus vistas según ?vista=. El globito
+    // del grupo muestra los lotes críticos (ver refreshInvBadge).
+    { label: 'Inventario', icon: 'box', badgeId: 'invBadge', children: [
+      { label: 'Planillas', href: '/inventario.html', roles: INV_ROLES },
+      { label: 'Stock general', href: '/inventario.html?vista=stock', roles: INV_ROLES },
+      { label: 'Desperdicios', href: '/inventario.html?vista=desperdicios', roles: INV_ROLES },
+      { label: 'Vencimientos', href: '/inventario.html?vista=vencimientos', roles: INV_ROLES },
+      { label: 'Notas del equipo', href: '/inventario.html?vista=notas', roles: INV_ROLES },
+    ] },
     // Módulo Proyección (docs/proyeccion/): una página con sus vistas según
     // ?vista= (mismo mecanismo que Concesiones).
     { label: 'Proyección', icon: 'projector', children: [
       { label: 'Inicio', href: '/proyeccion.html', roles: PROYECCION_ROLES },
       { label: 'Equipos', href: '/proyeccion.html?vista=equipos', roles: PROYECCION_ROLES },
+      { label: 'Anomalías', href: '/proyeccion.html?vista=anomalias', roles: PROYECCION_ROLES },
+      { label: 'Pósters y banners', href: '/proyeccion.html?vista=posters', roles: PROYECCION_ROLES },
       { label: 'Trailers', href: '/proyeccion.html?vista=trailers', roles: PROYECCION_ROLES },
       { label: 'Publicidades', href: '/proyeccion.html?vista=publicidades', roles: PROYECCION_ROLES },
       { label: 'Trailers por disco', href: '/proyeccion.html?vista=discos', roles: PROYECCION_ROLES },
@@ -1073,7 +1086,7 @@ function renderTopbar(user, activePage) {
     const id = `sbg-${g.label.normalize('NFD').replace(/[^\w]/g, '')}`;
     return `<div class="sb-group${open ? ' open' : ''}${hasActive ? ' has-active' : ''}" data-group="${escapeHtml(g.label)}">
       <button type="button" class="sb-group-btn" aria-expanded="${open}" aria-controls="${id}">
-        ${navIcon(g.icon)}<span>${escapeHtml(g.label)}</span>${navIcon('chevron', 'sb-chevron')}
+        ${navIcon(g.icon)}<span>${escapeHtml(g.label)}</span>${g.badgeId ? `<span class="sb-count" id="${g.badgeId}" style="display:none"></span>` : ''}${navIcon('chevron', 'sb-chevron')}
       </button>
       <div class="sb-sub" id="${id}">
         ${g.children.map((c) => {
@@ -1187,6 +1200,7 @@ function renderTopbar(user, activePage) {
 
   applyBrandLogo();
   refreshNotifBadge();
+  refreshInvBadge();
 }
 
 // Sección reusable: evita disparar un recálculo en cada pixel de un resize.
@@ -1227,6 +1241,19 @@ async function applyBrandLogo() {
       }
     }
   } catch { /* si falla, se queda con lo que ya se mostró desde la caché */ }
+}
+
+// Módulo Inventario: cantidad de lotes críticos o vencidos, en el menú.
+async function refreshInvBadge() {
+  const badge = document.getElementById('invBadge');
+  if (!badge) return;
+  try {
+    const r = await api('/api/inventario/menu');
+    badge.textContent = r.criticos > 9 ? '9+' : String(r.criticos);
+    badge.style.display = r.criticos > 0 ? 'inline-flex' : 'none';
+    badge.setAttribute('aria-label', `${r.criticos} ${r.criticos === 1 ? 'lote crítico' : 'lotes críticos'}`);
+    badge.title = 'Vencimientos críticos';
+  } catch { /* silencioso */ }
 }
 
 async function refreshNotifBadge() {

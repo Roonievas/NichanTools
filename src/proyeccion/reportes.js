@@ -252,4 +252,46 @@ async function limpieza(user, f) {
   ];
 }
 
-module.exports = { equipos, trailers, publicidades, discos, servidores, lamparas, limpieza };
+// ---------------- Anomalías ----------------
+const ESTADO_ANOM = { abierta: 'Abierta', esperando_tecnico: 'Esperando al técnico', resuelta: 'Resuelta por el técnico' };
+async function anomalias(user, f) {
+  const a = await alcance(user, f);
+  if (!a.ids.length) return [hoja('Anomalías', ['Aviso'], [], a.aviso || 'Sin complejos.')];
+  const rows = await db.all(
+    `SELECT an.*, s.nombre AS sala, s.numero AS sala_numero, ur.name AS resolvio FROM proy_anomalias an JOIN proy_salas s ON s.id = an.sala_id LEFT JOIN users ur ON ur.id = an.resuelta_por
+     WHERE an.sucursal_id IN (${C.marcas(a.ids.length)}) ORDER BY an.fecha DESC, an.hora DESC, an.id DESC`, a.ids);
+  const veces = new Map();
+  for (const r of rows) if (r.persistente_de) veces.set(Number(r.persistente_de), (veces.get(Number(r.persistente_de)) || 0) + 1);
+  const reg = rows.filter((r) => enRango(r.fecha, f)).map((r) => [a.nombre(r.sucursal_id), r.sala, dia(r.fecha), r.hora || '', r.que_paso, r.como_se_soluciono || '', r.anotado_por || '', Number(r.persistente) ? 'Persistente' : 'Puntual']);
+  const pers = rows.filter((r) => Number(r.persistente) && !r.persistente_de)
+    .sort((x, y) => ((x.estado === 'resuelta') - (y.estado === 'resuelta')) || String(y.fecha).localeCompare(String(x.fecha)))
+    .map((r) => [a.nombre(r.sucursal_id), r.sala, r.que_paso, dia(r.fecha), 1 + (veces.get(Number(r.id)) || 0), ESTADO_ANOM[r.estado], dia(r.resuelta_fecha), r.resuelta_comentario || '', r.resolvio || '']);
+  return [
+    hoja('Anomalías por sala', ['Complejo', 'Sala', 'Fecha', 'Hora', 'Qué pasó', 'Cómo se solucionó', 'Anotó', 'Tipo'], buscar(reg, f.q), 'No hay anomalías en ese período.'),
+    hoja('Persistentes', ['Complejo', 'Sala', 'Problema', 'Desde', 'Veces', 'Estado', 'Resuelta el', 'Qué hizo el técnico', 'La cerró'], buscar(pers, f.q), 'No hay anomalías persistentes.'),
+  ];
+}
+
+// ---------------- Pósters y banners ----------------
+const ETAPA = { proximos: 'Próximos estrenos', cartel: 'En cartel', pasados: 'Pasados' };
+const ESTADO_POSTER = { disponible: 'Disponible', destacado: 'Destacado', cerrado: 'Cerrado' };
+async function posters(user, f) {
+  const a = await alcance(user, f);
+  if (!a.ids.length) return [hoja('Pósters y banners', ['Aviso'], [], a.aviso || 'Sin complejos.')];
+  const { etapaPoster } = require('./anomalias');
+  const hoy = C.hoy();
+  const rows = await db.all(`SELECT * FROM proy_posters WHERE sucursal_id IN (${C.marcas(a.ids.length)})`, a.ids);
+  const orden = { proximos: 0, cartel: 1, pasados: 2 };
+  const vis = rows.filter((p) => (!f.from && !f.to) || enRango(p.fecha_ingreso, f)).map((p) => ({ p, e: etapaPoster(p, hoy) }));
+  vis.sort((x, y) => (a.orden(x.p.sucursal_id) - a.orden(y.p.sucursal_id)) || (orden[x.e] - orden[y.e]) || String(x.p.pelicula_norm).localeCompare(String(y.p.pelicula_norm)));
+  const filas = vis.map(({ p, e }) => [a.nombre(p.sucursal_id), p.pelicula, p.tipo === 'banner' ? 'Banner' : 'Póster', p.cantidad || '', p.categoria || '', ETAPA[e], ESTADO_POSTER[p.estado], dia(p.fecha_ingreso), dia(p.fecha_estreno), p.nota || '']);
+  const filtradas = buscar(f.categoria ? filas.filter((r) => r[4] === f.categoria) : filas, f.q);
+  const resumen = [];
+  for (const et of Object.values(ETAPA)) for (const es of Object.values(ESTADO_POSTER)) { const n = filtradas.filter((r) => r[5] === et && r[6] === es).length; if (n) resumen.push([et, es, n]); }
+  return [
+    hoja('Pósters y banners', ['Complejo', 'Película', 'Tipo', 'Cantidad', 'Categoría', 'Sección', 'Estado', 'Ingresó', 'Estreno', 'Nota'], filtradas, 'No hay pósters ni banners para estos filtros.'),
+    hoja('Por estado', ['Sección', 'Estado', 'Cantidad'], resumen, 'Sin datos.'),
+  ];
+}
+
+module.exports = { equipos, trailers, publicidades, discos, servidores, lamparas, limpieza, anomalias, posters, hoja, enRango, dia, diaDe, buscar, alcance, siNo };

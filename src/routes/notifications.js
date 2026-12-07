@@ -77,11 +77,11 @@ async function cleanupOldConversations() {
   // Concesiones: tampoco los de justificaciones.
   const rows = await db.all(
     `SELECT n.id, n.created_at FROM notifications n
-     WHERE (n.category IS NULL OR n.category NOT IN ('vencimientos', 'concesiones', 'proyeccion')) AND n.id NOT IN (
+     WHERE (n.category IS NULL OR n.category NOT IN ('vencimientos', 'concesiones', 'proyeccion', 'inventario')) AND n.id NOT IN (
        SELECT nr.notification_id FROM notification_recipients nr
-       JOIN users u ON u.id = nr.user_id WHERE u.role IN (?, ?, ?)
+       JOIN users u ON u.id = nr.user_id WHERE u.role IN (?, ?, ?, ?)
      )`,
-    ['staff_operaciones', 'staff_mantenimiento', 'proyeccionista']
+    ['staff_operaciones', 'staff_mantenimiento', 'proyeccionista', 'staff_inventario']
   );
   for (const n of rows) {
     const created = parseDbDate(n.created_at).getTime();
@@ -106,7 +106,8 @@ async function cleanupOldConversations() {
 // Módulo Proyección: quinta categoría, 'proyeccion' (publicidades vencidas,
 // lámparas, limpiezas y contenido autorizado para borrar). También quedan
 // como registro.
-const VISIBLE_CATEGORIES = ['newsletter', 'calendario', 'vencimientos', 'concesiones', 'proyeccion'];
+// Módulo Inventario: 'inventario' (lotes por vencer). También queda como registro.
+const VISIBLE_CATEGORIES = ['newsletter', 'calendario', 'vencimientos', 'concesiones', 'proyeccion', 'inventario'];
 const CATEGORY_SQL = `n.category IN (${VISIBLE_CATEGORIES.map((c) => `'${c}'`).join(',')})`;
 
 // Ronda 22, punto 6: las notificaciones de cumpleaños no admiten

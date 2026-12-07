@@ -95,8 +95,8 @@ function switchTab(tab) {
 }
 
 // Ronda 22, punto 5.7: tercera categoría, "Vencimientos".
-const NOTIF_CATEGORY_LABEL = { newsletter: 'Newsletter', calendario: 'Calendario', vencimientos: 'Vencimientos', concesiones: 'Concesiones', proyeccion: 'Proyección' };
-const NOTIF_CATEGORY_TAG = { newsletter: 'neutral', calendario: 'info', vencimientos: 'warn', concesiones: 'info', proyeccion: 'warn' };
+const NOTIF_CATEGORY_LABEL = { newsletter: 'Newsletter', calendario: 'Calendario', vencimientos: 'Vencimientos', concesiones: 'Concesiones', proyeccion: 'Proyección', inventario: 'Inventario' };
+const NOTIF_CATEGORY_TAG = { newsletter: 'neutral', calendario: 'info', vencimientos: 'warn', concesiones: 'info', proyeccion: 'warn', inventario: 'warn' };
 
 // Marca como leída (pasa al archivo "Leídas" de esta persona).
 async function archiveNotification(id) {

@@ -5,6 +5,7 @@ const { buildXlsxBuffer } = require('../xlsx-writer');
 const audit = require('../audit');
 const controlesReports = require('../controles_reports');
 const proyReports = require('../proyeccion/reportes');
+const invReports = require('../inventario/reportes');
 
 // ---------------------------------------------------------------------
 // Reportes: 4 paneles (Tablero de Operaciones, Mi Tablero, Tablero de
@@ -289,7 +290,7 @@ async function fetchObjetivosSheets(user, { from, to, statuses }) {
           SELECT 1 FROM personal_objective_assignees poa
           JOIN users u ON u.id = poa.user_id
           JOIN user_sucursales us ON us.user_id = u.id
-          WHERE poa.objective_id = po.id AND u.role IN ('supervisor', 'staff_operaciones', 'proyeccionista')
+          WHERE poa.objective_id = po.id AND u.role IN ('supervisor', 'staff_operaciones', 'proyeccionista', 'staff_inventario')
             AND us.sucursal_id IN (${gerenteSucursales.map(() => '?').join(',')})
         ) OR po.assigned_by = ?)`);
         objParams.push(...gerenteSucursales, user.id);
@@ -490,6 +491,15 @@ const MODULES = {
   proy_servidores: { multi: proyReports.servidores, roles: roles.PROY_VIEW_ROLES, label: 'Proyección: contenido de servidores' },
   proy_lamparas: { multi: proyReports.lamparas, roles: roles.PROY_VIEW_ROLES, label: 'Proyección: horas de lámparas' },
   proy_limpieza: { multi: proyReports.limpieza, roles: roles.PROY_VIEW_ROLES, label: 'Proyección: limpieza' },
+  proy_anomalias: { multi: proyReports.anomalias, roles: roles.PROY_VIEW_ROLES, label: 'Proyección: anomalías' },
+  proy_posters: { multi: proyReports.posters, roles: roles.PROY_VIEW_ROLES, label: 'Proyección: pósters y banners' },
+  // Módulo Inventario: solo los roles con acceso a Inventario (INV_ROLES),
+  // cada uno con sus complejos (src/inventario/reportes.js).
+  inv_planillas: { multi: invReports.planillas, roles: roles.INV_ROLES, label: 'Inventario: planillas' },
+  inv_stock: { multi: invReports.stock, roles: roles.INV_ROLES, label: 'Inventario: stock general' },
+  inv_desperdicios: { multi: invReports.desperdicios, roles: roles.INV_ROLES, label: 'Inventario: desperdicios' },
+  inv_vencimientos: { multi: invReports.vencimientos, roles: roles.INV_ROLES, label: 'Inventario: vencimientos' },
+  inv_notas: { multi: invReports.notas, roles: roles.INV_ROLES, label: 'Inventario: notas' },
 };
 
 function readFilters(req) {
@@ -503,6 +513,7 @@ function readFilters(req) {
     codigo: req.query.codigo ? String(req.query.codigo).slice(0, 60) : null,
     maquina: req.query.maquina ? String(req.query.maquina).slice(0, 80) : null,
     q: req.query.q ? String(req.query.q).slice(0, 80) : null,
+    categoria: req.query.categoria ? String(req.query.categoria).slice(0, 40) : null,
   };
 }
 

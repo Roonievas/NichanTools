@@ -566,7 +566,7 @@ async function hasGerenteScopedAssignee(gerenteId, objId) {
   const rows = await db.all(
     `SELECT 1 FROM users u
      JOIN user_sucursales us ON us.user_id = u.id
-     WHERE u.id IN (${ids.map(() => '?').join(',')}) AND u.role IN ('supervisor', 'staff_operaciones', 'proyeccionista')
+     WHERE u.id IN (${ids.map(() => '?').join(',')}) AND u.role IN ('supervisor', 'staff_operaciones', 'proyeccionista', 'staff_inventario')
        AND us.sucursal_id IN (${gerenteSucursales.map(() => '?').join(',')}) LIMIT 1`,
     [...ids, ...gerenteSucursales]
   );
@@ -647,7 +647,7 @@ function register(router) {
            LEFT JOIN personal_objective_assignees poa ON poa.objective_id = po.id
            LEFT JOIN users u ON u.id = poa.user_id
            LEFT JOIN user_sucursales us ON us.user_id = u.id
-           WHERE (u.role IN ('supervisor', 'staff_operaciones', 'proyeccionista') AND us.sucursal_id IN (${gerenteSucursales.map(() => '?').join(',')}))
+           WHERE (u.role IN ('supervisor', 'staff_operaciones', 'proyeccionista', 'staff_inventario') AND us.sucursal_id IN (${gerenteSucursales.map(() => '?').join(',')}))
               OR po.assigned_by = ?
               OR poa.user_id = ?
            ORDER BY po.id DESC`,
@@ -817,7 +817,7 @@ function register(router) {
        LEFT JOIN personal_objective_assignees poa ON poa.objective_id = po.id
        LEFT JOIN users u ON u.id = poa.user_id
        LEFT JOIN user_sucursales us ON us.user_id = u.id
-       WHERE ((u.role IN ('supervisor', 'staff_operaciones', 'proyeccionista') AND us.sucursal_id IN (${gerenteSucursales.map(() => '?').join(',')}))
+       WHERE ((u.role IN ('supervisor', 'staff_operaciones', 'proyeccionista', 'staff_inventario') AND us.sucursal_id IN (${gerenteSucursales.map(() => '?').join(',')}))
           OR po.assigned_by = ? OR poa.user_id = ?)
          AND po.start_date <= ? AND po.end_date >= ? ORDER BY po.id`,
       [...gerenteSucursales, user.id, user.id, monthEnd, monthStart]

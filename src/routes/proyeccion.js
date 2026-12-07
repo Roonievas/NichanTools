@@ -139,6 +139,7 @@ function register(router) {
 
   require('../proyeccion/equipos').register(router);
   require('../proyeccion/contenido').register(router);
+  require('../proyeccion/anomalias').register(router);
 }
 
 module.exports = { register };
