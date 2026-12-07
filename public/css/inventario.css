@@ -298,3 +298,132 @@ a.iv-kpi:hover { transform: translateY(-2px); box-shadow: var(--py-shadow-up); }
 .py-table.iv-stock th:first-child, .py-table.iv-stock td:first-child { padding-left: 16px; }
 .py-table.iv-stock .iv-reparto { min-width: 90px; }
 .py-table.iv-stock td.r { white-space: nowrap; }
+
+/* =====================================================================
+   Pedidos: vendido vs. pedido vs. recibido
+   ===================================================================== */
+.pd-semana { display: inline-flex; align-items: center; gap: 8px; background: #fff; border: 1px solid var(--border); border-radius: 14px; padding: 5px 6px; box-shadow: var(--py-shadow); }
+.pd-semana > span { display: grid; text-align: center; min-width: 132px; line-height: 1.15; }
+.pd-semana small { font-size: 11px; color: var(--muted); }
+.pd-semana b { font-family: var(--font-display); font-size: 15px; font-variant-numeric: tabular-nums; }
+.pd-semana .btn { min-width: 38px; padding-inline: 0; font-size: 20px; line-height: 1; }
+
+.pd-pend { display: flex; align-items: center; gap: 12px; background: #fff7df; border: 1px solid #ecc35c; color: #6b4a00; border-radius: 14px; padding: 12px 14px; margin-bottom: 14px; }
+.pd-pend svg { flex: none; width: 22px; height: 22px; }
+.pd-pend > span { flex: 1; min-width: 0; }
+.pd-pend b { display: block; }
+
+.pd-tabs { display: flex; gap: 10px; overflow-x: auto; padding: 4px 2px 12px; margin: 0 -2px 6px; scrollbar-width: thin; }
+.pd-tab { flex: none; display: grid; gap: 6px; justify-items: start; text-align: left; font: inherit; color: inherit; cursor: pointer; background: #fff; border: 1px solid var(--border); border-radius: 16px; padding: 12px 16px 11px; min-width: 150px; box-shadow: var(--py-shadow); transition: transform .15s var(--py-ease), border-color .15s, box-shadow .15s; position: relative; }
+.pd-tab b { font-family: var(--font-display); font-size: 17px; }
+.pd-tab:hover { transform: translateY(-2px); box-shadow: var(--py-shadow-up); }
+.pd-tab[aria-selected="true"] { border-color: transparent; background: linear-gradient(#fff, #fff) padding-box, linear-gradient(120deg, #0066ff, #9933ff) border-box; border: 2px solid transparent; padding: 11px 15px 10px; box-shadow: 0 10px 26px -14px rgba(102, 51, 255, .55); }
+.pd-tab:focus-visible { outline: 3px solid rgba(0, 102, 255, .35); outline-offset: 2px; }
+
+.pd-provinfo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 0 0 16px; color: var(--py-ink-2); font-size: var(--fs-sm); }
+.pd-provinfo svg { width: 16px; height: 16px; vertical-align: -3px; margin-right: 5px; }
+.pd-link { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--brand-blue, #0066ff); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.pd-link:hover { color: #003399; }
+
+.pd-kpis .pd-violeta b { background: linear-gradient(120deg, #0066ff, #9933ff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+.pd-pasos { list-style: none; margin: 0 0 18px; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; background: #fff; border: 1px solid var(--border); border-radius: 16px; box-shadow: var(--py-shadow); overflow: hidden; }
+.pd-pasos li { display: flex; align-items: center; gap: 11px; padding: 13px 16px; position: relative; min-width: 0; }
+.pd-pasos li + li { border-left: 1px solid var(--border); }
+.pd-pasos i { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-weight: 700; font-size: 14px; background: #eef1f8; color: #6b7691; }
+.pd-pasos i svg { width: 17px; height: 17px; }
+.pd-pasos span { display: grid; min-width: 0; }
+.pd-pasos b { font-family: var(--font-display); font-size: 15px; }
+.pd-pasos small { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pd-pasos li.hecho i { background: #dcf5e4; color: #15803d; }
+.pd-pasos li.actual { background: linear-gradient(120deg, rgba(0, 102, 255, .07), rgba(153, 51, 255, .08)); }
+.pd-pasos li.actual i { background: linear-gradient(120deg, #0066ff, #9933ff); color: #fff; box-shadow: 0 6px 14px -6px rgba(102, 51, 255, .7); }
+.pd-pasos li.parcial i { background: #fde3e3; color: #a31d1d; }
+
+.pd-aviso { display: flex; gap: 10px; align-items: flex-start; background: #f3ecff; border: 1px solid #d9c2ff; color: #4a1d96; border-radius: 12px; padding: 10px 14px; margin: 0 0 14px; font-size: var(--fs-sm); }
+.pd-aviso svg { flex: none; width: 18px; height: 18px; margin-top: 1px; }
+
+.pd-tabla td { vertical-align: middle; }
+.pd-sub { display: block; color: var(--muted); font-weight: 400; margin-top: 2px; }
+.pd-falta { color: #7a3fd1; font-weight: 600; }
+.pd-in { width: 108px; height: 46px; font-size: 18px; text-align: right; }
+.pd-pedido { display: inline-flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+.pd-sug { font-size: 12.5px; font-weight: 700; color: #7a2fe0; background: #f3ecff; border-radius: 999px; padding: 3px 9px; white-space: nowrap; }
+.pd-eq { display: block; width: 100%; text-align: right; color: var(--muted); font-size: 12.5px; min-height: 16px; font-variant-numeric: tabular-nums; }
+.pd-tabla tr.editado .pd-ped { border-color: #9933ff; background: #faf6ff; box-shadow: 0 0 0 1px #9933ff; }
+.pd-tabla tr.editado .pd-sug::after { content: ' · cambiado'; font-weight: 600; }
+
+.pd-hist { margin: 16px 0 0; background: #fff; border: 1px solid var(--border); border-radius: 14px; padding: 4px 16px; }
+.pd-hist summary { cursor: pointer; font-weight: 600; padding: 10px 0; }
+.pd-hist ul { list-style: none; margin: 0; padding: 0 0 10px; display: grid; gap: 8px; }
+.pd-hist li { font-size: var(--fs-sm); color: var(--py-ink-2); border-top: 1px solid var(--border); padding-top: 8px; }
+.pd-hist li span { display: block; }
+
+.pd-barra { position: sticky; bottom: 12px; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 18px; padding: 12px 14px; background: rgba(255, 255, 255, .94); backdrop-filter: blur(8px); border: 1px solid var(--border); border-radius: 18px; box-shadow: 0 18px 40px -22px rgba(0, 31, 92, .45); }
+.pd-barra .spacer { flex: 1; }
+.pd-barra-txt { display: inline-flex; align-items: center; gap: 10px; color: var(--muted); font-size: var(--fs-sm); }
+#pdSucio:not(:empty) { color: #7a2fe0; font-weight: 600; }
+
+.pd-rec-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.pd-rec-head h2 { margin: 0; font-size: 22px; }
+.pd-rec-head p { margin: 2px 0 0; color: var(--muted); }
+.pd-rec { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; }
+.pd-reci { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; padding: 14px 16px; border-left: 4px solid #d6dcec; transition: border-color .15s, background .15s; }
+.pd-reci-txt { display: grid; min-width: 0; }
+.pd-reci-txt b { font-size: 16px; }
+.pd-reci-txt small { color: var(--muted); }
+.pd-reci .pd-eq { text-align: left; }
+.pd-reci-est { grid-column: 1 / -1; min-height: 24px; }
+.pd-reci.ok { border-left-color: #22a55b; background: #f5fcf7; }
+.pd-reci.faltan { border-left-color: #d93a3a; background: #fff7f7; }
+.pd-reci.de_mas { border-left-color: #e0a100; background: #fffbef; }
+.pd-rec-pie { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; margin-top: 14px; }
+.pd-mini { height: 54px; border-radius: 8px; vertical-align: middle; border: 1px solid var(--border); }
+
+.pd-res { display: grid; gap: 10px; }
+.pd-resi { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.2fr); gap: 10px; align-items: center; background: var(--surface-2, #f6f8fd); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; }
+.pd-resi small { display: block; color: var(--muted); }
+.pd-add { display: flex; gap: 10px; margin-bottom: 12px; }
+.pd-add .py-search { flex: 1; }
+.pd-unid input { width: 100%; min-width: 84px; }
+
+/* Cajas + sueltas en las planillas */
+.iv-cajas { flex: none; font: inherit; font-size: 12px; font-weight: 700; color: #7a2fe0; background: #f3ecff; border: 1px solid #dccbff; border-radius: 999px; padding: 4px 10px; cursor: pointer; white-space: nowrap; margin-right: 8px; }
+.iv-cajas:hover { background: #e9dcff; }
+.iv-cajas:focus-visible { outline: 3px solid rgba(153, 51, 255, .35); outline-offset: 2px; }
+.iv-cajas-total { margin: 4px 0 0; font-size: 17px; font-variant-numeric: tabular-nums; }
+.iv-cajas-total b { font-family: var(--font-display); font-size: 24px; color: #003399; }
+
+@media (max-width: 760px) {
+  .pd-semana { width: 100%; justify-content: space-between; }
+  .pd-pasos small { display: none; }
+  .pd-pasos li { padding: 10px; gap: 8px; flex-direction: column; text-align: center; }
+  .pd-in { width: 96px; height: 48px; }
+  .pd-rec { grid-template-columns: minmax(0, 1fr); }
+  .pd-reci { grid-template-columns: minmax(0, 1fr); }
+  .pd-reci .iv-ctrl { justify-self: stretch; }
+  .pd-rec-pie { grid-template-columns: minmax(0, 1fr); }
+  .pd-rec-head .btn { width: 100%; }
+  .pd-barra { bottom: 8px; padding: 10px; }
+  .pd-barra .btn { flex: 1 1 46%; }
+  .pd-barra .btn.py-cta { flex: 1 1 100%; order: 9; }
+  .pd-barra-txt, .pd-barra .spacer { flex-basis: 100%; }
+  .pd-barra .spacer { display: none; }
+  .pd-resi { grid-template-columns: minmax(0, 1fr); }
+  .pd-add { flex-wrap: wrap; }
+}
+@media (prefers-reduced-motion: reduce) { .pd-tab, .pd-reci { transition: none; } .pd-tab:hover { transform: none; } }
+
+/* Hoja de impresión del pedido ("Descargar PDF") */
+#pdPrint { display: none; }
+@media print {
+  body.pd-imprimiendo > *:not(#pdPrint) { display: none !important; }
+  body.pd-imprimiendo { background: #fff !important; }
+  body.pd-imprimiendo #pdPrint { display: block; padding: 8mm 4mm; color: #000; font-family: inherit; }
+  #pdPrint h1 { margin: 0 0 4px; font-size: 22pt; }
+  #pdPrint header p { margin: 0 0 14px; color: #333; }
+  #pdPrint table { width: 100%; border-collapse: collapse; font-size: 11pt; }
+  #pdPrint th, #pdPrint td { border: 1px solid #999; padding: 6px 8px; text-align: left; }
+  #pdPrint th { background: #eee; }
+  #pdPrint footer { margin-top: 12px; font-size: 10pt; color: #333; }
+}

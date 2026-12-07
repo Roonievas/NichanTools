@@ -288,7 +288,7 @@ const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
   const INVM = ['inv_planillas', 'inv_stock', 'inv_desperdicios', 'inv_vencimientos', 'inv_notas'];
   const mods = async (u) => (await u.get('/api/reports/modules')).body;
   const mI = await mods(inv); const mS = await mods(staff); const mP = await mods(proy);
-  check('Staff de inventario: ve los 5 reportes de Inventario y ningún otro', INVM.every((m) => mI.includes(m)) && mI.length === 5, mI);
+  check('Staff de inventario: ve los 7 reportes de Inventario (los 5 iniciales más Pedidos y Cumplimiento) y ningún otro', INVM.every((m) => mI.includes(m)) && mI.includes('inv_pedidos') && mI.includes('inv_cumplimiento') && mI.length === 7, mI);
   check('Staff de Operaciones no ve ninguno; el Proyeccionista ve los de Proyección (con Anomalías y Pósters) y no los de Inventario', !mS.some((m) => m.startsWith('inv_') || m.startsWith('proy_')) && mP.includes('proy_anomalias') && mP.includes('proy_posters') && !mP.some((m) => m.startsWith('inv_')), [mS, mP]);
   const st3 = []; for (const m of INVM) { st3.push((await staff.get(`/api/reports/data?module=${m}`)).status, (await proy.get(`/api/reports/data?module=${m}`)).status, (await excel(staff, `module=${m}`)).status); }
   check('los reportes de Inventario dan 403 a quien no tiene acceso (ver y exportar)', st3.every((s) => s === 403), st3.join(','));

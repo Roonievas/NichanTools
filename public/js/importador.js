@@ -56,7 +56,11 @@ const Importador = (() => {
         const i = enc.findIndex((e) => e && claves.some((k) => e === k)) >= 0 ? enc.findIndex((e) => e && claves.some((k) => e === k)) : enc.findIndex((e) => e && claves.some((k) => e.includes(k) || k.includes(e)));
         st.mapa[c.id] = i >= 0 ? i : '';
       }
+      // Mapeo recordado de la vez anterior (por nombre de encabezado): gana sobre la detección.
+      for (const [campo, encabezado] of Object.entries(opts.mapaRecordado || {})) { const i = enc.indexOf(norm(encabezado)); if (i >= 0 && opts.campos.some((c) => c.id === campo)) st.mapa[campo] = i; }
     }
+    // Encabezado elegido para cada campo (para que quien llama pueda recordarlo).
+    const encabezados = () => { const o = {}; for (const c of opts.campos) if (st.mapa[c.id] !== '') o[c.id] = String((st.filas[0] || [])[st.mapa[c.id]] ?? ''); return o; };
     const mapeadas = () => st.filas.slice(1).map((r) => { const o = {}; for (const c of opts.campos) o[c.id] = st.mapa[c.id] === '' ? '' : (r[st.mapa[c.id]] ?? ''); return o; });
 
     async function pintar() {
@@ -88,14 +92,15 @@ const Importador = (() => {
       }
       if (st.paso === 3) {
         const r = st.prev;
-        const ET = { nueva: 'Nueva', actualiza: 'Actualiza', error: 'Con error' };
-        cuerpo.innerHTML = `${pasos()}<div class="py-chips" style="margin-bottom:10px">${PY.chip('ok', `${r.resumen.nuevas} nuevas`, 'plus')}${PY.chip('info', `${r.resumen.actualizan} actualizan`, 'swap')}${r.resumen.errores ? PY.chip('bad', `${r.resumen.errores} con error (no se importan)`) : ''}</div>
+        const ET = { nueva: 'Nueva', actualiza: 'Actualiza', error: 'Con error', ...(opts.etiquetas || {}) };
+        const TX = { nuevas: 'nuevas', actualizan: 'actualizan', ...(opts.textos || {}) };
+        cuerpo.innerHTML = `${pasos()}<div class="py-chips" style="margin-bottom:10px">${PY.chip('ok', `${r.resumen.nuevas} ${TX.nuevas}`, 'plus')}${PY.chip('info', `${r.resumen.actualizan} ${TX.actualizan}`, 'swap')}${r.resumen.errores ? PY.chip('bad', `${r.resumen.errores} con error (no se importan)`) : ''}</div>
           <div class="py-prev"><table><thead><tr><th>Fila</th><th>Nombre</th><th>Qué pasa</th><th>Detalle</th></tr></thead><tbody>${r.filas.map((f) => `<tr class="${f.estado}"><td>${f.n + 1}</td><td>${h(f.producto || '—')}</td><td>${ET[f.estado]}</td><td>${h(f.detalle || '')}</td></tr>`).join('')}</tbody></table></div>`;
         sig.textContent = `Importar ${r.resumen.nuevas + r.resumen.actualizan}`; sig.disabled = !(r.resumen.nuevas + r.resumen.actualizan);
         return;
       }
       const r = st.prev;
-      cuerpo.innerHTML = `${pasos()}<div class="py-empty" style="padding:26px 10px"><div class="py-empty-ic" style="background:#dcf5e4;color:#15803d">${ic('check')}</div><h2>Importación lista</h2><p>${r.resumen.nuevas} nuevas y ${r.resumen.actualizan} actualizadas${r.resumen.errores ? `. ${r.resumen.errores} filas con error no se importaron.` : '.'}</p></div>`;
+      cuerpo.innerHTML = `${pasos()}<div class="py-empty" style="padding:26px 10px"><div class="py-empty-ic" style="background:#dcf5e4;color:#15803d">${ic('check')}</div><h2>Importación lista</h2><p>${opts.textoListo ? h(opts.textoListo(r)) : `${r.resumen.nuevas} nuevas y ${r.resumen.actualizan} actualizadas${r.resumen.errores ? `. ${r.resumen.errores} filas con error no se importaron.` : '.'}`}</p></div>`;
       sig.hidden = false; sig.textContent = 'Cerrar'; sig.disabled = false;
       dlg.el.querySelector('[data-cerrar]').hidden = true;
     }
@@ -111,9 +116,9 @@ const Importador = (() => {
           const m = cuerpo.querySelector('[name="imModo"]:checked'); if (m) st.modo = m.value;
           const falta = opts.campos.find((c) => c.obligatorio && st.mapa[c.id] === '');
           if (falta) { dlg.error(`Elegí qué columna es "${falta.label}".`); return; }
-          st.prev = await opts.enviar(mapeadas(), st.modo, false); st.paso = 3; await pintar();
+          st.prev = await opts.enviar(mapeadas(), st.modo, false, encabezados()); st.paso = 3; await pintar();
         } else if (st.paso === 3) {
-          st.prev = await opts.enviar(mapeadas(), st.modo, true); st.paso = 4; await pintar();
+          st.prev = await opts.enviar(mapeadas(), st.modo, true, encabezados()); st.paso = 4; await pintar();
           if (opts.alTerminar) opts.alTerminar(st.prev);
         } else if (st.paso === 4) dlg.cerrar();
       } catch (e) { dlg.error(e.message); sig.disabled = false; } finally { ocupado = false; sig.removeAttribute('aria-busy'); }

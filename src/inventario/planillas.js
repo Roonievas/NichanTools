@@ -37,10 +37,14 @@ async function cantidadesVigentes(sucursalIds) {
 
 async function productosDePlanilla(planillaId) {
   return db.all(
-    `SELECT p.id, p.nombre, p.categoria, p.unidad, p.minimo, pi.cantidad, pi.actualizado_en
+    `SELECT p.id, p.nombre, p.categoria, p.unidad, p.minimo, p.factor_compra, p.unidad_compra, pi.cantidad, pi.actualizado_en
      FROM inv_planilla_items pi JOIN inv_productos p ON p.id = pi.producto_id
      WHERE pi.planilla_id = ? AND p.activo = 1 ORDER BY p.categoria, p.nombre_norm`, [planillaId]);
 }
+
+// Productos que vienen en caja: en las planillas se pueden cargar como
+// "cajas + sueltas" (3 cajas + 5 = 3 x 12 + 5 = 41). El stock va siempre en unidades.
+const caja = (x) => (x.factor_compra != null && Number(x.factor_compra) > 1 ? { n: Number(x.factor_compra), u: x.unidad_compra || 'caja' } : null);
 
 function register(router) {
   // ---------------- Datos generales ----------------
@@ -134,7 +138,7 @@ function register(router) {
         planilla: base, fecha, hoy, editable: fecha === hoy,
         conteo: conteo ? { fecha: conteo.fecha, guardado_por: conteo.guardo, guardado_en: conteo.guardado_en, corregido_por: conteo.corrigio, corregido_en: conteo.corregido_en } : null,
         anterior: anterior ? { fecha: anterior.fecha, es_ayer: anterior.fecha === U.sumarDias(fecha, -1) } : null,
-        items: lista.map((x) => ({ producto_id: Number(x.id), nombre: x.nombre, categoria: x.categoria, unidad: x.unidad, cantidad: cant.has(Number(x.id)) ? cant.get(Number(x.id)) : null, anterior: prev.has(Number(x.id)) ? prev.get(Number(x.id)) : null })),
+        items: lista.map((x) => ({ producto_id: Number(x.id), nombre: x.nombre, categoria: x.categoria, unidad: x.unidad, caja: caja(x), cantidad: cant.has(Number(x.id)) ? cant.get(Number(x.id)) : null, anterior: prev.has(Number(x.id)) ? prev.get(Number(x.id)) : null })),
         fechas: fechas.map((f) => f.fecha),
       });
       return;
@@ -145,7 +149,7 @@ function register(router) {
     ]);
     res.json({
       planilla: base, hoy, editable: true, ultima_edicion: ultimo || null,
-      items: productos.map((x) => ({ producto_id: Number(x.id), nombre: x.nombre, categoria: x.categoria, unidad: x.unidad, cantidad: Number(x.cantidad) })),
+      items: productos.map((x) => ({ producto_id: Number(x.id), nombre: x.nombre, categoria: x.categoria, unidad: x.unidad, caja: caja(x), cantidad: Number(x.cantidad) })),
       cambios: cambios.map((c) => ({ ...c, antes: c.antes == null ? null : Number(c.antes), despues: c.despues == null ? null : Number(c.despues) })),
     });
   }));
@@ -351,6 +355,21 @@ function register(router) {
       const venc = aFecha(e.vencimiento);
       if (venc === 'invalida' || (venc && !U.esFecha(venc))) { f.estado = 'error'; f.detalle = `El vencimiento "${e.vencimiento}" no es una fecha`; filas.push(f); continue; }
       f.vencimiento = venc;
+      // Unidades y proveedor (opcionales): se pide por, unidades por caja, rinde para la venta.
+      const un = {}; let malo = null;
+      for (const [k, etiqueta] of [['factor_compra', 'Unidades por caja'], ['factor_venta', 'Rinde para la venta']]) {
+        if (e[k] === null || e[k] === undefined || String(e[k]).trim() === '') continue;
+        const v = typeof e[k] === 'number' ? e[k] : U.parseNumeroAR(String(e[k]).trim());
+        if (v === null || !(v > 0) || v > 100000) { malo = `${etiqueta}: "${e[k]}" no es un número mayor a cero`; break; }
+        un[k] = Math.round(v * 1000) / 1000;
+      }
+      for (const k of ['unidad_stock', 'unidad_compra']) { const t = C.texto(e[k], 20); if (t) un[k] = t; }
+      if (!malo && C.texto(e.proveedor, 80)) {
+        const pv = await db.get('SELECT id FROM inv_proveedores WHERE nombre_norm = ? AND activo = 1 AND (sucursal_id IS NULL OR sucursal_id = ?)', [norm(e.proveedor), suc.id]);
+        if (!pv) malo = `El proveedor "${C.texto(e.proveedor, 80)}" no existe: crealo primero en Pedidos`; else un.proveedor_id = Number(pv.id);
+      }
+      if (malo) { f.estado = 'error'; f.detalle = malo; filas.push(f); continue; }
+      f.unidades = un;
       const ex = await B.buscarProducto(db, f.producto, f.codigo);
       f.categoria = e.categoria ? B.categoria(e.categoria) : (ex ? ex.categoria : 'Insumos');
       if (ex) {
@@ -365,6 +384,7 @@ function register(router) {
         f.detalle = planilla ? (planilla.tipo === 'diaria' ? 'Producto nuevo: se suma a la planilla' : `Producto nuevo${f.cantidad !== null ? ` con ${U.fmtNumero(f.cantidad)}` : ''}`) : 'Producto nuevo en el catálogo';
       }
       if (f.vencimiento) f.detalle += ` · lote que vence el ${U.fechaCorta(f.vencimiento, hoy)}`;
+      if (f.unidades.factor_compra) f.detalle += ` · ${U.fmtNumero(f.unidades.factor_compra)} por ${f.unidades.unidad_compra || 'caja'}`;
       filas.push(f);
     }
     const cuenta = (e) => filas.filter((f) => f.estado === e).length;
@@ -378,6 +398,8 @@ function register(router) {
         let pid = f.producto_id;
         if (!pid) pid = await B.crearProducto(tx, { nombre: f.producto, categoria: f.categoria, unidad: 'un.', codigo_externo: f.codigo }, user.id);
         else if (f.codigo) await tx.run('UPDATE inv_productos SET codigo_externo = COALESCE(codigo_externo, ?) WHERE id = ?', [f.codigo, pid]);
+        const uk = Object.keys(f.unidades || {});
+        if (uk.length) await tx.run(`UPDATE inv_productos SET ${uk.map((k) => `${k} = ?`).join(', ')}, updated_by = ?, updated_at = ? WHERE id = ?`, [...uk.map((k) => f.unidades[k]), user.id, C.nowIso(), pid]);
         if (planilla) {
           const antes = actuales.has(pid) ? actuales.get(pid) : null;
           if (planilla.tipo === 'diaria') {

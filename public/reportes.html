@@ -43,6 +43,11 @@
       <label for="rBuscar">Buscar</label>
       <input type="search" id="rBuscar" placeholder="Sala, título, DCP, persona…" />
     </div>
+    <div class="field" id="fProveedorField" style="display:none;">
+      <label for="rProveedor">Proveedor</label>
+      <input type="search" id="rProveedor" list="rProveedorL" placeholder="Todos" />
+      <datalist id="rProveedorL"><option value="Arcor"><option value="Quento"><option value="Coca-Cola"><option value="Limpieza"></datalist>
+    </div>
     <div class="field" id="fCategoriaField" style="display:none;">
       <label for="rCategoria">Categoría</label>
       <input type="search" id="rCategoria" list="rCategoriaL" placeholder="Todas" />
@@ -140,9 +145,10 @@ const MODULE_LABEL = {
   proy_servidores: 'Contenido de servidores', proy_lamparas: 'Horas de lámparas', proy_limpieza: 'Limpieza',
   proy_anomalias: 'Anomalías', proy_posters: 'Pósters y banners',
   // Inventario: un reporte por área, agrupados en la pestaña "Inventario".
-  inv_planillas: 'Planillas', inv_stock: 'Stock general', inv_desperdicios: 'Desperdicios', inv_vencimientos: 'Vencimientos', inv_notas: 'Notas',
+  inv_planillas: 'Planillas', inv_stock: 'Stock general', inv_desperdicios: 'Desperdicios', inv_vencimientos: 'Vencimientos', inv_notas: 'Notas', inv_pedidos: 'Pedidos', inv_cumplimiento: 'Cumplimiento por proveedor',
 };
-const INV_ORDER = ['inv_planillas', 'inv_stock', 'inv_desperdicios', 'inv_vencimientos', 'inv_notas'];
+const INV_ORDER = ['inv_planillas', 'inv_stock', 'inv_desperdicios', 'inv_vencimientos', 'inv_notas', 'inv_pedidos', 'inv_cumplimiento'];
+const CON_PROVEEDOR = ['inv_pedidos', 'inv_cumplimiento'];
 let invModules = [];
 const PROY_ORDER = ['proy_equipos', 'proy_anomalias', 'proy_posters', 'proy_trailers', 'proy_publicidades', 'proy_discos', 'proy_servidores', 'proy_lamparas', 'proy_limpieza'];
 // A qué se aplica el rango de fechas en cada reporte de Proyección.
@@ -161,6 +167,8 @@ const PROY_HINT = {
   inv_desperdicios: 'Fechas: día del desperdicio (sin fechas, los últimos 30 días).',
   inv_vencimientos: 'Fechas: cuándo se pasó el lote a desperdicio. Los lotes activos se muestran siempre.',
   inv_notas: 'Fechas: cuándo se escribió la nota.',
+  inv_pedidos: 'Fechas: semanas del pedido (desde el lunes de la primera hasta la última). Vendido, pedido y recibido de cada proveedor.',
+  inv_cumplimiento: 'Fechas: semanas del pedido. Cuenta solo los pedidos que ya tienen una recepción cargada.',
 };
 // Reportes agrupados (Proyección e Inventario): comparten el selector de
 // complejo, la búsqueda y la categoría.
@@ -247,6 +255,7 @@ function selectModule(mod) {
   document.getElementById('proySubTabs').hidden = !isProy(mod);
   document.querySelectorAll('#proySubTabs [data-proy]').forEach((b) => { b.hidden = isInv(b.dataset.proy) !== isInv(mod); b.classList.toggle('active', b.dataset.proy === mod); b.setAttribute('aria-pressed', String(b.dataset.proy === mod)); });
   document.getElementById('fCategoriaField').style.display = CON_CATEGORIA.includes(mod) ? '' : 'none';
+  document.getElementById('fProveedorField').style.display = CON_PROVEEDOR.includes(mod) ? '' : 'none';
   document.getElementById('printTitle').textContent = isProy(mod) ? `${isInv(mod) ? 'Inventario' : 'Proyección'} · ${MODULE_LABEL[mod]}` : (MODULE_LABEL[mod] || '');
   document.getElementById('fComplejoField').style.display = isProy(mod) ? '' : 'none';
   document.getElementById('fBuscarField').style.display = isProy(mod) ? '' : 'none';
@@ -433,6 +442,7 @@ function currentFilters() {
     if (proyComplejo && proyComplejo !== 'all') add('sucursal_id', proyComplejo);
     add('q', document.getElementById('rBuscar').value.trim());
     if (CON_CATEGORIA.includes(currentModule)) add('categoria', document.getElementById('rCategoria').value.trim());
+    if (CON_PROVEEDOR.includes(currentModule)) add('proveedor', document.getElementById('rProveedor').value.trim());
   }
   return f;
 }

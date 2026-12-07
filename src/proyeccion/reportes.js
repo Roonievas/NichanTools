@@ -69,9 +69,10 @@ async function equipos(user, f) {
       e.servidor_modelo || '', e.servidor_serie || '', e.software || '', e.pantalla_m == null ? '' : Number(e.pantalla_m),
       e.procesador || '', e.potencias || '', e.potencias_watts || '', e.parlantes || '', e.parlantes_cantidad || '',
       e.lampara_tipo || '', e.lampara_vida_util_h == null ? '' : Number(e.lampara_vida_util_h),
-      s && s.lampara.usadas != null ? s.lampara.usadas : '', s ? U.LAMPARA_LABEL[s.lampara.estado] : ''];
+      !s ? '' : (s.lamparas.length > 1 ? s.lamparas.map((l) => `L${l.numero}: ${l.usadas == null ? 'sin dato' : l.usadas}`).join(' · ') : (s.lampara.usadas != null ? s.lampara.usadas : '')),
+      !s ? '' : (s.lamparas.length > 1 ? s.lamparas.map((l) => `L${l.numero}: ${U.LAMPARA_LABEL[l.estado]}`).join(' · ') : U.LAMPARA_LABEL[s.lampara.estado]), s ? s.lamparas.length : ''];
   });
-  return [hoja('Equipos', ['Complejo', 'Sala', 'Proyector', 'Lente', 'Conversor', '3D', 'Servidor', 'N.º de serie', 'Software', 'Pantalla (m)', 'Procesador', 'Potencias', 'Watts de potencias', 'Parlantes', 'Cantidad', 'Lámpara', 'Vida útil (h)', 'Horas usadas', 'Estado de la lámpara'],
+  return [hoja('Equipos', ['Complejo', 'Sala', 'Proyector', 'Lente', 'Conversor', '3D', 'Servidor', 'N.º de serie', 'Software', 'Pantalla (m)', 'Procesador', 'Potencias', 'Watts de potencias', 'Parlantes', 'Cantidad', 'Lámpara', 'Vida útil (h)', 'Horas usadas', 'Estado de la lámpara', 'Cantidad de lámparas'],
     buscar(filas, f.q), 'No hay equipos cargados para estos filtros.')];
 }
 
@@ -207,24 +208,24 @@ async function lamparas(user, f) {
   const m = C.marcas(a.ids.length);
   const [estado, controles, cambios] = await Promise.all([
     estadoEquipos(a.ids),
-    db.all(`SELECT c.equipo_id, c.sucursal_id, c.fecha, c.horas, u.name AS por FROM proy_lampara_controles c LEFT JOIN users u ON u.id = COALESCE(c.updated_by, c.created_by) WHERE c.sucursal_id IN (${m}) ORDER BY c.fecha DESC, c.id DESC`, a.ids),
-    db.all(`SELECT c.equipo_id, c.sucursal_id, c.fecha, c.potencia, c.vida_util_h, c.horas_iniciales, u.name AS por FROM proy_lampara_cambios c LEFT JOIN users u ON u.id = c.created_by WHERE c.sucursal_id IN (${m}) ORDER BY c.fecha DESC, c.id DESC`, a.ids),
+    db.all(`SELECT c.equipo_id, c.lampara_numero, c.sucursal_id, c.fecha, c.horas, u.name AS por FROM proy_lampara_controles c LEFT JOIN users u ON u.id = COALESCE(c.updated_by, c.created_by) WHERE c.sucursal_id IN (${m}) ORDER BY c.fecha DESC, c.id DESC`, a.ids),
+    db.all(`SELECT c.equipo_id, c.lampara_numero, c.sucursal_id, c.fecha, c.potencia, c.vida_util_h, c.horas_iniciales, u.name AS por FROM proy_lampara_cambios c LEFT JOIN users u ON u.id = c.created_by WHERE c.sucursal_id IN (${m}) ORDER BY c.fecha DESC, c.id DESC`, a.ids),
   ]);
   const eq = new Map(estado.map((e) => [e.id, e]));
   const donde = (id) => { const e = eq.get(Number(id)); return e ? [e.sala_nombre || 'Sin sala', e.proyector_modelo || ''] : ['(equipo dado de baja)', '']; };
   const orden = [...estado].sort((x, y) => (a.orden(x.sucursal_id) - a.orden(y.sucursal_id)) || ((x.sala_numero ?? 999) - (y.sala_numero ?? 999)));
-  const actual = orden.map((e) => {
-    const l = e.lampara;
-    return [a.nombre(e.sucursal_id), e.sala_nombre || 'Sin sala', e.proyector_modelo || '', l.potencia || '', l.vida_util_h == null ? '' : l.vida_util_h, l.usadas == null ? '' : l.usadas,
+  // Una fila por lámpara: los NEC salen con sus 2.
+  const actual = orden.flatMap((e) => e.lamparas.map((l) => [e, l])).map(([e, l]) => {
+    return [a.nombre(e.sucursal_id), e.sala_nombre || 'Sin sala', e.proyector_modelo || '', l.numero, l.potencia || '', l.vida_util_h == null ? '' : l.vida_util_h, l.usadas == null ? '' : l.usadas,
       l.restantes == null ? '' : l.restantes, U.LAMPARA_LABEL[l.estado], l.estado === 'sin_dato' ? l.texto : (l.estado === 'excedida' ? l.texto : ''),
-      l.ultimo_control ? dia(l.ultimo_control.fecha) : '', l.ultimo_control ? (l.ultimo_control.por || '') : '', l.uso_mes == null ? '' : l.uso_mes, dia(l.cambio_fecha)];
+      l.ultimo_control ? dia(l.ultimo_control.fecha) : '', l.ultimo_control ? (l.ultimo_control.por || '') : '', l.uso_mes == null ? '' : l.uso_mes, dia(l.fecha_instalacion)];
   });
-  const hist = controles.filter((c) => enRango(c.fecha, f)).map((c) => [a.nombre(c.sucursal_id), ...donde(c.equipo_id), dia(c.fecha), Number(c.horas), c.por || '']);
-  const camb = cambios.filter((c) => enRango(c.fecha, f)).map((c) => [a.nombre(c.sucursal_id), ...donde(c.equipo_id), dia(c.fecha), c.potencia || '', c.vida_util_h == null ? '' : Number(c.vida_util_h), Number(c.horas_iniciales || 0), c.por || '']);
+  const hist = controles.filter((c) => enRango(c.fecha, f)).map((c) => [a.nombre(c.sucursal_id), ...donde(c.equipo_id), Number(c.lampara_numero || 1), dia(c.fecha), Number(c.horas), c.por || '']);
+  const camb = cambios.filter((c) => enRango(c.fecha, f)).map((c) => [a.nombre(c.sucursal_id), ...donde(c.equipo_id), Number(c.lampara_numero || 1), dia(c.fecha), c.potencia || '', c.vida_util_h == null ? '' : Number(c.vida_util_h), Number(c.horas_iniciales || 0), c.por || '']);
   return [
-    hoja('Estado actual', ['Complejo', 'Sala', 'Proyector', 'Lámpara', 'Vida útil (h)', 'Horas usadas', 'Horas restantes', 'Estado', 'Detalle', 'Último control', 'Lo cargó', 'Uso del mes (h)', 'Último cambio de lámpara'], buscar(actual, f.q), 'No hay equipos cargados para estos filtros.'),
-    hoja('Controles', ['Complejo', 'Sala', 'Proyector', 'Fecha', 'Horas', 'Lo cargó'], buscar(hist, f.q), 'No hay controles en ese período.'),
-    hoja('Cambios de lámpara', ['Complejo', 'Sala', 'Proyector', 'Fecha', 'Potencia', 'Vida útil (h)', 'Horas iniciales', 'Lo registró'], buscar(camb, f.q), 'No hay cambios de lámpara en ese período.'),
+    hoja('Estado actual', ['Complejo', 'Sala', 'Proyector', 'Lámpara N.º', 'Potencia', 'Vida útil (h)', 'Horas usadas', 'Horas restantes', 'Estado', 'Detalle', 'Último control', 'Lo cargó', 'Uso del mes (h)', 'Instalada o cambiada el'], buscar(actual, f.q), 'No hay equipos cargados para estos filtros.'),
+    hoja('Controles', ['Complejo', 'Sala', 'Proyector', 'Lámpara N.º', 'Fecha', 'Horas', 'Lo cargó'], buscar(hist, f.q), 'No hay controles en ese período.'),
+    hoja('Cambios de lámpara', ['Complejo', 'Sala', 'Proyector', 'Lámpara N.º', 'Fecha', 'Potencia', 'Vida útil (h)', 'Horas iniciales', 'Lo registró'], buscar(camb, f.q), 'No hay cambios de lámpara en ese período.'),
   ];
 }
 

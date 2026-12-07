@@ -17,7 +17,8 @@
 // necesitan declararse: src/db.js consulta al catálogo si la tabla tiene id.
 // ---------------------------------------------------------------------
 const db = require('./db');
-const { ddl } = require('./schema_ronda22');
+const { ddl, addColumnIfMissing } = require('./schema_ronda22');
+const U = require('../public/js/proyeccion-util');
 
 async function migrationApplied(name) {
   return !!(await db.get('SELECT 1 FROM schema_migrations WHERE name = ?', [name]));
@@ -227,9 +228,149 @@ async function seedPlanillas() {
   }
 }
 
+// ---------------------------------------------------------------------
+// Pedidos (vendido vs. pedido vs. recibido) y unidades por caja.
+//  - inv_productos suma proveedor y unidades: se cuenta por (unidad_stock),
+//    se pide por (unidad_compra), unidades por caja (factor_compra) y rinde
+//    para la venta (factor_venta). Todo opcional: sin factor no hay sugerido.
+//  - Proveedores iniciales (una sola vez): Arcor, Quento, Coca-Cola, Limpieza.
+// ---------------------------------------------------------------------
+const PROVEEDORES_INICIALES = ['Arcor', 'Quento', 'Coca-Cola', 'Limpieza'];
+
+async function migratePedidos(isPg) {
+  const { idType, ts, now } = ddl(isPg);
+  const num = isPg ? 'DOUBLE PRECISION' : 'REAL';
+  const userRef = 'INTEGER REFERENCES users(id) ON DELETE SET NULL';
+  const sucRef = 'INTEGER NOT NULL REFERENCES sucursales(id)';
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS inv_proveedores (
+      id ${idType},
+      nombre TEXT NOT NULL,
+      nombre_norm TEXT NOT NULL,
+      sucursal_id INTEGER REFERENCES sucursales(id),
+      dia_pedido TEXT,
+      contacto TEXT,
+      activo INTEGER NOT NULL DEFAULT 1,
+      created_by ${userRef},
+      created_at ${ts} DEFAULT ${now},
+      updated_by ${userRef},
+      updated_at ${ts}
+    );
+    CREATE INDEX IF NOT EXISTS inv_proveedores_idx ON inv_proveedores(nombre_norm);
+
+    CREATE TABLE IF NOT EXISTS inv_ventas (
+      id ${idType},
+      sucursal_id ${sucRef},
+      producto_id INTEGER NOT NULL REFERENCES inv_productos(id) ON DELETE CASCADE,
+      semana TEXT NOT NULL,
+      cantidad ${num} NOT NULL DEFAULT 0,
+      origen TEXT NOT NULL DEFAULT 'manual',
+      created_by ${userRef},
+      created_at ${ts} DEFAULT ${now},
+      updated_at ${ts}
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS inv_ventas_uidx ON inv_ventas(sucursal_id, producto_id, semana);
+
+    CREATE TABLE IF NOT EXISTS inv_ventas_alias (
+      id ${idType},
+      sucursal_id ${sucRef},
+      clave TEXT NOT NULL,
+      producto_id INTEGER NOT NULL REFERENCES inv_productos(id) ON DELETE CASCADE,
+      created_by ${userRef},
+      created_at ${ts} DEFAULT ${now}
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS inv_ventas_alias_uidx ON inv_ventas_alias(sucursal_id, clave);
+
+    CREATE TABLE IF NOT EXISTS inv_ventas_pendientes (
+      id ${idType},
+      sucursal_id ${sucRef},
+      semana TEXT NOT NULL,
+      clave TEXT NOT NULL,
+      nombre TEXT,
+      codigo TEXT,
+      cantidad ${num} NOT NULL DEFAULT 0,
+      created_by ${userRef},
+      created_at ${ts} DEFAULT ${now}
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS inv_ventas_pendientes_uidx ON inv_ventas_pendientes(sucursal_id, semana, clave);
+
+    CREATE TABLE IF NOT EXISTS inv_import_mapeos (
+      id ${idType},
+      sucursal_id ${sucRef},
+      tipo TEXT NOT NULL,
+      mapeo TEXT NOT NULL,
+      updated_by ${userRef},
+      updated_at ${ts}
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS inv_import_mapeos_uidx ON inv_import_mapeos(sucursal_id, tipo);
+
+    CREATE TABLE IF NOT EXISTS inv_pedidos (
+      id ${idType},
+      proveedor_id INTEGER NOT NULL REFERENCES inv_proveedores(id),
+      sucursal_id ${sucRef},
+      semana TEXT NOT NULL,
+      estado TEXT NOT NULL DEFAULT 'armado' CHECK (estado IN ('armado','enviado','parcial','recibido')),
+      planilla_id INTEGER REFERENCES inv_planillas(id) ON DELETE SET NULL,
+      nota TEXT,
+      enviado_por ${userRef},
+      enviado_en ${ts},
+      recibido_por ${userRef},
+      recibido_en ${ts},
+      foto_remito TEXT,
+      created_by ${userRef},
+      created_at ${ts} DEFAULT ${now},
+      updated_by ${userRef},
+      updated_at ${ts}
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS inv_pedidos_uidx ON inv_pedidos(proveedor_id, sucursal_id, semana);
+    CREATE INDEX IF NOT EXISTS inv_pedidos_suc_idx ON inv_pedidos(sucursal_id, semana);
+
+    CREATE TABLE IF NOT EXISTS inv_pedido_items (
+      id ${idType},
+      pedido_id INTEGER NOT NULL REFERENCES inv_pedidos(id) ON DELETE CASCADE,
+      producto_id INTEGER NOT NULL REFERENCES inv_productos(id),
+      vendido ${num},
+      sugerido INTEGER,
+      pedido INTEGER,
+      recibido INTEGER,
+      editado INTEGER NOT NULL DEFAULT 0,
+      factor_compra ${num},
+      factor_venta ${num},
+      unidad_compra TEXT,
+      unidad_stock TEXT
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS inv_pedido_items_uidx ON inv_pedido_items(pedido_id, producto_id);
+
+    CREATE TABLE IF NOT EXISTS inv_pedido_historial (
+      id ${idType},
+      pedido_id INTEGER NOT NULL REFERENCES inv_pedidos(id) ON DELETE CASCADE,
+      tipo TEXT NOT NULL,
+      detalle TEXT,
+      created_by ${userRef},
+      created_at ${ts} DEFAULT ${now}
+    );
+    CREATE INDEX IF NOT EXISTS inv_pedido_historial_idx ON inv_pedido_historial(pedido_id);
+  `);
+  await addColumnIfMissing('inv_productos', 'proveedor_id', 'INTEGER REFERENCES inv_proveedores(id)', isPg);
+  await addColumnIfMissing('inv_productos', 'unidad_stock', 'TEXT', isPg);
+  await addColumnIfMissing('inv_productos', 'unidad_compra', 'TEXT', isPg);
+  await addColumnIfMissing('inv_productos', 'factor_compra', num, isPg);
+  await addColumnIfMissing('inv_productos', 'factor_venta', num, isPg);
+
+  const MIGRATION = 'inv_proveedores_seed_v1';
+  if (await migrationApplied(MIGRATION)) return;
+  const quitar = (s) => U.normBusqueda(s); // la misma normalización que usa el resto de Inventario
+  for (const nombre of PROVEEDORES_INICIALES) {
+    if (await db.get('SELECT 1 FROM inv_proveedores WHERE nombre_norm = ?', [quitar(nombre)])) continue;
+    await db.run('INSERT INTO inv_proveedores (nombre, nombre_norm) VALUES (?, ?)', [nombre, quitar(nombre)]);
+  }
+  await markMigrationApplied(MIGRATION);
+}
+
 async function run(isPg) {
   await createTables(isPg);
   await seedPlanillas();
+  await migratePedidos(isPg);
 }
 
 module.exports = { run, PLANILLAS_INICIALES, clasePlanilla };

@@ -500,6 +500,8 @@ const MODULES = {
   inv_desperdicios: { multi: invReports.desperdicios, roles: roles.INV_ROLES, label: 'Inventario: desperdicios' },
   inv_vencimientos: { multi: invReports.vencimientos, roles: roles.INV_ROLES, label: 'Inventario: vencimientos' },
   inv_notas: { multi: invReports.notas, roles: roles.INV_ROLES, label: 'Inventario: notas' },
+  inv_pedidos: { multi: invReports.pedidos, roles: roles.INV_ROLES, label: 'Inventario: pedidos por proveedor y semana' },
+  inv_cumplimiento: { multi: invReports.cumplimiento, roles: roles.INV_ROLES, label: 'Inventario: cumplimiento por proveedor' },
 };
 
 function readFilters(req) {
@@ -514,6 +516,7 @@ function readFilters(req) {
     maquina: req.query.maquina ? String(req.query.maquina).slice(0, 80) : null,
     q: req.query.q ? String(req.query.q).slice(0, 80) : null,
     categoria: req.query.categoria ? String(req.query.categoria).slice(0, 40) : null,
+    proveedor: req.query.proveedor ? String(req.query.proveedor).slice(0, 80) : null,
   };
 }
 

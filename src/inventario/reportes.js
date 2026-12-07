@@ -11,6 +11,7 @@ const R = require('../proyeccion/reportes');
 const { hoja, enRango, dia, diaDe, buscar, alcance } = R;
 const { cantidadesVigentes } = require('./planillas');
 const { lotesActivos } = require('./otros');
+const { lunesDe, resumen: resumenPedido, ESTADO } = require('./pedidos');
 
 const porCat = (rows, f, idx) => (f.categoria ? rows.filter((r) => r[idx] === f.categoria) : rows);
 const horaDe = (ts) => {
@@ -18,7 +19,7 @@ const horaDe = (ts) => {
   const d = ts instanceof Date ? ts : new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(String(ts)) ? String(ts) : `${String(ts).replace(' ', 'T')}Z`);
   return Number.isNaN(d.getTime()) ? '' : new Intl.DateTimeFormat('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', hour: '2-digit', minute: '2-digit', hour12: false }).format(d);
 };
-const TIPO_CAMBIO = { edicion: 'Edición', alta: 'Producto agregado', baja: 'Producto quitado', importacion: 'Importación', correccion: 'Corrección de conteo', deshacer: 'Deshacer' };
+const TIPO_CAMBIO = { recepcion: 'Recepción de pedido', edicion: 'Edición', alta: 'Producto agregado', baja: 'Producto quitado', importacion: 'Importación', correccion: 'Corrección de conteo', deshacer: 'Deshacer' };
 
 // Planillas: estado actual, historial de cambios y conteos diarios (Candy).
 async function planillas(user, f) {
@@ -137,4 +138,72 @@ async function notas(user, f) {
   return [hoja('Notas', ['Complejo', 'Carpeta', 'Título', 'Texto', 'Autor', 'Fecha', 'Fijada', 'Con adjunto'], buscar(filas, f.q), 'No hay notas para estos filtros.')];
 }
 
-module.exports = { planillas, stock, desperdicios, vencimientos, notas };
+// ---------------- Pedidos: vendido vs. pedido vs. recibido ----------------
+// Fechas: semana del pedido (se toma el lunes). Proveedor: por nombre.
+async function pedidosBase(user, f) {
+  const a = await alcance(user, f);
+  if (!a.ids.length) return { a, peds: [], items: [] };
+  const m = C.marcas(a.ids.length);
+  const desde = f.from ? lunesDe(String(f.from).slice(0, 10)) : null;
+  let peds = await db.all(
+    `SELECT p.*, pr.nombre AS proveedor, pr.nombre_norm AS proveedor_norm, ue.name AS envio, ur.name AS recibio
+     FROM inv_pedidos p JOIN inv_proveedores pr ON pr.id = p.proveedor_id
+     LEFT JOIN users ue ON ue.id = p.enviado_por LEFT JOIN users ur ON ur.id = p.recibido_por
+     WHERE p.sucursal_id IN (${m}) ORDER BY p.semana DESC, pr.nombre_norm`, a.ids);
+  peds = peds.filter((p) => (!desde || p.semana >= desde) && (!f.to || p.semana <= String(f.to).slice(0, 10)) && (!f.proveedor || p.proveedor_norm.includes(B.norm(f.proveedor))));
+  const items = peds.length ? await db.all(
+    `SELECT i.*, pr.nombre, pr.categoria FROM inv_pedido_items i JOIN inv_productos pr ON pr.id = i.producto_id WHERE i.pedido_id IN (${C.marcas(peds.length)}) ORDER BY pr.nombre_norm`, peds.map((p) => p.id)) : [];
+  return { a, peds, items };
+}
+const semanaTxt = (s) => `${dia(s)} al ${dia(U.sumarDias(s, 6))}`;
+const DIF = (i) => (i.recibido == null ? '' : (Number(i.recibido) === Number(i.pedido || 0) ? 'OK' : Number(i.recibido) < Number(i.pedido || 0) ? 'Faltan' : 'De más'));
+
+async function pedidos(user, f) {
+  const { a, peds, items } = await pedidosBase(user, f);
+  if (!a.ids.length) return [hoja('Pedidos', ['Aviso'], [], a.aviso || 'Sin complejos.')];
+  const porPedido = new Map(); for (const i of items) { const k = Number(i.pedido_id); if (!porPedido.has(k)) porPedido.set(k, []); porPedido.get(k).push(i); }
+  const n = (v) => (v == null ? '' : Number(v));
+  const cab = peds.map((p) => {
+    const r = resumenPedido((porPedido.get(Number(p.id)) || []).map((i) => ({ vendido: i.vendido == null ? null : Number(i.vendido), pedido: i.pedido == null ? null : Number(i.pedido), recibido: i.recibido == null ? null : Number(i.recibido) })));
+    return [a.nombre(p.sucursal_id), p.proveedor, semanaTxt(p.semana), ESTADO[p.estado], r.productos, r.vendido, r.pedido, r.recibido == null ? '' : r.recibido, r.cumplimiento == null ? '' : `${r.cumplimiento}%`, r.faltan, r.de_mas, diaDe(p.enviado_en), p.envio || '', diaDe(p.recibido_en), p.recibio || ''];
+  });
+  const det = peds.flatMap((p) => (porPedido.get(Number(p.id)) || []).map((i) => {
+    const fc = i.factor_compra == null ? null : Number(i.factor_compra);
+    return [a.nombre(p.sucursal_id), p.proveedor, semanaTxt(p.semana), i.nombre, n(i.vendido), i.unidad_compra || '', fc == null ? 'Falta cargar' : fc, n(i.sugerido), n(i.pedido), n(i.recibido), i.recibido == null ? '' : Number(i.recibido) - Number(i.pedido || 0), DIF(i), i.recibido != null && fc ? Number(i.recibido) * fc : ''];
+  }));
+  return [
+    hoja('Pedidos por proveedor y semana', ['Complejo', 'Proveedor', 'Semana', 'Estado', 'Productos', 'Vendido (sistema)', 'Pedido', 'Recibido', 'Cumplimiento', 'Productos con faltante', 'Productos de más', 'Enviado el', 'Lo envió', 'Recibido el', 'Lo recibió'], buscar(cab, f.q), 'No hay pedidos para estos filtros.'),
+    hoja('Detalle por producto', ['Complejo', 'Proveedor', 'Semana', 'Producto', 'Vendido (sistema)', 'Se pide por', 'Unidades por caja', 'Sugerido', 'Pedido', 'Recibido', 'Diferencia', 'Resultado', 'Sumado al stock (unidades)'], buscar(det, f.q), 'No hay productos para estos filtros.'),
+  ];
+}
+
+// Cumplimiento por proveedor y faltantes que se repiten. Solo cuentan los
+// pedidos que ya tienen una recepción cargada.
+async function cumplimiento(user, f) {
+  const { a, peds, items } = await pedidosBase(user, f);
+  if (!a.ids.length) return [hoja('Cumplimiento', ['Aviso'], [], a.aviso || 'Sin complejos.')];
+  const recibidos = peds.filter((p) => p.estado === 'recibido' || p.estado === 'parcial');
+  const pedDe = new Map(recibidos.map((p) => [Number(p.id), p]));
+  const prov = new Map(); const falt = new Map();
+  for (const p of recibidos) { const k = `${p.sucursal_id}:${p.proveedor_id}`; if (!prov.has(k)) prov.set(k, { suc: p.sucursal_id, nombre: p.proveedor, pedidos: 0, parciales: 0, pedido: 0, llego: 0, recibido: 0 }); const x = prov.get(k); x.pedidos += 1; if (p.estado === 'parcial') x.parciales += 1; }
+  for (const i of items) {
+    const p = pedDe.get(Number(i.pedido_id)); if (!p || i.recibido == null) continue;
+    const x = prov.get(`${p.sucursal_id}:${p.proveedor_id}`); const ped = Number(i.pedido || 0); const rec = Number(i.recibido);
+    x.pedido += ped; x.recibido += rec; x.llego += Math.min(rec, ped);
+    if (rec < ped) {
+      const k = `${p.sucursal_id}:${p.proveedor_id}:${i.producto_id}`;
+      if (!falt.has(k)) falt.set(k, { suc: p.sucursal_id, proveedor: p.proveedor, producto: i.nombre, veces: 0, faltaron: 0, unidad: i.unidad_compra || '', ultima: p.semana });
+      const y = falt.get(k); y.veces += 1; y.faltaron += ped - rec; if (p.semana > y.ultima) y.ultima = p.semana;
+    }
+  }
+  const filas = [...prov.values()].sort((x, y) => (a.orden(x.suc) - a.orden(y.suc)) || x.nombre.localeCompare(y.nombre, 'es'))
+    .map((x) => [a.nombre(x.suc), x.nombre, x.pedidos, x.parciales, x.pedido, x.recibido, x.pedido ? `${Math.round((x.llego / x.pedido) * 100)}%` : '']);
+  const rec = [...falt.values()].sort((x, y) => (y.veces - x.veces) || (y.faltaron - x.faltaron))
+    .map((y) => [a.nombre(y.suc), y.proveedor, y.producto, y.veces, y.faltaron, y.unidad, semanaTxt(y.ultima)]);
+  return [
+    hoja('Cumplimiento por proveedor', ['Complejo', 'Proveedor', 'Pedidos recibidos', 'Con faltantes', 'Pedido', 'Recibido', 'Cumplimiento'], buscar(filas, f.q), 'No hay pedidos recibidos para estos filtros.'),
+    hoja('Faltantes recurrentes', ['Complejo', 'Proveedor', 'Producto', 'Veces que faltó', 'Total que faltó', 'Se pide por', 'Última semana'], buscar(rec, f.q), 'Ningún producto llegó de menos en este período.'),
+  ];
+}
+
+module.exports = { planillas, stock, desperdicios, vencimientos, notas, pedidos, cumplimiento };

@@ -18,7 +18,7 @@ const CAMPOS = [
   ['parlantes', 'Parlantes'], ['parlantes_cantidad', 'Cantidad de parlantes'], ['lampara_tipo', 'Lámpara'],
 ];
 
-function leerCampos(body, parcial) {
+function leerCampos(body, parcial, user) {
   const out = {};
   for (const [k] of CAMPOS) {
     if (parcial && !(k in body)) continue;
@@ -30,6 +30,13 @@ function leerCampos(body, parcial) {
   }
   if (!parcial || 'pantalla_m' in body) out.pantalla_m = C.numero(body.pantalla_m, 'Medida de pantalla', { max: 100 });
   if (!parcial || 'lampara_vida_util_h' in body) out.lampara_vida_util_h = C.numero(body.lampara_vida_util_h, 'Vida útil de la lámpara', { max: 100000 });
+  // Cantidad de lámparas: sale sola por la marca (NEC = 2). Solo un
+  // administrador puede fijarla a mano; vacío = automática.
+  if ('cantidad_lamparas' in body && user && user.role === 'admin_general') {
+    const v = body.cantidad_lamparas;
+    if (v === null || v === '' || v === undefined || v === 'auto') out.cantidad_lamparas = null;
+    else { const n = C.entero(v); if (n !== 1 && n !== 2) fail('La cantidad de lámparas tiene que ser 1 o 2'); out.cantidad_lamparas = n; }
+  }
   return out;
 }
 
@@ -57,19 +64,22 @@ async function historial(tx, equipoId, tipo, detalle, fecha, userId) {
 async function estadoEquipos(sucursalIds, hoy = C.hoy()) {
   if (!sucursalIds.length) return [];
   const m = C.marcas(sucursalIds.length);
-  const [equipos, salas, complejos, cambios, controles, limpiezas] = await Promise.all([
+  const [equipos, salas, complejos, cambios, controles, limpiezas, lamparasBd] = await Promise.all([
     db.all(`SELECT * FROM proy_equipos WHERE activo = 1 AND sucursal_id IN (${m})`, sucursalIds),
     db.all(`SELECT * FROM proy_salas WHERE sucursal_id IN (${m}) ORDER BY numero`, sucursalIds),
     db.all(`SELECT * FROM proy_complejos WHERE sucursal_id IN (${m})`, sucursalIds),
     db.all(`SELECT * FROM proy_lampara_cambios WHERE sucursal_id IN (${m}) ORDER BY fecha, id`, sucursalIds),
     db.all(
-      `SELECT c.id, c.equipo_id, c.fecha, c.horas, c.cambio_id, u.name AS por
+      `SELECT c.id, c.equipo_id, c.lampara_numero, c.fecha, c.horas, c.cambio_id, u.name AS por
        FROM proy_lampara_controles c LEFT JOIN users u ON u.id = COALESCE(c.updated_by, c.created_by)
        WHERE c.sucursal_id IN (${m}) ORDER BY c.fecha, c.id`, sucursalIds),
     db.all(
       `SELECT id, equipo_id, proyector, filtros, fecha, hecho_por FROM proy_limpiezas
        WHERE sucursal_id IN (${m}) ORDER BY fecha, id`, sucursalIds),
+    db.all(`SELECT * FROM proy_lamparas WHERE sucursal_id IN (${m})`, sucursalIds),
   ]);
+  const lampBd = new Map(lamparasBd.map((l) => [`${Number(l.proyector_id)}:${Number(l.numero)}`, l]));
+  const desfasadas = [];
   const salaById = new Map(salas.map((s) => [Number(s.id), s]));
   const cfg = new Map(complejos.map((c) => [Number(c.sucursal_id), c]));
   const group = (rows) => { const g = new Map(); for (const r of rows) { const k = Number(r.equipo_id); if (!g.has(k)) g.set(k, []); g.get(k).push(r); } return g; };
@@ -80,24 +90,51 @@ async function estadoEquipos(sucursalIds, hoy = C.hoy()) {
     const id = Number(e.id);
     const conf = cfg.get(Number(e.sucursal_id)) || { umbral_lampara_h: 100, limp_filtros_meses: 1, limp_proyector_meses: 6 };
     const sala = e.sala_id ? salaById.get(Number(e.sala_id)) : null;
-    // --- lámpara
-    const cs = cambiosDe.get(id) || [];
-    const cambio = cs.length ? cs[cs.length - 1] : null;
-    const cambioId = cambio ? Number(cambio.id) : null;
-    const periodo = (controlesDe.get(id) || []).filter((c) => (c.cambio_id == null ? null : Number(c.cambio_id)) === cambioId);
-    const ultimo = periodo.length ? periodo[periodo.length - 1] : null;
-    const anterior = periodo.length > 1 ? periodo[periodo.length - 2] : null;
-    const inicial = cambio ? Number(cambio.horas_iniciales) : null;
-    const usadas = ultimo ? Number(ultimo.horas) : inicial;
-    const vida = e.lampara_vida_util_h == null ? null : Number(e.lampara_vida_util_h);
-    const est = U.estadoLampara(vida, usadas, conf.umbral_lampara_h);
-    const desdeAnterior = ultimo ? (anterior ? Number(ultimo.horas) - Number(anterior.horas) : (inicial != null ? Number(ultimo.horas) - inicial : null)) : null;
-    let usoMes = null;
-    if (ultimo && ultimo.fecha >= mesInicio) {
-      const previos = periodo.filter((c) => c.fecha < mesInicio);
-      const base = previos.length ? Number(previos[previos.length - 1].horas) : (cambio && cambio.fecha >= mesInicio ? inicial : null);
-      if (base != null) usoMes = Number(ultimo.horas) - base;
+    // --- lámparas: 1, o 2 en los NEC. Cada una con su vida útil, sus
+    // controles y sus cambios. La Lámpara 1 toma potencia y vida útil de la
+    // ficha del equipo (como siempre); la 2, de su fila en proy_lamparas.
+    const cantidad = U.cantidadLamparas(e);
+    const lamparas = [];
+    for (let n = 1; n <= cantidad; n += 1) {
+      const fila = lampBd.get(`${id}:${n}`) || null;
+      const cs = (cambiosDe.get(id) || []).filter((c) => Number(c.lampara_numero || 1) === n);
+      const cambio = cs.length ? cs[cs.length - 1] : null;
+      const cambioId = cambio ? Number(cambio.id) : null;
+      const periodo = (controlesDe.get(id) || []).filter((c) => Number(c.lampara_numero || 1) === n && (c.cambio_id == null ? null : Number(c.cambio_id)) === cambioId);
+      const ultimo = periodo.length ? periodo[periodo.length - 1] : null;
+      const anterior = periodo.length > 1 ? periodo[periodo.length - 2] : null;
+      const inicial = cambio ? Number(cambio.horas_iniciales) : null;
+      const usadas = ultimo ? Number(ultimo.horas) : inicial;
+      const vidaCruda = n === 1 ? e.lampara_vida_util_h : (fila ? fila.vida_util_horas : null);
+      const vida = vidaCruda == null ? null : Number(vidaCruda);
+      const potencia = n === 1 ? e.lampara_tipo : (fila ? fila.potencia : null);
+      const est = U.estadoLampara(vida, usadas, conf.umbral_lampara_h);
+      const desdeAnterior = ultimo ? (anterior ? Number(ultimo.horas) - Number(anterior.horas) : (inicial != null ? Number(ultimo.horas) - inicial : null)) : null;
+      let usoMes = null;
+      if (ultimo && ultimo.fecha >= mesInicio) {
+        const previos = periodo.filter((c) => c.fecha < mesInicio);
+        const base = previos.length ? Number(previos[previos.length - 1].horas) : (cambio && cambio.fecha >= mesInicio ? inicial : null);
+        if (base != null) usoMes = Number(ultimo.horas) - base;
+      }
+      const fechaInst = cambio ? cambio.fecha : (fila ? fila.fecha_instalacion : null);
+      lamparas.push({
+        numero: n, nombre: cantidad > 1 ? `Lámpara ${n}` : 'Lámpara',
+        potencia: potencia || null, vida_util_h: vida, usadas, estado: est.estado, restantes: est.restantes, texto: est.texto,
+        ultimo_control: ultimo ? { fecha: ultimo.fecha, horas: Number(ultimo.horas), por: ultimo.por } : null,
+        desde_anterior: desdeAnterior, uso_mes: usoMes, cambio_id: cambioId, cambio_fecha: cambio ? cambio.fecha : null,
+        fecha_instalacion: fechaInst, horas_iniciales: inicial,
+      });
+      // proy_lamparas guarda la foto actual de cada lámpara: si quedó vieja
+      // (o falta la fila), se pone al día más abajo.
+      const igual = (a, b) => (a == null && b == null) || (a != null && b != null && String(a) === String(b)) || (a != null && b != null && Number(a) === Number(b));
+      if (!fila || !igual(fila.vida_util_horas, vida) || !igual(fila.horas_actuales, usadas) || !igual(fila.fecha_instalacion, fechaInst) || !igual(fila.potencia, potencia || null)) {
+        desfasadas.push({ existe: !!fila, proyector: id, sucursal: Number(e.sucursal_id), numero: n, potencia: potencia || null, vida, usadas, fechaInst });
+      }
     }
+    // "lampara" (singular) es la que está peor: la usan el semáforo de la
+    // sala y las pantallas que muestran un solo estado por equipo.
+    const RANGO = { excedida: 3, cambiar_pronto: 2, en_rango: 1, sin_dato: 0 };
+    const peor = lamparas.reduce((a, b) => (RANGO[b.estado] > RANGO[a.estado] ? b : a), lamparas[0]);
     // --- limpieza
     const ls = limpDe.get(id) || [];
     const ultimaDe = (campo) => { for (let i = ls.length - 1; i >= 0; i -= 1) if (Number(ls[i][campo]) === 1) return ls[i]; return null; };
@@ -108,16 +145,18 @@ async function estadoEquipos(sucursalIds, hoy = C.hoy()) {
       sala_numero: sala ? Number(sala.numero) : null, sala_nombre: sala ? sala.nombre : null,
       proyector_modelo: e.proyector_modelo, servidor_modelo: e.servidor_modelo,
       pantalla_m: e.pantalla_m == null ? null : Number(e.pantalla_m),
-      lampara: {
-        potencia: e.lampara_tipo, vida_util_h: vida, usadas, estado: est.estado, restantes: est.restantes, texto: est.texto,
-        ultimo_control: ultimo ? { fecha: ultimo.fecha, horas: Number(ultimo.horas), por: ultimo.por } : null,
-        desde_anterior: desdeAnterior, uso_mes: usoMes, cambio_id: cambioId, cambio_fecha: cambio ? cambio.fecha : null,
-        horas_iniciales: inicial,
-      },
+      cantidad_lamparas: cantidad, cantidad_lamparas_manual: e.cantidad_lamparas == null ? null : Number(e.cantidad_lamparas),
+      lampara: peor, lamparas,
       limpieza: { proyector: limpieza(lp, conf.limp_proyector_meses), filtros: limpieza(lf, conf.limp_filtros_meses) },
     };
   });
   out.sort((a, b) => (a.sucursal_id - b.sucursal_id) || ((a.sala_numero ?? 9999) - (b.sala_numero ?? 9999)) || (a.id - b.id));
+  for (const l of desfasadas) {
+    try {
+      if (l.existe) await db.run('UPDATE proy_lamparas SET potencia = ?, vida_util_horas = ?, horas_actuales = ?, fecha_instalacion = ?, updated_at = ? WHERE proyector_id = ? AND numero = ?', [l.potencia, l.vida, l.usadas, l.fechaInst, C.nowIso(), l.proyector, l.numero]);
+      else await db.run('INSERT INTO proy_lamparas (proyector_id, sucursal_id, numero, potencia, vida_util_horas, horas_actuales, fecha_instalacion) VALUES (?, ?, ?, ?, ?, ?, ?)', [l.proyector, l.sucursal, l.numero, l.potencia, l.vida, l.usadas, l.fechaInst]);
+    } catch (err) { console.error('[proyeccion] proy_lamparas:', err.message); }
+  }
   return out;
 }
 
@@ -239,7 +278,7 @@ function register(router) {
   router.post('/api/proyeccion/equipos', ruta(EDIT, async (req, res, user) => {
     const b = req.body || {};
     const suc = await C.exigirSucursal(user, b.sucursal_id);
-    const datos = leerCampos(b, false);
+    const datos = leerCampos(b, false, user);
     if (!datos.proyector_modelo) fail('El modelo de proyector es obligatorio');
     let salaId = null;
     if (b.sala_id) {
@@ -265,7 +304,7 @@ function register(router) {
   router.patch('/api/proyeccion/equipos/:id', ruta(EDIT, async (req, res, user) => {
     const e = await exigirEquipo(user, req.params.id);
     const b = req.body || {};
-    const datos = leerCampos(b, true);
+    const datos = leerCampos(b, true, user);
     if ('proyector_modelo' in datos && !datos.proyector_modelo) fail('El modelo de proyector es obligatorio');
     const hoy = C.hoy();
     const cambiosTxt = []; const sets = []; const params = []; let softwareNuevo = null;
@@ -275,7 +314,7 @@ function register(router) {
       sets.push(`${k} = ?`); params.push(v);
       if (k === 'software') softwareNuevo = v;
       else {
-        const lbl = (CAMPOS.find((c) => c[0] === k) || [])[1] || { es_3d: '3D', pantalla_m: 'Pantalla', lampara_vida_util_h: 'Vida útil de la lámpara' }[k];
+        const lbl = (CAMPOS.find((c) => c[0] === k) || [])[1] || { es_3d: '3D', pantalla_m: 'Pantalla', lampara_vida_util_h: 'Vida útil de la lámpara', cantidad_lamparas: 'Cantidad de lámparas' }[k];
         cambiosTxt.push(lbl);
       }
     }
@@ -358,11 +397,14 @@ function register(router) {
 
   router.get('/api/proyeccion/lamparas/:equipoId/historial', ruta(VIEW, async (req, res, user) => {
     const e = await exigirEquipo(user, req.params.equipoId);
-    const [controles, cambios] = await Promise.all([
-      db.all(`SELECT c.id, c.fecha, c.horas, c.cambio_id, u.name AS por FROM proy_lampara_controles c LEFT JOIN users u ON u.id = COALESCE(c.updated_by, c.created_by) WHERE c.equipo_id = ? ORDER BY c.fecha, c.id`, [e.id]),
-      db.all(`SELECT c.id, c.fecha, c.potencia, c.vida_util_h, c.horas_iniciales, u.name AS por FROM proy_lampara_cambios c LEFT JOIN users u ON u.id = c.created_by WHERE c.equipo_id = ? ORDER BY c.fecha, c.id`, [e.id]),
+    const n = numeroLampara(e, (req.query || {}).lampara);
+    const [controles, cambios, fila] = await Promise.all([
+      db.all(`SELECT c.id, c.fecha, c.horas, c.cambio_id, u.name AS por FROM proy_lampara_controles c LEFT JOIN users u ON u.id = COALESCE(c.updated_by, c.created_by) WHERE c.equipo_id = ? AND c.lampara_numero = ? ORDER BY c.fecha, c.id`, [e.id, n]),
+      db.all(`SELECT c.id, c.fecha, c.potencia, c.vida_util_h, c.horas_iniciales, u.name AS por FROM proy_lampara_cambios c LEFT JOIN users u ON u.id = c.created_by WHERE c.equipo_id = ? AND c.lampara_numero = ? ORDER BY c.fecha, c.id`, [e.id, n]),
+      db.get('SELECT vida_util_horas FROM proy_lamparas WHERE proyector_id = ? AND numero = ?', [e.id, n]),
     ]);
-    res.json({ controles: controles.map((c) => ({ ...c, horas: Number(c.horas) })), cambios, vida_util_h: e.lampara_vida_util_h == null ? null : Number(e.lampara_vida_util_h) });
+    const vida = n === 1 ? e.lampara_vida_util_h : (fila ? fila.vida_util_horas : null);
+    res.json({ lampara: n, controles: controles.map((c) => ({ ...c, horas: Number(c.horas) })), cambios, vida_util_h: vida == null ? null : Number(vida) });
   }));
 
   // Un control por fecha y equipo: si se carga de nuevo el mismo día, reemplaza.
@@ -372,8 +414,8 @@ function register(router) {
     const fecha = C.fecha(b.fecha || C.hoy(), 'Fecha del control', { futuro: false });
     const items = Array.isArray(b.items) ? b.items : [];
     if (!items.length) fail('Cargá las horas de al menos un proyector');
-    const resultado = await guardarControles(user, suc, items.map((it) => ({ equipo_id: it.equipo_id, fecha, horas: it.horas })));
-    await C.registrar(req, 'proy_lampara_control', 'proy_lampara_control', null, `${suc.name} ${fecha}: ${resultado.guardados} proyector(es)`);
+    const resultado = await guardarControles(user, suc, items.map((it) => ({ equipo_id: it.equipo_id, lampara: it.lampara, fecha, horas: it.horas })));
+    await C.registrar(req, 'proy_lampara_control', 'proy_lampara_control', null, `${suc.name} ${fecha}: ${resultado.guardados} lámpara(s)`);
     await require('./avisos').generarAvisos([suc.id]).catch((err) => console.error('[proyeccion] avisos:', err.message));
     res.json({ ok: true, ...resultado });
   }));
@@ -381,24 +423,47 @@ function register(router) {
   router.post('/api/proyeccion/lamparas/cambio', ruta(EDIT, async (req, res, user) => {
     const b = req.body || {};
     const e = await exigirEquipo(user, b.equipo_id);
+    const n = numeroLampara(e, b.lampara);
+    const dos = U.cantidadLamparas(e) > 1;
     const fecha = C.fecha(b.fecha || C.hoy(), 'Fecha del cambio', { futuro: false });
     const potencia = C.texto(b.potencia, 60);
     const vida = C.numero(b.vida_util_h, 'Vida útil', { max: 100000, permitirVacio: false });
     if (vida <= 0) fail('La vida útil tiene que ser mayor a cero');
     const iniciales = C.numero(b.horas_iniciales, 'Horas iniciales', { max: 100000 }) ?? 0;
-    const posterior = await db.get('SELECT fecha FROM proy_lampara_cambios WHERE equipo_id = ? AND fecha > ? ORDER BY fecha LIMIT 1', [e.id, fecha]);
+    const posterior = await db.get('SELECT fecha FROM proy_lampara_cambios WHERE equipo_id = ? AND lampara_numero = ? AND fecha > ? ORDER BY fecha LIMIT 1', [e.id, n, fecha]);
     if (posterior) fail(`Ya hay un cambio de lámpara posterior (${U.fechaCorta(posterior.fecha)}). Cargá una fecha más nueva.`);
     let id;
     await db.transaction(async (tx) => {
-      const r = await tx.run('INSERT INTO proy_lampara_cambios (equipo_id, sucursal_id, fecha, potencia, vida_util_h, horas_iniciales, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)', [e.id, e.sucursal_id, fecha, potencia, vida, iniciales, user.id]);
+      const r = await tx.run('INSERT INTO proy_lampara_cambios (equipo_id, sucursal_id, lampara_numero, fecha, potencia, vida_util_h, horas_iniciales, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [e.id, e.sucursal_id, n, fecha, potencia, vida, iniciales, user.id]);
       id = Number(r.lastInsertRowid);
       // Los controles cargados después de esa fecha ya son de la lámpara nueva.
-      await tx.run('UPDATE proy_lampara_controles SET cambio_id = ? WHERE equipo_id = ? AND fecha > ?', [id, e.id, fecha]);
-      await tx.run('UPDATE proy_equipos SET lampara_tipo = COALESCE(?, lampara_tipo), lampara_vida_util_h = ?, updated_by = ?, updated_at = ? WHERE id = ?', [potencia, vida, user.id, C.nowIso(), e.id]);
-      await historial(tx, e.id, 'cambio_lampara', `Cambio de lámpara${potencia ? ` (${potencia})` : ''} · vida útil ${U.fmtNumero(vida)} h`, fecha, user.id);
+      await tx.run('UPDATE proy_lampara_controles SET cambio_id = ? WHERE equipo_id = ? AND lampara_numero = ? AND fecha > ?', [id, e.id, n, fecha]);
+      // La Lámpara 1 guarda potencia y vida útil en la ficha del equipo; la 2, en su fila.
+      if (n === 1) await tx.run('UPDATE proy_equipos SET lampara_tipo = COALESCE(?, lampara_tipo), lampara_vida_util_h = ?, updated_by = ?, updated_at = ? WHERE id = ?', [potencia, vida, user.id, C.nowIso(), e.id]);
+      await guardarFilaLampara(tx, e, n, { potencia, vida, fecha, horas: iniciales }, user.id);
+      await historial(tx, e.id, 'cambio_lampara', `Cambio de lámpara${dos ? ` ${n}` : ''}${potencia ? ` (${potencia})` : ''} · vida útil ${U.fmtNumero(vida)} h`, fecha, user.id);
     });
-    await C.registrar(req, 'proy_lampara_cambio', 'proy_equipo', e.id, `Cambio de lámpara ${fecha}, vida útil ${vida} h`);
+    await C.registrar(req, 'proy_lampara_cambio', 'proy_equipo', e.id, `Cambio de lámpara${dos ? ` ${n}` : ''} ${fecha}, vida útil ${vida} h`);
     res.json({ ok: true, id });
+  }));
+
+  // Datos de una lámpara sin registrar un cambio (para completar la
+  // Lámpara 2 de un NEC, que arranca vacía): potencia y vida útil.
+  router.put('/api/proyeccion/lamparas/:equipoId/:numero', ruta(EDIT, async (req, res, user) => {
+    const e = await exigirEquipo(user, req.params.equipoId);
+    const n = numeroLampara(e, req.params.numero);
+    const b = req.body || {};
+    const potencia = C.texto(b.potencia, 60);
+    const vida = C.numero(b.vida_util_h, 'Vida útil', { max: 100000 });
+    if (vida !== null && vida <= 0) fail('La vida útil tiene que ser mayor a cero');
+    await db.transaction(async (tx) => {
+      if (n === 1) await tx.run('UPDATE proy_equipos SET lampara_tipo = ?, lampara_vida_util_h = ?, updated_by = ?, updated_at = ? WHERE id = ?', [potencia, vida, user.id, C.nowIso(), e.id]);
+      await guardarFilaLampara(tx, e, n, { potencia, vida }, user.id);
+      await historial(tx, e.id, 'edicion', `Lámpara ${n}: ${potencia || 'sin potencia'} · vida útil ${vida == null ? 'sin dato' : `${U.fmtNumero(vida)} h`}`, C.hoy(), user.id);
+    });
+    await C.registrar(req, 'proy_lampara_editar', 'proy_equipo', e.id, `Lámpara ${n}: vida útil ${vida == null ? 'sin dato' : vida} h`);
+    await require('./avisos').generarAvisos([Number(e.sucursal_id)]).catch((err) => console.error('[proyeccion] avisos:', err.message));
+    res.json({ ok: true });
   }));
 
   // Historial de la planilla "Control de horas de las lámparas": columnas
@@ -498,37 +563,59 @@ function register(router) {
   }));
 }
 
+// Número de lámpara pedido (1 si no se indica), validado contra las que tiene el equipo.
+function numeroLampara(equipo, raw) {
+  const n = raw === undefined || raw === null || raw === '' ? 1 : C.entero(raw);
+  if (!n || n < 1 || n > U.cantidadLamparas(equipo)) fail(`Ese proyector no tiene Lámpara ${raw}`);
+  return n;
+}
+// Crea o actualiza la fila de proy_lamparas. Solo pisa lo que se pasa.
+async function guardarFilaLampara(tx, equipo, n, { potencia, vida, fecha, horas }, userId) {
+  const fila = await tx.get('SELECT id FROM proy_lamparas WHERE proyector_id = ? AND numero = ?', [equipo.id, n]);
+  if (!fila) {
+    await tx.run('INSERT INTO proy_lamparas (proyector_id, sucursal_id, numero, potencia, vida_util_horas, horas_actuales, fecha_instalacion, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [equipo.id, equipo.sucursal_id, n, potencia ?? null, vida ?? null, horas ?? null, fecha ?? null, userId, C.nowIso()]);
+    return;
+  }
+  const sets = ['potencia = ?', 'vida_util_horas = ?', 'updated_by = ?', 'updated_at = ?']; const params = [potencia ?? null, vida ?? null, userId, C.nowIso()];
+  if (fecha !== undefined) { sets.push('fecha_instalacion = ?', 'horas_actuales = ?'); params.push(fecha, horas ?? null); }
+  await tx.run(`UPDATE proy_lamparas SET ${sets.join(', ')} WHERE id = ?`, [...params, fila.id]);
+}
+
 // Guarda (o reemplaza) controles de horas. Valida que las horas no bajen
 // respecto del control anterior de la MISMA lámpara ni superen al siguiente.
 async function guardarControles(user, suc, items, { historico = false } = {}) {
-  const equipos = await db.all('SELECT id FROM proy_equipos WHERE sucursal_id = ? AND activo = 1', [suc.id]);
-  const propios = new Set(equipos.map((e) => Number(e.id)));
-  const cambios = await db.all('SELECT id, equipo_id, fecha, horas_iniciales FROM proy_lampara_cambios WHERE sucursal_id = ? ORDER BY fecha, id', [suc.id]);
-  const previos = await db.all('SELECT id, equipo_id, fecha, horas, cambio_id FROM proy_lampara_controles WHERE sucursal_id = ? ORDER BY fecha, id', [suc.id]);
+  const equipos = await db.all('SELECT id, proyector_modelo, cantidad_lamparas FROM proy_equipos WHERE sucursal_id = ? AND activo = 1', [suc.id]);
+  const propios = new Map(equipos.map((e) => [Number(e.id), U.cantidadLamparas(e)]));
+  const cambios = await db.all('SELECT id, equipo_id, lampara_numero, fecha, horas_iniciales FROM proy_lampara_cambios WHERE sucursal_id = ? ORDER BY fecha, id', [suc.id]);
+  const previos = await db.all('SELECT id, equipo_id, lampara_numero, fecha, horas, cambio_id FROM proy_lampara_controles WHERE sucursal_id = ? ORDER BY fecha, id', [suc.id]);
   const errores = []; const listos = [];
   for (const it of items) {
     const equipoId = C.entero(it.equipo_id);
     if (it.horas === null || it.horas === undefined || it.horas === '') continue; // fila sin cargar
     if (!equipoId || !propios.has(equipoId)) { errores.push('Hay un proyector que no pertenece a este complejo'); continue; }
+    const n = it.lampara === undefined || it.lampara === null || it.lampara === '' ? 1 : C.entero(it.lampara);
+    if (!n || n < 1 || n > propios.get(equipoId)) { errores.push(`equipo ${equipoId}|Ese proyector no tiene Lámpara ${it.lampara}.`); continue; }
+    const pref = propios.get(equipoId) > 1 ? `Lámpara ${n}: ` : '';
     const horas = typeof it.horas === 'number' ? it.horas : U.parseNumeroAR(it.horas);
     if (horas === null || horas < 0 || horas > 200000) { errores.push(`"${it.horas}" no es una cantidad de horas válida`); continue; }
-    const cs = cambios.filter((c) => Number(c.equipo_id) === equipoId && c.fecha <= it.fecha);
+    const cs = cambios.filter((c) => Number(c.equipo_id) === equipoId && Number(c.lampara_numero || 1) === n && c.fecha <= it.fecha);
     const cambio = cs.length ? cs[cs.length - 1] : null;
     const cambioId = cambio ? Number(cambio.id) : null;
     if (!historico) {
-      const mismos = previos.filter((p) => Number(p.equipo_id) === equipoId && (p.cambio_id == null ? null : Number(p.cambio_id)) === cambioId);
+      const mismos = previos.filter((p) => Number(p.equipo_id) === equipoId && Number(p.lampara_numero || 1) === n && (p.cambio_id == null ? null : Number(p.cambio_id)) === cambioId);
       const antes = mismos.filter((p) => p.fecha < it.fecha); const despues = mismos.filter((p) => p.fecha > it.fecha);
       const piso = antes.length ? Number(antes[antes.length - 1].horas) : (cambio ? Number(cambio.horas_iniciales) : null);
       if (piso !== null && horas < piso) {
-        errores.push(`equipo ${equipoId}|Las horas (${U.fmtNumero(horas)}) son menores al control anterior (${U.fmtNumero(piso)}). Si se cambió la lámpara, registrá el cambio.`);
+        errores.push(`equipo ${equipoId}:${n}|${pref}Las horas (${U.fmtNumero(horas)}) son menores al control anterior (${U.fmtNumero(piso)}). Si se cambió la lámpara, registrá el cambio.`);
         continue;
       }
       if (despues.length && horas > Number(despues[0].horas)) {
-        errores.push(`equipo ${equipoId}|Las horas (${U.fmtNumero(horas)}) superan a un control posterior (${U.fmtNumero(Number(despues[0].horas))} el ${U.fechaCorta(despues[0].fecha)}).`);
+        errores.push(`equipo ${equipoId}:${n}|${pref}Las horas (${U.fmtNumero(horas)}) superan a un control posterior (${U.fmtNumero(Number(despues[0].horas))} el ${U.fechaCorta(despues[0].fecha)}).`);
         continue;
       }
     }
-    listos.push({ equipoId, fecha: it.fecha, horas, cambioId });
+    listos.push({ equipoId, n, fecha: it.fecha, horas, cambioId });
   }
   if (errores.length && !historico) {
     const e = new C.ValidationError(errores.map((x) => x.split('|').pop()).join(' '));
@@ -539,12 +626,12 @@ async function guardarControles(user, suc, items, { historico = false } = {}) {
   let reemplazados = 0;
   await db.transaction(async (tx) => {
     for (const l of listos) {
-      const ya = await tx.get('SELECT id FROM proy_lampara_controles WHERE equipo_id = ? AND fecha = ?', [l.equipoId, l.fecha]);
+      const ya = await tx.get('SELECT id FROM proy_lampara_controles WHERE equipo_id = ? AND lampara_numero = ? AND fecha = ?', [l.equipoId, l.n, l.fecha]);
       if (ya) {
         await tx.run('UPDATE proy_lampara_controles SET horas = ?, cambio_id = ?, updated_by = ?, updated_at = ? WHERE id = ?', [l.horas, l.cambioId, user.id, C.nowIso(), ya.id]);
         reemplazados += 1;
       } else {
-        await tx.run('INSERT INTO proy_lampara_controles (equipo_id, sucursal_id, fecha, horas, cambio_id, created_by) VALUES (?, ?, ?, ?, ?, ?)', [l.equipoId, suc.id, l.fecha, l.horas, l.cambioId, user.id]);
+        await tx.run('INSERT INTO proy_lampara_controles (equipo_id, sucursal_id, lampara_numero, fecha, horas, cambio_id, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)', [l.equipoId, suc.id, l.n, l.fecha, l.horas, l.cambioId, user.id]);
       }
     }
   });

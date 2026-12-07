@@ -981,6 +981,7 @@ function navDefinition() {
       { label: 'Planillas', href: '/inventario.html', roles: INV_ROLES },
       { label: 'Stock general', href: '/inventario.html?vista=stock', roles: INV_ROLES },
       { label: 'Desperdicios', href: '/inventario.html?vista=desperdicios', roles: INV_ROLES },
+      { label: 'Pedidos', href: '/inventario.html?vista=pedidos', roles: INV_ROLES },
       { label: 'Vencimientos', href: '/inventario.html?vista=vencimientos', roles: INV_ROLES },
       { label: 'Notas del equipo', href: '/inventario.html?vista=notas', roles: INV_ROLES },
     ] },

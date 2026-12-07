@@ -549,3 +549,23 @@
   .py-pub > .py-pub-chips { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; }
   .py-todos { min-height: 44px; }
 }
+
+/* ---- Proyectores con 2 lámparas (NEC): una tarjeta, dos barras ---- */
+.py-lamp2 { cursor: default; gap: 10px; }
+.py-lamp2:hover { transform: none; box-shadow: var(--py-shadow); }
+.py-lamprow { display: block; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; background: var(--surface-2, #f6f8fd); border: 1px solid var(--border); border-radius: 12px; padding: 11px 12px 10px; transition: border-color .15s, box-shadow .15s, background .15s; }
+.py-lamprow:hover { border-color: #b9c8ea; background: #fff; }
+.py-lamprow[aria-expanded="true"] { border-color: var(--brand-blue); box-shadow: 0 0 0 1px var(--brand-blue); background: #fff; }
+.py-lamprow:focus-visible { outline: 3px solid rgba(0, 102, 255, .35); outline-offset: 2px; }
+.py-lamprow.cambiar_pronto { border-color: #ecc35c; }
+.py-lamprow.excedida { border-color: #f0a9a9; }
+.py-lamprow-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 7px; }
+.py-lamprow-top b { font-family: var(--font-display, inherit); font-size: 15px; }
+.py-lamprow-top .n { font-variant-numeric: tabular-nums; font-weight: 700; font-size: 15px; color: var(--py-ink, #0b1f4d); }
+.py-lamprow.cambiar_pronto .py-lamprow-top .n { color: var(--py-warn); }
+.py-lamprow.excedida .py-lamprow-top .n { color: var(--py-bad); }
+.py-lamprow.sin_dato .py-lamprow-top .n { color: #8792ab; }
+.py-lamprow-bot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 8px; font-size: var(--fs-sm); color: var(--py-ink-2); }
+.py-lamprow-bot > span:last-child { text-align: right; }
+.py-flabel { display: block; font-weight: 600; font-size: var(--fs-sm); margin-bottom: 6px; }
+@media (prefers-reduced-motion: reduce) { .py-lamprow { transition: none; } }

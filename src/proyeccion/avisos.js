@@ -52,8 +52,10 @@ async function resumenComplejos(ids, hoy = C.hoy()) {
     // R2: las que duran más que el máximo permitido y siguen en exhibición.
     const exceden = pubs.filter((p) => !p.retirada_fecha && p.duracion_seg != null && Number(p.duracion_seg) > maxSeg);
     // --- lámparas
-    const excedidas = equipos.filter((e) => e.lampara.estado === 'excedida');
-    const porCambiar = equipos.filter((e) => e.lampara.estado === 'cambiar_pronto');
+    // Por lámpara, no por proyector: un NEC aporta sus 2.
+    const lamps = equipos.flatMap((e) => e.lamparas.map((l) => ({ ...e, lampara: l, sala_nombre: `${e.sala_nombre || 'un equipo'}${e.lamparas.length > 1 ? ` (Lámpara ${l.numero})` : ''}` })));
+    const excedidas = lamps.filter((e) => e.lampara.estado === 'excedida');
+    const porCambiar = lamps.filter((e) => e.lampara.estado === 'cambiar_pronto');
     // --- limpieza
     const peor = (e) => { const a = e.limpieza.proyector.estado; const b = e.limpieza.filtros.estado; return [a, b].includes('vencida') ? 'vencida' : [a, b].includes('esta_semana') ? 'esta_semana' : [a, b].includes('sin_dato') ? 'sin_dato' : 'al_dia'; };
     const limpVencidas = equipos.filter((e) => peor(e) === 'vencida');
@@ -77,17 +79,17 @@ async function resumenComplejos(ids, hoy = C.hoy()) {
       publicidades: { total: pubs.length, vencidas: vencidas.length, por_vencer: porVencer.length, vigentes: pubs.filter((p) => p.est.estado === 'vigente').length, exceden: exceden.length, max_seg: maxSeg },
       discos: { total: discos.length, ultimo: discos.length ? discos[0].fecha_ingreso : null, sin_completar: sinCompletar.length },
       servidores: { total: servs.length, poco_espacio: poco.length, autorizados: autorizados.length },
-      lamparas: { excedidas: excedidas.length, por_cambiar: porCambiar.length, en_rango: equipos.filter((e) => e.lampara.estado === 'en_rango').length, sin_dato: equipos.filter((e) => e.lampara.estado === 'sin_dato').length },
+      lamparas: { excedidas: excedidas.length, por_cambiar: porCambiar.length, en_rango: lamps.filter((e) => e.lampara.estado === 'en_rango').length, sin_dato: lamps.filter((e) => e.lampara.estado === 'sin_dato').length, total: lamps.length },
       limpieza: { al_dia: equipos.filter((e) => peor(e) === 'al_dia').length, esta_semana: equipos.filter((e) => peor(e) === 'esta_semana').length, vencidas: limpVencidas.length, sin_dato: equipos.filter((e) => peor(e) === 'sin_dato').length },
     };
 
     const avisos = [];
     if (vencidas.length) avisos.push({ nivel: 'rojo', vista: 'publicidades', filtro: 'vencidas', titulo: vencidas.length === 1 ? '1 publicidad vencida' : `${vencidas.length} publicidades vencidas`, detalle: `Sigue${vencidas.length === 1 ? '' : 'n'} en la playlist: ${lista(vencidas.slice(0, 3).map((p) => p.nombre))}${vencidas.length > 3 ? '…' : ''}.` });
     if (exceden.length) avisos.push({ nivel: 'rojo', vista: 'publicidades', filtro: 'exceden', titulo: exceden.length === 1 ? `1 publicidad excede los ${maxSeg} segundos` : `${exceden.length} publicidades exceden los ${maxSeg} segundos`, detalle: `${lista(exceden.slice(0, 3).map((p) => `${p.nombre} (${p.duracion_seg}")`))}${exceden.length > 3 ? '…' : ''}.` });
-    if (excedidas.length) avisos.push({ nivel: 'rojo', vista: 'lamparas', titulo: excedidas.length === 1 ? `Lámpara de ${excedidas[0].sala_nombre || 'un equipo'} excedida` : `${excedidas.length} lámparas excedidas`, detalle: excedidas.length === 1 ? `${excedidas[0].lampara.texto}. Pedir reemplazo.` : `${salasTxt(excedidas.map((e) => e.sala_numero))}. Pedir reemplazo.` });
+    if (excedidas.length) avisos.push({ nivel: 'rojo', vista: 'lamparas', titulo: excedidas.length === 1 ? `Lámpara de ${excedidas[0].sala_nombre || 'un equipo'} excedida` : `${excedidas.length} lámparas excedidas`, detalle: excedidas.length === 1 ? `${excedidas[0].lampara.texto}. Pedir reemplazo.` : `${salasTxt([...new Set(excedidas.map((e) => e.sala_numero))])}. Pedir reemplazo.` });
     if (limpVencidas.length) avisos.push({ nivel: 'rojo', vista: 'limpieza', titulo: limpVencidas.length === 1 ? '1 limpieza vencida' : `${limpVencidas.length} salas con limpieza vencida`, detalle: `${salasTxt(limpVencidas.map((e) => e.sala_numero)) || 'Equipos sin sala'}.` });
     if (porVencer.length) avisos.push({ nivel: 'ambar', vista: 'publicidades', filtro: 'por_vencer', titulo: porVencer.length === 1 ? '1 publicidad vence esta semana' : `${porVencer.length} publicidades vencen esta semana`, detalle: `${lista(porVencer.slice(0, 3).map((p) => p.nombre))}${porVencer.length > 3 ? '…' : ''}.` });
-    if (porCambiar.length) avisos.push({ nivel: 'ambar', vista: 'lamparas', titulo: porCambiar.length === 1 ? `Lámpara ${porCambiar[0].sala_nombre || ''} a ${U.fmtNumero(porCambiar[0].lampara.restantes)} h de su vida útil`.replace('  ', ' ') : `${porCambiar.length} lámparas por cambiar`, detalle: porCambiar.length === 1 ? 'Pedir reemplazo.' : `${salasTxt(porCambiar.map((e) => e.sala_numero))}. Pedir reemplazo.` });
+    if (porCambiar.length) avisos.push({ nivel: 'ambar', vista: 'lamparas', titulo: porCambiar.length === 1 ? `Lámpara ${porCambiar[0].sala_nombre || ''} a ${U.fmtNumero(porCambiar[0].lampara.restantes)} h de su vida útil`.replace('  ', ' ') : `${porCambiar.length} lámparas por cambiar`, detalle: porCambiar.length === 1 ? 'Pedir reemplazo.' : `${salasTxt([...new Set(porCambiar.map((e) => e.sala_numero))])}. Pedir reemplazo.` });
     if (autorizados.length) avisos.push({ nivel: 'azul', vista: 'servidores', titulo: autorizados.length === 1 ? 'Hay 1 contenido autorizado para borrar' : `Hay ${autorizados.length} contenidos autorizados para borrar`, detalle: `${lista([...new Set(salasAutorizadas)])}.` });
     if (sinCompletar.length) avisos.push({ nivel: 'azul', vista: 'discos', titulo: sinCompletar.length === 1 ? '1 disco sin completar' : `${sinCompletar.length} discos sin completar`, detalle: 'Falta marcar qué trailers se descargaron.' });
     out.set(sid, { resumen, avisos });
@@ -118,11 +120,13 @@ async function generarAvisos(ids, hoy = C.hoy()) {
   const equipos = await estadoEquipos(ids, hoy);
   for (const e of equipos) {
     const donde = e.sala_nombre || e.proyector_modelo || 'un equipo';
-    const l = e.lampara;
-    if (l.estado === 'cambiar_pronto' || l.estado === 'excedida') {
+    // Un aviso por lámpara (la clave de la Lámpara 1 no cambia, así no se repiten los avisos ya enviados).
+    for (const l of e.lamparas) {
+      if (l.estado !== 'cambiar_pronto' && l.estado !== 'excedida') continue;
+      const cual = e.lamparas.length > 1 ? `${donde}, Lámpara ${l.numero}` : donde;
       const ok = await C.notificar({
-        sucursalId: e.sucursal_id, rolesDestino: C.ROLES_AVISO.lampara, clave: `lamp:${e.id}:${l.cambio_id || 0}:${l.estado}`,
-        titulo: l.estado === 'excedida' ? `Lámpara excedida: ${donde}` : `Lámpara por cambiar: ${donde}`,
+        sucursalId: e.sucursal_id, rolesDestino: C.ROLES_AVISO.lampara, clave: `lamp:${e.id}:${l.numero > 1 ? `L${l.numero}:` : ''}${l.cambio_id || 0}:${l.estado}`,
+        titulo: l.estado === 'excedida' ? `Lámpara excedida: ${cual}` : `Lámpara por cambiar: ${cual}`,
         cuerpo: l.estado === 'excedida' ? `${l.texto} (vida útil ${U.fmtNumero(l.vida_util_h)} h). Pedir reemplazo.` : `Quedan ${U.fmtNumero(l.restantes)} h de vida útil. Pedir reemplazo.`,
         link: `/proyeccion.html?vista=lamparas&complejo=${e.sucursal_id}`,
       });

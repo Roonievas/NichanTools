@@ -41,6 +41,7 @@ echo "== Servidor de prueba en $BASE"
 start_server server1.log
 {
   echo "== API"; node v_api.js
+  echo "== API de Pedidos y de las 2 lámparas de los NEC"; node v_pedidos.js
 } 2>&1 | grep -v -E "ExperimentalWarning|--trace-warnings" | tee "$OUT/resultados.txt"
 
 # Segundo arranque sobre la base con datos: las migraciones no tienen que fallar.
@@ -52,9 +53,13 @@ else
   echo "PASA  segundo arranque sobre la base con datos, sin errores" | tee -a "$OUT/resultados.txt"
 fi
 if [ "${SOLO_API:-0}" != "1" ] && [ -f "$HERE/v_browser.js" ]; then
-  { echo "== Navegador"; node v_browser.js; } 2>&1 | grep -v -E "ExperimentalWarning|--trace-warnings" | tee -a "$OUT/resultados.txt"
+  { echo "== Navegador"; node v_browser.js; echo "== Navegador: Pedidos y lámparas"; node v_pedidos_browser.js; } 2>&1 | grep -v -E "ExperimentalWarning|--trace-warnings" | tee -a "$OUT/resultados.txt"
 fi
 stop_server
+
+# Migración de las 2 lámparas sobre una base que ya tenía proyectores (base propia).
+rm -f "$OUT"/mig.db*
+{ echo "== Migración de lámparas"; SQLITE_PATH="$OUT/mig.db" node v_migracion_lamparas.js; } 2>&1 | grep -E "^PASA|^FALLA|^==|RESULTADO|Error" | tee -a "$OUT/resultados.txt"
 
 echo
 echo "== Total"

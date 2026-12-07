@@ -211,6 +211,15 @@
     if (restantes <= u) return { estado: 'cambiar_pronto', restantes: restantes, texto: 'Quedan ' + fmtNumero(restantes) + ' h · cambiar pronto' };
     return { estado: 'en_rango', restantes: restantes, texto: 'Quedan ' + fmtNumero(restantes) + ' h' };
   }
+  // Los proyectores NEC llevan 2 lámparas; el resto, 1. Un administrador
+  // puede fijar la cantidad a mano (cantidad_lamparas) si aparece otro
+  // modelo con 2.
+  function esNec(modelo) { return /(^|[^a-z0-9])nec([^a-z]|$)/i.test(String(modelo == null ? '' : modelo)); }
+  function cantidadLamparas(equipo) {
+    const n = equipo && equipo.cantidad_lamparas != null && equipo.cantidad_lamparas !== '' ? Number(equipo.cantidad_lamparas) : null;
+    if (n === 1 || n === 2) return n;
+    return esNec(equipo && equipo.proyector_modelo) ? 2 : 1;
+  }
   const LAMPARA_LABEL = { sin_dato: 'Sin dato', en_rango: 'En rango', cambiar_pronto: 'Cambiar pronto', excedida: 'Excedida' };
 
   // Limpieza: sin_dato / al_dia / esta_semana (7 días o menos) / vencida.
@@ -245,7 +254,7 @@
     sinTildes, normBusqueda, palabrasBusqueda, normDcp, parseDcp, tituloSugerido, formatoLabel, TIPOS,
     parseDuracion, fmtDuracion, parseNumeroAR, fmtNumero,
     esFecha, diasEntre, sumarDias, sumarMeses, fechaCorta,
-    estadoPublicidad, avancePublicidad, estadoLampara, LAMPARA_LABEL,
+    estadoPublicidad, avancePublicidad, estadoLampara, LAMPARA_LABEL, esNec, cantidadLamparas,
     estadoLimpieza, LIMPIEZA_LABEL, frecuenciaLabel, espacioServidor,
   };
 }));

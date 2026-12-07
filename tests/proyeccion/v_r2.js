@@ -143,7 +143,7 @@ async function excel(u, query) {
   const fDisc = await datos(proy, `module=proy_discos&from=${dia(-1)}&to=${dia(0)}`); const fDisc2 = await datos(proy, `module=proy_discos&from=${dia(-5)}&to=${dia(0)}`);
   check('filtro por fechas (ingreso del disco)', fDisc.sheets[0].rows.length === 0 && fDisc2.sheets[0].rows.length === 1);
   const fLam = await datos(proy, `module=proy_lamparas&from=${HOY}&to=${HOY}`);
-  check('filtro por fechas en Lámparas: solo los controles de hoy; el estado actual se muestra siempre', fLam.sheets[1].rows.length >= 1 && fLam.sheets[1].rows.every((r) => r[3] === dia(0).split('-').reverse().join('/')) && fLam.sheets[0].rows.length === lam[0].rows.length, fLam.sheets[1].rows);
+  check('filtro por fechas en Lámparas: solo los controles de hoy; el estado actual se muestra siempre', fLam.sheets[1].rows.length >= 1 && fLam.sheets[1].rows.every((r) => r[4] === dia(0).split('-').reverse().join('/')) && fLam.sheets[0].rows.length === lam[0].rows.length, fLam.sheets[1].rows);
   const fPub = await datos(proyAG, `module=proy_publicidades&from=${dia(100)}&to=${dia(120)}`);
   check('filtro por fechas en Publicidades: vigencia que toca el período', fPub.sheets[1].rows.length === 0);
   const bq = await datos(proy, `module=proy_trailers&q=${encodeURIComponent('NOCHE-estrelláda')}`);

@@ -12,7 +12,7 @@ const INV = (() => {
   const { ic, h, chip } = PY;
   const S = { user: null, meta: null, sid: null, vista: 'inicio' };
   const vistas = {};
-  const VISTAS = ['inicio', 'planilla', 'stock', 'desperdicios', 'vencimientos', 'notas'];
+  const VISTAS = ['inicio', 'planilla', 'stock', 'desperdicios', 'pedidos', 'vencimientos', 'notas'];
   const A = '/api/inventario';
   const get = (r) => api(A + r);
   const send = (method, r, body) => api(A + r, { method, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -133,7 +133,7 @@ const INV = (() => {
     Importador.abrir({
       titulo: planilla ? `Importar a ${planilla.nombre}` : 'Importar productos', sub: `${c.name}. Excel exportado del otro sistema, o un CSV.`,
       conModo: !!planilla && planilla.tipo === 'persistente',
-      campos: [{ id: 'producto', label: 'Producto', obligatorio: true, alias: ['nombre', 'descripcion', 'articulo', 'insumo', 'item'] }, { id: 'cantidad', label: 'Cantidad', alias: ['stock', 'cant', 'existencia', 'unidades'] }, { id: 'categoria', label: 'Categoría', alias: ['rubro', 'familia', 'grupo', 'linea'] }, { id: 'codigo', label: 'Código', alias: ['cod', 'sku', 'codigoexterno', 'id'] }, { id: 'vencimiento', label: 'Vencimiento', alias: ['vence', 'fechavencimiento', 'venc', 'vto'] }],
+      campos: [{ id: 'producto', label: 'Producto', obligatorio: true, alias: ['nombre', 'descripcion', 'articulo', 'insumo', 'item'] }, { id: 'cantidad', label: 'Cantidad', alias: ['stock', 'cant', 'existencia', 'unidades'] }, { id: 'categoria', label: 'Categoría', alias: ['rubro', 'familia', 'grupo', 'linea'] }, { id: 'codigo', label: 'Código', alias: ['cod', 'sku', 'codigoexterno', 'id'] }, { id: 'proveedor', label: 'Proveedor', alias: ['prov', 'marca'] }, { id: 'unidad_compra', label: 'Se pide por', alias: ['unidadcompra', 'presentacion', 'bulto'] }, { id: 'factor_compra', label: 'Unidades por caja', alias: ['unidadesporcaja', 'uxb', 'porcaja', 'factor'] }, { id: 'factor_venta', label: 'Rinde para la venta', alias: ['rinde', 'factorventa'] }, { id: 'vencimiento', label: 'Vencimiento', alias: ['vence', 'fechavencimiento', 'venc', 'vto'] }],
       leer: async (data, nombre) => (await post('/importar/leer', { data, nombre })).filas,
       enviar: (filas, modo, confirmar) => post('/importar', { sucursal_id: c.id, planilla_id: planilla ? planilla.id : null, modo, filas, confirmar }),
       alTerminar: async () => { await recargarMeta(); if (alTerminar) alTerminar(); },
@@ -205,6 +205,26 @@ const INV = (() => {
     return [...g.entries()];
   }
   // Enter pasa al siguiente campo; flechas arriba y abajo recorren la planilla.
+  // Productos que vienen en caja: botón "cajas + sueltas" al lado de la
+  // cantidad. Calcula el total en unidades y lo escribe en el campo.
+  const cajasBtn = (i) => (i.caja ? `<button type="button" class="iv-cajas" data-cajas="${i.caja.n}" data-ucaja="${h(i.caja.u)}" data-prod="${h(i.nombre)}" title="Cargar como cajas + sueltas">${h(i.caja.u)} de ${num(i.caja.n)}</button>` : '');
+  document.addEventListener('click', (ev) => {
+    const b = ev.target.closest('.iv-cajas'); if (!b) return;
+    const inp = b.parentElement.querySelector('.iv-num'); if (!inp) return;
+    const n = Number(b.dataset.cajas); const u = b.dataset.ucaja; const actual = U.parseNumeroAR(inp.value) || 0;
+    const dlg = PY.dialogo({
+      titulo: 'Cajas + sueltas', sub: `${b.dataset.prod}: cada ${u} trae ${num(n)}.`,
+      cuerpo: `<div class="py-grid2"><div class="field"><label for="cjC">Cantidad de ${h(u)}s</label><input id="cjC" inputmode="numeric" autocomplete="off" value="${Math.floor(actual / n) || ''}" placeholder="0" /></div><div class="field"><label for="cjS">Sueltas</label><input id="cjS" inputmode="numeric" autocomplete="off" value="${actual % n || ''}" placeholder="0" /></div></div><p class="iv-cajas-total" id="cjT" aria-live="polite"></p>`,
+      acciones: '<button type="button" class="btn py-cta" data-ok>Usar ese total</button>',
+    });
+    const total = () => { const c = U.parseNumeroAR(dlg.el.querySelector('#cjC').value) || 0; const s = U.parseNumeroAR(dlg.el.querySelector('#cjS').value) || 0; return { c, s, t: Math.round((c * n + s) * 1000) / 1000 }; };
+    const pintarT = () => { const x = total(); dlg.el.querySelector('#cjT').innerHTML = `${num(x.c)} × ${num(n)} + ${num(x.s)} = <b>${num(x.t)}</b> unidades`; };
+    dlg.el.querySelectorAll('input').forEach((x) => x.addEventListener('input', pintarT)); pintarT();
+    const usar = () => { const x = total(); if (x.c < 0 || x.s < 0) { dlg.error('Las cantidades no pueden ser negativas.'); return; } inp.value = String(x.t).replace('.', ','); inp.dispatchEvent(new Event('input', { bubbles: true })); dlg.cerrar(); inp.focus(); };
+    dlg.el.querySelector('[data-ok]').addEventListener('click', usar);
+    dlg.el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); usar(); } });
+  });
+
   function teclado(cont, sel) {
     cont.addEventListener('keydown', (e) => {
       if (!e.target.matches(sel)) return;
@@ -254,7 +274,7 @@ const INV = (() => {
         : `<p class="iv-readonly">${ic('calendar')}<span>Planilla del ${fecha(d.fecha)}, solo lectura.${d.conteo ? ` La guardó ${h(d.conteo.guardado_por || '—')} (${cuando(d.conteo.guardado_en)}).` : ' Ese día no se guardó el conteo.'}</span></p>`}
       <div class="iv-cols">${grupos(d.items).map(([cat, items]) => `<section class="py-card iv-cat ${cls(cat)}"><header><h2>${h(cat)}</h2><span data-cuenta></span></header>${items.map((i) => `
         <div class="iv-row" data-n="${h(U.normBusqueda(i.nombre))}" data-pid="${i.producto_id}"><label for="pc${i.producto_id}"><b>${h(i.nombre)}</b><small>${pista && i.anterior !== null ? `${pista}: ${num(i.anterior)} ${h(i.unidad)}` : `Sin conteo anterior`}</small></label>
-        <span class="iv-ctrl">${editable ? '<button type="button" class="iv-step" data-paso="-1" aria-label="Restar uno" tabindex="-1">−</button>' : ''}<input class="iv-num" id="pc${i.producto_id}" inputmode="decimal" autocomplete="off" placeholder="0" value="${h(String(valor(i)))}" ${editable ? '' : 'readonly'} aria-label="Cantidad de ${h(i.nombre)}" />${editable ? '<button type="button" class="iv-step mas" data-paso="1" aria-label="Sumar uno" tabindex="-1">+</button>' : ''}</span></div>`).join('')}</section>`).join('')}</div>
+        ${editable ? cajasBtn(i) : ''}<span class="iv-ctrl">${editable ? '<button type="button" class="iv-step" data-paso="-1" aria-label="Restar uno" tabindex="-1">−</button>' : ''}<input class="iv-num" id="pc${i.producto_id}" inputmode="decimal" autocomplete="off" placeholder="0" value="${h(String(valor(i)))}" ${editable ? '' : 'readonly'} aria-label="Cantidad de ${h(i.nombre)}" />${editable ? '<button type="button" class="iv-step mas" data-paso="1" aria-label="Sumar uno" tabindex="-1">+</button>' : ''}</span></div>`).join('')}</section>`).join('')}</div>
       ${editable ? `<div class="iv-bar"><div class="iv-bar-prog"><b id="plProg"></b>${'<div class="py-bar"><i id="plProgBar" style="width:0%"></i></div>'}</div><p>Al guardar, el conteo queda archivado como ${fecha(d.fecha)} y mañana la planilla arranca en 0.</p><button type="button" class="btn py-cta" id="plGuardar">${d.conteo ? 'Guardar corrección' : 'Guardar conteo de hoy'}</button></div>` : ''}`;
     const filas = [...cont.querySelectorAll('.iv-row')];
     const progreso = () => {
@@ -294,7 +314,7 @@ const INV = (() => {
     const recargar = () => persistente(cont, c, meta);
     let borrador = null; try { borrador = JSON.parse(localStorage.getItem(CLAVE(meta.id, 'edit')) || 'null'); } catch { borrador = null; }
     if (borrador && Object.keys(borrador).length) { st.edit = true; for (const [k, v] of Object.entries(borrador)) st.valores.set(Number(k), v); }
-    const TIPO = { edicion: (x) => (x.despues > x.antes ? `sumó ${num(x.despues - x.antes)}` : `sacó ${num(x.antes - x.despues)}`), alta: () => 'agregó', baja: () => 'quitó', importacion: () => 'importó desde Excel', deshacer: () => 'deshizo el cambio de', correccion: () => 'corrigió' };
+    const TIPO = { edicion: (x) => (x.despues > x.antes ? `sumó ${num(x.despues - x.antes)}` : `sacó ${num(x.antes - x.despues)}`), alta: () => 'agregó', baja: () => 'quitó', importacion: () => 'importó desde Excel', deshacer: () => 'deshizo el cambio de', correccion: () => 'corrigió', recepcion: (x) => (x.despues >= (x.antes || 0) ? `recibió ${num(x.despues - (x.antes || 0))} de` : `corrigió la recepción (${num(x.despues - x.antes)}) de`) };
     const propioDeHoy = d.cambios[0] && d.cambios[0].tipo === 'edicion' && d.cambios[0].por === S.user.name && d.cambios[0].fecha === d.hoy;
 
     function pintar() {
@@ -312,7 +332,7 @@ const INV = (() => {
           ${st.edit ? `<p class="iv-edit-note">${ic('edit')}<span>Modo edición: cambiá solo lo que se sacó o entró. Cada cambio queda registrado; podés anotar el motivo.</span></p>` : `<p class="note" style="margin:-4px 0 14px">${d.ultima_edicion ? `Última edición: ${cuando(d.ultima_edicion.created_at)}${d.ultima_edicion.por ? ` por ${h(d.ultima_edicion.por)}` : ''} · ` : ''}Lo guardado aparece igual mañana.</p>`}
           <div class="iv-pers"><div class="py-card py-tablewrap"><table class="py-table cards"><thead><tr><th>Producto</th><th>Categoría</th><th class="r">Cantidad</th>${st.edit ? '<th>Cambio</th>' : ''}</tr></thead><tbody>${d.items.map((i) => `
             <tr data-n="${h(U.normBusqueda(i.nombre))}" data-pid="${i.producto_id}" data-base="${i.cantidad}"><td><b>${h(i.nombre)}</b></td><td class="inl" data-l="Categoría"><span class="iv-catchip ${cls(i.categoria)}">${h(i.categoria)}</span></td>
-            <td class="r n" data-l="Cantidad">${st.edit ? `<input class="iv-num" inputmode="decimal" autocomplete="off" value="${h(String(st.valores.has(i.producto_id) ? st.valores.get(i.producto_id) : num(i.cantidad)))}" aria-label="Cantidad de ${h(i.nombre)}" />` : `<span class="iv-total">${num(i.cantidad)}</span> <small style="color:var(--muted)">${h(i.unidad)}</small>`}</td>
+            <td class="r n" data-l="Cantidad">${st.edit ? `${cajasBtn(i)}<input class="iv-num" inputmode="decimal" autocomplete="off" value="${h(String(st.valores.has(i.producto_id) ? st.valores.get(i.producto_id) : num(i.cantidad)))}" aria-label="Cantidad de ${h(i.nombre)}" />` : `<span class="iv-total">${num(i.cantidad)}</span> <small style="color:var(--muted)">${h(i.unidad)}</small>`}</td>
             ${st.edit ? '<td data-cambio>—</td>' : ''}</tr>`).join('')}</tbody></table></div>
           <aside class="py-card iv-hist"><h2>Historial de cambios</h2>${d.cambios.length ? `<ol>${d.cambios.slice(0, 14).map((x) => `<li><span class="iv-ava" style="background:${multiselectColor(String(x.por || '?'))}">${h(String(x.por || '?').trim().charAt(0).toUpperCase())}</span><span><b>${h((x.por || 'Alguien').split(' ')[0])}</b> ${h((TIPO[x.tipo] || (() => x.tipo))(x))} ${h(x.producto || '')}<small>${h(cuando(x.created_at))}${(x.tipo === 'edicion' || x.tipo === 'importacion') && x.despues != null ? ` · ${x.antes != null ? num(x.antes) : 'nuevo'} → ${num(x.despues)}` : ''}${x.motivo && !/^(Producto agregado|Importación)/.test(x.motivo) ? ` · "${h(x.motivo)}"` : ''}</small></span></li>`).join('')}</ol>` : '<p class="note">Todavía no hay cambios registrados.</p>'}
             ${!st.edit && propioDeHoy ? `<button type="button" class="btn secondary small" id="plDeshacer" style="margin-top:14px">${ic('swap')}Deshacer mi último cambio</button>` : ''}

@@ -19,7 +19,8 @@
 // ---------------------------------------------------------------------
 const db = require('./db');
 const roles = require('./roles');
-const { ddl } = require('./schema_ronda22');
+const { ddl, addColumnIfMissing } = require('./schema_ronda22');
+const U = require('../public/js/proyeccion-util');
 
 async function migrationApplied(name) {
   return !!(await db.get('SELECT 1 FROM schema_migrations WHERE name = ?', [name]));
@@ -145,6 +146,7 @@ async function createTables(isPg) {
       parlantes_cantidad TEXT,
       lampara_tipo TEXT,
       lampara_vida_util_h ${num},
+      cantidad_lamparas INTEGER,
       activo INTEGER NOT NULL DEFAULT 1,
       created_by ${userRef},
       created_at ${ts} DEFAULT ${now},
@@ -311,6 +313,7 @@ async function createTables(isPg) {
       potencia TEXT,
       vida_util_h ${num},
       horas_iniciales ${num} NOT NULL DEFAULT 0,
+      lampara_numero INTEGER NOT NULL DEFAULT 1,
       created_by ${userRef},
       created_at ${ts} DEFAULT ${now}
     );
@@ -323,12 +326,13 @@ async function createTables(isPg) {
       fecha TEXT NOT NULL,
       horas ${num} NOT NULL,
       cambio_id INTEGER REFERENCES proy_lampara_cambios(id) ON DELETE SET NULL,
+      lampara_numero INTEGER NOT NULL DEFAULT 1,
       created_by ${userRef},
       created_at ${ts} DEFAULT ${now},
       updated_by ${userRef},
       updated_at ${ts}
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS proy_lampara_controles_uidx ON proy_lampara_controles(equipo_id, fecha);
+    -- El índice único de controles (equipo, lámpara, fecha) se crea en migrateLamparas.
     CREATE INDEX IF NOT EXISTS proy_lampara_controles_suc_idx ON proy_lampara_controles(sucursal_id, fecha);
 
     CREATE TABLE IF NOT EXISTS proy_limpiezas (
@@ -447,9 +451,66 @@ async function seedComplejosYSalas() {
   }
 }
 
+// ---------------------------------------------------------------------
+// Dos lámparas en los proyectores NEC.
+//  - proy_lamparas: una fila por lámpara de cada proyector (1 o 2), con su
+//    vida útil, sus horas actuales y la fecha de instalación.
+//  - Controles y cambios pasan a llevar el número de lámpara (1 por defecto:
+//    todo lo cargado hasta hoy es de la Lámpara 1).
+//  - El índice único de controles era (equipo, fecha): con dos lámparas
+//    tiene que ser (equipo, lámpara, fecha). Se reemplaza el índice; no se
+//    toca ninguna fila.
+//  - Una sola vez: crea la Lámpara 1 de cada proyector con sus datos de hoy
+//    y la Lámpara 2, vacía, en los NEC.
+// ---------------------------------------------------------------------
+async function migrateLamparas(isPg) {
+  const { idType, ts, now } = ddl(isPg);
+  const num = isPg ? 'DOUBLE PRECISION' : 'REAL';
+  await addColumnIfMissing('proy_equipos', 'cantidad_lamparas', 'INTEGER', isPg);
+  await addColumnIfMissing('proy_lampara_cambios', 'lampara_numero', 'INTEGER NOT NULL DEFAULT 1', isPg);
+  await addColumnIfMissing('proy_lampara_controles', 'lampara_numero', 'INTEGER NOT NULL DEFAULT 1', isPg);
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS proy_lamparas (
+      id ${idType},
+      proyector_id INTEGER NOT NULL REFERENCES proy_equipos(id) ON DELETE CASCADE,
+      sucursal_id INTEGER NOT NULL REFERENCES sucursales(id),
+      numero INTEGER NOT NULL CHECK (numero IN (1, 2)),
+      potencia TEXT,
+      vida_util_horas ${num},
+      horas_actuales ${num},
+      fecha_instalacion TEXT,
+      created_at ${ts} DEFAULT ${now},
+      updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      updated_at ${ts}
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS proy_lamparas_uidx ON proy_lamparas(proyector_id, numero);
+    DROP INDEX IF EXISTS proy_lampara_controles_uidx;
+    CREATE UNIQUE INDEX IF NOT EXISTS proy_lampara_controles_lamp_uidx ON proy_lampara_controles(equipo_id, lampara_numero, fecha);
+    CREATE INDEX IF NOT EXISTS proy_lampara_cambios_lamp_idx ON proy_lampara_cambios(equipo_id, lampara_numero, fecha);
+  `);
+  const MIGRATION = 'proy_lamparas_v1';
+  if (await migrationApplied(MIGRATION)) return;
+  const equipos = await db.all('SELECT * FROM proy_equipos ORDER BY id');
+  for (const e of equipos) {
+    const cambio = await db.get('SELECT id, fecha, horas_iniciales FROM proy_lampara_cambios WHERE equipo_id = ? AND lampara_numero = 1 ORDER BY fecha DESC, id DESC LIMIT 1', [e.id]);
+    const control = cambio
+      ? await db.get('SELECT horas FROM proy_lampara_controles WHERE equipo_id = ? AND lampara_numero = 1 AND cambio_id = ? ORDER BY fecha DESC, id DESC LIMIT 1', [e.id, cambio.id])
+      : await db.get('SELECT horas FROM proy_lampara_controles WHERE equipo_id = ? AND lampara_numero = 1 AND cambio_id IS NULL ORDER BY fecha DESC, id DESC LIMIT 1', [e.id]);
+    const horas = control ? Number(control.horas) : (cambio ? Number(cambio.horas_iniciales) : null);
+    for (let n = 1; n <= U.cantidadLamparas(e); n += 1) {
+      if (await db.get('SELECT 1 FROM proy_lamparas WHERE proyector_id = ? AND numero = ?', [e.id, n])) continue;
+      // La Lámpara 2 queda vacía, para completar: no se le inventa ningún dato.
+      await db.run('INSERT INTO proy_lamparas (proyector_id, sucursal_id, numero, potencia, vida_util_horas, horas_actuales, fecha_instalacion) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        n === 1 ? [e.id, e.sucursal_id, 1, e.lampara_tipo, e.lampara_vida_util_h, horas, cambio ? cambio.fecha : null] : [e.id, e.sucursal_id, 2, null, null, null, null]);
+    }
+  }
+  await markMigrationApplied(MIGRATION);
+}
+
 async function run(isPg) {
   await migrateRoleProyeccionista(isPg);
   await createTables(isPg);
+  await migrateLamparas(isPg);
   await seedComplejosYSalas();
 }
 

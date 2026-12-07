@@ -68,7 +68,9 @@
       <div class="py-grid2">${txt('procesador', 'Procesador')}${txt('potencias', 'Potencias (modelo)')}</div>
       <div class="py-grid3">${txt('potencias_watts', 'Watts de potencias')}${txt('parlantes', 'Parlantes')}${txt('parlantes_cantidad', 'Cantidad')}</div>
       <h4 class="py-formsec">Lámpara y pantalla</h4>
-      <div class="py-grid3">${txt('lampara_tipo', 'Tipo o potencia', 'placeholder="6000 W"')}${txt('lampara_vida_util_h', 'Vida útil (h)', 'inputmode="decimal" placeholder="2.000"')}${txt('pantalla_m', 'Pantalla (m)', 'inputmode="decimal" placeholder="13,9"')}</div>`;
+      <div class="py-grid3">${txt('lampara_tipo', 'Tipo o potencia', 'placeholder="6000 W"')}${txt('lampara_vida_util_h', 'Vida útil (h)', 'inputmode="decimal" placeholder="2.000"')}${txt('pantalla_m', 'Pantalla (m)', 'inputmode="decimal" placeholder="13,9"')}</div>
+      <p class="hint" style="margin-top:-4px">Los proyectores NEC llevan 2 lámparas: estos datos son los de la Lámpara 1. La Lámpara 2 se completa en Horas de lámparas.</p>
+      ${PY.S.user && PY.S.user.role === 'admin_general' ? `<div class="field"><label for="eq_cantidad_lamparas">Cantidad de lámparas</label><select id="eq_cantidad_lamparas" data-k="cantidad_lamparas">${[['', 'Automática: 2 si es NEC, 1 en el resto'], ['1', '1 lámpara'], ['2', '2 lámparas']].map(([val, lbl]) => `<option value="${val}" ${String(e && e.cantidad_lamparas != null ? e.cantidad_lamparas : '') === val ? 'selected' : ''}>${lbl}</option>`).join('')}</select><span class="hint">Cambiala solo si aparece otro modelo con 2 lámparas.</span></div>` : ''}`;
   }
   function leerForm(el) {
     const out = {};
@@ -136,12 +138,12 @@
         <div class="py-hero">
           <div class="py-hero-main"><p class="py-crumb caps">${h(est.sala_nombre || 'Sin sala')} · ${h(c.name)}</p><h2>${h(e.proyector_modelo || 'Sin modelo')}</h2><p>${h(sub || 'Faltan cargar los datos de pantalla y sonido')}</p></div>
           <div class="py-hero-stats">
-            <div class="py-stat"><span>Lámpara</span><b>${est.lampara.usadas != null ? `${num(est.lampara.usadas)} h` : '—'}</b></div>
+            ${est.lamparas.map((l) => `<div class="py-stat"><span>${h(l.nombre)}</span><b>${l.usadas != null ? `${num(l.usadas)} h` : '—'}</b></div>`).join('')}
             <div class="py-stat"><span>Última limpieza</span><b>${ultLimp ? fecha(ultLimp) : '—'}</b></div>
             ${p.editar ? `<div class="py-hero-acts"><button type="button" class="btn" id="eqEditar">${ic('edit')}Editar</button><button type="button" class="btn" id="eqMover">${ic('swap')}Mover de sala</button></div>` : ''}
           </div>
         </div>
-        <div class="py-chips" style="margin-top:12px">${lampChip(est.lampara.estado)}<span class="py-chip plain neutral">${ic('bulb')}${h(est.lampara.estado === 'sin_dato' ? `Lámpara: ${est.lampara.texto}` : est.lampara.texto)}</span>${chip(LIMP_CHIP[est.limpieza.proyector.estado][0], `Proyector: ${U.LIMPIEZA_LABEL[est.limpieza.proyector.estado].toLowerCase()}`, LIMP_CHIP[est.limpieza.proyector.estado][1])}${chip(LIMP_CHIP[est.limpieza.filtros.estado][0], `Filtros: ${U.LIMPIEZA_LABEL[est.limpieza.filtros.estado].toLowerCase()}`, LIMP_CHIP[est.limpieza.filtros.estado][1])}</div>
+        <div class="py-chips" style="margin-top:12px">${est.lamparas.map((l) => `${est.lamparas.length > 1 ? chip(LAMP_CHIP[l.estado][0], `${l.nombre}: ${U.LAMPARA_LABEL[l.estado].toLowerCase()}`, LAMP_CHIP[l.estado][1]) : lampChip(l.estado)}<span class="py-chip plain neutral">${ic('bulb')}${h(l.estado === 'sin_dato' || est.lamparas.length > 1 ? `${l.nombre}: ${l.texto}` : l.texto)}</span>`).join('')}${chip(LIMP_CHIP[est.limpieza.proyector.estado][0], `Proyector: ${U.LIMPIEZA_LABEL[est.limpieza.proyector.estado].toLowerCase()}`, LIMP_CHIP[est.limpieza.proyector.estado][1])}${chip(LIMP_CHIP[est.limpieza.filtros.estado][0], `Filtros: ${U.LIMPIEZA_LABEL[est.limpieza.filtros.estado].toLowerCase()}`, LIMP_CHIP[est.limpieza.filtros.estado][1])}</div>
         <div class="py-cards2">${GRUPOS.map(([titulo, campos]) => `<section class="py-card pad"><h3>${h(titulo)}</h3><dl class="py-dl">${campos.map(([k, l]) => {
           const val = valorCampo(e, k);
           return `<dt>${h(l)}</dt><dd>${val !== null ? h(val) : (p.editar ? `<button type="button" class="py-falta" data-falta="${k}">— falta cargar</button>` : '<span class="py-falta" style="cursor:default;border:0">— falta cargar</span>')}</dd>`;
@@ -291,10 +293,26 @@
         return;
       }
       cont.innerHTML = `<div class="py-lamps">${d.equipos.map((e) => {
+        // Proyector con 2 lámparas (NEC): una tarjeta con dos barras, cada una con su estado.
+        if (e.lamparas.length > 1) {
+          return `<article class="py-card py-lamp py-lamp2 ${e.lampara.estado}">
+            <div class="py-lamp-top"><h2>${h(e.sala_nombre || e.proyector_modelo || 'Sin sala')}</h2><span class="py-chip plain neutral">${ic('bulb')}2 lámparas</span></div>
+            ${e.lamparas.map((l) => {
+              const pct = l.vida_util_h && l.usadas != null ? (l.usadas / l.vida_util_h) * 100 : 0;
+              const tipo = l.estado === 'excedida' ? 'bad' : l.estado === 'cambiar_pronto' ? 'warn' : l.estado === 'sin_dato' ? 'gris' : '';
+              const falta = l.vida_util_h == null;
+              return `<button type="button" class="py-lamprow ${l.estado}" data-eq="${e.id}" data-n="${l.numero}" aria-expanded="${abierto === `${e.id}:${l.numero}`}" ${falta && p.editar ? 'data-completar' : ''}>
+                <span class="py-lamprow-top"><b>${h(l.nombre)}</b><span class="n">${l.usadas != null ? num(l.usadas) : '—'} / ${l.vida_util_h != null ? num(l.vida_util_h) : '¿?'} h</span></span>
+                ${PY.barra(pct, tipo)}
+                <span class="py-lamprow-bot">${lampChip(l.estado)}<span>${falta ? (p.editar ? 'Tocá para completar sus datos' : 'Falta cargar la vida útil') : h(l.estado === 'sin_dato' ? 'Falta cargar el control' : l.estado === 'excedida' ? `Pasada ${num(-l.restantes)} h` : `Quedan ${num(l.restantes)} h`)}</span></span>
+              </button>`;
+            }).join('')}
+          </article>`;
+        }
         const l = e.lampara; const pct = l.vida_util_h && l.usadas != null ? (l.usadas / l.vida_util_h) * 100 : 0;
         const tipo = l.estado === 'excedida' ? 'bad' : l.estado === 'cambiar_pronto' ? 'warn' : l.estado === 'sin_dato' ? 'gris' : '';
         const grande = l.estado === 'sin_dato' ? `<b>—</b><span>${h(l.texto)}</span>` : l.estado === 'excedida' ? `<span>Pasada</span><b>${num(-l.restantes)} h</b>` : `<b>${num(l.restantes)} h</b><span>restantes</span>`;
-        return `<button type="button" class="py-card py-lamp ${l.estado}" data-eq="${e.id}" aria-expanded="${abierto === e.id}">
+        return `<button type="button" class="py-card py-lamp ${l.estado}" data-eq="${e.id}" data-n="1" aria-expanded="${abierto === `${e.id}:1`}">
           <div class="py-lamp-top"><h2>${h(e.sala_nombre || e.proyector_modelo || 'Sin sala')}</h2>${lampChip(l.estado)}</div>
           <div class="py-big">${grande}</div>
           ${PY.barra(pct, tipo)}
@@ -302,9 +320,10 @@
           <div class="py-two"><span>${l.potencia ? `Lámpara ${h(l.potencia)}` : 'Lámpara sin dato'}</span><span>${l.uso_mes != null ? `+${num(l.uso_mes)} h en el mes` : (l.ultimo_control ? `Último control ${fecha(l.ultimo_control.fecha)}` : 'Sin control')}</span></div>
         </button>`;
       }).join('')}
-        <aside class="py-howto"><h2>Cómo se calcula</h2><p>El proyeccionista carga solo las horas que marca el proyector. La app resta contra la vida útil de esa lámpara y avisa cuando quedan ${num(d.config.umbral_lampara_h)} h o menos. Al cambiar la lámpara, el contador vuelve a empezar y el cambio queda en el historial.</p>${p.config ? `<button type="button" class="btn secondary" id="lpCfg" style="margin-top:14px">${ic('gear')}Cambiar el aviso</button>` : ''}${p.editar ? `<button type="button" class="btn secondary" id="lpImp" style="margin-top:8px">${ic('upload')}Importar historial</button>` : ''}</aside>
+        <aside class="py-howto"><h2>Cómo se calcula</h2><p>El proyeccionista carga solo las horas que marca el proyector. La app resta contra la vida útil de esa lámpara y avisa cuando quedan ${num(d.config.umbral_lampara_h)} h o menos. Al cambiar la lámpara, el contador vuelve a empezar y el cambio queda en el historial.</p>${d.equipos.some((e) => e.lamparas.length > 1) ? '<p>Los proyectores NEC tienen 2 lámparas: cada una lleva su vida útil, sus horas y sus avisos.</p>' : ''}${p.config ? `<button type="button" class="btn secondary" id="lpCfg" style="margin-top:14px">${ic('gear')}Cambiar el aviso</button>` : ''}${p.editar ? `<button type="button" class="btn secondary" id="lpImp" style="margin-top:8px">${ic('upload')}Importar historial</button>` : ''}</aside>
       </div><div id="lpChart"></div>`;
-      cont.querySelectorAll('.py-lamp').forEach((b) => b.addEventListener('click', () => abrir(Number(b.dataset.eq))));
+      if (abierto && !lampDe(abierto)) abierto = null;
+      cont.querySelectorAll('[data-eq][data-n]').forEach((b) => b.addEventListener('click', () => (b.hasAttribute('data-completar') ? completar(Number(b.dataset.eq), Number(b.dataset.n)) : abrir(`${b.dataset.eq}:${b.dataset.n}`))));
       const bc = document.getElementById('lpControl'); if (bc) bc.addEventListener('click', control);
       const bk = document.getElementById('lpCambio'); if (bk) bk.addEventListener('click', () => cambio(abierto));
       const bg = cont.querySelector('#lpCfg'); if (bg) bg.addEventListener('click', () => configurar(recargar));
@@ -319,17 +338,34 @@
       if (abierto) abrir(abierto, true);
     }
     async function recargar() { d = await PY.get(`/lamparas?sucursal_id=${c.id}`); pintar(); }
+    // "equipo:numero" -> { e, l }
+    function lampDe(clave) { const [eq, n] = String(clave).split(':').map(Number); const e = d.equipos.find((x) => x.id === eq); const l = e ? e.lamparas.find((x) => x.numero === n) : null; return l ? { e, l } : null; }
+    // Una fila por lámpara, en el orden de las salas.
+    const todas = () => d.equipos.flatMap((e) => e.lamparas.map((l) => ({ e, l, donde: `${e.sala_nombre || e.proyector_modelo || 'Sin sala'}${e.lamparas.length > 1 ? ` · ${l.nombre}` : ''}` })));
+
+    // Completar los datos de una lámpara que arranca vacía (la 2 de un NEC).
+    function completar(eqId, n) {
+      const { e, l } = lampDe(`${eqId}:${n}`);
+      const dlg = PY.dialogo({
+        titulo: `${l.nombre} · ${e.sala_nombre || e.proyector_modelo || ''}`, sub: 'Cargá la potencia y la vida útil de esta lámpara. Las horas se cargan después, con el control.',
+        cuerpo: `<div class="py-grid2"><div class="field"><label for="lxPot">Potencia</label><input id="lxPot" placeholder="4200 W" value="${h(l.potencia || '')}" /></div><div class="field"><label for="lxVida">Vida útil (h)</label><input id="lxVida" inputmode="numeric" placeholder="3.000" value="${l.vida_util_h != null ? num(l.vida_util_h) : ''}" /></div></div>`,
+        acciones: '<button type="button" class="btn py-cta" data-ok>Guardar</button>',
+      });
+      dlg.el.querySelector('[data-ok]').addEventListener('click', (ev) => PY.ocupado(ev.currentTarget, async () => {
+        try { await PY.put(`/lamparas/${e.id}/${n}`, { potencia: dlg.el.querySelector('#lxPot').value, vida_util_h: dlg.el.querySelector('#lxVida').value }); dlg.cerrar(); showToast(`${l.nombre} guardada`, 'success'); await recargar(); } catch (err) { dlg.error(err.message); }
+      }));
+    }
 
     async function abrir(id, mantener) {
       const box = cont.querySelector('#lpChart');
-      if (abierto === id && !mantener) { abierto = null; box.innerHTML = ''; cont.querySelectorAll('.py-lamp').forEach((b) => b.setAttribute('aria-expanded', 'false')); return; }
+      if (abierto === id && !mantener) { abierto = null; box.innerHTML = ''; cont.querySelectorAll('[data-eq][data-n]').forEach((b) => b.setAttribute('aria-expanded', 'false')); return; }
       abierto = id;
-      cont.querySelectorAll('.py-lamp').forEach((b) => b.setAttribute('aria-expanded', String(Number(b.dataset.eq) === id)));
-      const e = d.equipos.find((x) => x.id === id);
-      box.innerHTML = `<section class="py-card py-chartcard"><header><div><h2>Evolución de las horas · ${h(e.sala_nombre || e.proyector_modelo)}</h2><p>Horas que marcó el proyector en cada control.</p></div><button type="button" class="btn secondary small" id="lpTabla">${ic('list')}Ver como tabla</button></header><div class="py-chart"><div class="py-skel" style="height:240px"></div></div><div class="py-chart-table" hidden></div></section>`;
-      const hd = await PY.get(`/lamparas/${id}/historial`);
+      cont.querySelectorAll('[data-eq][data-n]').forEach((b) => b.setAttribute('aria-expanded', String(`${b.dataset.eq}:${b.dataset.n}` === id)));
+      const { e, l } = lampDe(id);
+      box.innerHTML = `<section class="py-card py-chartcard"><header><div><h2>Evolución de las horas · ${h(e.sala_nombre || e.proyector_modelo)}${e.lamparas.length > 1 ? ` · ${h(l.nombre)}` : ''}</h2><p>Horas que marcó el proyector en cada control.</p></div><button type="button" class="btn secondary small" id="lpTabla">${ic('list')}Ver como tabla</button></header><div class="py-chart"><div class="py-skel" style="height:240px"></div></div><div class="py-chart-table" hidden></div></section>`;
+      const hd = await PY.get(`/lamparas/${e.id}/historial?lampara=${l.numero}`);
       if (abierto !== id) return;
-      graficoLampara(box.querySelector('.py-chart'), hd, e);
+      graficoLampara(box.querySelector('.py-chart'), hd, { ...e, lampara: l });
       const tabla = box.querySelector('.py-chart-table');
       tabla.innerHTML = `<table class="py-table"><thead><tr><th>Fecha</th><th>Horas</th><th>Cargó</th></tr></thead><tbody>${[...hd.controles].reverse().map((x) => `<tr><td>${h(U.fechaCorta(x.fecha))}</td><td class="num">${num(x.horas)}</td><td>${h(x.por || '—')}</td></tr>`).join('') || '<tr><td colspan="3">Sin controles.</td></tr>'}</tbody></table>`;
       box.querySelector('#lpTabla').addEventListener('click', (ev) => { tabla.hidden = !tabla.hidden; ev.currentTarget.lastChild.textContent = tabla.hidden ? 'Ver como tabla' : 'Ocultar la tabla'; });
@@ -339,20 +375,20 @@
     // Carga rápida: una fila por sala, pensada para el celular.
     function control() {
       const dlg = PY.dialogo({
-        titulo: 'Control de lámparas', sub: `${c.name}. Cargá las horas que marca cada proyector.`,
+        titulo: 'Control de lámparas', sub: `${c.name}. Cargá las horas que marca cada proyector${d.equipos.some((e) => e.lamparas.length > 1) ? ' (en los NEC, las de cada lámpara)' : ''}.`,
         cuerpo: `<div class="field"><label for="lcFecha">Fecha del control</label><input type="date" id="lcFecha" value="${PY.hoy()}" max="${PY.hoy()}" /></div>
-          <div class="py-quick">${d.equipos.map((e) => {
-            const l = e.lampara;
-            return `<div class="py-qrow ${l.estado}" data-eq="${e.id}"><label for="lc${e.id}"><b>${h(e.sala_nombre || e.proyector_modelo || 'Sin sala')}</b><small data-est>${l.ultimo_control ? `Último: ${num(l.ultimo_control.horas)} h (${fecha(l.ultimo_control.fecha)})` : 'Sin control anterior'}</small></label>
+          <div class="py-quick">${todas().map(({ e: eq0, l, donde }) => {
+            const e = { id: `${eq0.id}_${l.numero}` };
+            return `<div class="py-qrow ${l.estado}" data-eq="${eq0.id}" data-n="${l.numero}"><label for="lc${e.id}"><b>${h(donde)}</b><small data-est>${l.ultimo_control ? `Último: ${num(l.ultimo_control.horas)} h (${fecha(l.ultimo_control.fecha)})` : 'Sin control anterior'}</small></label>
               <input id="lc${e.id}" inputmode="numeric" autocomplete="off" placeholder="${l.ultimo_control ? `último: ${num(l.ultimo_control.horas)}` : 'horas'}" aria-describedby="lce${e.id}" /></div><p class="py-qerr" id="lce${e.id}" hidden></p>`;
           }).join('')}</div>`,
-        acciones: `<span class="spacer"></span><span id="lcCuenta" style="align-self:center;color:var(--muted);font-size:var(--fs-sm)">0 de ${d.equipos.length} cargadas</span><button type="button" class="btn py-cta" data-ok>Guardar control</button>`,
+        acciones: `<span class="spacer"></span><span id="lcCuenta" style="align-self:center;color:var(--muted);font-size:var(--fs-sm)">0 de ${todas().length} cargadas</span><button type="button" class="btn py-cta" data-ok>Guardar control</button>`,
       });
       const filas = [...dlg.el.querySelectorAll('.py-qrow')];
       const refrescar = () => {
         let n = 0;
         for (const f of filas) {
-          const e = d.equipos.find((x) => x.id === Number(f.dataset.eq)); const inp = f.querySelector('input'); const est = f.querySelector('[data-est]');
+          const e = { lampara: lampDe(`${f.dataset.eq}:${f.dataset.n}`).l }; const inp = f.querySelector('input'); const est = f.querySelector('[data-est]');
           const v = U.parseNumeroAR(inp.value);
           inp.classList.toggle('lleno', inp.value.trim() !== '');
           f.className = `py-qrow ${e.lampara.estado}`; est.className = '';
@@ -360,18 +396,18 @@
           n += 1;
           if (v === null) { est.textContent = 'Escribí solo el número de horas'; est.className = 'excedida'; continue; }
           const s = U.estadoLampara(e.lampara.vida_util_h, v, d.config.umbral_lampara_h);
-          f.className = `py-qrow ${s.estado}`; est.className = s.estado; est.textContent = s.estado === 'sin_dato' ? 'Falta cargar la vida útil del equipo' : s.texto;
+          f.className = `py-qrow ${s.estado}`; est.className = s.estado; est.textContent = s.estado === 'sin_dato' ? 'Falta cargar la vida útil de esta lámpara' : s.texto;
         }
         dlg.el.querySelector('#lcCuenta').textContent = `${n} de ${filas.length} cargadas`;
       };
       filas.forEach((f) => f.querySelector('input').addEventListener('input', () => { f.querySelector('input').removeAttribute('aria-invalid'); const er = f.nextElementSibling; er.hidden = true; refrescar(); }));
       refrescar();
       dlg.el.querySelector('[data-ok]').addEventListener('click', (ev) => PY.ocupado(ev.currentTarget, async () => {
-        const items = filas.map((f) => ({ equipo_id: Number(f.dataset.eq), horas: f.querySelector('input').value.trim() })).filter((i) => i.horas !== '');
-        if (!items.length) { dlg.error('Cargá las horas de al menos un proyector.'); return; }
+        const items = filas.map((f) => ({ equipo_id: Number(f.dataset.eq), lampara: Number(f.dataset.n), horas: f.querySelector('input').value.trim() })).filter((i) => i.horas !== '');
+        if (!items.length) { dlg.error('Cargá las horas de al menos una lámpara.'); return; }
         try {
           const r = await PY.post('/lamparas/control', { sucursal_id: c.id, fecha: dlg.el.querySelector('#lcFecha').value, items });
-          dlg.cerrar(); showToast(`Control guardado: ${r.guardados} ${r.guardados === 1 ? 'proyector' : 'proyectores'}`, 'success'); await recargar();
+          dlg.cerrar(); showToast(`Control guardado: ${r.guardados} ${r.guardados === 1 ? 'lámpara' : 'lámparas'}`, 'success'); await recargar();
         } catch (err) { dlg.error(err.message); }
       }));
     }
@@ -379,17 +415,27 @@
     function cambio(pre) {
       const dlg = PY.dialogo({
         titulo: 'Registrar cambio de lámpara', sub: 'El contador de horas arranca de nuevo y el cambio queda en el historial del equipo.',
-        cuerpo: `<div class="field"><label for="lkEq">Proyector</label><select id="lkEq">${d.equipos.map((e) => `<option value="${e.id}" ${pre === e.id ? 'selected' : ''}>${h(e.sala_nombre || 'Sin sala')} · ${h(e.proyector_modelo || '')}</option>`).join('')}</select></div>
+        cuerpo: `<div class="field"><label for="lkEq">Proyector</label><select id="lkEq">${d.equipos.map((e) => `<option value="${e.id}" ${pre && Number(String(pre).split(':')[0]) === e.id ? 'selected' : ''}>${h(e.sala_nombre || 'Sin sala')} · ${h(e.proyector_modelo || '')}</option>`).join('')}</select></div>
+          <div class="field" id="lkCualBox" hidden><span class="py-flabel" id="lkCualLbl">¿Qué lámpara se cambió?</span><div class="py-chips" role="radiogroup" aria-labelledby="lkCualLbl" id="lkCual"></div></div>
           <div class="py-grid2"><div class="field"><label for="lkFecha">Fecha del cambio</label><input type="date" id="lkFecha" value="${PY.hoy()}" max="${PY.hoy()}" /></div><div class="field"><label for="lkPot">Potencia de la lámpara nueva</label><input id="lkPot" placeholder="4200 W" /></div></div>
           <div class="py-grid2"><div class="field"><label for="lkVida">Vida útil de la nueva (h)</label><input id="lkVida" inputmode="numeric" placeholder="1.500" /></div><div class="field"><label for="lkIni">Horas iniciales</label><input id="lkIni" inputmode="numeric" value="0" /><span class="hint">Normalmente 0.</span></div></div>`,
         acciones: '<button type="button" class="btn py-cta" data-ok>Registrar cambio</button>',
       });
       const sel = dlg.el.querySelector('#lkEq');
-      const pref = () => { const e = d.equipos.find((x) => x.id === Number(sel.value)); dlg.el.querySelector('#lkPot').value = e.lampara.potencia || ''; dlg.el.querySelector('#lkVida').value = e.lampara.vida_util_h != null ? num(e.lampara.vida_util_h) : ''; };
-      sel.addEventListener('change', pref); pref();
+      let nSel = pre && String(pre).includes(':') ? Number(String(pre).split(':')[1]) : 1;
+      const pref = () => {
+        const e = d.equipos.find((x) => x.id === Number(sel.value));
+        if (!e.lamparas.some((x) => x.numero === nSel)) nSel = 1;
+        const l = e.lamparas.find((x) => x.numero === nSel);
+        dlg.el.querySelector('#lkCualBox').hidden = e.lamparas.length < 2;
+        dlg.el.querySelector('#lkCual').innerHTML = e.lamparas.map((x) => `<button type="button" class="py-filter" role="radio" aria-checked="${x.numero === nSel}" aria-pressed="${x.numero === nSel}" data-lamp="${x.numero}">${h(x.nombre)}${x.usadas != null ? ` · ${num(x.usadas)} h` : ''}</button>`).join('');
+        dlg.el.querySelectorAll('[data-lamp]').forEach((b) => b.addEventListener('click', () => { nSel = Number(b.dataset.lamp); pref(); }));
+        dlg.el.querySelector('#lkPot').value = l.potencia || ''; dlg.el.querySelector('#lkVida').value = l.vida_util_h != null ? num(l.vida_util_h) : '';
+      };
+      sel.addEventListener('change', () => { nSel = 1; pref(); }); pref();
       dlg.el.querySelector('[data-ok]').addEventListener('click', (ev) => PY.ocupado(ev.currentTarget, async () => {
         try {
-          await PY.post('/lamparas/cambio', { equipo_id: Number(sel.value), fecha: dlg.el.querySelector('#lkFecha').value, potencia: dlg.el.querySelector('#lkPot').value, vida_util_h: dlg.el.querySelector('#lkVida').value, horas_iniciales: dlg.el.querySelector('#lkIni').value });
+          await PY.post('/lamparas/cambio', { equipo_id: Number(sel.value), lampara: nSel, fecha: dlg.el.querySelector('#lkFecha').value, potencia: dlg.el.querySelector('#lkPot').value, vida_util_h: dlg.el.querySelector('#lkVida').value, horas_iniciales: dlg.el.querySelector('#lkIni').value });
           dlg.cerrar(); showToast('Cambio de lámpara registrado', 'success'); await recargar();
         } catch (err) { dlg.error(err.message); }
       }));

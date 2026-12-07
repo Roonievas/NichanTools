@@ -130,8 +130,9 @@ const P = '/api/proyeccion';
     check('"Marcar todos" y "Guardar y sumar al catálogo": queda 6/6 y avisa cuántos se sumaron', /6\/6/.test(await txt('.py-disc')) && /sumado/.test(await toast()), await toast());
 
     await ir('lamparas');
-    check('Lámparas: una tarjeta por sala con número grande, chip y barra', (await cuenta('.py-lamp')) === 4 && (await cuenta('.py-lamp .py-chip')) === 4 && (await cuenta('.py-lamp .py-bar')) === 4);
-    await b.click('.py-lamp.cambiar_pronto');
+    // La Sala 4 de la prueba tiene un NEC: su tarjeta lleva dos barras (Lámpara 1 y Lámpara 2).
+    check('Lámparas: una tarjeta por sala con número grande, chip y barra (el NEC, con sus dos barras)', (await cuenta('.py-lamp')) === 4 && (await cuenta('.py-lamp:not(.py-lamp2) .py-chip')) === 3 && (await cuenta('.py-lamp2 .py-lamprow')) === 2 && (await cuenta('.py-lamp .py-bar')) === 5);
+    await b.click('.py-lamp.cambiar_pronto[data-n], .py-lamp.cambiar_pronto .py-lamprow.cambiar_pronto');
     await b.waitFor('document.querySelector(".py-chart svg .pt")');
     const puntos = await cuenta('.py-chart svg .pt');
     check('al abrir una tarjeta: gráfico de línea con la evolución y la vida útil marcada', puntos >= 2 && (await cuenta('.py-chart svg .limit')) === 1 && (await cuenta('.py-chart svg .line')) >= 1, puntos);
