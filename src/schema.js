@@ -409,6 +409,9 @@ async function init() {
   // Ajustes de diciembre 2026: rutinas por número de día, nombre de servidor
   // de Proyección e índices de rendimiento. Ver src/schema_ajustes_dic2026.js.
   await require('./schema_ajustes_dic2026').run(isPg);
+  // Inventario: transferencias, productos por planilla y catálogo.
+  // Proyección: Carga de DCP. Ver src/schema_transferencias_dcp.js.
+  await require('./schema_transferencias_dcp').run(isPg);
   // El orden fijo de sucursales se recalcula al final también: en una base
   // nueva, seed.js crea las sucursales DESPUÉS de la primera llamada a
   // migrateSucursalDisplayOrder, y quedaban todas con 999 hasta el

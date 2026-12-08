@@ -165,6 +165,8 @@ async function moverStock(tx, planilla, productoId, delta, motivo, userId) {
   const despues = Math.max(0, Math.round(((antes || 0) + delta) * 1000) / 1000);
   if (fila) await tx.run('UPDATE inv_planilla_items SET cantidad = ?, actualizado_por = ?, actualizado_en = ? WHERE planilla_id = ? AND producto_id = ?', [despues, userId, C.nowIso(), planilla.id, productoId]);
   else await tx.run('INSERT INTO inv_planilla_items (planilla_id, producto_id, cantidad, actualizado_por, actualizado_en) VALUES (?, ?, ?, ?, ?)', [planilla.id, productoId, despues, userId, C.nowIso()]);
+  // Lo recibido queda asignado a la planilla (si no lo estaba), para que se vea.
+  await B.asignar(tx, planilla, productoId, userId);
   await B.registrarCambio(tx, { planilla, productoId, tipo: 'recepcion', antes, despues, motivo, userId });
 }
 
@@ -249,6 +251,7 @@ function register(router) {
     const fc = 'factor_compra' in b ? factor(b.factor_compra, 'Unidades por caja') : p.factor_compra;
     const fv = 'factor_venta' in b ? factor(b.factor_venta, 'Rinde para la venta') : p.factor_venta;
     const cod = 'codigo_externo' in b ? C.texto(b.codigo_externo, 60) : p.codigo_externo;
+    if ('codigo_externo' in b) await B.exigirCodigoLibre(db, cod, p.id);
     await db.run('UPDATE inv_productos SET proveedor_id = ?, unidad_stock = ?, unidad_compra = ?, factor_compra = ?, factor_venta = ?, codigo_externo = ?, updated_by = ?, updated_at = ? WHERE id = ?', [provId, us, uc, fc, fv, cod, user.id, C.nowIso(), p.id]);
     await C.registrar(req, 'inv_producto_unidades', 'inv_producto', p.id, `${p.nombre}: se pide por ${uc || 'sin dato'}, ${fc == null ? 'sin unidades por caja' : `${fc} por ${uc || 'caja'}`}`);
     res.json({ ok: true });
@@ -466,6 +469,7 @@ function register(router) {
         if (e.crear) {
           const nombre = C.texto(e.crear.nombre, 120) || pend.nombre;
           if (await B.buscarProducto(tx, nombre, null)) fail(`Ya existe el producto "${nombre}": asocialo en vez de crearlo`, 409);
+          await B.exigirCodigoLibre(tx, pend.codigo || null);
           const prov = e.crear.proveedor_id ? await exigirProveedor(user, e.crear.proveedor_id) : null;
           pid = await B.crearProducto(tx, { nombre, categoria: B.categoria(e.crear.categoria), unidad: 'un.', codigo_externo: pend.codigo || null }, user.id);
           if (prov) await tx.run('UPDATE inv_productos SET proveedor_id = ? WHERE id = ?', [prov.id, pid]);

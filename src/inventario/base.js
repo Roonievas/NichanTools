@@ -64,6 +64,39 @@ async function registrarCambio(tx, { planilla, productoId, tipo, antes = null, d
     [planilla.id, planilla.sucursal_id, productoId, tipo, antes, despues, motivo, C.hoy(), userId]);
 }
 
+// Productos por planilla: asigna un producto a una planilla (al final del
+// orden) si todavía no estaba. Deja también su fila de cantidad en 0.
+// Devuelve true si lo asignó ahora.
+async function asignar(tx, planilla, productoId, userId) {
+  const ya = await tx.get('SELECT 1 AS x FROM inv_planilla_productos WHERE planilla_id = ? AND producto_id = ?', [planilla.id, productoId]);
+  const fila = await tx.get('SELECT 1 AS x FROM inv_planilla_items WHERE planilla_id = ? AND producto_id = ?', [planilla.id, productoId]);
+  if (!fila) await tx.run('INSERT INTO inv_planilla_items (planilla_id, producto_id, cantidad, actualizado_por, actualizado_en) VALUES (?, ?, 0, ?, ?)', [planilla.id, productoId, userId, C.nowIso()]);
+  if (ya) return false;
+  const mx = await tx.get('SELECT MAX(orden) AS m FROM inv_planilla_productos WHERE planilla_id = ?', [planilla.id]);
+  await tx.run('INSERT INTO inv_planilla_productos (planilla_id, producto_id, orden, created_by) VALUES (?, ?, ?, ?)', [planilla.id, productoId, Number((mx && mx.m) || 0) + 1, userId]);
+  return true;
+}
+// Stock disponible de cada producto en una planilla.
+//  - persistente: lo guardado;
+//  - diaria (Candy): último conteo guardado + lo que ingresó desde entonces.
+async function disponibles(tx, planilla) {
+  const out = new Map();
+  if (planilla.tipo === 'persistente') {
+    for (const r of await tx.all('SELECT producto_id, cantidad FROM inv_planilla_items WHERE planilla_id = ?', [planilla.id])) out.set(Number(r.producto_id), Number(r.cantidad));
+    return out;
+  }
+  const ult = await tx.get('SELECT id FROM inv_conteos WHERE planilla_id = ? ORDER BY fecha DESC LIMIT 1', [planilla.id]);
+  if (ult) for (const r of await tx.all('SELECT producto_id, cantidad FROM inv_conteo_items WHERE conteo_id = ?', [ult.id])) out.set(Number(r.producto_id), Number(r.cantidad));
+  for (const r of await tx.all('SELECT producto_id, cantidad FROM inv_planilla_ingresos WHERE planilla_id = ?', [planilla.id])) out.set(Number(r.producto_id), Math.round(((out.get(Number(r.producto_id)) || 0) + Number(r.cantidad)) * 1000) / 1000);
+  return out;
+}
+// El código no se puede repetir entre productos.
+async function exigirCodigoLibre(tx, codigo, salvoId = null) {
+  if (!codigo) return;
+  const otro = await tx.get('SELECT id, nombre FROM inv_productos WHERE codigo_externo = ? AND id != ?', [codigo, salvoId || 0]);
+  if (otro) fail(`El código "${codigo}" ya lo tiene el producto "${otro.nombre}"`, 409);
+}
+
 // Estado de un lote según los días que faltan para su vencimiento (hora de
 // Argentina): vencido / crítico (15 o menos) / atención (16 a 30) / ok.
 function estadoLote(fechaVenc, hoy) {
@@ -79,4 +112,4 @@ function horaAR() {
   return new Intl.DateTimeFormat('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
 }
 
-module.exports = { C, db, roles, U, fail, INV, ruta, norm, CATEGORIAS, UNIDADES, MOTIVOS, cantidad, categoria, exigirPlanilla, exigirProducto, buscarProducto, crearProducto, registrarCambio, estadoLote, horaAR };
+module.exports = { C, db, roles, U, fail, INV, ruta, norm, CATEGORIAS, UNIDADES, MOTIVOS, cantidad, categoria, exigirPlanilla, exigirProducto, buscarProducto, crearProducto, registrarCambio, asignar, disponibles, exigirCodigoLibre, estadoLote, horaAR };

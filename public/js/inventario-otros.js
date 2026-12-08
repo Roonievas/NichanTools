@@ -17,9 +17,9 @@
     const st = { q: '', cat: '', bajo: false, orden: 'nombre' };
     INV.encabezado({
       migas: `Inventario · ${c ? c.name : 'Todos los complejos'}`, titulo: 'Stock general', conTodos: true,
-      acciones: `<button type="button" class="btn secondary" id="stAdd">${ic('plus')}Agregar producto</button><a class="btn secondary" id="stExp" href="/api/reports/export?module=inv_stock${c ? `&sucursal_id=${c.id}` : ''}">${ic('upload')}Exportar a Excel</a>`,
+      acciones: `${c ? `<button type="button" class="btn py-cta" id="stTr">${ic('swap')}Transferir</button>` : ''}<a class="btn secondary" id="stExp" href="/api/reports/export?module=inv_stock${c ? `&sucursal_id=${c.id}` : ''}">${ic('upload')}Exportar a Excel</a>`,
     });
-    document.getElementById('stAdd').addEventListener('click', () => INV.agregarProducto({ alGuardar: INV.render }));
+    const bt = document.getElementById('stTr'); if (bt) bt.addEventListener('click', () => INV.transferir({ alTerminar: INV.render }));
     cont.innerHTML = PY.esqueleto('lista', 8);
     const d = await INV.get(`/stock?sucursal_id=${S.sid}`);
     if (!d.filas.length) {
@@ -89,8 +89,7 @@
     const c = INV.complejo(); const hoy = INV.hoy();
     const st = { from: U.sumarDias(hoy, -6), to: hoy, categoria: '', usuario: '', en: '' };
     if (INV.movil()) document.getElementById('ivRoot').classList.add('iv-movil');
-    INV.encabezado({ migas: `Inventario · ${c.name}`, titulo: 'Desperdicios', acciones: `<button type="button" class="btn secondary" id="dsAdd">${ic('plus')}Agregar producto</button>` });
-    document.getElementById('dsAdd').addEventListener('click', () => INV.agregarProducto({}));
+    INV.encabezado({ migas: `Inventario · ${c.name}`, titulo: 'Desperdicios' });
     document.getElementById('ivRoot').classList.add('py-has-fab');
     cont.innerHTML = `<div class="py-with-side"><div>
         <div class="py-rowbar"><label class="btn secondary" style="gap:6px">Desde <input type="date" id="dsFrom" value="${st.from}" max="${hoy}" style="border:0;background:none;font:inherit;min-height:0;padding:0" /></label><label class="btn secondary" style="gap:6px">Hasta <input type="date" id="dsTo" value="${st.to}" max="${hoy}" style="border:0;background:none;font:inherit;min-height:0;padding:0" /></label>
@@ -149,22 +148,23 @@
   INV.vistas.vencimientos = async ({ cont }) => {
     const c = INV.complejo();
     const st = { estado: '', cat: '' };
-    INV.encabezado({ migas: `Inventario · ${c.name}`, titulo: 'Vencimientos', acciones: `<button type="button" class="btn secondary" id="vcProd">${ic('plus')}Agregar producto</button><button type="button" class="btn py-cta" id="vcLote">${ic('plus')}Cargar lote</button>` });
+    INV.encabezado({ migas: `Inventario · ${c.name}`, titulo: 'Vencimientos', acciones: `<a class="btn secondary" id="vcPlantilla" href="/api/inventario/lotes/plantilla" download>${ic('list')}Descargar plantilla</a><button type="button" class="btn secondary" id="vcImp">${ic('upload')}Importar Excel</button><button type="button" class="btn py-cta" id="vcLote">${ic('plus')}Cargar lote</button>` });
     cont.innerHTML = `<div class="iv-venc-kpis">${Array.from({ length: 3 }, () => '<div class="py-skel" style="height:96px"></div>').join('')}</div>${PY.esqueleto('grid', 6)}`;
     let d;
     async function cargarLote(pre) {
       const prods = (await INV.get('/productos')).items;
-      if (!prods.length) { showToast('Primero agregá un producto.', 'info'); return; }
+      if (!prods.length) { showToast('Todavía no hay productos en el catálogo: se cargan importando el Excel.', 'info'); return; }
       const dlg = PY.dialogo({
         titulo: 'Cargar lote', sub: 'Un producto puede tener varios lotes con distinta fecha de vencimiento.',
         cuerpo: `<div class="field"><label for="vlProd">Producto</label><select id="vlProd">${prods.map((p) => `<option value="${p.id}" ${pre === p.id ? 'selected' : ''}>${h(p.nombre)}</option>`).join('')}</select></div>
           <div class="py-grid2"><div class="field"><label for="vlFecha">Vence el</label><input type="date" id="vlFecha" /></div><div class="field"><label for="vlCant">Cantidad</label><input id="vlCant" inputmode="decimal" placeholder="24" /></div></div>
+          <div class="field"><label for="vlLote">Lote (opcional)</label><input id="vlLote" placeholder="L2291" autocomplete="off" /></div>
           <div class="field"><label for="vlPl">Dónde está (opcional)</label><select id="vlPl"><option value="">Sin indicar</option>${c.planillas.filter((p) => p.activa).map((p) => `<option value="${p.id}">${h(p.nombre)}</option>`).join('')}</select></div>
           <div class="field"><label for="vlNota">Nota (opcional)</label><input id="vlNota" /></div>`,
         acciones: '<button type="button" class="btn py-cta" data-ok>Guardar lote</button>',
       });
       dlg.el.querySelector('[data-ok]').addEventListener('click', (ev) => PY.ocupado(ev.currentTarget, async () => {
-        try { await INV.post('/lotes', { sucursal_id: c.id, producto_id: Number(dlg.el.querySelector('#vlProd').value), fecha_venc: dlg.el.querySelector('#vlFecha').value, cantidad: dlg.el.querySelector('#vlCant').value, planilla_id: dlg.el.querySelector('#vlPl').value || null, nota: dlg.el.querySelector('#vlNota').value }); dlg.cerrar(); showToast('Lote cargado', 'success'); cargar(); } catch (e) { dlg.error(e.message); }
+        try { await INV.post('/lotes', { sucursal_id: c.id, producto_id: Number(dlg.el.querySelector('#vlProd').value), fecha_venc: dlg.el.querySelector('#vlFecha').value, cantidad: dlg.el.querySelector('#vlCant').value, planilla_id: dlg.el.querySelector('#vlPl').value || null, lote: dlg.el.querySelector('#vlLote').value, nota: dlg.el.querySelector('#vlNota').value }); dlg.cerrar(); showToast('Lote cargado', 'success'); cargar(); } catch (e) { dlg.error(e.message); }
       }));
     }
     function pintar() {
@@ -180,9 +180,9 @@
           <button type="button" class="iv-vk aten" data-e="atencion" aria-pressed="${st.estado === 'atencion'}"><span>${ic('triangle')}Atención · 16 a 30 días</span><b>${k.atencion} ${k.atencion === 1 ? 'lote' : 'lotes'}</b><em>Empezar a rotar</em></button>
           <button type="button" class="iv-vk ok" data-e="ok" aria-pressed="${st.estado === 'ok'}"><span>${ic('check')}Sin apuro · más de 30 días</span><b>${k.ok} ${k.ok === 1 ? 'lote' : 'lotes'}</b><em>${k.productos_ok} ${k.productos_ok === 1 ? 'producto' : 'productos'}</em></button></div>
         ${cats.length > 1 ? `<div class="py-filters"><button type="button" class="py-filter" data-cat="" aria-pressed="${!st.cat}">Todas</button>${cats.map((x) => `<button type="button" class="py-filter" data-cat="${h(x)}" aria-pressed="${st.cat === x}">${h(x)}</button>`).join('')}</div>` : ''}
-        ${!d.lotes.length ? PY.vacio({ icono: 'calendar', titulo: `Todavía no hay lotes cargados en ${c.name}`, texto: 'Cargá cada lote con su fecha de vencimiento: la app avisa 30 y 15 días antes.', accion: { id: 'lote', texto: 'Cargar lote' } })
+        ${!d.lotes.length ? PY.vacio({ icono: 'calendar', titulo: `Todavía no hay lotes cargados en ${c.name}`, texto: 'Cargá cada lote con su fecha de vencimiento, o importá todos juntos desde un Excel: la app avisa 30 y 15 días antes.', accion: { id: 'lote', texto: 'Cargar lote' } })
           : (orden.length ? `<div class="iv-lotes">${orden.map((ls) => `<section class="py-card iv-prod ${ls[0].estado}"><header><h2>${h(ls[0].producto)}</h2><span>${num(ls.reduce((t, l) => t + l.cantidad, 0))} ${h(ls[0].unidad)}</span></header>${ls.map((l) => `
-            <div class="iv-lote ${l.estado}"><time datetime="${l.fecha_venc}">${U.fechaCorta(l.fecha_venc).replace(/^(\d+)\/(\d+)$/, '$1/$2')}/${l.fecha_venc.slice(0, 4)}</time><span>${num(l.cantidad)} ${h(l.unidad)}${l.planilla ? ` · ${h(l.planilla)}` : ''}</span>${l.estado === 'vencido' ? chip('solid-bad', l.texto, 'alert') : l.estado === 'critico' ? chip('solid-bad', l.texto, 'alert') : l.estado === 'atencion' ? chip('warn', l.texto, 'triangle') : chip('ok', l.texto, 'check')}
+            <div class="iv-lote ${l.estado}"><time datetime="${l.fecha_venc}">${U.fechaCorta(l.fecha_venc).replace(/^(\d+)\/(\d+)$/, '$1/$2')}/${l.fecha_venc.slice(0, 4)}</time><span>${num(l.cantidad)} ${h(l.unidad)}${l.lote ? ` · lote ${h(l.lote)}` : ''}${l.planilla ? ` · ${h(l.planilla)}` : ''}</span>${l.estado === 'vencido' ? chip('solid-bad', l.texto, 'alert') : l.estado === 'critico' ? chip('solid-bad', l.texto, 'alert') : l.estado === 'atencion' ? chip('warn', l.texto, 'triangle') : chip('ok', l.texto, 'check')}
               <div class="iv-lote-acc">${l.estado === 'vencido' ? `<button type="button" class="btn small py-red" data-desp="${l.id}">${ic('trash')}Pasar a desperdicio</button>` : ''}<button type="button" class="btn secondary small" data-agot="${l.id}">Ya no queda</button></div></div>`).join('')}</section>`).join('')}</div>`
             : PY.vacio({ icono: 'search', titulo: 'Ningún lote con ese filtro', texto: 'Probá con otro estado o categoría.' }))}
         ${d.pasados_a_desperdicio.length ? `<p class="note" style="margin-top:16px">Vencidos pasados a desperdicio: ${d.pasados_a_desperdicio.slice(0, 5).map((p) => `${h(p.producto)} (${num(p.cantidad)})`).join(', ')}${d.pasados_a_desperdicio.length > 5 ? '…' : ''}</p>` : ''}`;
@@ -200,7 +200,7 @@
     }
     async function cargar() { d = await INV.get(`/lotes?sucursal_id=${c.id}`); pintar(); }
     document.getElementById('vcLote').addEventListener('click', () => cargarLote());
-    document.getElementById('vcProd').addEventListener('click', () => INV.agregarProducto({ alGuardar: (r) => cargarLote(r.id) }));
+    document.getElementById('vcImp').addEventListener('click', () => INV.importarVencimientos(cargar));
     const pedido = new URLSearchParams(location.search).get('estado'); if (pedido) st.estado = pedido;
     await cargar();
   };

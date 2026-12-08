@@ -47,9 +47,9 @@ const PY = (() => {
 
   const S = { user: null, meta: null, sid: null, vista: 'inicio', picker: null, seq: 0 };
   const vistas = {};
-  const VISTAS = ['inicio', 'equipos', 'anomalias', 'posters', 'trailers', 'publicidades', 'discos', 'servidores', 'lamparas', 'limpieza'];
+  const VISTAS = ['inicio', 'equipos', 'anomalias', 'posters', 'trailers', 'publicidades', 'discos', 'dcp', 'servidores', 'lamparas', 'limpieza'];
   // Vistas que Dirección y Admin pueden ver para todos los complejos a la vez.
-  const CON_TODOS = ['inicio', 'trailers', 'publicidades', 'posters'];
+  const CON_TODOS = ['inicio', 'trailers', 'publicidades', 'posters', 'dcp'];
 
   // ---------- llamadas ----------
   const P = '/api/proyeccion';
@@ -261,6 +261,8 @@ const PY = (() => {
       chips: (r) => [r.publicidades.exceden ? chip('solid-bad', `${r.publicidades.exceden} ${r.publicidades.exceden === 1 ? 'excede' : 'exceden'} ${r.publicidades.max_seg}"`) : '', r.publicidades.vencidas ? chip('bad', `${r.publicidades.vencidas} ${r.publicidades.vencidas === 1 ? 'vencida' : 'vencidas'}`) : '', r.publicidades.por_vencer ? chip('warn', `${r.publicidades.por_vencer} por vencer`) : '', !r.publicidades.vencidas && !r.publicidades.por_vencer ? chip(r.publicidades.total ? 'ok' : 'neutral plain', r.publicidades.total ? `${r.publicidades.vigentes} ${r.publicidades.vigentes === 1 ? 'vigente' : 'vigentes'}` : 'Sin publicidades', r.publicidades.total ? 'check' : false) : ''] },
     { v: 'discos', icono: 'disc', color: '', titulo: 'Trailers por disco', desc: 'Cada disco DCP que ingresa: qué trailers traía y cuáles se descargaron en el servidor.',
       chips: (r) => [chip('neutral plain', r.discos.ultimo ? `Último: ${fecha(r.discos.ultimo)}` : 'Sin discos registrados', false), r.discos.sin_completar ? chip('warn', `${r.discos.sin_completar} sin completar`) : ''] },
+    { v: 'dcp', icono: 'upload', color: 'violet', titulo: 'Carga de DCP', desc: 'Cada DCP que ingresa: quién lo recibió, qué copia es y en qué salas y TMS ya está cargado.',
+      chips: (r) => { const x = r.dcp || { total: 0, pendientes: 0 }; return [chip('neutral plain', x.total ? `${num(x.total)} ${x.total === 1 ? 'DCP registrado' : 'DCP registrados'}` : 'Sin DCP registrados', false), x.pendientes ? chip('warn', `${x.pendientes} por cargar`, 'clock') : (x.total ? chip('ok', 'Todo cargado') : '')]; } },
     { v: 'servidores', icono: 'server', color: '', titulo: 'Contenido de servidores', desc: 'Películas cargadas por sala y TMS, espacio libre, y qué se autorizó para borrar.',
       chips: (r) => [r.servidores.poco_espacio ? chip('bad', `${r.servidores.poco_espacio} con poco espacio`) : chip('ok', 'Espacio en orden'), r.servidores.autorizados ? chip('info', `${r.servidores.autorizados} para borrar`, 'trash') : ''] },
     { v: 'lamparas', icono: 'bulb', color: 'amber', titulo: 'Horas de lámparas', desc: 'Horas usadas y restantes de cada proyector, con alerta cuando se pasa de su vida útil.',

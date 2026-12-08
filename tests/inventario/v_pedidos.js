@@ -5,6 +5,7 @@
 const path = require('node:path');
 const REPO = path.resolve(__dirname, '../..');
 const { login, BASE } = require('./client');
+const { alta } = require('./productos');
 const db = require(path.join(REPO, 'src/db'));
 const U = require(path.join(REPO, 'public/js/proyeccion-util'));
 const { todayAR } = require(path.join(REPO, 'src/controles_rules'));
@@ -91,7 +92,7 @@ const dia = (n) => U.sumarDias(HOY, n);
 
   // -------------------------------------------------------------------
   titulo('3. Unidades: cuánto trae cada caja');
-  const mk = async (n) => (await sup.post(I + '/productos', { nombre: n, categoria: 'Golosinas', planilla_ids: [AV.planillas.find((p) => p.nombre === 'Gaveta 1').id] })).body.id;
+  const mk = async (n) => (await alta(sup, sup, { nombre: n, categoria: 'Golosinas', planilla_ids: [AV.planillas.find((p) => p.nombre === 'Gaveta 1').id] })).body.id;
   const gom = await mk('Gomitas Arcor 30 gr'); const nachos = await mk('Nachos'); const chicle = await mk('Chicle sin caja'); const bib = await mk('Coca bib');
   const u1 = await put(sup, I + `/pedidos/productos/${gom}`, { proveedor_id: arcor.id, unidad_stock: 'unidad', unidad_compra: 'caja', factor_compra: 12, codigo_externo: 'A100' });
   await put(sup, I + `/pedidos/productos/${nachos}`, { proveedor_id: arcor.id, unidad_compra: 'caja', factor_compra: '22' });
@@ -102,6 +103,7 @@ const dia = (n) => U.sumarDias(HOY, n);
   check('factor inválido (0, negativo o texto): 400; el Staff de inventario no la edita (403)', (await put(sup, I + `/pedidos/productos/${gom}`, { factor_compra: 0 })).status === 400 && (await put(sup, I + `/pedidos/productos/${gom}`, { factor_compra: 'doce' })).status === 400 && (await put(inv, I + `/pedidos/productos/${gom}`, { factor_compra: 6 })).status === 403);
   const g1 = (await sup.get(I + `/planillas/${AV.planillas.find((p) => p.nombre === 'Gaveta 1').id}`)).body;
   check('las planillas avisan qué productos vienen en caja (para cargar "cajas + sueltas")', g1.items.find((i) => i.producto_id === gom).caja.n === 12 && g1.items.find((i) => i.producto_id === gom).caja.u === 'caja' && g1.items.find((i) => i.producto_id === chicle).caja === null && g1.items.find((i) => i.producto_id === bib).caja === null);
+  await alta(sup, sup, { nombre: 'Papas', categoria: 'Golosinas' }); // el producto tiene que estar en el catálogo
   const impU = await sup.post(I + '/importar', { sucursal_id: AV.id, filas: [{ producto: 'Papas', proveedor: 'arcor', unidad_compra: 'caja', factor_compra: '18' }, { producto: 'Mal factor', factor_compra: 'x' }, { producto: 'Mal proveedor', proveedor: 'No existe' }], confirmar: true });
   const papas = (await sup.get(I + '/pedidos/productos')).body.items.find((p) => p.nombre === 'Papas');
   check('las unidades también se importan por Excel (Papas, caja de 18, de Arcor); las filas mal cargadas no entran', impU.status === 200 && impU.body.resumen.errores === 2 && papas && papas.factor_compra === 18 && papas.unidad_compra === 'caja' && papas.proveedor_id === arcor.id, impU.body.resumen);

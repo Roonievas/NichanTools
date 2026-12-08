@@ -42,7 +42,7 @@ const P = '/api/proyeccion';
     await b.cookie(BASE, proy.cookie);
     await irRep(`${BASE}/reportes.html`);
     check('Proyeccionista: entra a Reportes y ve solo la pestaña Proyección', (await b.eval('[...document.querySelectorAll("#moduleTabs [role=tab]")].map((t) => t.innerText).join(",")')) === 'Proyección' && /reportes\.html/.test(await b.eval('location.pathname')));
-    check('adentro, un reporte por área (9, con Anomalías y Pósters)', (await b.eval('[...document.querySelectorAll("#proySubTabs [data-proy]")].map((t) => t.innerText).join(" | ")')) === 'Equipos | Anomalías | Pósters y banners | Trailers | Publicidades | Trailers por disco | Contenido de servidores | Horas de lámparas | Limpieza');
+    check('adentro, un reporte por área (10, con Anomalías, Pósters y Carga de DCP)', (await b.eval('[...document.querySelectorAll("#proySubTabs [data-proy]")].map((t) => t.innerText).join(" | ")')) === 'Equipos | Anomalías | Pósters y banners | Trailers | Publicidades | Trailers por disco | Carga de DCP | Contenido de servidores | Horas de lámparas | Limpieza');
     check('filtros: complejo (selector nuevo), fechas y búsqueda', (await cuenta('#rComplejoPicker *')) > 0 && /Alto Verde/.test(await txt('#rComplejoPicker')) && (await b.eval('getComputedStyle(document.querySelector("#fBuscarField")).display')) !== 'none' && (await b.eval('getComputedStyle(document.querySelector("#fStatusField")).display')) === 'none');
     check('el menú lateral del Proyeccionista incluye Reportes', await b.eval('[...document.querySelectorAll("a")].some((a) => (a.getAttribute("href") || "") === "/reportes.html")'));
     await verReporte();

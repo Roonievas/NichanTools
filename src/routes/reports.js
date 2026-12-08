@@ -569,6 +569,7 @@ const MODULES = {
   proy_limpieza: { multi: proyReports.limpieza, roles: roles.PROY_VIEW_ROLES, label: 'Proyección: limpieza' },
   proy_anomalias: { multi: proyReports.anomalias, roles: roles.PROY_VIEW_ROLES, label: 'Proyección: anomalías' },
   proy_posters: { multi: proyReports.posters, roles: roles.PROY_VIEW_ROLES, label: 'Proyección: pósters y banners' },
+  proy_dcp: { multi: proyReports.dcp, roles: roles.PROY_VIEW_ROLES, label: 'Proyección: carga de DCP' },
   // Módulo Inventario: solo los roles con acceso a Inventario (INV_ROLES),
   // cada uno con sus complejos (src/inventario/reportes.js).
   inv_planillas: { multi: invReports.planillas, roles: roles.INV_ROLES, label: 'Inventario: planillas' },
@@ -578,6 +579,7 @@ const MODULES = {
   inv_notas: { multi: invReports.notas, roles: roles.INV_ROLES, label: 'Inventario: notas' },
   inv_pedidos: { multi: invReports.pedidos, roles: roles.INV_ROLES, label: 'Inventario: pedidos por proveedor y semana' },
   inv_cumplimiento: { multi: invReports.cumplimiento, roles: roles.INV_ROLES, label: 'Inventario: cumplimiento por proveedor' },
+  inv_transferencias: { multi: invReports.transferencias, roles: roles.INV_ROLES, label: 'Inventario: transferencias entre planillas' },
 };
 
 function readFilters(req) {

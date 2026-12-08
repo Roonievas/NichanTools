@@ -8,6 +8,11 @@
 //  - src/inventario/pedidos.js: proveedores, ventas de la semana y
 //    pedidos (vendido vs. pedido vs. recibido). Ver: INV_ROLES; armar,
 //    enviar y recibir: INV_MANAGE_ROLES.
+//  - src/inventario/transferencias.js: transferencias entre planillas
+//    (transferir: INV_ROLES; anular: INV_MANAGE_ROLES).
+//  - src/inventario/catalogo.js: catálogo (importar, reactivar
+//    y vincular: INV_MANAGE_ROLES), productos por planilla e importación de
+//    vencimientos.
 //  - src/inventario/reportes.js: reportes para Reportes > Inventario.
 //
 // Todas las rutas pasan por el mismo control de rol (INV_ROLES) y de
@@ -17,6 +22,8 @@ function register(router) {
   require('../inventario/planillas').register(router);
   require('../inventario/otros').register(router);
   require('../inventario/pedidos').register(router);
+  require('../inventario/transferencias').register(router);
+  require('../inventario/catalogo').register(router);
 }
 
 module.exports = { register };

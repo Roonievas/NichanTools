@@ -19,7 +19,7 @@ const horaDe = (ts) => {
   const d = ts instanceof Date ? ts : new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(String(ts)) ? String(ts) : `${String(ts).replace(' ', 'T')}Z`);
   return Number.isNaN(d.getTime()) ? '' : new Intl.DateTimeFormat('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', hour: '2-digit', minute: '2-digit', hour12: false }).format(d);
 };
-const TIPO_CAMBIO = { recepcion: 'Recepción de pedido', edicion: 'Edición', alta: 'Producto agregado', baja: 'Producto quitado', importacion: 'Importación', correccion: 'Corrección de conteo', deshacer: 'Deshacer' };
+const TIPO_CAMBIO = { transferencia: 'Transferencia', recepcion: 'Recepción de pedido', edicion: 'Edición', alta: 'Producto agregado', baja: 'Producto quitado', importacion: 'Importación', correccion: 'Corrección de conteo', deshacer: 'Deshacer' };
 
 // Planillas: estado actual, historial de cambios y conteos diarios (Candy).
 async function planillas(user, f) {
@@ -48,14 +48,30 @@ async function planillas(user, f) {
   const hoy = C.hoy();
   const desde = f.from || (f.to ? null : U.sumarDias(hoy, -6));
   const cont = await db.all(
-    `SELECT c.sucursal_id, c.fecha, c.guardado_en, pl.nombre AS planilla, pr.nombre AS producto, pr.categoria, pr.unidad, ci.cantidad, u.name AS por
+    `SELECT c.sucursal_id, c.planilla_id, c.fecha, c.guardado_en, pl.nombre AS planilla, ci.producto_id, pr.nombre AS producto, pr.categoria, pr.unidad, ci.cantidad, ci.ingreso, u.name AS por
      FROM inv_conteos c JOIN inv_conteo_items ci ON ci.conteo_id = c.id JOIN inv_planillas pl ON pl.id = c.planilla_id JOIN inv_productos pr ON pr.id = ci.producto_id
      LEFT JOIN users u ON u.id = COALESCE(c.corregido_por, c.guardado_por) WHERE c.sucursal_id IN (${m}) ORDER BY c.fecha DESC, pl.orden, pr.categoria, pr.nombre_norm LIMIT 20000`, a.ids);
-  const conteo = cont.filter((c) => enRango(c.fecha, { from: desde, to: f.to })).map((c) => [a.nombre(c.sucursal_id), c.planilla, dia(c.fecha), c.producto, c.categoria, Number(c.cantidad), c.unidad, c.por || '', horaDe(c.guardado_en)]);
+  // Salida (lo que se usó o vendió) = conteo anterior + ingresó - conteo.
+  // Solo se calcula si existe el conteo anterior y se sabe cuánto ingresó
+  // (los conteos previos a las transferencias no lo tienen).
+  const fechasPl = new Map(); const cantDe = new Map();
+  for (const c of cont) {
+    const pl = Number(c.planilla_id);
+    if (!fechasPl.has(pl)) fechasPl.set(pl, []);
+    if (!fechasPl.get(pl).includes(c.fecha)) fechasPl.get(pl).push(c.fecha); // vienen de la más nueva a la más vieja
+    cantDe.set(`${pl}|${c.fecha}|${c.producto_id}`, Number(c.cantidad));
+  }
+  const salidaDe = (c) => {
+    const fs = fechasPl.get(Number(c.planilla_id)); const previa = fs[fs.indexOf(c.fecha) + 1];
+    if (!previa || c.ingreso == null) return '';
+    const ant = cantDe.get(`${c.planilla_id}|${previa}|${c.producto_id}`);
+    return ant === undefined ? '' : Math.round((ant + Number(c.ingreso) - Number(c.cantidad)) * 1000) / 1000;
+  };
+  const conteo = cont.filter((c) => enRango(c.fecha, { from: desde, to: f.to })).map((c) => [a.nombre(c.sucursal_id), c.planilla, dia(c.fecha), c.producto, c.categoria, Number(c.cantidad), c.unidad, c.por || '', horaDe(c.guardado_en), c.ingreso == null ? '' : Number(c.ingreso), salidaDe(c)]);
   return [
     hoja('Estado actual', ['Complejo', 'Planilla', 'Tipo', 'Producto', 'Categoría', 'Cantidad', 'Unidad', 'Último conteo'], buscar(porCat(actual.map((x) => x.r), f, 4), f.q), 'No hay productos cargados para estos filtros.'),
     hoja('Historial de cambios', ['Complejo', 'Planilla', 'Fecha', 'Hora', 'Producto', 'Categoría', 'Tipo', 'Antes', 'Después', 'Diferencia', 'Motivo', 'Quién'], buscar(porCat(hist, f, 5), f.q), 'No hay cambios en ese período.'),
-    hoja('Conteos diarios', ['Complejo', 'Planilla', 'Fecha', 'Producto', 'Categoría', 'Cantidad', 'Unidad', 'Guardó', 'Hora'], buscar(porCat(conteo, f, 4), f.q), 'No hay conteos guardados en ese período.'),
+    hoja('Conteos diarios', ['Complejo', 'Planilla', 'Fecha', 'Producto', 'Categoría', 'Cantidad', 'Unidad', 'Guardó', 'Hora', 'Ingresó', 'Salida'], buscar(porCat(conteo, f, 4), f.q), 'No hay conteos guardados en ese período.'),
   ];
 }
 
@@ -116,13 +132,13 @@ async function vencimientos(user, f) {
   const a = await alcance(user, f);
   if (!a.ids.length) return [hoja('Vencimientos', ['Aviso'], [], a.aviso || 'Sin complejos.')];
   const lotes = await lotesActivos(a.ids);
-  const filas = lotes.map((l) => [a.nombre(l.sucursal_id), l.producto, l.categoria, dia(l.fecha_venc), l.cantidad, l.unidad, ESTADO_LOTE[l.estado], l.dias, l.planilla || '', l.nota || '']);
+  const filas = lotes.map((l) => [a.nombre(l.sucursal_id), l.producto, l.categoria, dia(l.fecha_venc), l.cantidad, l.unidad, ESTADO_LOTE[l.estado], l.dias, l.planilla || '', l.nota || '', l.lote || '']);
   const pasados = await db.all(
     `SELECT l.sucursal_id, l.fecha_venc, l.cantidad, l.cerrado_en, p.nombre AS producto, p.categoria, p.unidad, u.name AS por FROM inv_lotes l JOIN inv_productos p ON p.id = l.producto_id LEFT JOIN users u ON u.id = l.cerrado_por
      WHERE l.estado = 'desperdicio' AND l.sucursal_id IN (${C.marcas(a.ids.length)}) ORDER BY l.id DESC`, a.ids);
   const pas = pasados.filter((l) => enRango(diaDe(l.cerrado_en), f)).map((l) => [a.nombre(l.sucursal_id), l.producto, l.categoria, dia(l.fecha_venc), Number(l.cantidad), l.unidad, dia(diaDe(l.cerrado_en)), l.por || '']);
   return [
-    hoja('Lotes', ['Complejo', 'Producto', 'Categoría', 'Vence', 'Cantidad', 'Unidad', 'Estado', 'Días que faltan', 'Planilla', 'Nota'], buscar(porCat(filas, f, 2), f.q), 'No hay lotes cargados para estos filtros.'),
+    hoja('Lotes', ['Complejo', 'Producto', 'Categoría', 'Vence', 'Cantidad', 'Unidad', 'Estado', 'Días que faltan', 'Planilla', 'Nota', 'Lote'], buscar(porCat(filas, f, 2), f.q), 'No hay lotes cargados para estos filtros.'),
     hoja('Vencidos pasados a desperdicio', ['Complejo', 'Producto', 'Categoría', 'Vencía', 'Cantidad', 'Unidad', 'Pasado el', 'Quién'], buscar(porCat(pas, f, 2), f.q), 'No hay lotes pasados a desperdicio en ese período.'),
   ];
 }
@@ -206,4 +222,40 @@ async function cumplimiento(user, f) {
   ];
 }
 
-module.exports = { planillas, stock, desperdicios, vencimientos, notas, pedidos, cumplimiento };
+// ---------------- Transferencias entre planillas ----------------
+// Fechas: día de la transferencia (sin fechas, los últimos 30 días). La
+// búsqueda filtra por planilla, producto o código.
+async function transferencias(user, f) {
+  const a = await alcance(user, f);
+  if (!a.ids.length) return [hoja('Transferencias', ['Aviso'], [], a.aviso || 'Sin complejos.')];
+  const hoy = C.hoy();
+  const rango = { from: f.from || (f.to ? null : U.sumarDias(hoy, -29)), to: f.to };
+  const rows = (await db.all(
+    `SELECT t.id, t.sucursal_id, t.fecha, t.hora, t.nota, t.anula_id, t.anulada_por_id, pd.nombre AS desde, ph.nombre AS hacia, u.name AS por,
+            ti.cantidad, pr.nombre AS producto, pr.codigo_externo, pr.categoria, pr.unidad
+     FROM inv_transferencias t JOIN inv_transferencia_items ti ON ti.transferencia_id = t.id JOIN inv_productos pr ON pr.id = ti.producto_id
+     JOIN inv_planillas pd ON pd.id = t.desde_planilla_id JOIN inv_planillas ph ON ph.id = t.hacia_planilla_id LEFT JOIN users u ON u.id = t.usuario_id
+     WHERE t.sucursal_id IN (${C.marcas(a.ids.length)}) ORDER BY t.id DESC, ti.id LIMIT 30000`, a.ids))
+    .filter((t) => enRango(t.fecha, rango) && (!f.categoria || t.categoria === f.categoria));
+  const estado = (t) => (t.anula_id != null ? 'Anulación' : t.anulada_por_id != null ? 'Anulada' : 'Vigente');
+  const det = buscar(rows.map((t) => [a.nombre(t.sucursal_id), dia(t.fecha), t.hora || '', t.desde, t.hacia, t.producto, t.codigo_externo || '', Number(t.cantidad), t.unidad, t.por || '', estado(t), t.nota || '']), f.q);
+  // Totales: no cuentan las anuladas ni sus anulaciones (se compensan).
+  const vigentes = det.filter((r) => r[10] === 'Vigente');
+  const porPl = new Map();
+  const pl = (suc, nombre) => { const k = `${suc}|${nombre}`; if (!porPl.has(k)) porPl.set(k, { suc, nombre, salio: 0, entro: 0, n: new Set() }); return porPl.get(k); };
+  const porProd = new Map();
+  for (const r of vigentes) {
+    const o = pl(r[0], r[3]); o.salio += r[7]; const d = pl(r[0], r[4]); d.entro += r[7];
+    const k = `${r[0]}|${r[5]}|${r[3]}|${r[4]}`;
+    if (!porProd.has(k)) porProd.set(k, { r: [r[0], r[5], r[6], r[3], r[4]], total: 0, veces: 0, unidad: r[8] });
+    const x = porProd.get(k); x.total += r[7]; x.veces += 1;
+  }
+  const red = (n) => Math.round(n * 1000) / 1000;
+  return [
+    hoja('Transferencias', ['Complejo', 'Fecha', 'Hora', 'Desde', 'Hacia', 'Producto', 'Código', 'Cantidad', 'Unidad', 'Quién', 'Estado', 'Nota'], det, 'No hay transferencias en ese período.'),
+    hoja('Por planilla', ['Complejo', 'Planilla', 'Salió', 'Entró', 'Diferencia'], [...porPl.values()].map((x) => [x.suc, x.nombre, red(x.salio), red(x.entro), red(x.entro - x.salio)]), 'No hay transferencias vigentes en ese período.'),
+    hoja('Por producto', ['Complejo', 'Producto', 'Código', 'Desde', 'Hacia', 'Total transferido', 'Unidad', 'Veces'], [...porProd.values()].sort((x, y) => String(x.r[1]).localeCompare(String(y.r[1]), 'es')).map((x) => [...x.r, red(x.total), x.unidad, x.veces]), 'No hay transferencias vigentes en ese período.'),
+  ];
+}
+
+module.exports = { planillas, stock, desperdicios, vencimientos, notas, pedidos, cumplimiento, transferencias };

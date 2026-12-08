@@ -43,7 +43,7 @@ const P = '/api/proyeccion';
     await b.viewport(1366, 900);
     await b.cookie(BASE, proy.cookie);
     await ir('inicio');
-    check('Inicio: franja de avisos y una tarjeta por módulo (7)', (await cuenta('.py-alert')) >= 3 && (await cuenta('.py-mod')) === 7, [await cuenta('.py-alert'), await cuenta('.py-mod')]);
+    check('Inicio: franja de avisos y una tarjeta por módulo (8, con Carga de DCP)', (await cuenta('.py-alert')) >= 3 && (await cuenta('.py-mod')) === 8, [await cuenta('.py-alert'), await cuenta('.py-mod')]);
     const menu = await b.eval('[...document.querySelectorAll("a")].filter((a) => a.getAttribute("href") && a.getAttribute("href").startsWith("/proyeccion.html")).map((a) => a.innerText.trim())');
     check('menú lateral: Proyección con sus 8 subsecciones', ['Inicio', 'Equipos', 'Trailers', 'Publicidades', 'Trailers por disco', 'Servidores', 'Lámparas', 'Limpieza'].every((x) => menu.includes(x)), menu);
     await foto('pc-inicio');

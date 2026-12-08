@@ -6,6 +6,8 @@
 //  - src/proyeccion/equipos.js: Equipos, Horas de lámparas y Limpieza.
 //  - src/proyeccion/contenido.js: Trailers, Publicidades, Trailers por
 //    disco y Contenido de servidores.
+//  - src/proyeccion/dcp.js: Carga de DCP (cada DCP que ingresa y en qué
+//    salas quedó cargado).
 //  - src/proyeccion/avisos.js: resumen por complejo y notificaciones.
 //
 // Todas las rutas validan el rol y el complejo en el servidor (403 si no
@@ -59,6 +61,13 @@ function register(router) {
       await avisos.generarAvisos(alcance.ids).then(() => C.marcarAvisos(estado.clave)).catch((err) => console.error('[proyeccion] avisos:', err.message));
     }
     const datos = await avisos.resumenComplejos(alcance.ids);
+    // Carga de DCP: cuántos ingresos hay y cuántos falta terminar de cargar.
+    const dcps = await require('../proyeccion/dcp').listar(alcance.ids);
+    for (const [sid, d] of datos) {
+      if (!d.resumen) continue;
+      const mios = dcps.filter((x) => x.sucursal_id === Number(sid));
+      d.resumen.dcp = { total: mios.length, pendientes: mios.filter((x) => x.estado === 'recibido' || x.estado === 'cargando').length };
+    }
     if (alcance.todas) {
       const sucs = await C.sucursalesPermitidas(user);
       res.json({ todos: true, complejos: sucs.map((s) => ({ id: Number(s.id), name: s.name, ...(datos.get(Number(s.id)) || { resumen: null, avisos: [] }) })) });
@@ -143,6 +152,7 @@ function register(router) {
   require('../proyeccion/equipos').register(router);
   require('../proyeccion/contenido').register(router);
   require('../proyeccion/anomalias').register(router);
+  require('../proyeccion/dcp').register(router);
 }
 
 module.exports = { register };

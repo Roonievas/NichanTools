@@ -39,7 +39,11 @@ async function api(path, options = {}) {
     throw new Error((data && data.error) || 'Sesión expirada');
   }
   if (!res.ok) {
-    throw new Error((data && data.error) || `Error ${res.status}`);
+    // El error lleva el estado y el cuerpo, para los casos en que el servidor
+    // manda datos junto con el mensaje (p. ej. qué falta confirmar).
+    const err = new Error((data && data.error) || `Error ${res.status}`);
+    err.status = res.status; err.data = data;
+    throw err;
   }
   return data;
 }
@@ -1080,10 +1084,12 @@ function navDefinition() {
     { label: 'Inventario', icon: 'box', badgeId: 'invBadge', children: [
       { label: 'Planillas', href: '/inventario.html', roles: INV_ROLES },
       { label: 'Stock general', href: '/inventario.html?vista=stock', roles: INV_ROLES },
+      { label: 'Movimientos', href: '/inventario.html?vista=movimientos', roles: INV_ROLES },
       { label: 'Desperdicios', href: '/inventario.html?vista=desperdicios', roles: INV_ROLES },
       { label: 'Pedidos', href: '/inventario.html?vista=pedidos', roles: INV_ROLES },
       { label: 'Vencimientos', href: '/inventario.html?vista=vencimientos', roles: INV_ROLES },
       { label: 'Notas del equipo', href: '/inventario.html?vista=notas', roles: INV_ROLES },
+      { label: 'Catálogo', href: '/inventario.html?vista=catalogo', roles: INV_ROLES },
     ] },
     // Módulo Proyección (docs/proyeccion/): una página con sus vistas según
     // ?vista= (mismo mecanismo que Concesiones).
@@ -1095,6 +1101,7 @@ function navDefinition() {
       { label: 'Trailers', href: '/proyeccion.html?vista=trailers', roles: PROYECCION_ROLES },
       { label: 'Publicidades', href: '/proyeccion.html?vista=publicidades', roles: PROYECCION_ROLES },
       { label: 'Trailers por disco', href: '/proyeccion.html?vista=discos', roles: PROYECCION_ROLES },
+      { label: 'Carga de DCP', href: '/proyeccion.html?vista=dcp', roles: PROYECCION_ROLES },
       { label: 'Servidores', href: '/proyeccion.html?vista=servidores', roles: PROYECCION_ROLES },
       { label: 'Lámparas', href: '/proyeccion.html?vista=lamparas', roles: PROYECCION_ROLES },
       { label: 'Limpieza', href: '/proyeccion.html?vista=limpieza', roles: PROYECCION_ROLES },

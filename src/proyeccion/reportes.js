@@ -297,4 +297,22 @@ async function posters(user, f) {
   ];
 }
 
-module.exports = { equipos, trailers, publicidades, discos, servidores, lamparas, limpieza, anomalias, posters, hoja, enRango, dia, diaDe, buscar, alcance, siNo };
+// ---------------- Carga de DCP ----------------
+// Fechas: ingreso del DCP.
+const ESTADO_DCP = { recibido: 'Recibido', cargando: 'Cargando', cargado: 'Cargado', no_se_carga: 'No se carga' };
+async function dcp(user, f) {
+  const a = await alcance(user, f);
+  if (!a.ids.length) return [hoja('DCP ingresados', ['Aviso'], [], a.aviso || 'Sin complejos.')];
+  const items = (await require('./dcp').listar(a.ids)).filter((i) => enRango(i.fecha_ingreso, f));
+  items.sort((x, y) => (a.orden(x.sucursal_id) - a.orden(y.sucursal_id)) || String(y.fecha_ingreso).localeCompare(String(x.fecha_ingreso)) || (y.id - x.id));
+  const resumen = items.map((i) => [a.nombre(i.sucursal_id), i.dcp, i.numero_copia || '', dia(i.fecha_ingreso), i.recibio || '', i.se_carga ? 'Sí' : 'No', ESTADO_DCP[i.estado],
+    i.cargas.filter((c) => c.cargado_en).map((c) => c.nombre).join(', '), i.cargas.filter((c) => !c.cargado_en).map((c) => c.nombre).join(', '), i.nota || '']);
+  const detalle = [];
+  for (const i of items) for (const c of i.cargas) detalle.push([a.nombre(i.sucursal_id), i.dcp, i.numero_copia || '', dia(i.fecha_ingreso), c.nombre, c.cargado_en ? 'Cargado' : 'Pendiente', dia(c.cargado_en), c.cargado_por || '', c.cargado_en ? (c.en_servidor ? 'Sí' : 'No') : '']);
+  return [
+    hoja('DCP ingresados', ['Complejo', 'DCP', 'Nº de copia', 'Ingreso', 'Lo recibió', '¿Se carga?', 'Estado', 'Cargado en', 'Falta cargar en', 'Nota'], buscar(resumen, f.q), 'No hay DCP ingresados para estos filtros.'),
+    hoja('Cargas por sala', ['Complejo', 'DCP', 'Nº de copia', 'Ingreso', 'Sala o TMS', 'Estado', 'Cargado el', 'Lo cargó', 'En Contenido de servidores'], buscar(detalle, f.q), 'No hay cargas para estos filtros.'),
+  ];
+}
+
+module.exports = { dcp, equipos, trailers, publicidades, discos, servidores, lamparas, limpieza, anomalias, posters, hoja, enRango, dia, diaDe, buscar, alcance, siNo };

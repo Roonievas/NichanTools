@@ -40,10 +40,13 @@ const Importador = (() => {
 
   // opts: { titulo, sub, campos: [{ id, label, obligatorio, alias: [] }],
   //         leer(base64, nombre) -> filas, enviar(filas, modo, confirmar) -> { filas, resumen },
-  //         conModo, alTerminar(resultado) }
+  //         conModo, alTerminar(resultado),
+  //         opcionales: modos [{ v, t }] + modoLabel, chips(resumen), total(resumen), textoBoton(resumen),
+  //         notaPrevia(r), asociar [{ id, etiqueta }] (filas 'sin_producto' se asocian a mano;
+  //         enviar recibe las asociaciones { n: id } como quinto argumento) }
   function abrir(opts) {
     const { ic, h } = PY;
-    const st = { paso: 1, archivo: '', filas: [], mapa: {}, modo: 'reemplazar', prev: null };
+    const st = { paso: 1, archivo: '', filas: [], mapa: {}, modo: opts.modos ? opts.modos[0].v : 'reemplazar', prev: null, asoc: {} };
     const dlg = PY.dialogo({ titulo: opts.titulo, sub: opts.sub || '', ancho: true, cuerpo: '<div id="imCuerpo"></div>', acciones: '<button type="button" class="btn secondary" id="imAtras" hidden>Atrás</button><button type="button" class="btn py-cta" id="imSig" hidden>Siguiente</button>' });
     const cuerpo = dlg.el.querySelector('#imCuerpo'); const sig = dlg.el.querySelector('#imSig'); const atras = dlg.el.querySelector('#imAtras');
     const pasos = () => `<ol class="iv-pasos">${['Subir archivo', 'Elegir columnas', 'Vista previa', 'Listo'].map((p, i) => `<li class="${i + 1 === st.paso ? 'actual' : i + 1 < st.paso ? 'hecho' : ''}">${p}</li>`).join('')}</ol>`;
@@ -86,17 +89,30 @@ const Importador = (() => {
         cuerpo.innerHTML = `${pasos()}<p class="note" style="margin:0 0 12px"><strong>${h(st.archivo)}</strong> · ${st.filas.length - 1} ${st.filas.length - 1 === 1 ? 'fila' : 'filas'}. Revisá qué columna del archivo corresponde a cada dato.</p>
           <div class="iv-map">${opts.campos.map((c) => `<div class="field"><label for="im_${c.id}">${h(c.label)}${c.obligatorio ? ' *' : ''}</label><select id="im_${c.id}" data-campo="${c.id}"><option value="">${c.obligatorio ? 'Elegí una columna' : 'No está en el archivo'}</option>${enc.map((e, i) => `<option value="${i}" ${st.mapa[c.id] === i ? 'selected' : ''}>${h(String(e) || `Columna ${i + 1}`)}</option>`).join('')}</select></div>`).join('')}</div>
           ${opts.conModo ? `<div class="field"><span class="label">Si el producto ya tiene cantidad</span><div class="iv-modo iv-mot"><label><input type="radio" name="imModo" value="reemplazar" ${st.modo === 'reemplazar' ? 'checked' : ''} />Reemplazar cantidades</label><label><input type="radio" name="imModo" value="sumar" ${st.modo === 'sumar' ? 'checked' : ''} />Sumar a las actuales</label></div></div>` : ''}
+          ${opts.modos ? `<div class="field"><span class="label">${h(opts.modoLabel || 'Cómo importar')}</span><div class="iv-modo iv-mot">${opts.modos.map((m) => `<label><input type="radio" name="imModo" value="${m.v}" ${st.modo === m.v ? 'checked' : ''} />${h(m.t)}</label>`).join('')}</div></div>` : ''}
           <div class="py-prev" style="max-height:24vh"><table><thead><tr>${enc.map((e) => `<th>${h(String(e))}</th>`).join('')}</tr></thead><tbody>${st.filas.slice(1, 5).map((r) => `<tr>${enc.map((_, i) => `<td>${h(String(r[i] ?? ''))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
         sig.textContent = 'Ver vista previa'; sig.disabled = false;
         return;
       }
       if (st.paso === 3) {
         const r = st.prev;
-        const ET = { nueva: 'Nueva', actualiza: 'Actualiza', error: 'Con error', ...(opts.etiquetas || {}) };
+        const ET = { nueva: 'Nueva', actualiza: 'Actualiza', igual: 'Sin cambios', inactiva: 'Queda inactivo', sin_producto: 'Sin reconocer', error: 'Con error', ...(opts.etiquetas || {}) };
         const TX = { nuevas: 'nuevas', actualizan: 'actualizan', ...(opts.textos || {}) };
-        cuerpo.innerHTML = `${pasos()}<div class="py-chips" style="margin-bottom:10px">${PY.chip('ok', `${r.resumen.nuevas} ${TX.nuevas}`, 'plus')}${PY.chip('info', `${r.resumen.actualizan} ${TX.actualizan}`, 'swap')}${r.resumen.errores ? PY.chip('bad', `${r.resumen.errores} con error (no se importan)`) : ''}</div>
-          <div class="py-prev"><table><thead><tr><th>Fila</th><th>Nombre</th><th>Qué pasa</th><th>Detalle</th></tr></thead><tbody>${r.filas.map((f) => `<tr class="${f.estado}"><td>${f.n + 1}</td><td>${h(f.producto || '—')}</td><td>${ET[f.estado]}</td><td>${h(f.detalle || '')}</td></tr>`).join('')}</tbody></table></div>`;
-        sig.textContent = `Importar ${r.resumen.nuevas + r.resumen.actualizan}`; sig.disabled = !(r.resumen.nuevas + r.resumen.actualizan);
+        // Total a importar y chips del resumen: quien llama puede definirlos.
+        const total = opts.total ? opts.total(r.resumen) : r.resumen.nuevas + r.resumen.actualizan;
+        const chips = opts.chips ? opts.chips(r.resumen) : `${PY.chip('ok', `${r.resumen.nuevas} ${TX.nuevas}`, 'plus')}${PY.chip('info', `${r.resumen.actualizan} ${TX.actualizan}`, 'swap')}${r.resumen.errores ? PY.chip('bad', `${r.resumen.errores} con error (no se importan)`) : ''}`;
+        // Filas que no se reconocen: se asocian a mano con un producto del catálogo.
+        const asociar = opts.asociar && r.filas.some((f) => f.estado === 'sin_producto');
+        cuerpo.innerHTML = `${pasos()}<div class="py-chips" style="margin-bottom:10px">${chips}</div>${opts.notaPrevia ? `<p class="note" style="margin:0 0 8px">${h(opts.notaPrevia(r))}</p>` : ''}
+          ${asociar ? `<datalist id="imAsocLista">${opts.asociar.map((p) => `<option value="${h(p.etiqueta)}"></option>`).join('')}</datalist>` : ''}
+          <div class="py-prev"><table><thead><tr><th>Fila</th><th>Nombre</th><th>Qué pasa</th><th>Detalle</th></tr></thead><tbody>${r.filas.map((f) => `<tr class="${f.estado}${f.aviso ? ' aviso' : ''}"><td>${f.n == null ? '—' : f.n + 1}</td><td>${h(f.producto || '—')}${f.codigo ? `<small class="iv-cod">${h(f.codigo)}</small>` : ''}</td><td>${ET[f.estado] || h(f.estado)}</td><td>${h(f.detalle || '')}${asociar && f.estado === 'sin_producto' ? `<input class="im-asoc" list="imAsocLista" data-n="${f.n}" placeholder="Buscar en el catálogo…" aria-label="Producto del catálogo para la fila ${f.n + 1}" autocomplete="off" />` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+        cuerpo.querySelectorAll('.im-asoc').forEach((inp) => inp.addEventListener('change', async () => {
+          const p = opts.asociar.find((x) => x.etiqueta === inp.value.trim());
+          if (!p) { if (inp.value.trim()) dlg.error('Elegí un producto de la lista.'); return; }
+          st.asoc[inp.dataset.n] = p.id; inp.disabled = true;
+          try { st.prev = await opts.enviar(mapeadas(), st.modo, false, encabezados(), st.asoc); await pintar(); } catch (e) { delete st.asoc[inp.dataset.n]; inp.disabled = false; dlg.error(e.message); }
+        }));
+        sig.textContent = opts.textoBoton ? opts.textoBoton(r.resumen) : `Importar ${total}`; sig.disabled = !total;
         return;
       }
       const r = st.prev;
@@ -116,9 +132,9 @@ const Importador = (() => {
           const m = cuerpo.querySelector('[name="imModo"]:checked'); if (m) st.modo = m.value;
           const falta = opts.campos.find((c) => c.obligatorio && st.mapa[c.id] === '');
           if (falta) { dlg.error(`Elegí qué columna es "${falta.label}".`); return; }
-          st.prev = await opts.enviar(mapeadas(), st.modo, false, encabezados()); st.paso = 3; await pintar();
+          st.asoc = {}; st.prev = await opts.enviar(mapeadas(), st.modo, false, encabezados(), st.asoc); st.paso = 3; await pintar();
         } else if (st.paso === 3) {
-          st.prev = await opts.enviar(mapeadas(), st.modo, true, encabezados()); st.paso = 4; await pintar();
+          st.prev = await opts.enviar(mapeadas(), st.modo, true, encabezados(), st.asoc); st.paso = 4; await pintar();
           if (opts.alTerminar) opts.alTerminar(st.prev);
         } else if (st.paso === 4) dlg.cerrar();
       } catch (e) { dlg.error(e.message); sig.disabled = false; } finally { ocupado = false; sig.removeAttribute('aria-busy'); }

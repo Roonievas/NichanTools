@@ -13,7 +13,7 @@ const puedeGestionar = (user) => B.roles.INV_MANAGE_ROLES.includes(user.role);
 async function lotesActivos(ids, hoy = C.hoy()) {
   if (!ids.length) return [];
   const rows = await db.all(
-    `SELECT l.id, l.producto_id, l.sucursal_id, l.planilla_id, l.fecha_venc, l.cantidad, l.nota, p.nombre AS producto, p.categoria, p.unidad, pl.nombre AS planilla
+    `SELECT l.id, l.producto_id, l.sucursal_id, l.planilla_id, l.fecha_venc, l.cantidad, l.nota, l.lote, p.codigo_externo AS codigo, p.nombre AS producto, p.categoria, p.unidad, pl.nombre AS planilla
      FROM inv_lotes l JOIN inv_productos p ON p.id = l.producto_id LEFT JOIN inv_planillas pl ON pl.id = l.planilla_id
      WHERE l.estado = 'activo' AND l.sucursal_id IN (${C.marcas(ids.length)}) ORDER BY l.fecha_venc, l.id`, ids);
   return rows.map((l) => ({ ...l, id: Number(l.id), producto_id: Number(l.producto_id), sucursal_id: Number(l.sucursal_id), cantidad: Number(l.cantidad), ...B.estadoLote(l.fecha_venc, hoy) }));
@@ -21,10 +21,12 @@ async function lotesActivos(ids, hoy = C.hoy()) {
 
 // Notificación diaria (una por complejo y por día) cuando hay lotes
 // críticos o vencidos, a los roles con acceso a Inventario de ese complejo.
-async function generarAvisos(ids, hoy = C.hoy()) {
+// "sufijo" permite un aviso más en el mismo día (lo usa la importación de
+// vencimientos cuando entran lotes críticos o vencidos).
+async function generarAvisos(ids, hoy = C.hoy(), sufijo = '') {
   let creadas = 0;
   for (const sid of ids) {
-    const clave = `inv:venc:${sid}:${hoy}`;
+    const clave = `inv:venc:${sid}:${hoy}${sufijo}`;
     if (await db.get('SELECT 1 AS x FROM inv_avisos WHERE clave = ?', [clave])) continue;
     const lotes = await lotesActivos([sid], hoy);
     const crit = lotes.filter((l) => l.estado === 'critico'); const venc = lotes.filter((l) => l.estado === 'vencido');
@@ -196,7 +198,7 @@ function register(router) {
     if (planilla && Number(planilla.sucursal_id) !== suc.id) fail('La planilla no es de ese complejo');
     const venc = C.fecha(b.fecha_venc, 'Fecha de vencimiento');
     const cant = B.cantidad(b.cantidad, 'Cantidad');
-    const r = await db.run('INSERT INTO inv_lotes (producto_id, sucursal_id, planilla_id, fecha_venc, cantidad, nota, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)', [prod.id, suc.id, planilla ? planilla.id : null, venc, cant, C.texto(b.nota, 200), user.id]);
+    const r = await db.run('INSERT INTO inv_lotes (producto_id, sucursal_id, planilla_id, fecha_venc, cantidad, lote, nota, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [prod.id, suc.id, planilla ? planilla.id : null, venc, cant, C.texto(b.lote, 60), C.texto(b.nota, 200), user.id]);
     await C.registrar(req, 'inv_lote_crear', 'inv_lote', r.lastInsertRowid, `${suc.name}: ${prod.nombre}, ${cant} que vencen el ${venc}`);
     res.json({ ok: true, id: Number(r.lastInsertRowid) });
   }));

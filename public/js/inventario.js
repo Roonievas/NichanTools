@@ -2,17 +2,20 @@
 // Módulo Inventario: base de las pantallas, Inicio y Planillas.
 //
 // Una página (inventario.html) con vistas según ?vista=: inicio, planilla
-// (con ?planilla=ID), stock, desperdicios, vencimientos y notas. Reutiliza
+// (con ?planilla=ID), stock, movimientos, desperdicios, vencimientos, notas
+// y catálogo. Reutiliza
 // las piezas de interfaz de Proyección (PY: íconos, chips, diálogos, vacíos)
 // y el asistente de importación. Las demás vistas están en
-// inventario-otros.js. Los permisos los aplica el servidor.
+// inventario-otros.js; Transferir, Productos de la planilla, Movimientos y
+// Catálogo, en inventario-transferencias.js. Los productos ya no se crean
+// a mano: entran con el Excel del catálogo. Los permisos los aplica el servidor.
 // ---------------------------------------------------------------------
 const INV = (() => {
   const U = ProyUtil;
   const { ic, h, chip } = PY;
   const S = { user: null, meta: null, sid: null, vista: 'inicio' };
   const vistas = {};
-  const VISTAS = ['inicio', 'planilla', 'stock', 'desperdicios', 'pedidos', 'vencimientos', 'notas'];
+  const VISTAS = ['inicio', 'planilla', 'stock', 'movimientos', 'desperdicios', 'pedidos', 'vencimientos', 'notas', 'catalogo'];
   const A = '/api/inventario';
   const get = (r) => api(A + r);
   const send = (method, r, body) => api(A + r, { method, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -94,40 +97,8 @@ const INV = (() => {
     enhanceAccessibility(cont);
   }
 
-  // ---------- Agregar producto (se usa desde todas las pantallas) ----------
-  function agregarProducto({ preseleccion = [], nombre = '', alGuardar } = {}) {
-    const c = complejo() || S.meta.complejos[0];
-    const pls = c.planillas.filter((p) => p.activa);
-    const dlg = PY.dialogo({
-      titulo: 'Agregar producto', sub: 'Queda en el catálogo y en las planillas que elijas.',
-      cuerpo: `<div class="field"><label for="apNom">Nombre</label><input id="apNom" value="${h(nombre)}" placeholder="Tapas 32 oz" autocomplete="off" /></div>
-        <div class="py-grid3"><div class="field"><label for="apCat">Categoría</label><select id="apCat">${S.meta.categorias.map((x) => `<option>${h(x)}</option>`).join('')}</select></div>
-        <div class="field"><label for="apUni">Unidad</label><select id="apUni">${S.meta.unidades.map((x) => `<option>${h(x)}</option>`).join('')}</select></div>
-        <div class="field"><label for="apMin">Stock mínimo (opcional)</label><input id="apMin" inputmode="decimal" placeholder="100" /></div></div>
-        <div class="field"><span class="label">Agregar también a</span><label class="iv-checkrow" style="margin:0"><input type="checkbox" id="apTodas" />Seleccionar todas</label>
-          <div class="py-salas-pick" style="padding-left:0">${pls.map((p) => `<label><input type="checkbox" data-pl="${p.id}" ${preseleccion.includes(p.id) ? 'checked' : ''} />${h(p.nombre)}</label>`).join('')}</div></div>
-        <div id="apExiste"></div>`,
-      acciones: '<button type="button" class="btn py-cta" data-ok>Agregar producto</button>',
-    });
-    const marcadas = () => [...dlg.el.querySelectorAll('[data-pl]:checked')].map((x) => Number(x.dataset.pl));
-    dlg.el.querySelector('#apTodas').addEventListener('change', (e) => dlg.el.querySelectorAll('[data-pl]').forEach((x) => { x.checked = e.target.checked; }));
-    const guardar = async (usarExistente) => {
-      try {
-        const r = await post('/productos', { nombre: dlg.el.querySelector('#apNom').value, categoria: dlg.el.querySelector('#apCat').value, unidad: dlg.el.querySelector('#apUni').value, minimo: dlg.el.querySelector('#apMin').value, planilla_ids: marcadas(), usar_existente: usarExistente });
-        dlg.cerrar(); showToast(r.creado ? 'Producto agregado' : `Producto sumado a ${r.sumadas} ${r.sumadas === 1 ? 'planilla' : 'planillas'}`, 'success');
-        await recargarMeta(); if (alGuardar) alGuardar(r);
-      } catch (e) {
-        // Ya existe: se ofrece usar el existente.
-        if (/Ya existe el producto/.test(e.message)) {
-          dlg.el.querySelector('#apExiste').innerHTML = `<p class="py-warnbox" style="background:#dfe9ff;border-color:#bfd2ff;color:#1b3a8f">${ic('info')}<span>${h(e.message)}. Podés usar ese y sumarlo a las planillas elegidas. <button type="button" class="py-link" id="apUsar">Usar el existente</button></span></p>`;
-          dlg.el.querySelector('#apUsar').addEventListener('click', () => guardar(true));
-        } else dlg.error(e.message);
-      }
-    };
-    dlg.el.querySelector('[data-ok]').addEventListener('click', (ev) => PY.ocupado(ev.currentTarget, () => guardar(false)));
-  }
-
-  // Importar a una planilla (o solo al catálogo).
+  // Importar cantidades a una planilla. Los productos tienen que estar en el
+  // catálogo (se importa de un Excel): acá no se crean.
   function importar(planilla, alTerminar) {
     const c = complejo();
     Importador.abrir({
@@ -147,8 +118,8 @@ const INV = (() => {
   vistas.inicio = async ({ cont }) => {
     const c = complejo();
     const largo = new Intl.DateTimeFormat('es-AR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date());
-    encabezado({ migas: largo.charAt(0).toUpperCase() + largo.slice(1), titulo: 'Inventario', acciones: `<button type="button" class="btn py-cta" id="ivNuevo">${ic('plus')}Producto nuevo</button>` });
-    document.getElementById('ivNuevo').addEventListener('click', () => agregarProducto({ alGuardar: render }));
+    encabezado({ migas: largo.charAt(0).toUpperCase() + largo.slice(1), titulo: 'Inventario', acciones: S.meta.puede.catalogo ? `<a class="btn secondary" href="/inventario.html?vista=catalogo&complejo=${c.id}">${ic('list')}Catálogo</a><button type="button" class="btn py-cta" id="ivImpCat">${ic('upload')}Importar catálogo (Excel)</button>` : '' });
+    const bic = document.getElementById('ivImpCat'); if (bic) bic.addEventListener('click', () => INV.importarCatalogo(render));
     cont.innerHTML = `<div class="iv-kpis">${Array.from({ length: 4 }, () => '<div class="py-skel" style="height:104px"></div>').join('')}</div>${PY.esqueleto('grid', 8)}`;
     const d = await get(`/inicio?sucursal_id=${c.id}`);
     const k = d.kpis;
@@ -235,6 +206,16 @@ const INV = (() => {
   }
   const filtrar = (cont, selFila) => { const inp = cont.querySelector('#plBuscar'); if (!inp) return; inp.addEventListener('input', () => { const q = U.normBusqueda(inp.value); cont.querySelectorAll(selFila).forEach((r) => { r.hidden = !!q && !r.dataset.n.includes(q); }); cont.querySelectorAll('.iv-cat').forEach((cat) => { cat.hidden = ![...cat.querySelectorAll(selFila)].some((r) => !r.hidden); }); }); };
 
+  // Renglón de historial de una transferencia: "−240 Baldes · transferido a
+  // Candy arriba · Rocio · hoy 11:40".
+  function liTransf(x) {
+    const d = Math.round(((x.despues || 0) - (x.antes || 0)) * 1000) / 1000;
+    const m = String(x.motivo || 'Transferencia').trim();
+    return `<li class="iv-li-tr"><span class="iv-ava tr ${d < 0 ? 'menos' : 'mas'}">${ic('swap')}</span><span><b class="iv-delta ${d < 0 ? 'menos' : 'mas'}">${d < 0 ? '−' : '+'}${num(Math.abs(d))}</b> ${h(x.producto || '')}<small>${h(m.charAt(0).toLowerCase() + m.slice(1))} · ${h((x.por || 'Alguien').split(' ')[0])} · ${h(cuando(x.created_at))}</small></span></li>`;
+  }
+  const buscable = (i) => h(U.normBusqueda(`${i.nombre} ${i.codigo || ''}`));
+  const codigoHtml = (i) => (i.codigo ? `<span class="iv-cod" title="Código">${h(i.codigo)}</span>` : '');
+
   vistas.planilla = async ({ cont }) => {
     const c = complejo();
     const q = new URLSearchParams(location.search);
@@ -251,17 +232,18 @@ const INV = (() => {
     if (movil()) document.getElementById('ivRoot').classList.add('iv-movil');
     encabezado({
       migas: `Inventario · ${c.name}`, tituloHtml: `${h(movil() ? `Conteo de ${meta.nombre}` : `Planilla de ${meta.nombre}`)}<span class="iv-tipo">Diaria</span>`,
-      acciones: `<label class="btn secondary" style="gap:8px;cursor:pointer">Ver planilla del día <input type="date" id="plFecha" value="${d.fecha}" max="${d.hoy}" style="border:0;background:none;font:inherit;min-height:0;padding:0" aria-label="Ver planilla del día" /></label>${editable ? `<button type="button" class="btn secondary" id="plImp">${ic('upload')}Importar desde Excel</button><button type="button" class="btn secondary" id="plAdd">${ic('plus')}Agregar producto</button>` : ''}`,
+      acciones: `<label class="btn secondary" style="gap:8px;cursor:pointer">Ver planilla del día <input type="date" id="plFecha" value="${d.fecha}" max="${d.hoy}" style="border:0;background:none;font:inherit;min-height:0;padding:0" aria-label="Ver planilla del día" /></label>${editable ? `<button type="button" class="btn secondary" id="plImp">${ic('upload')}Importar desde Excel</button><button type="button" class="btn secondary" id="plProd">${ic('list')}Productos de esta planilla</button><button type="button" class="btn py-cta" id="plTr">${ic('swap')}Transferir</button>` : ''}`,
     });
     document.getElementById('plFecha').addEventListener('change', (e) => ir('planilla', { planilla: meta.id, ...(e.target.value && e.target.value !== d.hoy ? { fecha: e.target.value } : {}) }));
     const recargar = () => diaria(cont, c, meta, fechaPedida);
     const bi = document.getElementById('plImp'); if (bi) bi.addEventListener('click', () => importar(meta, recargar));
-    const ba = document.getElementById('plAdd'); if (ba) ba.addEventListener('click', () => agregarProducto({ preseleccion: [meta.id], alGuardar: recargar }));
+    const ba = document.getElementById('plProd'); if (ba) ba.addEventListener('click', () => INV.asignar(meta, recargar));
+    const bt = document.getElementById('plTr'); if (bt) bt.addEventListener('click', () => INV.transferir({ desde: meta.id, alTerminar: recargar }));
     if (!d.items.length) {
       cont.innerHTML = tabs(c, meta.id) + (editable
-        ? PY.vacio({ icono: 'list', titulo: `${meta.nombre} todavía no tiene productos`, texto: 'Agregá los productos que se cuentan todos los días, o importalos desde Excel.', accion: { id: 'add', texto: 'Agregar producto' } })
+        ? PY.vacio({ icono: 'list', titulo: `${meta.nombre} todavía no tiene productos`, texto: 'Elegí del catálogo qué productos se cuentan acá todos los días.', accion: { id: 'add', texto: 'Elegir productos', icono: 'list' } })
         : PY.vacio({ icono: 'calendar', titulo: `No hay un conteo guardado el ${fecha(d.fecha)}`, texto: 'Elegí otro día en "Ver planilla del día".' }));
-      const b = cont.querySelector('[data-accion="add"]'); if (b) b.addEventListener('click', () => agregarProducto({ preseleccion: [meta.id], alGuardar: recargar }));
+      const b = cont.querySelector('[data-accion="add"]'); if (b) b.addEventListener('click', () => INV.asignar(meta, recargar));
       return;
     }
     // Borrador: si quedó un conteo a medias en este dispositivo, se recupera.
@@ -269,11 +251,25 @@ const INV = (() => {
     if (editable) { try { borrador = JSON.parse(localStorage.getItem(CLAVE(meta.id, d.fecha)) || 'null'); } catch { borrador = null; } }
     const valor = (i) => (borrador && borrador[i.producto_id] !== undefined ? borrador[i.producto_id] : (i.cantidad === null ? '' : num(i.cantidad)));
     const pista = d.anterior ? (d.anterior.es_ayer ? 'Ayer' : fecha(d.anterior.fecha)) : null;
+    // Ingresó: lo transferido a esta planilla desde el último conteo. No toca
+    // lo que se cuenta. Salida = conteo anterior + ingresó − conteo actual.
+    const sig = (n) => `${n < 0 ? '−' : '+'}${num(Math.abs(n))}`;
+    const mov = (i) => {
+      const partes = [];
+      if (i.ingreso) partes.push(`<span class="iv-ing ${i.ingreso < 0 ? 'menos' : ''}" title="Transferido a esta planilla desde el último conteo guardado">Ingresó <b>${sig(i.ingreso)}</b></span>`);
+      if (i.salida !== null && i.salida !== undefined) partes.push(`<span class="iv-sal" title="Conteo anterior + ingresó − conteo actual">Salida <b>${num(i.salida)}</b></span>`);
+      if (i.ingreso_proximo) partes.push(`<span class="iv-ing prox" title="Entró después de guardar el conteo de hoy">${sig(i.ingreso_proximo)} para el próximo conteo</span>`);
+      return partes.length ? `<span class="iv-mov">${partes.join('')}</span>` : '';
+    };
+    const hayIngresos = d.items.some((i) => i.ingreso || i.ingreso_proximo);
+    const movs = d.movimientos || [];
     cont.innerHTML = `${tabs(c, meta.id)}
+      ${hayIngresos && editable ? `<p class="iv-readonly iv-ing-note">${ic('swap')}<span><b>Ingresó</b> es lo que se transfirió a ${h(meta.nombre)} desde el último conteo. No cambia lo que contás: contá lo que hay y guardá como siempre.</span></p>` : ''}
+      ${movs.length ? `<details class="py-card iv-movs"><summary>${ic('swap')}Transferencias recientes<span>${movs.length}</span></summary><div class="iv-hist"><ol>${movs.map(liTransf).join('')}</ol><a class="py-link" style="display:inline-block;margin-top:12px;text-decoration:underline" href="/inventario.html?vista=movimientos&complejo=${c.id}&planilla_id=${meta.id}">Ver todos los movimientos</a></div></details>` : ''}
       ${editable ? (d.conteo ? `<p class="iv-readonly" style="background:var(--ok-bg);color:var(--ok-ink)">${ic('check')}<span>El conteo de hoy ya está guardado (${cuando(d.conteo.guardado_en)} por ${h(d.conteo.guardado_por || '—')}${d.conteo.corregido_por ? `, corregido por ${h(d.conteo.corregido_por)}` : ''}). Si hay un error, corregilo y volvé a guardar: queda en el historial.</span></p>` : '')
         : `<p class="iv-readonly">${ic('calendar')}<span>Planilla del ${fecha(d.fecha)}, solo lectura.${d.conteo ? ` La guardó ${h(d.conteo.guardado_por || '—')} (${cuando(d.conteo.guardado_en)}).` : ' Ese día no se guardó el conteo.'}</span></p>`}
       <div class="iv-cols">${grupos(d.items).map(([cat, items]) => `<section class="py-card iv-cat ${cls(cat)}"><header><h2>${h(cat)}</h2><span data-cuenta></span></header>${items.map((i) => `
-        <div class="iv-row" data-n="${h(U.normBusqueda(i.nombre))}" data-pid="${i.producto_id}"><label for="pc${i.producto_id}"><b>${h(i.nombre)}</b><small>${pista && i.anterior !== null ? `${pista}: ${num(i.anterior)} ${h(i.unidad)}` : `Sin conteo anterior`}</small></label>
+        <div class="iv-row" data-n="${buscable(i)}" data-pid="${i.producto_id}"><label for="pc${i.producto_id}"><b>${h(i.nombre)}</b><small>${i.codigo ? `${codigoHtml(i)} · ` : ''}${pista && i.anterior !== null ? `${pista}: ${num(i.anterior)} ${h(i.unidad)}` : `Sin conteo anterior`}</small>${mov(i)}</label>
         ${editable ? cajasBtn(i) : ''}<span class="iv-ctrl">${editable ? '<button type="button" class="iv-step" data-paso="-1" aria-label="Restar uno" tabindex="-1">−</button>' : ''}<input class="iv-num" id="pc${i.producto_id}" inputmode="decimal" autocomplete="off" placeholder="0" value="${h(String(valor(i)))}" ${editable ? '' : 'readonly'} aria-label="Cantidad de ${h(i.nombre)}" />${editable ? '<button type="button" class="iv-step mas" data-paso="1" aria-label="Sumar uno" tabindex="-1">+</button>' : ''}</span></div>`).join('')}</section>`).join('')}</div>
       ${editable ? `<div class="iv-bar"><div class="iv-bar-prog"><b id="plProg"></b>${'<div class="py-bar"><i id="plProgBar" style="width:0%"></i></div>'}</div><p>Al guardar, el conteo queda archivado como ${fecha(d.fecha)} y mañana la planilla arranca en 0.</p><button type="button" class="btn py-cta" id="plGuardar">${d.conteo ? 'Guardar corrección' : 'Guardar conteo de hoy'}</button></div>` : ''}`;
     const filas = [...cont.querySelectorAll('.iv-row')];
@@ -322,25 +318,26 @@ const INV = (() => {
         migas: `Inventario · ${c.name}`, tituloHtml: `${h(meta.nombre)}<span class="iv-tipo pers">Se mantiene</span>`,
         acciones: st.edit
           ? `<button type="button" class="btn secondary" id="plCancelar">Cancelar</button><button type="button" class="btn py-cta" id="plGuardar">${ic('check')}Guardar cambios</button>`
-          : `<button type="button" class="btn secondary" id="plImp">${ic('upload')}Importar desde Excel</button><button type="button" class="btn secondary" id="plAdd">${ic('plus')}Agregar producto</button>${d.items.length ? `<button type="button" class="btn py-cta" id="plEditar">${ic('edit')}Editar</button>` : ''}`,
+          : `<button type="button" class="btn secondary" id="plImp">${ic('upload')}Importar desde Excel</button><button type="button" class="btn secondary" id="plProd">${ic('list')}Productos de esta planilla</button>${d.items.length ? `<button type="button" class="btn secondary" id="plTr">${ic('swap')}Transferir</button>` : ''}${d.items.length ? `<button type="button" class="btn py-cta" id="plEditar">${ic('edit')}Editar</button>` : ''}`,
       });
       if (!d.items.length) {
-        cont.innerHTML = tabs(c, meta.id) + PY.vacio({ icono: 'list', titulo: `${meta.nombre} todavía no tiene productos`, texto: 'Agregá lo que se guarda acá o importalo desde Excel. Lo que cargues se mantiene de un día para el otro.', accion: { id: 'add', texto: 'Agregar producto' } });
-        cont.querySelector('[data-accion="add"]').addEventListener('click', () => agregarProducto({ preseleccion: [meta.id], alGuardar: recargar }));
+        cont.innerHTML = tabs(c, meta.id) + PY.vacio({ icono: 'list', titulo: `${meta.nombre} todavía no tiene productos`, texto: 'Elegí del catálogo qué productos se guardan acá. Lo que cargues se mantiene de un día para el otro.', accion: { id: 'add', texto: 'Elegir productos', icono: 'list' } });
+        cont.querySelector('[data-accion="add"]').addEventListener('click', () => INV.asignar(meta, recargar));
       } else {
         cont.innerHTML = `${tabs(c, meta.id)}
           ${st.edit ? `<p class="iv-edit-note">${ic('edit')}<span>Modo edición: cambiá solo lo que se sacó o entró. Cada cambio queda registrado; podés anotar el motivo.</span></p>` : `<p class="note" style="margin:-4px 0 14px">${d.ultima_edicion ? `Última edición: ${cuando(d.ultima_edicion.created_at)}${d.ultima_edicion.por ? ` por ${h(d.ultima_edicion.por)}` : ''} · ` : ''}Lo guardado aparece igual mañana.</p>`}
           <div class="iv-pers"><div class="py-card py-tablewrap"><table class="py-table cards"><thead><tr><th>Producto</th><th>Categoría</th><th class="r">Cantidad</th>${st.edit ? '<th>Cambio</th>' : ''}</tr></thead><tbody>${d.items.map((i) => `
-            <tr data-n="${h(U.normBusqueda(i.nombre))}" data-pid="${i.producto_id}" data-base="${i.cantidad}"><td><b>${h(i.nombre)}</b></td><td class="inl" data-l="Categoría"><span class="iv-catchip ${cls(i.categoria)}">${h(i.categoria)}</span></td>
+            <tr data-n="${buscable(i)}" data-pid="${i.producto_id}" data-base="${i.cantidad}"><td><b>${h(i.nombre)}</b>${i.codigo ? ` ${codigoHtml(i)}` : ''}</td><td class="inl" data-l="Categoría"><span class="iv-catchip ${cls(i.categoria)}">${h(i.categoria)}</span></td>
             <td class="r n" data-l="Cantidad">${st.edit ? `${cajasBtn(i)}<input class="iv-num" inputmode="decimal" autocomplete="off" value="${h(String(st.valores.has(i.producto_id) ? st.valores.get(i.producto_id) : num(i.cantidad)))}" aria-label="Cantidad de ${h(i.nombre)}" />` : `<span class="iv-total">${num(i.cantidad)}</span> <small style="color:var(--muted)">${h(i.unidad)}</small>`}</td>
             ${st.edit ? '<td data-cambio>—</td>' : ''}</tr>`).join('')}</tbody></table></div>
-          <aside class="py-card iv-hist"><h2>Historial de cambios</h2>${d.cambios.length ? `<ol>${d.cambios.slice(0, 14).map((x) => `<li><span class="iv-ava" style="background:${multiselectColor(String(x.por || '?'))}">${h(String(x.por || '?').trim().charAt(0).toUpperCase())}</span><span><b>${h((x.por || 'Alguien').split(' ')[0])}</b> ${h((TIPO[x.tipo] || (() => x.tipo))(x))} ${h(x.producto || '')}<small>${h(cuando(x.created_at))}${(x.tipo === 'edicion' || x.tipo === 'importacion') && x.despues != null ? ` · ${x.antes != null ? num(x.antes) : 'nuevo'} → ${num(x.despues)}` : ''}${x.motivo && !/^(Producto agregado|Importación)/.test(x.motivo) ? ` · "${h(x.motivo)}"` : ''}</small></span></li>`).join('')}</ol>` : '<p class="note">Todavía no hay cambios registrados.</p>'}
+          <aside class="py-card iv-hist"><h2>Historial de cambios</h2>${d.cambios.length ? `<ol>${d.cambios.slice(0, 14).map((x) => (x.tipo === 'transferencia' ? liTransf(x) : `<li><span class="iv-ava" style="background:${multiselectColor(String(x.por || '?'))}">${h(String(x.por || '?').trim().charAt(0).toUpperCase())}</span><span><b>${h((x.por || 'Alguien').split(' ')[0])}</b> ${h((TIPO[x.tipo] || (() => x.tipo))(x))} ${h(x.producto || '')}<small>${h(cuando(x.created_at))}${(x.tipo === 'edicion' || x.tipo === 'importacion') && x.despues != null ? ` · ${x.antes != null ? num(x.antes) : 'nuevo'} → ${num(x.despues)}` : ''}${x.motivo && !/^(Producto agregado|Importación)/.test(x.motivo) ? ` · "${h(x.motivo)}"` : ''}</small></span></li>`)).join('')}</ol>` : '<p class="note">Todavía no hay cambios registrados.</p>'}
             ${!st.edit && propioDeHoy ? `<button type="button" class="btn secondary small" id="plDeshacer" style="margin-top:14px">${ic('swap')}Deshacer mi último cambio</button>` : ''}
             ${!st.edit ? `<button type="button" class="btn ghost small" id="plDesactivar" style="margin-top:8px">Desactivar esta planilla</button>` : ''}</aside></div>`;
       }
       const on = (sel, fn) => { const b = document.getElementById(sel); if (b) b.addEventListener('click', fn); };
       on('plImp', () => importar(meta, recargar));
-      on('plAdd', () => agregarProducto({ preseleccion: [meta.id], alGuardar: recargar }));
+      on('plProd', () => INV.asignar(meta, recargar));
+      on('plTr', () => INV.transferir({ desde: meta.id, alTerminar: recargar }));
       on('plEditar', () => { st.edit = true; pintar(); const p = cont.querySelector('.iv-num'); if (p) { p.focus(); p.select(); } });
       on('plCancelar', () => { try { localStorage.removeItem(CLAVE(meta.id, 'edit')); } catch { /* nada */ } st.edit = false; st.valores.clear(); st.motivos.clear(); pintar(); });
       on('plDeshacer', async () => { try { await post(`/planillas/${meta.id}/deshacer`); showToast('Se deshizo tu último cambio', 'success'); await recargar(); } catch (e) { showToast(e.message, 'error'); } });
@@ -403,5 +400,5 @@ const INV = (() => {
     await render();
   }
 
-  return { U, S, vistas, get, post, put, patch, del, complejo, hoy, num, fecha, cls, movil, cuando, spark, okAnimado, vibrar, encabezado, url, ir, render, recargarMeta, agregarProducto, importar, iniciar };
+  return { U, S, vistas, get, post, put, patch, del, complejo, hoy, num, fecha, cls, movil, cuando, spark, okAnimado, vibrar, encabezado, url, ir, render, recargarMeta, importar, iniciar, cajasBtn, liTransf, codigoHtml };
 })();

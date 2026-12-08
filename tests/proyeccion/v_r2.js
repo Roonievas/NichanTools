@@ -103,9 +103,9 @@ async function excel(u, query) {
   const PROY = ['proy_equipos', 'proy_trailers', 'proy_publicidades', 'proy_discos', 'proy_servidores', 'proy_lamparas', 'proy_limpieza'];
   const mods = async (u) => (await u.get('/api/reports/modules')).body;
   const mProy = await mods(proy); const mStaff = await mods(staff); const mSup = await mods(sup); const mMant = await mods(gmant);
-  check('Proyeccionista: ve los 9 reportes de Proyección (los 7 de R2 más Anomalías y Pósters) y ningún otro', PROY.every((m) => mProy.includes(m)) && mProy.includes('proy_anomalias') && mProy.includes('proy_posters') && mProy.length === 9, mProy);
+  check('Proyeccionista: ve los 10 reportes de Proyección (los 7 de R2 más Anomalías, Pósters y Carga de DCP) y ningún otro', PROY.every((m) => mProy.includes(m)) && mProy.includes('proy_anomalias') && mProy.includes('proy_posters') && mProy.includes('proy_dcp') && mProy.length === 10, mProy);
   check('Staff de Operaciones y Gerente de Mantenimiento: no ven ninguno de Proyección', !mStaff.some((m) => m.startsWith('proy_')) && !mMant.some((m) => m.startsWith('proy_')), [mStaff, mMant]);
-  check('Supervisor, Gerente, Directora y Admin: los 9 de Proyección, además de los que ya tenían', PROY.every((m) => mSup.includes(m)) && mSup.includes('operaciones') && (await mods(ger)).filter((m) => m.startsWith('proy_')).length === 9 && (await mods(dir)).filter((m) => m.startsWith('proy_')).length === 9 && (await mods(adm)).includes('ranking'));
+  check('Supervisor, Gerente, Directora y Admin: los 10 de Proyección, además de los que ya tenían', PROY.every((m) => mSup.includes(m)) && mSup.includes('operaciones') && (await mods(ger)).filter((m) => m.startsWith('proy_')).length === 10 && (await mods(dir)).filter((m) => m.startsWith('proy_')).length === 10 && (await mods(adm)).includes('ranking'));
   const st = []; for (const m of PROY) { st.push((await staff.get(`/api/reports/data?module=${m}`)).status); st.push((await excel(staff, `module=${m}`)).status); st.push((await gmant.get(`/api/reports/data?module=${m}`)).status); }
   check('Staff y Gerente de Mantenimiento: 403 al pedir o exportar cualquiera de los 7', st.every((s) => s === 403), st.join(','));
   const datos = async (u, q) => (await u.get(`/api/reports/data?${q}`)).body;

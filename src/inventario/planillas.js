@@ -10,7 +10,7 @@ const { C, db, U, fail, ruta, norm } = B;
 //  - diaria (Candy): el último conteo guardado.
 // Devuelve { planillas, items: Map(planilla_id -> Map(producto_id -> cantidad)), conteos }.
 async function cantidadesVigentes(sucursalIds) {
-  if (!sucursalIds.length) return { planillas: [], items: new Map(), conteos: new Map() };
+  if (!sucursalIds.length) return { planillas: [], items: new Map(), conteos: new Map(), ingresos: new Map() };
   const m = C.marcas(sucursalIds.length);
   const planillas = await db.all(`SELECT * FROM inv_planillas WHERE activa = 1 AND sucursal_id IN (${m}) ORDER BY orden, id`, sucursalIds);
   const items = new Map(planillas.map((p) => [Number(p.id), new Map()]));
@@ -32,14 +32,28 @@ async function cantidadesVigentes(sucursalIds) {
       for (const r of rows) items.get(porConteo.get(Number(r.conteo_id))).set(Number(r.producto_id), Number(r.cantidad));
     }
   }
-  return { planillas, items, conteos };
+  // Transferencias hacia Candy desde el último conteo guardado: suman al
+  // stock en el momento (el conteo no se toca).
+  const ingresos = new Map();
+  if (diarias.length) {
+    const rows = await db.all(`SELECT planilla_id, producto_id, cantidad FROM inv_planilla_ingresos WHERE planilla_id IN (${C.marcas(diarias.length)})`, diarias);
+    for (const r of rows) {
+      const pl = Number(r.planilla_id); const pid = Number(r.producto_id); const c = Number(r.cantidad);
+      if (!c) continue;
+      if (!ingresos.has(pl)) ingresos.set(pl, new Map());
+      ingresos.get(pl).set(pid, c);
+      items.get(pl).set(pid, Math.round(((items.get(pl).get(pid) || 0) + c) * 1000) / 1000);
+    }
+  }
+  return { planillas, items, conteos, ingresos };
 }
 
 async function productosDePlanilla(planillaId) {
   return db.all(
-    `SELECT p.id, p.nombre, p.categoria, p.unidad, p.minimo, p.factor_compra, p.unidad_compra, pi.cantidad, pi.actualizado_en
-     FROM inv_planilla_items pi JOIN inv_productos p ON p.id = pi.producto_id
-     WHERE pi.planilla_id = ? AND p.activo = 1 ORDER BY p.categoria, p.nombre_norm`, [planillaId]);
+    `SELECT p.id, p.nombre, p.categoria, p.unidad, p.minimo, p.factor_compra, p.unidad_compra, p.codigo_externo, COALESCE(pi.cantidad, 0) AS cantidad, pi.actualizado_en
+     FROM inv_planilla_productos pp JOIN inv_productos p ON p.id = pp.producto_id
+     LEFT JOIN inv_planilla_items pi ON pi.planilla_id = pp.planilla_id AND pi.producto_id = pp.producto_id
+     WHERE pp.planilla_id = ? AND p.activo = 1 ORDER BY pp.orden, p.categoria, p.nombre_norm`, [planillaId]);
 }
 
 // Productos que vienen en caja: en las planillas se pueden cargar como
@@ -57,7 +71,7 @@ function register(router) {
       hoy: C.hoy(),
       complejos: propias.map((s) => ({ id: Number(s.id), name: s.name, planillas: planillas.filter((p) => Number(p.sucursal_id) === Number(s.id)).map((p) => ({ id: Number(p.id), nombre: p.nombre, tipo: p.tipo, clase: p.clase, activa: Number(p.activa) === 1 })) })),
       categorias: [...new Set([...B.CATEGORIAS, ...cats])], unidades: B.UNIDADES, motivos: B.MOTIVOS,
-      puede: { global: C.esGlobal(user), gestionar: B.roles.INV_MANAGE_ROLES.includes(user.role) },
+      puede: { global: C.esGlobal(user), gestionar: B.roles.INV_MANAGE_ROLES.includes(user.role), catalogo: B.roles.INV_MANAGE_ROLES.includes(user.role), anular_transferencia: B.roles.INV_MANAGE_ROLES.includes(user.role) },
     });
   }));
 
@@ -123,7 +137,12 @@ function register(router) {
         db.get('SELECT id, fecha FROM inv_conteos WHERE planilla_id = ? AND fecha < ? ORDER BY fecha DESC LIMIT 1', [p.id, fecha]),
       ]);
       const cant = new Map(); const prev = new Map();
-      if (conteo) for (const r of await db.all('SELECT producto_id, cantidad FROM inv_conteo_items WHERE conteo_id = ?', [conteo.id])) cant.set(Number(r.producto_id), Number(r.cantidad));
+      // Ingresó: en un conteo guardado, lo que quedó en su foto; en el de hoy
+      // sin guardar, lo transferido desde el último conteo. Con el conteo de
+      // hoy ya guardado, lo que entra después cuenta para el próximo.
+      const foto = new Map(); const pend = new Map();
+      if (conteo) for (const r of await db.all('SELECT producto_id, cantidad, ingreso FROM inv_conteo_items WHERE conteo_id = ?', [conteo.id])) { cant.set(Number(r.producto_id), Number(r.cantidad)); foto.set(Number(r.producto_id), r.ingreso == null ? null : Number(r.ingreso)); }
+      if (fecha === hoy) for (const r of await db.all('SELECT producto_id, cantidad FROM inv_planilla_ingresos WHERE planilla_id = ?', [p.id])) pend.set(Number(r.producto_id), Number(r.cantidad));
       if (anterior) for (const r of await db.all('SELECT producto_id, cantidad FROM inv_conteo_items WHERE conteo_id = ?', [anterior.id])) prev.set(Number(r.producto_id), Number(r.cantidad));
       // Una planilla vieja muestra los productos que tenía ese día, aunque después se hayan quitado.
       let lista = productos;
@@ -138,8 +157,17 @@ function register(router) {
         planilla: base, fecha, hoy, editable: fecha === hoy,
         conteo: conteo ? { fecha: conteo.fecha, guardado_por: conteo.guardo, guardado_en: conteo.guardado_en, corregido_por: conteo.corrigio, corregido_en: conteo.corregido_en } : null,
         anterior: anterior ? { fecha: anterior.fecha, es_ayer: anterior.fecha === U.sumarDias(fecha, -1) } : null,
-        items: lista.map((x) => ({ producto_id: Number(x.id), nombre: x.nombre, categoria: x.categoria, unidad: x.unidad, caja: caja(x), cantidad: cant.has(Number(x.id)) ? cant.get(Number(x.id)) : null, anterior: prev.has(Number(x.id)) ? prev.get(Number(x.id)) : null })),
+        items: lista.map((x) => {
+          const id = Number(x.id);
+          const cantidad = cant.has(id) ? cant.get(id) : null; const ant = prev.has(id) ? prev.get(id) : null;
+          const ingreso = conteo ? (foto.has(id) ? foto.get(id) : null) : (fecha === hoy ? (pend.get(id) || 0) : null);
+          // Salida (lo que se usó o vendió): conteo anterior + ingresó - conteo actual.
+          const salida = conteo && cantidad !== null && ant !== null && ingreso !== null ? Math.round((ant + ingreso - cantidad) * 1000) / 1000 : null;
+          return { producto_id: id, nombre: x.nombre, codigo: x.codigo_externo || null, categoria: x.categoria, unidad: x.unidad, caja: caja(x), cantidad, anterior: ant, ingreso, salida, ingreso_proximo: conteo && fecha === hoy ? (pend.get(id) || 0) : 0 };
+        }),
         fechas: fechas.map((f) => f.fecha),
+        // Transferencias recientes de esta planilla (entradas y devoluciones).
+        movimientos: fecha === hoy ? (await db.all(`SELECT c.id, c.tipo, c.antes, c.despues, c.motivo, c.fecha, c.created_at, pr.nombre AS producto, u.name AS por FROM inv_cambios c LEFT JOIN inv_productos pr ON pr.id = c.producto_id LEFT JOIN users u ON u.id = c.created_by WHERE c.planilla_id = ? AND c.tipo = 'transferencia' ORDER BY c.id DESC LIMIT 12`, [p.id])).map((c) => ({ ...c, antes: c.antes == null ? null : Number(c.antes), despues: c.despues == null ? null : Number(c.despues) })) : [],
       });
       return;
     }
@@ -149,7 +177,7 @@ function register(router) {
     ]);
     res.json({
       planilla: base, hoy, editable: true, ultima_edicion: ultimo || null,
-      items: productos.map((x) => ({ producto_id: Number(x.id), nombre: x.nombre, categoria: x.categoria, unidad: x.unidad, caja: caja(x), cantidad: Number(x.cantidad) })),
+      items: productos.map((x) => ({ producto_id: Number(x.id), nombre: x.nombre, codigo: x.codigo_externo || null, categoria: x.categoria, unidad: x.unidad, caja: caja(x), cantidad: Number(x.cantidad) })),
       cambios: cambios.map((c) => ({ ...c, antes: c.antes == null ? null : Number(c.antes), despues: c.despues == null ? null : Number(c.despues) })),
     });
   }));
@@ -164,7 +192,7 @@ function register(router) {
     const hoy = C.hoy();
     if (b.fecha && String(b.fecha).slice(0, 10) !== hoy) fail('Solo se puede guardar o corregir el conteo de hoy. Las planillas de otros días son de solo lectura.');
     const productos = await productosDePlanilla(p.id);
-    if (!productos.length) fail('La planilla no tiene productos. Agregá productos antes de contar.');
+    if (!productos.length) fail('La planilla no tiene productos. Elegí sus productos en "Productos de esta planilla" antes de contar.');
     const validos = new Set(productos.map((x) => Number(x.id)));
     const nuevas = new Map();
     for (const it of Array.isArray(b.items) ? b.items : []) {
@@ -178,14 +206,18 @@ function register(router) {
       const ya = await tx.get('SELECT id FROM inv_conteos WHERE planilla_id = ? AND fecha = ?', [p.id, hoy]);
       if (!ya) {
         const r = await tx.run('INSERT INTO inv_conteos (planilla_id, sucursal_id, fecha, guardado_por, guardado_en) VALUES (?, ?, ?, ?, ?)', [p.id, p.sucursal_id, hoy, user.id, C.nowIso()]);
-        for (const x of productos) await tx.run('INSERT INTO inv_conteo_items (conteo_id, producto_id, cantidad) VALUES (?, ?, ?)', [r.lastInsertRowid, x.id, nuevas.get(Number(x.id)) || 0]);
+        // La foto del día guarda el conteo y lo que ingresó desde el conteo
+        // anterior; el "Ingresó" de la planilla vuelve a 0 para el próximo período.
+        const ingreso = new Map((await tx.all('SELECT producto_id, cantidad FROM inv_planilla_ingresos WHERE planilla_id = ?', [p.id])).map((x) => [Number(x.producto_id), Number(x.cantidad)]));
+        for (const x of productos) await tx.run('INSERT INTO inv_conteo_items (conteo_id, producto_id, cantidad, ingreso) VALUES (?, ?, ?, ?)', [r.lastInsertRowid, x.id, nuevas.get(Number(x.id)) || 0, ingreso.get(Number(x.id)) || 0]);
+        await tx.run('DELETE FROM inv_planilla_ingresos WHERE planilla_id = ?', [p.id]);
         return;
       }
       corregido = true;
       const viejas = new Map((await tx.all('SELECT producto_id, cantidad FROM inv_conteo_items WHERE conteo_id = ?', [ya.id])).map((r) => [Number(r.producto_id), Number(r.cantidad)]));
       for (const x of productos) {
         const pid = Number(x.id); const nueva = nuevas.has(pid) ? nuevas.get(pid) : (viejas.get(pid) || 0);
-        if (!viejas.has(pid)) { await tx.run('INSERT INTO inv_conteo_items (conteo_id, producto_id, cantidad) VALUES (?, ?, ?)', [ya.id, pid, nueva]); if (nueva) { cambios += 1; await B.registrarCambio(tx, { planilla: p, productoId: pid, tipo: 'correccion', antes: 0, despues: nueva, motivo: 'Corrección del conteo del día', userId: user.id }); } continue; }
+        if (!viejas.has(pid)) { await tx.run('INSERT INTO inv_conteo_items (conteo_id, producto_id, cantidad, ingreso) VALUES (?, ?, ?, 0)', [ya.id, pid, nueva]); if (nueva) { cambios += 1; await B.registrarCambio(tx, { planilla: p, productoId: pid, tipo: 'correccion', antes: 0, despues: nueva, motivo: 'Corrección del conteo del día', userId: user.id }); } continue; }
         if (viejas.get(pid) === nueva) continue;
         cambios += 1;
         await tx.run('UPDATE inv_conteo_items SET cantidad = ? WHERE conteo_id = ? AND producto_id = ?', [nueva, ya.id, pid]);
@@ -248,6 +280,8 @@ function register(router) {
     if (!item) fail('Ese producto no está en la planilla', 404);
     await db.transaction(async (tx) => {
       await tx.run('DELETE FROM inv_planilla_items WHERE planilla_id = ? AND producto_id = ?', [p.id, prod.id]);
+      await tx.run('DELETE FROM inv_planilla_productos WHERE planilla_id = ? AND producto_id = ?', [p.id, prod.id]);
+      await tx.run('DELETE FROM inv_planilla_ingresos WHERE planilla_id = ? AND producto_id = ?', [p.id, prod.id]);
       await B.registrarCambio(tx, { planilla: p, productoId: prod.id, tipo: 'baja', antes: Number(item.cantidad), despues: null, motivo: 'Se quitó de la planilla', userId: user.id });
     });
     await C.registrar(req, 'inv_planilla_quitar_producto', 'inv_planilla', p.id, `${p.nombre}: ${prod.nombre}`);
@@ -258,39 +292,17 @@ function register(router) {
   router.get('/api/inventario/productos', ruta(async (req, res) => {
     const palabras = U.palabrasBusqueda((req.query || {}).q || '').slice(0, 6);
     const where = ['activo = 1']; const params = [];
-    for (const w of palabras) { where.push('nombre_norm LIKE ?'); params.push(`%${w}%`); }
+    for (const w of palabras) { where.push("(nombre_norm LIKE ? OR LOWER(COALESCE(codigo_externo, '')) LIKE ?)"); params.push(`%${w}%`, `%${w}%`); }
     const rows = await db.all(`SELECT id, nombre, categoria, unidad, codigo_externo, minimo FROM inv_productos WHERE ${where.join(' AND ')} ORDER BY nombre_norm LIMIT 300`, params);
     res.json({ items: rows.map((r) => ({ ...r, id: Number(r.id), minimo: r.minimo == null ? null : Number(r.minimo) })) });
   }));
 
-  // Agregar producto (desde cualquier pantalla). Si ya existe uno con el
-  // mismo nombre (sin distinguir mayúsculas ni acentos) responde 409 con el
-  // existente; con usar_existente se lo suma a las planillas elegidas.
-  router.post('/api/inventario/productos', ruta(async (req, res, user) => {
-    const b = req.body || {};
-    const nombre = C.texto(b.nombre, 120);
-    if (!nombre) fail('El nombre del producto es obligatorio');
-    const planillas = [];
-    for (const id of [...new Set((Array.isArray(b.planilla_ids) ? b.planilla_ids : []).map(C.entero).filter(Boolean))]) planillas.push(await B.exigirPlanilla(user, id));
-    const existente = await B.buscarProducto(db, nombre, null);
-    if (existente && !b.usar_existente) {
-      res.json({ error: `Ya existe el producto "${existente.nombre}"`, existe: { id: Number(existente.id), nombre: existente.nombre, categoria: existente.categoria, unidad: existente.unidad } }, 409); return;
-    }
-    const d = { nombre, categoria: B.categoria(b.categoria), unidad: C.texto(b.unidad, 20) || 'un.', codigo_externo: C.texto(b.codigo_externo, 60), minimo: b.minimo === undefined || b.minimo === null || b.minimo === '' ? null : B.cantidad(b.minimo, 'Stock mínimo') };
-    let id; let sumadas = 0;
-    await db.transaction(async (tx) => {
-      id = existente ? Number(existente.id) : await B.crearProducto(tx, d, user.id);
-      if (existente && Number(existente.activo) === 0) await tx.run('UPDATE inv_productos SET activo = 1 WHERE id = ?', [id]);
-      for (const p of planillas) {
-        const ya = await tx.get('SELECT 1 AS x FROM inv_planilla_items WHERE planilla_id = ? AND producto_id = ?', [p.id, id]);
-        if (ya) continue;
-        await tx.run('INSERT INTO inv_planilla_items (planilla_id, producto_id, cantidad, actualizado_por, actualizado_en) VALUES (?, ?, 0, ?, ?)', [p.id, id, user.id, C.nowIso()]);
-        await B.registrarCambio(tx, { planilla: p, productoId: id, tipo: 'alta', antes: null, despues: 0, motivo: 'Producto agregado', userId: user.id });
-        sumadas += 1;
-      }
-    });
-    await C.registrar(req, existente ? 'inv_producto_sumar' : 'inv_producto_crear', 'inv_producto', id, `${nombre}${planillas.length ? ` → ${planillas.map((p) => p.nombre).join(', ')}` : ''}`);
-    res.json({ ok: true, id, creado: !existente, sumadas });
+  // Los productos entran solo importando el catálogo (para
+  // trabajar siempre con sus códigos): ya no se crean a mano. Qué productos
+  // lleva cada planilla se elige en "Productos de esta planilla"
+  // (src/inventario/catalogo.js).
+  router.post('/api/inventario/productos', ruta(async () => {
+    fail('Los productos se cargan importando el catálogo. Para sumar uno a una planilla, usá "Productos de esta planilla".', 410);
   }));
 
   router.patch('/api/inventario/productos/:id', ruta(async (req, res, user) => {
@@ -302,6 +314,7 @@ function register(router) {
       if (otro) fail(`Ya existe otro producto "${nombre}"`, 409);
     }
     const minimo = 'minimo' in b ? (b.minimo === null || b.minimo === '' ? null : B.cantidad(b.minimo, 'Stock mínimo')) : p.minimo;
+    if ('codigo_externo' in b) await B.exigirCodigoLibre(db, C.texto(b.codigo_externo, 60), p.id);
     await db.run('UPDATE inv_productos SET nombre = ?, nombre_norm = ?, categoria = ?, unidad = ?, codigo_externo = ?, minimo = ?, updated_by = ?, updated_at = ? WHERE id = ?',
       [nombre, norm(nombre), 'categoria' in b ? B.categoria(b.categoria) : p.categoria, 'unidad' in b ? (C.texto(b.unidad, 20) || 'un.') : p.unidad, 'codigo_externo' in b ? C.texto(b.codigo_externo, 60) : p.codigo_externo, minimo, user.id, C.nowIso(), p.id]);
     await C.registrar(req, 'inv_producto_editar', 'inv_producto', p.id, nombre);
@@ -338,7 +351,7 @@ function register(router) {
       m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/); if (m) return `${m[3].length === 2 ? `20${m[3]}` : m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
       return 'invalida';
     };
-    const actuales = planilla ? new Map((await db.all('SELECT producto_id, cantidad FROM inv_planilla_items WHERE planilla_id = ?', [planilla.id])).map((r) => [Number(r.producto_id), Number(r.cantidad)])) : new Map();
+    const actuales = planilla ? new Map((await db.all('SELECT pp.producto_id, COALESCE(pi.cantidad, 0) AS cantidad FROM inv_planilla_productos pp LEFT JOIN inv_planilla_items pi ON pi.planilla_id = pp.planilla_id AND pi.producto_id = pp.producto_id WHERE pp.planilla_id = ?', [planilla.id])).map((r) => [Number(r.producto_id), Number(r.cantidad)])) : new Map();
     const filas = []; const vistos = new Set();
     for (let i = 0; i < entrada.length; i += 1) {
       const e = entrada[i] || {};
@@ -375,13 +388,15 @@ function register(router) {
       if (ex) {
         f.producto_id = Number(ex.id); f.producto = ex.nombre;
         const enPlanilla = actuales.has(Number(ex.id));
-        f.estado = 'actualiza';
+        // "Nueva" = el producto del catálogo todavía no estaba en esta planilla.
+        f.estado = planilla && !enPlanilla ? 'nueva' : 'actualiza';
         if (!planilla) f.detalle = 'Ya existe en el catálogo';
         else if (planilla.tipo === 'diaria') f.detalle = enPlanilla ? 'Ya está en la planilla' : 'Se suma a la planilla';
         else if (f.cantidad === null) f.detalle = enPlanilla ? 'Ya está en la planilla (sin cantidad)' : 'Se suma a la planilla en 0';
         else { const antes = actuales.get(Number(ex.id)) || 0; const despues = modo === 'sumar' ? antes + f.cantidad : f.cantidad; f.detalle = `${U.fmtNumero(antes)} → ${U.fmtNumero(despues)}`; }
       } else {
-        f.detalle = planilla ? (planilla.tipo === 'diaria' ? 'Producto nuevo: se suma a la planilla' : `Producto nuevo${f.cantidad !== null ? ` con ${U.fmtNumero(f.cantidad)}` : ''}`) : 'Producto nuevo en el catálogo';
+        // Los productos entran solo por el catálogo.
+        f.estado = 'error'; f.detalle = 'No está en el catálogo: importá primero el catálogo'; filas.push(f); continue;
       }
       if (f.vencimiento) f.detalle += ` · lote que vence el ${U.fechaCorta(f.vencimiento, hoy)}`;
       if (f.unidades.factor_compra) f.detalle += ` · ${U.fmtNumero(f.unidades.factor_compra)} por ${f.unidades.unidad_compra || 'caja'}`;
@@ -395,19 +410,18 @@ function register(router) {
     await db.transaction(async (tx) => {
       for (const f of filas) {
         if (f.estado === 'error') continue;
-        let pid = f.producto_id;
-        if (!pid) pid = await B.crearProducto(tx, { nombre: f.producto, categoria: f.categoria, unidad: 'un.', codigo_externo: f.codigo }, user.id);
-        else if (f.codigo) await tx.run('UPDATE inv_productos SET codigo_externo = COALESCE(codigo_externo, ?) WHERE id = ?', [f.codigo, pid]);
+        const pid = f.producto_id;
+        if (!pid) continue;
         const uk = Object.keys(f.unidades || {});
         if (uk.length) await tx.run(`UPDATE inv_productos SET ${uk.map((k) => `${k} = ?`).join(', ')}, updated_by = ?, updated_at = ? WHERE id = ?`, [...uk.map((k) => f.unidades[k]), user.id, C.nowIso(), pid]);
         if (planilla) {
           const antes = actuales.has(pid) ? actuales.get(pid) : null;
           if (planilla.tipo === 'diaria') {
-            if (antes === null) { await tx.run('INSERT INTO inv_planilla_items (planilla_id, producto_id, cantidad, actualizado_por, actualizado_en) VALUES (?, ?, 0, ?, ?)', [planilla.id, pid, user.id, C.nowIso()]); await B.registrarCambio(tx, { planilla, productoId: pid, tipo: 'importacion', antes: null, despues: 0, motivo: 'Importación desde Excel', userId: user.id }); }
+            if (antes === null) { await B.asignar(tx, planilla, pid, user.id); await B.registrarCambio(tx, { planilla, productoId: pid, tipo: 'importacion', antes: null, despues: 0, motivo: 'Importación desde Excel', userId: user.id }); }
           } else {
             const despues = f.cantidad === null ? (antes ?? 0) : (modo === 'sumar' ? (antes || 0) + f.cantidad : f.cantidad);
-            if (antes === null) await tx.run('INSERT INTO inv_planilla_items (planilla_id, producto_id, cantidad, actualizado_por, actualizado_en) VALUES (?, ?, ?, ?, ?)', [planilla.id, pid, despues, user.id, C.nowIso()]);
-            else if (despues !== antes) await tx.run('UPDATE inv_planilla_items SET cantidad = ?, actualizado_por = ?, actualizado_en = ? WHERE planilla_id = ? AND producto_id = ?', [despues, user.id, C.nowIso(), planilla.id, pid]);
+            if (antes === null) await B.asignar(tx, planilla, pid, user.id);
+            if (antes === null || despues !== antes) await tx.run('UPDATE inv_planilla_items SET cantidad = ?, actualizado_por = ?, actualizado_en = ? WHERE planilla_id = ? AND producto_id = ?', [despues, user.id, C.nowIso(), planilla.id, pid]);
             if (antes === null || despues !== antes) await B.registrarCambio(tx, { planilla, productoId: pid, tipo: 'importacion', antes, despues, motivo: `Importación desde Excel (${modo === 'sumar' ? 'sumar' : 'reemplazar'})`, userId: user.id });
           }
           actuales.set(pid, 0);

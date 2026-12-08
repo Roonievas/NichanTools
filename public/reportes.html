@@ -164,14 +164,14 @@ const MODULE_LABEL = {
   // Proyección R2: un reporte por área, agrupados en la pestaña "Proyección".
   proy_equipos: 'Equipos', proy_trailers: 'Trailers', proy_publicidades: 'Publicidades', proy_discos: 'Trailers por disco',
   proy_servidores: 'Contenido de servidores', proy_lamparas: 'Horas de lámparas', proy_limpieza: 'Limpieza',
-  proy_anomalias: 'Anomalías', proy_posters: 'Pósters y banners',
+  proy_anomalias: 'Anomalías', proy_posters: 'Pósters y banners', proy_dcp: 'Carga de DCP',
   // Inventario: un reporte por área, agrupados en la pestaña "Inventario".
-  inv_planillas: 'Planillas', inv_stock: 'Stock general', inv_desperdicios: 'Desperdicios', inv_vencimientos: 'Vencimientos', inv_notas: 'Notas', inv_pedidos: 'Pedidos', inv_cumplimiento: 'Cumplimiento por proveedor',
+  inv_planillas: 'Planillas', inv_stock: 'Stock general', inv_desperdicios: 'Desperdicios', inv_vencimientos: 'Vencimientos', inv_notas: 'Notas', inv_pedidos: 'Pedidos', inv_cumplimiento: 'Cumplimiento por proveedor', inv_transferencias: 'Transferencias',
 };
-const INV_ORDER = ['inv_planillas', 'inv_stock', 'inv_desperdicios', 'inv_vencimientos', 'inv_notas', 'inv_pedidos', 'inv_cumplimiento'];
+const INV_ORDER = ['inv_planillas', 'inv_stock', 'inv_transferencias', 'inv_desperdicios', 'inv_vencimientos', 'inv_notas', 'inv_pedidos', 'inv_cumplimiento'];
 const CON_PROVEEDOR = ['inv_pedidos', 'inv_cumplimiento'];
 let invModules = [];
-const PROY_ORDER = ['proy_equipos', 'proy_anomalias', 'proy_posters', 'proy_trailers', 'proy_publicidades', 'proy_discos', 'proy_servidores', 'proy_lamparas', 'proy_limpieza'];
+const PROY_ORDER = ['proy_equipos', 'proy_anomalias', 'proy_posters', 'proy_trailers', 'proy_publicidades', 'proy_discos', 'proy_dcp', 'proy_servidores', 'proy_lamparas', 'proy_limpieza'];
 // A qué se aplica el rango de fechas en cada reporte de Proyección.
 const PROY_HINT = {
   proy_equipos: 'Muestra la ficha actual de cada equipo: las fechas no filtran.',
@@ -183,8 +183,10 @@ const PROY_HINT = {
   proy_limpieza: 'Fechas: limpiezas registradas. El estado por sala se muestra siempre.',
   proy_anomalias: 'Fechas: cuándo pasó. Las persistentes se muestran siempre.',
   proy_posters: 'Fechas: ingreso del póster o banner.',
+  proy_dcp: 'Fechas: ingreso del DCP. Incluye en qué salas y TMS se cargó y cuándo.',
   inv_planillas: 'Fechas: historial de cambios y conteos de Candy (sin fechas, los últimos 7 días). El estado actual se muestra siempre.',
   inv_stock: 'Muestra el stock de este momento: las fechas no filtran.',
+  inv_transferencias: 'Fechas: día de la transferencia (sin fechas, los últimos 30 días). En "Buscar" podés poner una planilla o un producto.',
   inv_desperdicios: 'Fechas: día del desperdicio (sin fechas, los últimos 30 días).',
   inv_vencimientos: 'Fechas: cuándo se pasó el lote a desperdicio. Los lotes activos se muestran siempre.',
   inv_notas: 'Fechas: cuándo se escribió la nota.',
@@ -195,7 +197,7 @@ const PROY_HINT = {
 // complejo, la búsqueda y la categoría.
 const isProy = (m) => !!m && (m.startsWith('proy_') || m.startsWith('inv_'));
 const isInv = (m) => !!m && m.startsWith('inv_');
-const CON_CATEGORIA = ['inv_planillas', 'inv_stock', 'inv_desperdicios', 'inv_vencimientos', 'proy_posters'];
+const CON_CATEGORIA = ['inv_planillas', 'inv_stock', 'inv_transferencias', 'inv_desperdicios', 'inv_vencimientos', 'proy_posters'];
 let proyModules = [];
 let proyComplejo = 'all';
 let proyPicker = null;

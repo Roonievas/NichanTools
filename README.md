@@ -12,6 +12,17 @@ instalado. Guarda los datos en SQLite (un archivo) por defecto, y también
 puede usar una base PostgreSQL gratuita (Supabase) si querés que los datos
 persistan sí o sí en un hosting gratuito.
 
+## Transferencias, catálogo y Carga de DCP (diciembre 2026)
+
+Detalle, pruebas y limitaciones en `INFORME_TRANSFERENCIAS_DCP.md`.
+
+- **Transferir entre planillas:** botón en cada planilla y en Stock. Varios productos, buscador por nombre o código, "Hay / Quedan / pasan a", cajas + sueltas. En Candy no toca el conteo: se acumula en "Ingresó" y se calcula la "Salida". Anular genera el movimiento inverso. Vista **Movimientos** y reporte de Transferencias.
+- **Productos de esta planilla:** cada planilla muestra solo lo asignado, en el orden elegido (arrastrable). Se puede copiar de otra planilla.
+- **Productos solo desde el Excel del catálogo:** ya no hay "Agregar producto". "Importar catálogo (Excel)" crea, actualiza o deja inactivo según el código. Vista **Catálogo** para reactivar y para vincular los productos que quedaron sin código.
+- **Vencimientos:** importar lotes desde Excel (sumar o reemplazar), con plantilla descargable.
+- **Proyección → Carga de DCP:** cada DCP que ingresa, quién lo recibió y en qué salas y TMS está cargado; al tildar una sala ofrece sumarlo al Contenido de servidores. Reporte por fechas y complejo.
+- Pruebas: `bash tests/transferencias-dcp/run.sh`.
+
 ## Ajustes de diciembre 2026, segunda tanda
 
 Detalle, pruebas y limitaciones en `INFORME_AJUSTES_DIC_2026_B.md`.
