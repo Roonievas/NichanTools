@@ -16,7 +16,8 @@ async function lotesActivos(ids, hoy = C.hoy()) {
     `SELECT l.id, l.producto_id, l.sucursal_id, l.planilla_id, l.fecha_venc, l.cantidad, l.nota, l.lote, p.codigo_externo AS codigo, p.nombre AS producto, p.categoria, p.unidad, pl.nombre AS planilla
      FROM inv_lotes l JOIN inv_productos p ON p.id = l.producto_id LEFT JOIN inv_planillas pl ON pl.id = l.planilla_id
      WHERE l.estado = 'activo' AND l.sucursal_id IN (${C.marcas(ids.length)}) ORDER BY l.fecha_venc, l.id`, ids);
-  return rows.map((l) => ({ ...l, id: Number(l.id), producto_id: Number(l.producto_id), sucursal_id: Number(l.sucursal_id), cantidad: Number(l.cantidad), ...B.estadoLote(l.fecha_venc, hoy) }));
+  const cfg = await B.configVenc();
+  return rows.map((l) => ({ ...l, id: Number(l.id), producto_id: Number(l.producto_id), sucursal_id: Number(l.sucursal_id), cantidad: Number(l.cantidad), ...B.estadoLote(l.fecha_venc, hoy, cfg) }));
 }
 
 // Notificación diaria (una por complejo y por día) cuando hay lotes
@@ -49,8 +50,40 @@ async function generarAvisos(ids, hoy = C.hoy(), sufijo = '') {
   }
   return creadas;
 }
+// Aviso cuando un lote entra en "Próximo" (60 días, o lo configurado): una
+// sola vez por lote (clave inv:prox:<lote> en inv_avisos). Se agrupan en una
+// notificación por complejo con los lotes que entraron desde el último aviso.
+async function avisosProximos(ids, hoy = C.hoy()) {
+  let creadas = 0;
+  const cfg = await B.configVenc();
+  for (const sid of ids) {
+    const lotes = (await lotesActivos([sid], hoy)).filter((l) => l.estado === 'proximo');
+    if (!lotes.length) continue;
+    const ya = new Set((await db.all(`SELECT clave FROM inv_avisos WHERE clave IN (${C.marcas(lotes.length)})`, lotes.map((l) => `inv:prox:${l.id}`))).map((r) => r.clave));
+    const nuevos = lotes.filter((l) => !ya.has(`inv:prox:${l.id}`));
+    if (!nuevos.length) continue;
+    const destino = await C.destinatarios(sid, B.INV);
+    try {
+      await db.transaction(async (tx) => {
+        let nid = null;
+        if (destino.length) {
+          const n = await tx.run("INSERT INTO notifications (sender_id, title, body, category, link_url, sucursal_id) VALUES (NULL, ?, ?, 'inventario', ?, ?)",
+            [`Vencimientos: ${nuevos.length} ${nuevos.length === 1 ? 'lote entra' : 'lotes entran'} en los próximos ${cfg.proximo} días`,
+              `Para ir planificando: ${nuevos.slice(0, 6).map((l) => `${l.producto} (${U.fechaCorta(l.fecha_venc, hoy)})`).join(', ')}${nuevos.length > 6 ? '…' : ''}.`,
+              `/inventario.html?vista=vencimientos&complejo=${sid}&estado=proximo`, sid]);
+          nid = n.lastInsertRowid;
+          for (const uid of destino) await tx.run('INSERT INTO notification_recipients (notification_id, user_id) VALUES (?, ?)', [nid, uid]);
+        }
+        for (const l of nuevos) await tx.run('INSERT INTO inv_avisos (clave, sucursal_id, notification_id) VALUES (?, ?, ?)', [`inv:prox:${l.id}`, sid, nid]);
+      });
+      if (destino.length) creadas += 1;
+    } catch (e) { if (!C.isUniqueViolation(e)) throw e; }
+  }
+  return creadas;
+}
+
 function startAvisosJob() {
-  const run = async () => { const s = await db.all('SELECT id FROM sucursales WHERE is_system = 0'); return generarAvisos(s.map((x) => Number(x.id))); };
+  const run = async () => { const s = await db.all('SELECT id FROM sucursales WHERE is_system = 0'); const ids = s.map((x) => Number(x.id)); return (await generarAvisos(ids)) + (await avisosProximos(ids)); };
   const seguro = () => run().then((n) => { if (n) console.log(`[inventario] ${n} aviso(s) de vencimientos`); }).catch((e) => console.error('[inventario] avisos:', e.message));
   setTimeout(seguro, 25 * 1000).unref();
   setInterval(seguro, 6 * 60 * 60 * 1000).unref();
@@ -69,6 +102,7 @@ function register(router) {
     const suc = await C.exigirSucursal(user, (req.query || {}).sucursal_id);
     const hoy = C.hoy();
     await generarAvisos([suc.id], hoy).catch((e) => console.error('[inventario] avisos:', e.message));
+    await avisosProximos([suc.id], hoy).catch((e) => console.error('[inventario] avisos próximos:', e.message));
     const [{ planillas, items, conteos }, lotes, desp, ultimos] = await Promise.all([
       cantidadesVigentes([suc.id]),
       lotesActivos([suc.id], hoy),
@@ -100,7 +134,7 @@ function register(router) {
         candy: { guardadas: diarias.filter((t) => t.al_dia).length, total: diarias.length, ultima: diarias.filter((t) => t.ultimo).map((t) => t.ultimo).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)))[0] || null },
         productos: { total: enStock.size, planillas: planillas.length },
         desperdicio: { registros: hoyDesp.length, por_categoria: porCat, serie },
-        vencimientos: { criticos: lotes.filter((l) => l.estado === 'critico').length, atencion: lotes.filter((l) => l.estado === 'atencion').length, vencidos: lotes.filter((l) => l.estado === 'vencido').length },
+        vencimientos: { criticos: lotes.filter((l) => l.estado === 'critico').length, atencion: lotes.filter((l) => l.estado === 'atencion').length, proximos: lotes.filter((l) => l.estado === 'proximo').length, dias: await B.configVenc(), vencidos: lotes.filter((l) => l.estado === 'vencido').length },
       },
     });
   }));
@@ -187,7 +221,33 @@ function register(router) {
     const pasados = await db.all(
       `SELECT l.id, l.fecha_venc, l.cantidad, l.cerrado_en, p.nombre AS producto, p.unidad, u.name AS por FROM inv_lotes l JOIN inv_productos p ON p.id = l.producto_id LEFT JOIN users u ON u.id = l.cerrado_por
        WHERE l.sucursal_id = ? AND l.estado = 'desperdicio' ORDER BY l.id DESC LIMIT 30`, [suc.id]);
-    res.json({ hoy, lotes, kpis: { criticos: cuenta('critico'), atencion: cuenta('atencion'), ok: cuenta('ok'), vencidos: cuenta('vencido'), productos_ok: new Set(lotes.filter((l) => l.estado === 'ok').map((l) => l.producto_id)).size }, pasados_a_desperdicio: pasados.map((p) => ({ ...p, cantidad: Number(p.cantidad) })) });
+    const dias = await B.configVenc();
+    res.json({ hoy, dias, puede_configurar: B.roles.INV_CONFIG_ROLES.includes(user.role), lotes, kpis: { criticos: cuenta('critico'), atencion: cuenta('atencion'), proximos: cuenta('proximo'), ok: cuenta('ok'), vencidos: cuenta('vencido'), productos_ok: new Set(lotes.filter((l) => l.estado === 'ok').map((l) => l.producto_id)).size }, pasados_a_desperdicio: pasados.map((p) => ({ ...p, cantidad: Number(p.cantidad) })) });
+  }));
+
+  // Días de cada nivel (todos los complejos). Los cambia Gerencia, Dirección
+  // y Administración (INV_CONFIG_ROLES); se valida acá.
+  router.get('/api/inventario/config/vencimientos', ruta(async (req, res, user) => {
+    res.json({ dias: await B.configVenc(), fabrica: B.VENC_DEFAULT, puede_configurar: B.roles.INV_CONFIG_ROLES.includes(user.role) });
+  }));
+  router.put('/api/inventario/config/vencimientos', ruta(async (req, res, user) => {
+    if (!B.roles.INV_CONFIG_ROLES.includes(user.role)) fail('Solo Gerencia, Dirección o Administración cambian los días de aviso', 403);
+    const b = req.body || {};
+    const leer = (k, etiqueta) => { const n = Number(b[k]); if (!Number.isInteger(n) || n < 1 || n > 365) fail(`${etiqueta}: poné un número entero de días entre 1 y 365`); return n; };
+    const v = { proximo: leer('proximo', 'Próximo'), atencion: leer('atencion', 'Atención'), critico: leer('critico', 'Crítico') };
+    if (!(v.critico < v.atencion && v.atencion < v.proximo)) fail('Los días tienen que ir de menor a mayor: Crítico < Atención < Próximo');
+    const ahora = C.nowIso();
+    await db.transaction(async (tx) => {
+      for (const [k, n] of Object.entries(v)) {
+        const clave = `venc_${k}`;
+        const ya = await tx.get('SELECT 1 AS x FROM inv_config WHERE clave = ?', [clave]);
+        if (ya) await tx.run('UPDATE inv_config SET valor = ?, updated_by = ?, updated_at = ? WHERE clave = ?', [String(n), user.id, ahora, clave]);
+        else await tx.run('INSERT INTO inv_config (clave, valor, updated_by, updated_at) VALUES (?, ?, ?, ?)', [clave, String(n), user.id, ahora]);
+      }
+    });
+    B.olvidarConfigVenc();
+    await C.registrar(req, 'inv_config_vencimientos', 'inv_config', null, `Próximo ${v.proximo}, Atención ${v.atencion}, Crítico ${v.critico} días`);
+    res.json({ ok: true, dias: await B.configVenc() });
   }));
 
   router.post('/api/inventario/lotes', ruta(async (req, res, user) => {
@@ -353,4 +413,4 @@ function register(router) {
   }));
 }
 
-module.exports = { register, lotesActivos, generarAvisos, startAvisosJob };
+module.exports = { avisosProximos, register, lotesActivos, generarAvisos, startAvisosJob };

@@ -112,6 +112,8 @@ async function main() {
   require('./routes/proyeccion').register(router);
   // Módulo Inventario.
   require('./routes/inventario').register(router);
+  // Novedades (muro de la intranet). Ver src/novedades.js.
+  require('./novedades').register(router);
 
   const port = process.env.PORT || 3000;
   // Ronda 22, punto 5.7: detección periódica de vencimientos de matafuegos

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Novedades · Cine Gestión</title>
+<link rel="stylesheet" href="/css/style.css" />
+<link rel="stylesheet" href="/css/novedades.css" />
+</head>
+<body>
+<div class="topbar" id="topbar"></div>
+<div class="container nv" id="nvRoot">
+  <!-- Novedades: muro de la intranet (src/novedades.js). Qué ve cada uno,
+       quién publica y quién comenta lo decide el servidor; acá solo se
+       ocultan los controles que el rol no puede usar. -->
+  <header class="nv-head" id="nvHead"></header>
+  <div class="nv-layout">
+    <main class="nv-main" id="nvMain" aria-live="polite"></main>
+    <aside class="nv-rail" id="nvRail" aria-label="Resumen"></aside>
+  </div>
+</div>
+<script src="/js/api.js"></script>
+<script src="/js/roles.js"></script>
+<script src="/js/ui-kit.js"></script>
+<script src="/js/novedades-formato.js"></script>
+<script src="/js/novedades.js"></script>
+</body>
+</html>

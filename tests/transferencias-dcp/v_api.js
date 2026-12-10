@@ -345,9 +345,9 @@ async function bajar(u, ruta) {
   const k1b = await tilde(proy, c1.body.id, `s${sala(pAV, 1).id}`, { cargado: true, sumar_contenido: true });
   check('si ya estaba en el servidor no se carga dos veces', k1b.body.sumado === false && (await enSala(1)).length === 1);
   const k2 = await tilde(proy, c1.body.id, `s${sala(pAV, 2).id}`, { cargado: true });
-  check('con todas las salas elegidas cargadas pasa a Cargado (sin sumar al servidor si no se pidió)', k2.body.estado === 'cargado' && (await enSala(2)).length === 0 && k2.body.cargas[2].en_servidor === false, k2.body.estado);
+  check('con todas las salas elegidas cargadas pasa a Cargado, y la sala se suma sola al servidor (Fase 3: siempre se suma)', k2.body.estado === 'cargado' && (await enSala(2)).length === 1 && k2.body.cargas[2].en_servidor === true, k2.body.estado);
   const k3 = await tilde(proy, c1.body.id, `s${sala(pAV, 2).id}`, { cargado: false });
-  check('se puede destildar: vuelve a Cargando y la sala queda pendiente', k3.body.estado === 'cargando' && k3.body.cargas[2].cargado_en === null);
+  check('se puede destildar: vuelve a Cargando, la sala queda pendiente y se quita del servidor (vino de Carga de DCP y nadie lo tocó)', k3.body.estado === 'cargando' && k3.body.cargas[2].cargado_en === null && k3.body.quitado === true && (await enSala(2)).length === 0);
   const k4 = await tilde(proy, c2.body.id, 'tms', { cargado: true });
   check('tildar un destino que no estaba elegido lo agrega (y un "No se carga" pasa a cargarse)', k4.status === 200 && k4.body.estado === 'cargado' && k4.body.cargas.length === 1);
   check('una sala que no existe o es de otro complejo: 404', (await tilde(proy, c1.body.id, 's999999')).status === 404 && (await tilde(proy, c1.body.id, `s${sala(pAG, 1).id}`)).status === 404);

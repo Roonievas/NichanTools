@@ -501,8 +501,117 @@
     if (salas.length > 4) { const mitad = Math.floor(salas.length / 2); grupos.push(salas.slice(0, mitad), salas.slice(mitad)); } else if (salas.length) grupos.push(salas);
     const tabs = [{ id: 'tms', label: 'TMS' }, ...grupos.map((g, i) => ({ id: `g${i}`, label: g.length === 1 ? g[0].nombre : `Salas ${g[0].numero}–${g[g.length - 1].numero}`, nums: g.map((s) => s.numero) })), { id: 'todas', label: 'Todas' }];
     if (!srvAbiertas.has(c.id)) srvAbiertas.set(c.id, new Set());
-    const st = { tab: c.tamano === 'chico' ? 'todas' : (grupos.length ? 'g0' : 'tms'), marcados: new Set(), verBorrados: new Set(), abiertas: srvAbiertas.get(c.id), data: null };
+    const st = { tab: c.tamano === 'chico' ? 'todas' : (grupos.length ? 'g0' : 'tms'), marcados: new Set(), verBorrados: new Set(), abiertas: srvAbiertas.get(c.id), data: null, modo: 'servidor', repetidos: false, busca: '' };
     cont.innerHTML = PY.esqueleto('grid', 3);
+
+    // ---- Misma película en otros lugares (punto 1) ----
+    // La clave viene calculada del servidor (U.claveTitulo); sin clave, el DCP exacto.
+    const claveCont = (x) => x.clave_titulo || `D:${U.normDcp(x.dcp)}`;
+    // Lugares en el orden de la frase: salas por número y el TMS al final.
+    const ordenados = () => [...st.data.servidores].sort((a, b) => (a.tipo === 'tms') - (b.tipo === 'tms') || (a.sala_numero || 0) - (b.sala_numero || 0));
+    // Una entrada por película: sus versiones (DCP exactos) y en qué servidores está.
+    function porPelicula() {
+      const m = new Map();
+      for (const s of st.data.servidores) {
+        for (const x of s.contenidos) {
+          const k = claveCont(x);
+          if (!m.has(k)) m.set(k, { clave: k, dcps: new Map(), lugares: new Map() });
+          const g = m.get(k);
+          g.dcps.set(x.dcp, (g.dcps.get(x.dcp) || 0) + 1);
+          if (!g.lugares.has(s.id)) g.lugares.set(s.id, []);
+          g.lugares.get(s.id).push(x);
+        }
+      }
+      return [...m.values()].map((g) => {
+        const dcp = [...g.dcps.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0][0];
+        const pd = U.parseDcp(dcp);
+        const titulo = !pd.tipo ? dcp : pd.tipo === 'FTR' ? pd.base + (pd.dimension === '3D' ? ' (3D)' : '') : U.tituloSugerido(pd);
+        return { ...g, dcp, titulo, versiones: g.dcps.size, n: g.lugares.size };
+      });
+    }
+    // Lo tildado para autorizar, por película: de dónde se borra y dónde sigue
+    // (solo cuentan las copias que no están tildadas ni autorizadas).
+    function resumenMarcados() {
+      const orden = ordenados(); const out = [];
+      for (const g of porPelicula()) {
+        const borra = []; const sigue = [];
+        for (const s of orden) {
+          const xs = g.lugares.get(s.id); if (!xs) continue;
+          if (xs.some((x) => st.marcados.has(x.id))) borra.push(s.sala);
+          if (xs.some((x) => x.estado === 'activo' && !st.marcados.has(x.id))) sigue.push(s.sala);
+        }
+        if (borra.length) out.push({ titulo: g.titulo, dcp: g.dcp, borra, sigue, unica: !sigue.length });
+      }
+      return out.sort((a, b) => b.unica - a.unica || a.titulo.localeCompare(b.titulo));
+    }
+    const fraseBorrado = (r) => `Se borra de ${lista(r.borra)}. ${r.unica ? 'Es la única copia del complejo' : `Sigue en ${lista(r.sigue)}`}`;
+    async function autorizar() {
+      const n = st.marcados.size; if (!n) return;
+      const res = resumenMarcados(); const unicas = res.filter((r) => r.unica).length;
+      const detalle = res.slice(0, 6).map((r) => `• ${r.titulo}: ${fraseBorrado(r)}.`).join('\n') + (res.length > 6 ? `\n… y ${res.length - 6} más.` : '');
+      const ok = await confirmDialog({
+        title: `¿Autorizar el borrado de ${n} ${n === 1 ? 'contenido' : 'contenidos'}?`,
+        message: `${unicas ? `Atención: ${unicas === 1 ? 'una película queda' : `${unicas} películas quedan`} sin ninguna copia en el complejo.\n\n` : ''}${detalle}\n\nSe avisa a los proyeccionistas del complejo. Cada uno confirma con "Ya lo borré" cuando lo borra del servidor.`,
+        confirmText: 'Autorizar borrado', danger: true,
+      });
+      if (!ok) return;
+      try { const r = await PY.post('/servidores/autorizar', { ids: [...st.marcados] }); st.marcados.clear(); showToast(`Borrado autorizado: ${r.cantidad} ${r.cantidad === 1 ? 'contenido' : 'contenidos'}`, 'success'); await cargar(); } catch (e) { showToast(e.message, 'error', 8000); }
+    }
+    // Panel con el resumen de lo tildado (fijo abajo en el celular).
+    function panelAutorizar() {
+      if (!p.autorizar || !st.marcados.size) return '';
+      const res = resumenMarcados(); const n = st.marcados.size;
+      return `<section class="sv-aut" aria-live="polite" aria-label="Resumen de lo tildado para borrar">
+        <div class="sv-aut-head"><b>${n} ${n === 1 ? 'contenido tildado' : 'contenidos tildados'}</b><span class="spacer"></span><button type="button" class="btn ghost small" id="svLimpiar">Quitar selección</button><button type="button" class="btn py-red small" id="svAut2">${ic('trash')}Autorizar borrado (${n})</button></div>
+        <ul>${res.map((r) => `<li class="${r.unica ? 'unica' : ''}"><b title="${h(r.dcp)}">${h(r.titulo)}</b><span>Se borra de ${h(lista(r.borra))}. ${r.unica ? `<strong>${ic('alert')}Es la única copia del complejo</strong>` : `Sigue en ${h(lista(r.sigue))}`}</span></li>`).join('')}</ul>
+      </section>`;
+    }
+    // Chips "También en" de un contenido.
+    function chipsDonde(s, x) {
+      if (x.estado === 'borrado') return '';
+      const t = x.tambien || [];
+      if (!t.length) return `<div class="sv-donde"><span class="sv-loc solo">Solo en ${s.tipo === 'tms' ? 'el TMS' : 'esta sala'}</span></div>`;
+      return `<div class="sv-donde"><span class="sv-donde-l">También en:</span>${t.map((o, i) => `<span class="sv-loc${o.exacto ? '' : ' otra'}" style="--i:${i}" title="${h(`${o.nombre}: ${o.dcps.join(', ')}${o.exacto ? '' : ' (mismo título, otra versión)'}`)}">${h(o.nombre)}${o.exacto ? '' : '<i aria-hidden="true">≈</i>'}<span class="py-sr">: ${h(o.dcps.join(', '))}${o.exacto ? '' : ', otra versión'}</span></span>`).join('')}</div>`;
+    }
+    // Pestaña "Por película": una fila por película y una columna por lugar.
+    function tablaPeliculas() {
+      const cols = ordenados();
+      const q = U.palabrasBusqueda(st.busca || '');
+      const filas = porPelicula()
+        .filter((g) => !st.repetidos || g.n >= 2)
+        .filter((g) => !q.length || q.every((w) => U.normBusqueda(`${g.titulo} ${[...g.dcps.keys()].join(' ')}`).includes(w)))
+        .sort((a, b) => a.titulo.localeCompare(b.titulo));
+      const celda = (g, s) => {
+        const xs = g.lugares.get(s.id);
+        if (!xs) return `<td><span class="sv-dot off" role="img" aria-label="No está en ${h(s.sala)}"></span></td>`;
+        const act = xs.filter((x) => x.estado === 'activo');
+        const aut = !act.length;
+        const marc = act.length > 0 && act.every((x) => st.marcados.has(x.id));
+        const tip = `${s.sala}: ${xs.map((x) => x.dcp).join(', ')}${aut ? ' · autorizado para borrar' : ''}`;
+        if (p.autorizar && act.length) {
+          return `<td><button type="button" class="sv-dot on${marc ? ' marcado' : ''}" data-cel="${act.map((x) => x.id).join(',')}" aria-pressed="${marc}" title="${h(tip)}" aria-label="${h(`${g.titulo} en ${s.sala}. ${marc ? 'Tildado para autorizar el borrado' : 'Tocá para tildarlo y autorizar el borrado'}`)}"><i>${marc ? ic('trash') : ''}</i></button></td>`;
+        }
+        return `<td><span class="sv-dot on${aut ? ' aut' : ''}" role="img" title="${h(tip)}" aria-label="${h(`Está en ${s.sala}${aut ? ', autorizado para borrar' : ''}`)}"><i></i></span></td>`;
+      };
+      if (!filas.length) {
+        return PY.vacio({ icono: 'film', titulo: st.repetidos ? 'Ninguna película está en 2 o más lugares' : 'Todavía no hay contenidos cargados', texto: st.repetidos ? 'Cada película está en un solo servidor del complejo.' : 'Cuando se carguen contenidos en los servidores, acá vas a ver en qué salas está cada película.' });
+      }
+      return `<div class="sv-mx-wrap"><table class="sv-mx">
+        <caption class="py-sr">Películas y en qué servidores del complejo están</caption>
+        <thead><tr><th scope="col" class="sv-mx-t">Película</th>${cols.map((s) => `<th scope="col" title="${h(s.nombre)}">${s.tipo === 'tms' ? 'TMS' : `S${s.sala_numero}`}</th>`).join('')}<th scope="col">Lugares</th></tr></thead>
+        <tbody>${filas.map((g, i) => `<tr style="--i:${Math.min(i, 20)}"><th scope="row" class="sv-mx-t"><b>${h(g.titulo)}</b><small title="${h([...g.dcps.keys()].join('\n'))}">${g.versiones > 1 ? `${g.versiones} versiones · ` : ''}${h(g.dcp)}</small></th>${cols.map((s) => celda(g, s)).join('')}<td class="sv-mx-n">${g.n === 1 ? '<span class="py-chip bad">Única</span>' : `<b>${g.n}</b>`}</td></tr>`).join('')}</tbody>
+      </table></div>
+      ${p.autorizar ? '<p class="note sv-mx-ayuda">Tocá un punto para tildar esa copia y autorizar su borrado. Los puntos con borde rojo ya están autorizados.</p>' : ''}`;
+    }
+
+    function conectarCeldas() {
+      cont.querySelectorAll('[data-cel]').forEach((b) => b.addEventListener('click', () => {
+        const ids = b.dataset.cel.split(',').map(Number); const todos = ids.every((id) => st.marcados.has(id));
+        ids.forEach((id) => (todos ? st.marcados.delete(id) : st.marcados.add(id)));
+        const clave = b.dataset.cel; pintar();
+        const nb = cont.querySelector(`[data-cel="${clave}"]`); if (nb) nb.focus({ preventScroll: true });
+      }));
+    }
 
     const cabecera = () => {
       PY.encabezado({
@@ -510,12 +619,7 @@
         acciones: p.autorizar ? `<button type="button" class="btn py-red" id="svAut" ${st.marcados.size ? '' : 'disabled'}>${ic('trash')}Autorizar borrado (${st.marcados.size})</button>` : `<span class="note" style="margin:0">Podés cargar contenidos y confirmar lo que ya borraste.</span>`,
       });
       const b = document.getElementById('svAut');
-      if (b) b.addEventListener('click', async () => {
-        const n = st.marcados.size;
-        const ok = await confirmDialog({ title: `¿Autorizar el borrado de ${n} ${n === 1 ? 'contenido' : 'contenidos'}?`, message: 'Se avisa a los proyeccionistas del complejo. Cada uno confirma con "Ya lo borré" cuando lo borra del servidor.', confirmText: 'Autorizar borrado', danger: true });
-        if (!ok) return;
-        try { const r = await PY.post('/servidores/autorizar', { ids: [...st.marcados] }); st.marcados.clear(); showToast(`Borrado autorizado: ${r.cantidad} ${r.cantidad === 1 ? 'contenido' : 'contenidos'}`, 'success'); await cargar(); } catch (e) { showToast(e.message, 'error', 8000); }
-      });
+      if (b) b.addEventListener('click', autorizar);
     };
 
     // compacta = pestaña "Todas": se ve el resumen y la lista queda plegada
@@ -532,13 +636,14 @@
         const acc = x.estado === 'autorizado'
           ? `${p.editar ? `<button type="button" class="btn small py-red" data-borre="${x.id}">Ya lo borré</button>` : ''}${p.autorizar ? `<button type="button" class="py-cont-x" data-des="${x.id}" title="Deshacer la autorización" aria-label="Deshacer la autorización de ${h(x.dcp)}">${ic('x')}</button>` : ''}`
           : x.estado === 'activo' && p.editar ? `<button type="button" class="py-cont-x" data-edit="${x.id}" title="Editar" aria-label="Editar ${h(x.dcp)}">${ic('edit')}</button>` : '';
-        return `<div class="py-cont ${x.estado}">${check}<div class="py-cont-txt"><b>${h(x.dcp)}</b><small>${x.estado === 'autorizado' ? '<span class="py-sr">Autorizado para borrar. </span>' : ''}${h(sub)}</small></div>${acc}</div>`;
+        return `<div class="py-cont ${x.estado}">${check}<div class="py-cont-txt"><b>${h(x.dcp)}</b><small>${x.estado === 'autorizado' ? '<span class="py-sr">Autorizado para borrar. </span>' : ''}${h(sub)}</small>${chipsDonde(s, x)}</div>${acc}</div>`;
       };
       const activos = s.contenidos.filter((x) => x.estado === 'activo');
       const autorizados = s.contenidos.length - activos.length;
       const abierta = !compacta || st.abiertas.has(s.id);
       const sub = [s.nombre_propio && s.modelo ? s.modelo : null, s.serie ? `N.º de serie ${s.serie}` : null].filter(Boolean).join(' · ');
-      const cuerpo = `<div class="py-conts">${s.contenidos.length ? s.contenidos.map(fila).join('') : '<p class="note" style="margin:4px 0">Todavía no hay contenidos cargados en este servidor.</p>'}${st.verBorrados.has(s.id) ? s.borrados.map(fila).join('') : ''}</div>
+      const enLista = st.repetidos ? s.contenidos.filter((x) => (x.tambien || []).length) : s.contenidos;
+      const cuerpo = `<div class="py-conts">${enLista.length ? enLista.map(fila).join('') : `<p class="note" style="margin:4px 0">${st.repetidos && s.contenidos.length ? 'Nada de este servidor está en otro lugar del complejo.' : 'Todavía no hay contenidos cargados en este servidor.'}</p>`}${st.verBorrados.has(s.id) ? s.borrados.map(fila).join('') : ''}</div>
         <div class="py-srv-foot">${p.editar ? `<button type="button" class="btn secondary small" data-add="${s.id}">${ic('plus')}Cargar contenido</button>` : ''}${p.autorizar && activos.length > 1 ? `<button type="button" class="btn ghost small" data-all="${s.id}">${activos.every((x) => st.marcados.has(x.id)) ? 'Quitar selección' : 'Seleccionar todos'}</button>` : ''}${s.borrados.length ? `<button type="button" class="btn ghost small" data-hist="${s.id}">${st.verBorrados.has(s.id) ? 'Ocultar borrados' : `Ver borrados (${s.borrados.length})`}</button>` : ''}</div>`;
       const resumen = `${s.contenidos.length} ${s.contenidos.length === 1 ? 'contenido' : 'contenidos'} · ${autorizados} ${autorizados === 1 ? 'autorizado' : 'autorizados'} para borrar`;
       return `<section class="py-card py-srv${compacta ? ' plegable' : ''}" data-srv="${s.id}" data-open="${abierta}">
@@ -553,11 +658,34 @@
     function pintar() {
       cabecera();
       const tab = tabs.find((t) => t.id === st.tab) || tabs[0];
-      const visibles = st.data.servidores.filter((s) => (tab.id === 'todas' ? true : tab.id === 'tms' ? s.tipo === 'tms' : s.tipo === 'sala' && tab.nums.includes(s.sala_numero)));
-      cont.innerHTML = `<div class="py-tabs" role="tablist" aria-label="Servidores">${tabs.map((t) => `<button type="button" class="py-filter" role="tab" aria-selected="${t.id === tab.id}" aria-pressed="${t.id === tab.id}" data-tab="${t.id}">${h(t.label)}</button>`).join('')}</div>
+      const pelis = porPelicula();
+      const nRep = pelis.filter((g) => g.n >= 2).length;
+      const barra = `<div class="sv-bar">
+        <div class="py-switch" role="group" aria-label="Cómo ver el contenido">
+          <button type="button" data-modo="servidor" aria-pressed="${st.modo === 'servidor'}">${ic('server')}Por servidor</button>
+          <button type="button" data-modo="pelicula" aria-pressed="${st.modo === 'pelicula'}">${ic('film')}Por película</button>
+        </div>
+        <button type="button" class="py-toggle" id="svRep" aria-pressed="${st.repetidos}">${ic('copies')}Está en 2 o más lugares <b>${nRep}</b></button>
+        ${st.modo === 'pelicula' ? `<label class="py-search sm sv-busca">${ic('search')}<span class="py-sr">Buscar película</span><input id="svBusca" type="search" autocomplete="off" placeholder="Buscar película o DCP" value="${h(st.busca || '')}" /></label>` : ''}
+      </div>`;
+      if (st.modo === 'pelicula') {
+        cont.innerHTML = `${barra}${panelAutorizar()}<div id="svMx">${tablaPeliculas()}</div>`;
+      } else {
+        const visibles = st.data.servidores.filter((s) => (tab.id === 'todas' ? true : tab.id === 'tms' ? s.tipo === 'tms' : s.tipo === 'sala' && tab.nums.includes(s.sala_numero)));
+        cont.innerHTML = `${barra}<div class="py-tabs" role="tablist" aria-label="Servidores">${tabs.map((t) => `<button type="button" class="py-filter" role="tab" aria-selected="${t.id === tab.id}" aria-pressed="${t.id === tab.id}" data-tab="${t.id}">${h(t.label)}</button>`).join('')}</div>
+        ${panelAutorizar()}
         ${tab.id === 'todas' && visibles.length ? `<div class="py-srv-tools"><button type="button" class="btn secondary small" id="svTodo" aria-pressed="${visibles.every((s) => st.abiertas.has(s.id))}">${visibles.every((s) => st.abiertas.has(s.id)) ? 'Plegar todo' : 'Desplegar todo'}</button></div>` : ''}
         <div class="py-srvgrid ${tab.id === 'todas' ? 'todas' : (c.tamano === 'chico' ? 'chico' : '')}">${visibles.map((s) => tarjeta(s, tab.id === 'todas')).join('')}</div>
-        <p class="py-legend"><span><i></i>Autorizado para borrar</span><span><i class="gris"></i>Ya borrado por el proyeccionista</span><span>Dirección o Gerencia tildan lo que se puede borrar; el proyeccionista confirma cuando lo borró y se actualiza el espacio.</span></p>`;
+        <p class="py-legend"><span><i></i>Autorizado para borrar</span><span><i class="gris"></i>Ya borrado por el proyeccionista</span><span><b class="sv-loc">Sala 4</b> la misma película está en otro servidor · <b class="sv-loc otra">Sala 4<i aria-hidden="true">≈</i></b> mismo título, otra versión</span><span>Dirección o Gerencia tildan lo que se puede borrar; el proyeccionista confirma cuando lo borró y se actualiza el espacio.</span></p>`;
+      }
+      cont.querySelectorAll('[data-modo]').forEach((b) => b.addEventListener('click', () => { if (st.modo === b.dataset.modo) return; st.modo = b.dataset.modo; pintar(); }));
+      cont.querySelector('#svRep').addEventListener('click', () => { st.repetidos = !st.repetidos; pintar(); });
+      const bus = cont.querySelector('#svBusca');
+      if (bus) bus.addEventListener('input', debounce(() => { st.busca = bus.value; const mx = cont.querySelector('#svMx'); mx.innerHTML = tablaPeliculas(); conectarCeldas(); }, 150));
+      const lim = cont.querySelector('#svLimpiar'); if (lim) lim.addEventListener('click', () => { st.marcados.clear(); pintar(); });
+      const a2 = cont.querySelector('#svAut2'); if (a2) a2.addEventListener('click', autorizar);
+      cont.classList.toggle('sv-con-aut', !!a2);
+      conectarCeldas();
       cont.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { st.tab = b.dataset.tab; pintar(); }));
       // Desplegar / plegar sin repintar la pantalla, para que la animación se vea.
       const abrir = (sec, abierta) => {

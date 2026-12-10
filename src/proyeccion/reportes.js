@@ -288,12 +288,17 @@ async function posters(user, f) {
   const vis = rows.filter((p) => (!f.from && !f.to) || enRango(p.fecha_ingreso, f)).map((p) => ({ p, e: etapaPoster(p, hoy) }));
   vis.sort((x, y) => (a.orden(x.p.sucursal_id) - a.orden(y.p.sucursal_id)) || (orden[x.e] - orden[y.e]) || String(x.p.pelicula_norm).localeCompare(String(y.p.pelicula_norm)));
   const filas = vis.map(({ p, e }) => [a.nombre(p.sucursal_id), p.pelicula, p.tipo === 'banner' ? 'Banner' : 'Póster', p.cantidad || '', p.categoria || '', ETAPA[e], ESTADO_POSTER[p.estado], dia(p.fecha_ingreso), dia(p.fecha_estreno), p.nota || '']);
-  const filtradas = buscar(f.categoria ? filas.filter((r) => r[4] === f.categoria) : filas, f.q);
+  const todas = buscar(f.categoria ? filas.filter((r) => r[4] === f.categoria) : filas, f.q);
+  // Filtro "Todos · Pósters · Banners" (f.tipo). La hoja "Por tipo" cuenta
+  // siempre los dos, con los demás filtros.
+  const porTipo = [['Pósters', todas.filter((r) => r[2] === 'Póster').length], ['Banners', todas.filter((r) => r[2] === 'Banner').length], ['Todos', todas.length]];
+  const filtradas = f.tipo === 'poster' ? todas.filter((r) => r[2] === 'Póster') : f.tipo === 'banner' ? todas.filter((r) => r[2] === 'Banner') : todas;
   const resumen = [];
   for (const et of Object.values(ETAPA)) for (const es of Object.values(ESTADO_POSTER)) { const n = filtradas.filter((r) => r[5] === et && r[6] === es).length; if (n) resumen.push([et, es, n]); }
   return [
     hoja('Pósters y banners', ['Complejo', 'Película', 'Tipo', 'Cantidad', 'Categoría', 'Sección', 'Estado', 'Ingresó', 'Estreno', 'Nota'], filtradas, 'No hay pósters ni banners para estos filtros.'),
     hoja('Por estado', ['Sección', 'Estado', 'Cantidad'], resumen, 'Sin datos.'),
+    hoja('Por tipo', ['Tipo', 'Cantidad'], porTipo, 'Sin datos.'),
   ];
 }
 

@@ -41,6 +41,8 @@ const PY = (() => {
     calendar: '<path d="M4 6h16v14H4zM4 10h16M8 3v5M16 3v5"/>',
     chart: '<path d="M4 19h16M6 15l4-5 3 3 5-7"/>',
     list: '<path d="M8 7h12M8 12h12M8 17h12M4 7h.01M4 12h.01M4 17h.01"/>',
+    film: '<rect x="3.5" y="4" width="17" height="16" rx="2"/><path d="M7.5 4v16M16.5 4v16M3.5 9h4M3.5 15h4M16.5 9h4M16.5 15h4"/>',
+    copies: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8"/>',
   };
   const ic = (name, cls = 'py-ic') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
   const h = escapeHtml;
@@ -233,6 +235,7 @@ const PY = (() => {
     // "Todos los complejos" solo existe en algunas vistas.
     if (S.sid === 'all' && !(puede().global && CON_TODOS.includes(S.vista))) S.sid = S.meta.complejos[0] ? S.meta.complejos[0].id : null;
     document.getElementById('pyRoot').classList.remove('py-has-fab');
+    cont.classList.remove('sv-con-aut');
     if (!S.meta.complejos.length) {
       encabezado({ migas: 'Cabina digital', titulo: 'Proyección', mayus: true });
       cont.innerHTML = vacio({ icono: 'projector', titulo: 'Todavía no tenés un complejo asignado', texto: 'Pedile a tu gerente o a Administración que te asigne una sucursal para ver Proyección.' });

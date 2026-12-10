@@ -647,6 +647,38 @@ function register(router) {
   }));
 
   // ---------------- Contenido de servidores ----------------
+  // "También en": a cada contenido (activo o autorizado) le agrega en qué
+  // otros servidores del complejo está la misma película. Primero se busca
+  // el mismo DCP exacto (U.normDcp); si en ese servidor no está exacto, se
+  // busca por título (U.claveTitulo: sin versión, idioma ni sufijos). Los
+  // borrados no cuentan. tambien = [{ servidor_id, nombre, dcps, exacto }].
+  function marcarTambien(servidores) {
+    const idx = servidores.map((s) => {
+      const exacto = new Map(); const titulo = new Map();
+      for (const c of s.contenidos) {
+        const d = U.normDcp(c.dcp); const k = U.claveTitulo(c.dcp);
+        if (!exacto.has(d)) exacto.set(d, []); exacto.get(d).push(c.dcp);
+        if (k) { if (!titulo.has(k)) titulo.set(k, []); titulo.get(k).push(c.dcp); }
+      }
+      return { s, exacto, titulo };
+    });
+    for (const a of idx) {
+      for (const c of a.s.contenidos) {
+        const d = U.normDcp(c.dcp); const k = U.claveTitulo(c.dcp);
+        c.clave_titulo = k || null;
+        c.tambien = [];
+        for (const b of idx) {
+          if (b === a) continue;
+          const ex = b.exacto.get(d);
+          const dcps = ex || (k ? b.titulo.get(k) : null);
+          if (dcps && dcps.length) c.tambien.push({ servidor_id: b.s.id, tipo: b.s.tipo, nombre: b.s.sala, dcps: [...new Set(dcps)], exacto: !!ex });
+        }
+        // Primero las salas (en orden) y el TMS al final: "Sala 4 · TMS".
+        c.tambien.sort((x, y) => (x.tipo === 'tms') - (y.tipo === 'tms'));
+      }
+    }
+  }
+
   router.get('/api/proyeccion/servidores', ruta(VIEW, async (req, res, user) => {
     const suc = await C.exigirSucursal(user, (req.query || {}).sucursal_id);
     await asegurarServidores(suc.id);
@@ -678,6 +710,7 @@ function register(router) {
         libre_por: s.libre_por_nombre, libre_en: s.libre_en, contenidos: activos, borrados: todos.filter((c) => c.estado === 'borrado').reverse().slice(0, 50),
       };
     }).sort((a, b) => (a.tipo === 'tms' ? -1 : b.tipo === 'tms' ? 1 : a.sala_numero - b.sala_numero));
+    marcarTambien(servidores);
     res.json({ servidores, puede_autorizar: AUTORIZA.includes(user.role) });
   }));
 

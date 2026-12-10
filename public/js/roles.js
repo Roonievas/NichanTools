@@ -121,6 +121,28 @@ const PROY_BORRA_ROLES = ['admin_general', 'directora_operaciones', 'gerente_ope
 // Operaciones que además entra a Inventario.
 const INV_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor', 'staff_inventario'];
 const INV_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor'];
+// Espejo de src/roles.js (el backend valida igual).
+// Inventario: quién cambia los días de aviso de vencimientos (Próximo,
+// Atención, Crítico), para todos los complejos.
+const INV_CONFIG_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
+
+// Novedades (muro de la intranet). Todos entran; qué ve cada uno lo decide
+// el servidor (src/novedades.js) según complejo y público.
+//  - NOV_GLOBAL_ROLES: publican para todos los complejos o los que elijan y
+//    ven todo. Pueden dejar "a decisión del gerente" si la ve el Staff.
+//  - NOV_PUBLICA_ROLES: publican (los Gerentes, solo para sus complejos).
+//  - NOV_COMENTA_ROLES: comentan y contestan (los que publican y Supervisor).
+//  - NOV_GERENTE_ROLES: ven todo lo de sus complejos y deciden, en cada uno,
+//    si el Staff ve lo que Dirección dejó "a decisión del gerente".
+//  - NOV_STAFF_ROLES: solo ven lo habilitado para Staff (o para su rol).
+//  - NOV_MODERA_ROLES: editan o borran publicaciones y comentarios ajenos.
+const NOV_VIEW_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'gerente_mantenimiento', 'supervisor', 'staff_operaciones', 'staff_mantenimiento', 'staff_inventario', 'proyeccionista'];
+const NOV_GLOBAL_ROLES = ['admin_general', 'directora_operaciones'];
+const NOV_GERENTE_ROLES = ['gerente_operaciones', 'gerente_mantenimiento'];
+const NOV_PUBLICA_ROLES = [...NOV_GLOBAL_ROLES, ...NOV_GERENTE_ROLES];
+const NOV_COMENTA_ROLES = [...NOV_PUBLICA_ROLES, 'supervisor'];
+const NOV_STAFF_ROLES = ['staff_operaciones', 'staff_mantenimiento', 'staff_inventario', 'proyeccionista'];
+const NOV_MODERA_ROLES = ['admin_general', 'directora_operaciones'];
 // Espejo de OBJ_CASCADE_RANK/isAboveInObjectiveCascade (src/roles.js) —
 // solo para mostrar/ocultar "Editar"/"Eliminar objetivo" en la pantalla;
 // el backend vuelve a validar esto en cada request, nunca es el único

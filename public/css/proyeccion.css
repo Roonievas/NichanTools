@@ -648,3 +648,145 @@
   .dcp-form-dest { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { .dcp-card, .dcp-dest, .dcp-estado { transition: none !important; animation: none !important; transform: none !important; } }
+
+/* =====================================================================
+   Ronda "Novedades" — piezas comunes nuevas
+   ===================================================================== */
+/* Selector segmentado con indicador (Por servidor / Por película,
+   Todos / Pósters / Banners). El botón activo se "enciende" con el haz. */
+.py-switch { display: inline-flex; gap: 3px; padding: 4px; border-radius: 14px; background: #e9eef9; border: 1px solid #d6deef; box-shadow: inset 0 1px 2px rgba(10, 25, 70, .06); }
+.py-switch button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; padding: 6px 15px; border: 0; border-radius: 10px; background: transparent; font: inherit; font-size: var(--fs-sm); font-weight: 600; color: var(--py-ink-2); cursor: pointer; transition: background .2s var(--py-ease), color .2s, box-shadow .2s, transform .12s; white-space: nowrap; }
+.py-switch button .py-ic { width: 17px; height: 17px; margin: 0; }
+.py-switch button:hover:not([aria-pressed="true"]) { background: rgba(255, 255, 255, .75); color: var(--text); }
+.py-switch button:active { transform: scale(.97); }
+.py-switch button[aria-pressed="true"] { background: #fff; color: var(--brand-navy); box-shadow: 0 1px 2px rgba(10, 25, 70, .10), 0 4px 12px -6px rgba(0, 60, 200, .45); }
+.py-switch button[aria-pressed="true"] .py-ic { color: var(--brand-blue); }
+.py-switch .n { display: inline-grid; place-items: center; min-width: 24px; height: 22px; padding: 0 7px; border-radius: 999px; background: rgba(0, 51, 153, .09); color: var(--brand-navy); font-size: var(--fs-xs); font-weight: 700; font-variant-numeric: tabular-nums; transition: background .2s, color .2s; }
+.py-switch button[aria-pressed="true"] .n { background: linear-gradient(95deg, var(--brand-blue), var(--brand-violet)); color: #fff; }
+
+/* Filtro que se prende y se apaga. */
+.py-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 14px 6px 12px; border-radius: 999px; border: 1.5px solid var(--border-strong); background: var(--panel); font: inherit; font-size: var(--fs-sm); font-weight: 600; color: var(--py-ink-2); cursor: pointer; transition: background .2s, border-color .2s, color .2s, box-shadow .2s; }
+.py-toggle .py-ic { width: 17px; height: 17px; }
+.py-toggle b { display: inline-grid; place-items: center; min-width: 24px; height: 22px; padding: 0 7px; border-radius: 999px; background: var(--panel-2); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.py-toggle:hover { border-color: var(--brand-blue); }
+.py-toggle[aria-pressed="true"] { border-color: var(--brand-violet); background: #f4ecff; color: #5a1fb0; box-shadow: 0 0 0 3px rgba(153, 51, 255, .12); }
+.py-toggle[aria-pressed="true"] b { background: var(--brand-violet); color: #fff; }
+
+/* ---------- Servidores: dónde más está cada película ---------- */
+.sv-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-bottom: 14px; }
+.sv-busca { flex: 1 1 240px; max-width: 360px; position: relative; display: block; }
+.sv-donde { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 7px; }
+.sv-donde-l { font-size: var(--fs-xs); color: var(--muted); font-weight: 600; margin-right: 1px; }
+.sv-loc { display: inline-flex; align-items: center; gap: 3px; padding: 2px 9px; border-radius: 999px; font-size: var(--fs-xs); font-weight: 700; line-height: 1.55; color: #0b3aa8; background: #e3ecff; border: 1px solid #c3d5ff; cursor: default; animation: sv-luz .5s var(--py-ease) both; animation-delay: calc(var(--i, 0) * 60ms); }
+.sv-loc i { font-style: normal; font-weight: 800; color: #6b2bd6; }
+.sv-loc.otra { color: #4b1f9a; background: #f1e9ff; border-color: #dccaff; }
+.sv-loc.solo { color: #4f5a73; background: #eef1f6; border-color: #dde2ec; font-weight: 600; animation: none; }
+@keyframes sv-luz { 0% { opacity: 0; transform: scale(.85); box-shadow: 0 0 0 0 rgba(0, 102, 255, .45); } 60% { opacity: 1; transform: scale(1.04); box-shadow: 0 0 0 5px rgba(0, 102, 255, 0); } 100% { transform: none; box-shadow: none; } }
+.py-cont.autorizado .sv-loc { background: #fff; }
+.py-legend .sv-loc { animation: none; margin-right: 4px; }
+
+/* Resumen de lo tildado para autorizar. */
+.sv-aut { position: sticky; top: 8px; z-index: 5; margin: 0 0 16px; padding: 12px 14px; border-radius: 14px; background: #fff; border: 1px solid #f0b4b4; box-shadow: 0 10px 28px -16px rgba(160, 20, 20, .55); animation: py-in .22s var(--py-ease) both; }
+.sv-aut-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sv-aut-head b { font-family: var(--font-display); font-size: 17px; color: #8f1a1a; }
+.sv-aut-head .spacer { flex: 1; }
+.sv-aut-head .btn { min-height: 40px; }
+.sv-aut ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; max-height: 210px; overflow: auto; }
+.sv-aut li { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; padding: 7px 10px; border-radius: 9px; background: #f6f8fc; font-size: var(--fs-sm); }
+.sv-aut li b { color: var(--text); overflow-wrap: anywhere; }
+.sv-aut li span { color: var(--py-ink-2); }
+.sv-aut li.unica { background: #fde8e8; }
+.sv-aut li.unica strong { color: #a31d1d; display: inline-flex; align-items: center; gap: 4px; }
+.sv-aut li.unica strong .py-ic { width: 15px; height: 15px; }
+
+/* "Por película": grilla de salas + TMS. */
+.sv-mx-wrap { overflow-x: auto; border-radius: var(--py-r); border: 1px solid var(--border); background: var(--panel); box-shadow: var(--py-shadow); -webkit-overflow-scrolling: touch; }
+.sv-mx { border-collapse: separate; border-spacing: 0; width: 100%; min-width: max-content; }
+.sv-mx th, .sv-mx td { padding: 4px 6px; border-bottom: 1px solid var(--border); text-align: center; vertical-align: middle; }
+.sv-mx thead th { position: sticky; top: 0; z-index: 1; background: #eef1f8; font-size: var(--fs-xs); letter-spacing: .06em; text-transform: uppercase; color: var(--py-ink-2); padding: 11px 6px; white-space: nowrap; }
+.sv-mx tbody tr:last-child > * { border-bottom: 0; }
+.sv-mx tbody tr { animation: py-in .3s var(--py-ease) both; animation-delay: calc(var(--i, 0) * 18ms); }
+.sv-mx tbody tr:hover > * { background: #f6f9ff; }
+.sv-mx .sv-mx-t { position: sticky; left: 0; z-index: 2; text-align: left; background: var(--panel); min-width: 210px; max-width: 320px; padding: 9px 14px; box-shadow: 1px 0 0 var(--border); }
+.sv-mx thead .sv-mx-t { background: #eef1f8; z-index: 3; }
+.sv-mx .sv-mx-t b { display: block; font-size: var(--fs-md); overflow-wrap: anywhere; }
+.sv-mx .sv-mx-t small { display: block; color: var(--muted); font-size: var(--fs-xs); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sv-mx-n { padding-right: 14px !important; font-variant-numeric: tabular-nums; }
+.sv-dot { display: inline-grid; place-items: center; width: 44px; height: 44px; border: 0; background: none; padding: 0; vertical-align: middle; }
+button.sv-dot { cursor: pointer; border-radius: 12px; }
+button.sv-dot:hover { background: #eef3ff; }
+.sv-dot i { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; transition: transform .2s var(--py-ease), background .2s, box-shadow .2s; }
+.sv-dot.off::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #d4dae6; }
+.sv-dot.on i { background: linear-gradient(135deg, var(--brand-blue), var(--brand-violet)); box-shadow: 0 0 0 4px rgba(0, 102, 255, .14), 0 0 12px rgba(80, 60, 255, .45); }
+.sv-dot.on.aut i { background: #fff; box-shadow: inset 0 0 0 3px var(--py-bad-bar); }
+.sv-dot.marcado i { width: 26px; height: 26px; background: var(--py-bad); color: #fff; box-shadow: 0 0 0 4px rgba(192, 38, 38, .16); transform: scale(1.02); }
+.sv-dot.marcado i .py-ic { width: 15px; height: 15px; stroke-width: 2.2; }
+button.sv-dot:active i { transform: scale(.85); }
+.sv-mx-ayuda { margin-top: 10px; }
+@media (max-width: 720px) {
+  .sv-bar { gap: 8px; }
+  .sv-bar .py-switch { width: 100%; }
+  .sv-bar .py-switch button { flex: 1; min-height: 44px; }
+  .sv-bar .py-toggle { flex: 1 1 auto; justify-content: center; }
+  .sv-busca { max-width: none; flex-basis: 100%; }
+  .sv-aut { position: fixed; top: auto; left: 8px; right: 8px; bottom: 8px; z-index: 40; margin: 0; box-shadow: 0 -6px 30px -10px rgba(120, 20, 20, .45); }
+  .sv-con-aut { padding-bottom: 240px; }
+  .sv-aut-head .btn { min-height: 44px; flex: 1 1 auto; }
+  .sv-aut-head .spacer { display: none; }
+  .sv-aut ul { max-height: 140px; }
+  .sv-mx .sv-mx-t { min-width: 150px; max-width: 170px; padding: 8px 10px; }
+  .sv-mx .sv-mx-t b { font-size: var(--fs-sm); }
+}
+@media (prefers-reduced-motion: reduce) { .sv-loc, .sv-mx tbody tr, .sv-aut { animation: none !important; } .py-switch button, .sv-dot i { transition: none; } }
+
+/* ---------- Carga de DCP: tres estados por sala y conexión con Servidores ---------- */
+.dcp-dest.pendiente { border-style: dashed; }
+.dcp-dest.borrado { background: #eef0f4; border-color: #d7dbe4; color: #6b7386; }
+.dcp-dest.borrado span:not(.py-sr) { text-decoration: line-through; text-decoration-thickness: 1.5px; }
+.dcp-dest.borrado i { border: 0; background: #dfe3ea; color: #6b7386; }
+.dcp-dest.borrado small { opacity: 1; }
+.dcp-dest.mas { border-style: dashed; border-color: #b7c4e2; color: var(--brand-navy); background: transparent; padding-right: 14px; }
+.dcp-dest.mas i { border: 0; background: #e6edff; color: var(--brand-blue); }
+.dcp-dest.mas:hover { background: #f3f6ff; }
+/* Check animado en la sala recién tildada. */
+.dcp-dest.recien.cargado i .py-ic { stroke-dasharray: 24; stroke-dashoffset: 24; animation: dcp-check .45s .1s var(--py-ease) forwards; }
+.dcp-dest.recien { animation: dcp-pop .45s var(--py-ease); }
+@keyframes dcp-check { to { stroke-dashoffset: 0; } }
+@keyframes dcp-pop { 0% { transform: scale(.9); } 55% { transform: scale(1.06); } 100% { transform: none; } }
+.dcp-auto { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0 0; padding: 9px 12px; border-radius: 10px; background: #eef4ff; border: 1px solid #d3e1ff; color: #1b3a8f; font-size: var(--fs-sm); line-height: 1.4; }
+.dcp-auto .py-ic { width: 17px; height: 17px; margin-top: 1px; }
+@media (prefers-reduced-motion: reduce) { .dcp-dest.recien, .dcp-dest.recien i .py-ic { animation: none !important; stroke-dashoffset: 0 !important; } }
+
+/* ---------- Anomalías: pendientes para el técnico y contador del mes ---------- */
+.an-tec { margin-bottom: 16px; padding: 14px 16px; border-radius: var(--py-r); background: linear-gradient(180deg, #fff8ec, #fff); border: 1px solid #f1d39b; box-shadow: var(--py-shadow); animation: py-in .25s var(--py-ease) both; }
+.an-tec header { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.an-tec h2 { margin: 0; font-size: 18px; font-family: var(--font-display); display: flex; align-items: center; gap: 8px; color: #6f3f05; }
+.an-tec-ic { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: #fde7bf; color: #a45108; }
+.an-tec-n { display: inline-grid; place-items: center; min-width: 26px; height: 24px; padding: 0 8px; border-radius: 999px; background: var(--py-warn-bar); color: #fff; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.an-tec ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.an-tec-item { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; background: #fff; border: 1px solid #f3e2c0; animation: py-in .3s var(--py-ease) both; animation-delay: calc(var(--i, 0) * 40ms); transition: opacity .3s, transform .3s var(--py-ease), max-height .3s; max-height: 400px; }
+.an-tec-item.sale { opacity: 0; transform: translateX(24px) scale(.98); }
+.an-tec-sala { flex: 0 0 auto; padding: 3px 10px; border-radius: 999px; background: #101a3a; color: #fff; font-size: var(--fs-xs); font-weight: 700; white-space: nowrap; }
+.an-tec-txt { flex: 1; min-width: 0; }
+.an-tec-txt b { display: block; font-size: var(--fs-md); overflow-wrap: anywhere; }
+.an-tec-txt small { color: var(--py-ink-2); font-size: var(--fs-sm); }
+.an-tec-btn { flex: 0 0 auto; min-height: 40px; white-space: nowrap; }
+.an-tec.vacio { display: flex; align-items: center; gap: 12px; background: linear-gradient(180deg, #effaf3, #fff); border-color: #bfe5cc; }
+.an-tec.vacio b { display: block; color: #14532d; }
+.an-tec.vacio small { color: var(--py-ink-2); font-size: var(--fs-sm); }
+.an-tec-ok { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: #d4f1df; color: var(--py-ok); flex: 0 0 auto; }
+.an-salas .iv-sala { position: relative; }
+.an-salas .iv-sala i { background: #e6edfb; color: #1b3a8f; }
+.an-salas .iv-sala i.hay { background: #d6e4ff; color: #0b3aa8; }
+.an-salas .iv-sala[aria-pressed="true"] i { background: rgba(255, 255, 255, .2); color: #fff; }
+.an-punto { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--py-bad); box-shadow: 0 0 0 2px #fff; }
+.an-salas .an-punto { position: absolute; top: -3px; right: -3px; animation: an-latido 2s ease-in-out infinite; }
+@keyframes an-latido { 0%, 100% { box-shadow: 0 0 0 2px #fff, 0 0 0 2px rgba(192, 38, 38, .35); } 50% { box-shadow: 0 0 0 2px #fff, 0 0 0 6px rgba(192, 38, 38, 0); } }
+.an-salas-ayuda { margin: -6px 0 14px; color: var(--muted); font-size: var(--fs-sm); display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.an-salas-ayuda span { display: inline-flex; align-items: center; gap: 6px; }
+.iv-reg footer .py-chip { margin-left: 6px; }
+@media (max-width: 720px) {
+  .an-tec-item { flex-wrap: wrap; }
+  .an-tec-btn { width: 100%; min-height: 44px; justify-content: center; }
+}
+@media (prefers-reduced-motion: reduce) { .an-tec, .an-tec-item, .an-salas .an-punto { animation: none !important; } }

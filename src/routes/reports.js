@@ -580,6 +580,10 @@ const MODULES = {
   inv_pedidos: { multi: invReports.pedidos, roles: roles.INV_ROLES, label: 'Inventario: pedidos por proveedor y semana' },
   inv_cumplimiento: { multi: invReports.cumplimiento, roles: roles.INV_ROLES, label: 'Inventario: cumplimiento por proveedor' },
   inv_transferencias: { multi: invReports.transferencias, roles: roles.INV_ROLES, label: 'Inventario: transferencias entre planillas' },
+  // Novedades: publicaciones del período con alcance, lecturas y comentarios.
+  // Quienes publican: Dirección y Administración (todo) y Gerentes (sus
+  // complejos). Ver src/novedades.js.
+  novedades: { multi: (user, f) => require('../novedades').reporte(user, f), roles: roles.NOV_PUBLICA_ROLES, label: 'Novedades' },
 };
 
 function readFilters(req) {
@@ -595,6 +599,8 @@ function readFilters(req) {
     q: req.query.q ? String(req.query.q).slice(0, 80) : null,
     categoria: req.query.categoria ? String(req.query.categoria).slice(0, 40) : null,
     proveedor: req.query.proveedor ? String(req.query.proveedor).slice(0, 80) : null,
+    // Pósters y banners: Todos (vacío) · poster · banner.
+    tipo: ['poster', 'banner'].includes(String(req.query.tipo || '')) ? String(req.query.tipo) : null,
   };
 }
 

@@ -231,6 +231,27 @@ const PROY_BORRA_ROLES = ['admin_general', 'directora_operaciones', 'gerente_ope
 // Staff de Operaciones, Proyeccionista y Mantenimiento no ven nada (403).
 const INV_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor', 'staff_inventario'];
 const INV_MANAGE_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'supervisor'];
+// Inventario: quién cambia los días de aviso de vencimientos (Próximo,
+// Atención, Crítico), para todos los complejos.
+const INV_CONFIG_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones'];
+
+// Novedades (muro de la intranet). Todos entran; qué ve cada uno lo decide
+// el servidor (src/novedades.js) según complejo y público.
+//  - NOV_GLOBAL_ROLES: publican para todos los complejos o los que elijan y
+//    ven todo. Pueden dejar "a decisión del gerente" si la ve el Staff.
+//  - NOV_PUBLICA_ROLES: publican (los Gerentes, solo para sus complejos).
+//  - NOV_COMENTA_ROLES: comentan y contestan (los que publican y Supervisor).
+//  - NOV_GERENTE_ROLES: ven todo lo de sus complejos y deciden, en cada uno,
+//    si el Staff ve lo que Dirección dejó "a decisión del gerente".
+//  - NOV_STAFF_ROLES: solo ven lo habilitado para Staff (o para su rol).
+//  - NOV_MODERA_ROLES: editan o borran publicaciones y comentarios ajenos.
+const NOV_VIEW_ROLES = ['admin_general', 'directora_operaciones', 'gerente_operaciones', 'gerente_mantenimiento', 'supervisor', 'staff_operaciones', 'staff_mantenimiento', 'staff_inventario', 'proyeccionista'];
+const NOV_GLOBAL_ROLES = ['admin_general', 'directora_operaciones'];
+const NOV_GERENTE_ROLES = ['gerente_operaciones', 'gerente_mantenimiento'];
+const NOV_PUBLICA_ROLES = [...NOV_GLOBAL_ROLES, ...NOV_GERENTE_ROLES];
+const NOV_COMENTA_ROLES = [...NOV_PUBLICA_ROLES, 'supervisor'];
+const NOV_STAFF_ROLES = ['staff_operaciones', 'staff_mantenimiento', 'staff_inventario', 'proyeccionista'];
+const NOV_MODERA_ROLES = ['admin_general', 'directora_operaciones'];
 
 // Reportes: todos los roles "gerenciales", nunca Staff (ni de Operaciones
 // ni de Mantenimiento), que no tienen paneles de gestión para reportar.
@@ -440,7 +461,8 @@ module.exports = {
   RANKING_VIEW_ROLES, RANKING_MANAGE_ROLES, RANKING_ITEMS_MANAGE_ROLES,
   RANKING_SUP_MANAGE_ROLES, RANKING_SUP_SELF_ROLES, PROYECCION_ROLES,
   OPS_STAFF_ROLES, PROY_VIEW_ROLES, PROY_EDIT_ROLES, PROY_AUTORIZA_ROLES, PROY_CONFIG_ROLES, PROY_SCOPED_ROLES, PROY_GLOBAL_ROLES, isOpsStaff,
-  INV_ROLES, INV_MANAGE_ROLES, PROY_BORRA_ROLES,
+  INV_ROLES, INV_MANAGE_ROLES, INV_CONFIG_ROLES, PROY_BORRA_ROLES,
+  NOV_VIEW_ROLES, NOV_GLOBAL_ROLES, NOV_GERENTE_ROLES, NOV_PUBLICA_ROLES, NOV_COMENTA_ROLES, NOV_STAFF_ROLES, NOV_MODERA_ROLES,
   REPORTS_NAV_ROLES, REPORTS_PAGE_ROLES, ADMIN_NAV_ROLES, GERENTE_MANAGEABLE_ROLES,
   RUTINAS_TEMPLATE_MANAGE_ROLES, RUTINAS_NAV_ROLES, RUTINAS_MANAGE_INSTANCE_ROLES, RUTINAS_UNRESTRICTED_ROLES,
   MAINT_STATUS_CHANGE_ROLES, MAINT_READ_STATE_ROLES, MAINT_PHOTO_OPTIONAL_ROLES, MAINT_EDIT_DATA_ROLES,

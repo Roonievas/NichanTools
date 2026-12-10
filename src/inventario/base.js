@@ -97,13 +97,32 @@ async function exigirCodigoLibre(tx, codigo, salvoId = null) {
   if (otro) fail(`El código "${codigo}" ya lo tiene el producto "${otro.nombre}"`, 409);
 }
 
+// Días de cada nivel de vencimiento. Se cambian desde Vencimientos →
+// "Días de aviso" (tabla inv_config); estos son los valores de fábrica.
+const VENC_DEFAULT = Object.freeze({ proximo: 60, atencion: 30, critico: 15 });
+let vencCache = null; let vencCacheEn = 0;
+async function configVenc() {
+  if (vencCache && Date.now() - vencCacheEn < 60 * 1000) return vencCache;
+  const out = { ...VENC_DEFAULT };
+  try {
+    const rows = await db.all("SELECT clave, valor FROM inv_config WHERE clave IN ('venc_proximo', 'venc_atencion', 'venc_critico')");
+    for (const r of rows) { const n = Number(r.valor); if (Number.isInteger(n) && n > 0) out[r.clave.slice(5)] = n; }
+  } catch { /* tabla todavía no creada: valores de fábrica */ }
+  if (!(out.critico < out.atencion && out.atencion < out.proximo)) Object.assign(out, VENC_DEFAULT);
+  vencCache = out; vencCacheEn = Date.now();
+  return out;
+}
+function olvidarConfigVenc() { vencCache = null; }
+
 // Estado de un lote según los días que faltan para su vencimiento (hora de
-// Argentina): vencido / crítico (15 o menos) / atención (16 a 30) / ok.
-function estadoLote(fechaVenc, hoy) {
+// Argentina), con los días configurados (de fábrica 60 / 30 / 15):
+//   vencido · crítico (15 o menos) · atención (16 a 30) · próximo (31 a 60) · ok.
+function estadoLote(fechaVenc, hoy, cfg = VENC_DEFAULT) {
   const dias = U.diasEntre(hoy, fechaVenc);
   if (dias < 0) return { estado: 'vencido', dias, texto: dias === -1 ? 'Venció ayer' : `Venció hace ${-dias} días` };
-  if (dias <= 15) return { estado: 'critico', dias, texto: dias === 0 ? 'Crítico · vence hoy' : `Crítico · ${dias} d` };
-  if (dias <= 30) return { estado: 'atencion', dias, texto: `${dias} días` };
+  if (dias <= cfg.critico) return { estado: 'critico', dias, texto: dias === 0 ? 'Crítico · vence hoy' : `Crítico · ${dias} d` };
+  if (dias <= cfg.atencion) return { estado: 'atencion', dias, texto: `${dias} días` };
+  if (dias <= cfg.proximo) return { estado: 'proximo', dias, texto: `Próximo · ${dias} días` };
   return { estado: 'ok', dias, texto: `${dias} días` };
 }
 
@@ -112,4 +131,4 @@ function horaAR() {
   return new Intl.DateTimeFormat('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
 }
 
-module.exports = { C, db, roles, U, fail, INV, ruta, norm, CATEGORIAS, UNIDADES, MOTIVOS, cantidad, categoria, exigirPlanilla, exigirProducto, buscarProducto, crearProducto, registrarCambio, asignar, disponibles, exigirCodigoLibre, estadoLote, horaAR };
+module.exports = { VENC_DEFAULT, configVenc, olvidarConfigVenc, C, db, roles, U, fail, INV, ruta, norm, CATEGORIAS, UNIDADES, MOTIVOS, cantidad, categoria, exigirPlanilla, exigirProducto, buscarProducto, crearProducto, registrarCambio, asignar, disponibles, exigirCodigoLibre, estadoLote, horaAR };

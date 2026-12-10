@@ -127,12 +127,13 @@ const INV = (() => {
     const k = d.kpis;
     const cats = Object.entries(k.desperdicio.por_categoria).map(([n, v]) => `${v} ${n.toLowerCase()}`).join(' · ');
     const crit = k.vencimientos.criticos + k.vencimientos.vencidos;
+    const diasV = k.vencimientos.dias || { critico: 15, atencion: 30, proximo: 60 };
     cont.innerHTML = `
       <div class="iv-kpis">
         <div class="py-card iv-kpi ${k.candy.total && k.candy.guardadas === k.candy.total ? 'ok' : ''}"><span>Candy de hoy</span><b>${k.candy.guardadas} <small>de ${k.candy.total}</small></b>${PY.barra(k.candy.total ? (k.candy.guardadas / k.candy.total) * 100 : 0)}<em>${k.candy.ultima ? `Último conteo: ${cuando(k.candy.ultima.en)}${k.candy.ultima.por ? ` · ${h(k.candy.ultima.por)}` : ''}` : 'Todavía sin conteos'}</em></div>
         <a class="py-card iv-kpi" href="/inventario.html?vista=stock&complejo=${c.id}"><span>Productos en stock</span><b data-contar="${k.productos.total}">${k.productos.total}</b><em>en ${k.productos.planillas} planillas</em></a>
         <a class="py-card iv-kpi ${k.desperdicio.registros ? 'warn' : ''}" href="/inventario.html?vista=desperdicios&complejo=${c.id}"><span>Desperdicio de hoy</span><b data-contar="${k.desperdicio.registros}">${k.desperdicio.registros}</b> <small style="color:var(--muted)">${k.desperdicio.registros === 1 ? 'registro' : 'registros'}</small><em>${h(cats || 'Nada cargado hoy')}</em>${spark(k.desperdicio.serie, 'iv-spark', `Desperdicios de los últimos 7 días: ${k.desperdicio.serie.map((s) => s.v).join(', ')}`)}</a>
-        <a class="py-card iv-kpi ${crit ? 'bad' : 'ok'}" href="/inventario.html?vista=vencimientos&complejo=${c.id}"><span>Vencimientos críticos</span><b data-contar="${crit}">${crit}</b> <small>${crit === 1 ? 'lote' : 'lotes'}</small><em>${crit ? `${k.vencimientos.criticos} en 15 días o menos${k.vencimientos.vencidos ? ` · ${k.vencimientos.vencidos} ya vencidos` : ''}` : 'Nada vence en 15 días'}</em></a>
+        <a class="py-card iv-kpi ${crit ? 'bad' : 'ok'}" href="/inventario.html?vista=vencimientos&complejo=${c.id}"><span>Vencimientos críticos</span><b data-contar="${crit}">${crit}</b> <small>${crit === 1 ? 'lote' : 'lotes'}</small><em>${crit ? `${k.vencimientos.criticos} en ${diasV.critico} días o menos${k.vencimientos.vencidos ? ` · ${k.vencimientos.vencidos} ya vencidos` : ''}` : k.vencimientos.proximos ? `Nada vence en ${diasV.critico} días · ${k.vencimientos.proximos} ${k.vencimientos.proximos === 1 ? 'lote' : 'lotes'} en los próximos ${diasV.proximo}` : `Nada vence en ${diasV.critico} días`}</em></a>
       </div>
       <h2 class="iv-h2">Planillas de ${h(c.name)}</h2>
       <div class="iv-planillas">${d.planillas.map((p) => {

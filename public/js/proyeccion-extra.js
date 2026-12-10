@@ -7,11 +7,10 @@
   // =====================================================================
   // Anomalías
   // =====================================================================
-  const EST = { abierta: ['bad', 'Abierta', 'alert'], esperando_tecnico: ['warn', 'Esperando al técnico', 'clock'], resuelta: ['ok', 'Resuelta', 'check'] };
   PY.vistas.anomalias = async ({ cont }) => {
     const c = PY.complejo(); const p = PY.puede();
     const st = { sala: Number(new URLSearchParams(location.search).get('sala')) || null };
-    PY.encabezado({ migas: PY.migasComplejo(), titulo: 'Anomalías', acciones: `<button type="button" class="btn secondary" id="anLista">${ic('list')}Lista para el técnico</button>${p.editar ? `<button type="button" class="btn py-cta" id="anNueva">${ic('plus')}Registrar anomalía</button>` : ''}` });
+    PY.encabezado({ migas: PY.migasComplejo(), titulo: 'Anomalías', acciones: `${p.editar ? `<button type="button" class="btn py-cta" id="anNueva">${ic('plus')}Registrar anomalía</button>` : ''}` });
     cont.innerHTML = PY.esqueleto('split');
     let d;
     function registrar() {
@@ -24,7 +23,7 @@
           <div class="field"><label for="afQue">Qué pasó</label><textarea id="afQue" rows="3" placeholder="La función de las 21:30 arrancó sin sonido los primeros 2 minutos."></textarea></div>
           <div class="field"><label for="afSol">Cómo se solucionó</label><textarea id="afSol" rows="3" placeholder="Se reinició el procesador y volvió el audio."></textarea></div>
           <div class="field"><label for="afQuien">Quién lo anotó</label><input id="afQuien" value="${h(S.user.name)}" /></div>
-          <label class="iv-checkrow"><input type="checkbox" id="afPers" />Es persistente (para el técnico)</label>
+          <label class="iv-checkrow"><input type="checkbox" id="afPers" />Queda pendiente para el técnico</label>
           <div class="field" id="afDeWrap" hidden><label for="afDe">¿Es un problema que ya estaba anotado?</label><select id="afDe"><option value="">No, es un problema nuevo</option>${abiertas.map((x) => `<option value="${x.id}" data-sala="${x.sala_id}">${h(x.sala)}: ${h(x.que_paso.slice(0, 70))}</option>`).join('')}</select><span class="hint">Si ya estaba, se suma una vez más a ese problema.</span></div>`,
         acciones: '<button type="button" class="btn py-cta" data-ok>Guardar anomalía</button>',
       });
@@ -38,33 +37,54 @@
         } catch (e) { dlg.error(e.message); }
       }));
     }
-    function detallePersistente(a) {
-      const [cl, lb, icn] = EST[a.estado];
-      const pn = PY.panel({ titulo: 'Anomalía persistente', cuerpo: `<div class="py-chips" style="margin-bottom:10px">${chip(cl, lb, icn)}${chip('neutral plain', `${a.sala} · desde ${fecha(a.fecha)} · ocurrió ${a.veces} ${a.veces === 1 ? 'vez' : 'veces'}`, false)}</div>
-        <p style="font-size:var(--fs-lg);margin:0 0 10px;white-space:pre-line">${h(a.que_paso)}</p>${a.como_se_soluciono ? `<p class="note" style="white-space:pre-line">Qué se hizo: ${h(a.como_se_soluciono)}</p>` : ''}
-        ${a.estado === 'resuelta' ? `<div class="py-detect" style="align-items:flex-start">${ic('check')}<span>Resuelta por el técnico el ${fecha(a.resuelta_fecha)}${a.resolvio ? ` (la cerró ${h(a.resolvio)})` : ''}: ${h(a.resuelta_comentario || '')}</span></div>` : ''}
-        ${p.editar && a.estado !== 'resuelta' ? `<div class="drawer-section"><h3>Para el técnico</h3>
-          ${a.estado === 'abierta' ? `<button type="button" class="btn secondary block" id="apEsp" style="margin-bottom:12px">${ic('clock')}Marcar "Esperando al técnico"</button>` : ''}
-          <div class="field"><label for="apCom">Qué hizo el técnico</label><textarea id="apCom" rows="3"></textarea></div><div class="field"><label for="apFec">Fecha</label><input type="date" id="apFec" value="${d.hoy}" max="${d.hoy}" /></div>
-          <p class="py-err" role="alert"></p><button type="button" class="btn py-cta block" id="apRes">${ic('check')}Resuelta por el técnico</button></div>` : ''}
-        ${p.editar && a.estado === 'resuelta' ? '<button type="button" class="btn secondary" id="apReabrir" style="margin-top:12px">Volver a abrir</button>' : ''}` });
-      const cambiar = async (body, msg) => { try { await PY.patch(`/anomalias/${a.id}`, body); pn.cerrar(); showToast(msg, 'success'); cargar(); } catch (e) { const er = pn.el.querySelector('.py-err'); if (er) er.textContent = e.message; else showToast(e.message, 'error'); } };
-      const on = (id, fn) => { const b = pn.el.querySelector(id); if (b) b.addEventListener('click', fn); };
-      on('#apEsp', () => cambiar({ estado: 'esperando_tecnico' }, 'Marcada como esperando al técnico'));
-      on('#apRes', () => cambiar({ estado: 'resuelta', resuelta_comentario: pn.el.querySelector('#apCom').value, resuelta_fecha: pn.el.querySelector('#apFec').value }, 'Anomalía resuelta'));
-      on('#apReabrir', () => cambiar({ estado: 'abierta' }, 'Anomalía abierta de nuevo'));
+    // "Resuelta por el técnico": un toque, con comentario opcional.
+    function resolver(a, boton) {
+      const dlg = PY.dialogo({
+        titulo: 'Resuelta por el técnico', sub: `${a.sala} · ${a.que_paso.length > 80 ? `${a.que_paso.slice(0, 80)}…` : a.que_paso}`,
+        cuerpo: `<div class="field"><label for="apCom">Qué hizo el técnico (opcional)</label><textarea id="apCom" rows="3" placeholder="Cambió la placa de audio."></textarea></div>
+          <div class="field"><label for="apFec">Fecha</label><input type="date" id="apFec" value="${d.hoy}" max="${d.hoy}" /></div>`,
+        acciones: `<button type="button" class="btn py-cta" data-ok>${ic('check')}Marcar resuelta</button>`,
+      });
+      dlg.el.querySelector('[data-ok]').addEventListener('click', (ev) => PY.ocupado(ev.currentTarget, async () => {
+        try {
+          await PY.patch(`/anomalias/${a.id}`, { estado: 'resuelta', resuelta_comentario: dlg.el.querySelector('#apCom').value, resuelta_fecha: dlg.el.querySelector('#apFec').value });
+          dlg.cerrar();
+          const item = boton && boton.closest('.an-tec-item');
+          if (item && !matchMedia('(prefers-reduced-motion: reduce)').matches) { item.classList.add('sale'); await new Promise((r) => setTimeout(r, 320)); }
+          showToast('Listo: resuelta por el técnico', 'success'); cargar();
+        } catch (e) { dlg.error(e.message); }
+      }));
+    }
+    function panelTecnico() {
+      const pend = d.pendientes || [];
+      if (!pend.length) return `<section class="an-tec vacio" aria-label="Pendientes para el técnico"><span class="an-tec-ok">${ic('check')}</span><div><b>Nada pendiente para el técnico</b><small>Si al registrar una anomalía tildás "Queda pendiente para el técnico", aparece acá hasta que la resuelva.</small></div></section>`;
+      return `<section class="an-tec" aria-labelledby="anTecT">
+        <header><span class="an-tec-ic">${ic('gear')}</span><h2 id="anTecT">Pendientes para el técnico <span class="an-tec-n">${pend.length}</span></h2></header>
+        <ul>${pend.map((a, i) => `<li class="an-tec-item" style="--i:${i}"><span class="an-tec-sala">${h(a.sala)}</span><div class="an-tec-txt"><b>${h(a.que_paso)}</b><small>Desde ${fecha(a.fecha)} · ocurrió ${a.veces} ${a.veces === 1 ? 'vez' : 'veces'}${a.como_se_soluciono ? ` · se probó: ${h(a.como_se_soluciono)}` : ''}</small></div>${p.editar ? `<button type="button" class="btn secondary small an-tec-btn" data-res="${a.id}">${ic('check')}Resuelta por el técnico</button>` : ''}</li>`).join('')}</ul>
+      </section>`;
     }
     function pintar() {
-      if (!st.sala || !d.salas.some((s) => s.id === st.sala)) st.sala = (d.salas.find((s) => s.abiertas) || d.salas.find((s) => s.registros) || d.salas[0] || {}).id;
+      if (!st.sala || !d.salas.some((s) => s.id === st.sala)) st.sala = (d.salas.find((s) => s.abiertas) || d.salas.find((s) => s.este_mes) || d.salas.find((s) => s.registros) || d.salas[0] || {}).id;
       const sala = d.salas.find((s) => s.id === st.sala);
       if (!sala) { cont.innerHTML = PY.vacio({ icono: 'projector', titulo: `${c.name} no tiene salas cargadas`, texto: 'Cargá las salas desde Equipos.' }); return; }
       const regs = d.registros.filter((r) => r.sala_id === st.sala);
-      cont.innerHTML = `<div class="iv-salas" role="group" aria-label="Salas">${d.salas.map((s) => `<button type="button" class="iv-sala" data-sala="${s.id}" aria-pressed="${s.id === st.sala}">${h(s.nombre)}<i class="${s.abiertas ? 'hay' : ''}" title="Persistentes abiertas">${s.abiertas}</i><span class="py-sr"> ${s.abiertas} persistentes abiertas</span></button>`).join('')}</div>
-        <div class="py-split wide-left"><div><h2 class="iv-h2">Persistentes · para el técnico</h2>${d.persistentes.length ? d.persistentes.map((a) => { const [cl, lb, icn] = EST[a.estado]; return `<button type="button" class="iv-pers-card ${a.estado}" data-pers="${a.id}"><div><b>${h(a.que_paso.length > 90 ? `${a.que_paso.slice(0, 90)}…` : a.que_paso)}</b>${chip(cl, a.estado === 'resuelta' ? `Resuelta ${fecha(a.resuelta_fecha)}` : lb, icn)}</div><small>${h(a.sala)} · ${a.estado === 'resuelta' ? 'la resolvió el técnico' : `desde ${fecha(a.fecha)} · ocurrió ${a.veces} ${a.veces === 1 ? 'vez' : 'veces'}`}</small></button>`; }).join('') : '<p class="note">No hay anomalías persistentes. Cuando un problema se repite, marcalo como persistente para que el técnico lo vea en su visita.</p>'}</div>
-        <section class="py-card py-detail"><h2 style="margin:0 0 4px;font-size:19px;font-family:var(--font-display)">Registro · ${h(sala.nombre)}</h2>${regs.length ? regs.map((r) => `<article class="iv-reg"><time datetime="${r.fecha}"><b>${fecha(r.fecha)}</b>${h(r.hora || '')}</time><div><h4>Qué pasó</h4><p>${h(r.que_paso)}</p>${r.como_se_soluciono ? `<h4 class="sol">Cómo se solucionó</h4><p>${h(r.como_se_soluciono)}</p>` : ''}<footer><span>Anotó ${h(r.anotado_por || '—')} · ${r.persistente ? 'Persistente' : 'Puntual'}</span>${d.puede_borrar ? `<button type="button" class="py-link" data-borrar="${r.id}">Borrar</button>` : ''}</footer></div></article>`).join('')
-          : `<div class="py-empty" style="padding:30px 10px"><div class="py-empty-ic">${ic('check')}</div><h2>${h(sala.nombre)} no tiene anomalías registradas</h2><p>Cuando pase algo en la función, anotalo acá: qué pasó y cómo se solucionó.</p></div>`}</section></div>`;
+      const estadoRaiz = new Map(d.persistentes.map((x) => [x.id, x.estado]));
+      const etiqueta = (r) => {
+        if (!r.persistente) return '';
+        const e = estadoRaiz.get(r.persistente_de || r.id);
+        return e === 'resuelta' ? `<span class="py-chip ok">${ic('check')}Resuelta por el técnico</span>` : `<span class="py-chip warn">${ic('clock')}Pendiente para el técnico</span>`;
+      };
+      const mesTxt = new Intl.DateTimeFormat('es-AR', { month: 'long', timeZone: 'UTC' }).format(new Date(`${d.mes}-15T12:00:00Z`));
+      cont.innerHTML = `${panelTecnico()}
+        <div class="iv-salas an-salas" role="group" aria-label="Salas (anomalías de ${h(mesTxt)})">${d.salas.map((s) => {
+          const tip = `${s.este_mes} este mes${s.abiertas ? ` · ${s.abiertas} pendiente${s.abiertas === 1 ? '' : 's'} para el técnico` : ''}`;
+          return `<button type="button" class="iv-sala" data-sala="${s.id}" aria-pressed="${s.id === st.sala}" title="${h(tip)}">${h(s.nombre)}<i class="${s.este_mes ? 'hay' : ''}" aria-hidden="true">${s.este_mes}</i>${s.abiertas ? '<em class="an-punto" aria-hidden="true"></em>' : ''}<span class="py-sr">: ${h(tip)}</span></button>`;
+        }).join('')}</div>
+        <p class="an-salas-ayuda">El número es lo registrado en ${h(mesTxt)}. <span><em class="an-punto" aria-hidden="true"></em>tiene algo pendiente para el técnico.</span></p>
+        <section class="py-card py-detail"><h2 style="margin:0 0 4px;font-size:19px;font-family:var(--font-display)">Registro · ${h(sala.nombre)}</h2>${regs.length ? regs.map((r) => `<article class="iv-reg"><time datetime="${r.fecha}"><b>${fecha(r.fecha)}</b>${h(r.hora || '')}</time><div><h4>Qué pasó</h4><p>${h(r.que_paso)}</p>${r.como_se_soluciono ? `<h4 class="sol">Cómo se solucionó</h4><p>${h(r.como_se_soluciono)}</p>` : ''}<footer><span>Anotó ${h(r.anotado_por || '—')}</span>${etiqueta(r)}${d.puede_borrar ? `<button type="button" class="py-link" data-borrar="${r.id}">Borrar</button>` : ''}</footer></div></article>`).join('')
+          : `<div class="py-empty" style="padding:30px 10px"><div class="py-empty-ic">${ic('check')}</div><h2>${h(sala.nombre)} no tiene anomalías registradas</h2><p>Cuando pase algo en la función, anotalo acá: qué pasó y cómo se solucionó.</p></div>`}</section>`;
       cont.querySelectorAll('[data-sala]').forEach((b) => b.addEventListener('click', () => { st.sala = Number(b.dataset.sala); PY.url({ sala: st.sala }); pintar(); }));
-      cont.querySelectorAll('[data-pers]').forEach((b) => b.addEventListener('click', () => detallePersistente(d.persistentes.find((x) => x.id === Number(b.dataset.pers)))));
+      cont.querySelectorAll('[data-res]').forEach((b) => b.addEventListener('click', () => resolver(d.pendientes.find((x) => x.id === Number(b.dataset.res)), b)));
       cont.querySelectorAll('[data-borrar]').forEach((b) => b.addEventListener('click', async () => {
         if (!(await confirmDialog({ title: '¿Borrar este registro?', message: 'No se puede deshacer.', confirmText: 'Borrar', danger: true }))) return;
         try { await PY.del(`/anomalias/${b.dataset.borrar}`); showToast('Registro borrado', 'success'); cargar(); } catch (e) { showToast(e.message, 'error'); }
@@ -72,12 +92,6 @@
     }
     async function cargar() { d = await PY.get(`/anomalias?sucursal_id=${c.id}`); pintar(); }
     const bn = document.getElementById('anNueva'); if (bn) bn.addEventListener('click', registrar);
-    // Lista para el técnico: lo abierto, listo para imprimir o guardar como PDF.
-    document.getElementById('anLista').addEventListener('click', () => {
-      const ab = d.persistentes.filter((x) => x.estado !== 'resuelta');
-      const pn = PY.panel({ titulo: 'Lista para el técnico', cuerpo: `<p class="note">${h(c.name)} · ${ab.length} ${ab.length === 1 ? 'problema abierto' : 'problemas abiertos'}</p>${ab.length ? `<ol class="py-tl">${ab.map((a) => `<li><time>${h(a.sala)}</time><span>${h(a.que_paso)}<small>Desde ${fecha(a.fecha)} · ocurrió ${a.veces} ${a.veces === 1 ? 'vez' : 'veces'} · ${EST[a.estado][1]}${a.como_se_soluciono ? ` · se probó: ${h(a.como_se_soluciono)}` : ''}</small></span></li>`).join('')}</ol><button type="button" class="btn secondary" id="anImprimir" style="margin-top:14px">Imprimir o guardar como PDF</button>` : '<p>No hay nada pendiente para el técnico.</p>'}` });
-      const bi = pn.el.querySelector('#anImprimir'); if (bi) bi.addEventListener('click', () => window.print());
-    });
     await cargar();
   };
 
@@ -87,12 +101,14 @@
   const ETAPAS = [['proximos', 'Próximos estrenos'], ['cartel', 'En cartel'], ['pasados', 'Pasados']];
   const EP = { disponible: ['ok', 'Disponible', 'check'], destacado: ['warn', 'Destacado', 'triangle'], cerrado: ['bad', 'Cerrado', 'x'] };
   const degrade = (texto) => { let n = 0; for (const ch of String(texto)) n = (n * 31 + ch.charCodeAt(0)) % 6; return n ? `g${n}` : ''; };
+  // Selector Todos · Pósters · Banners (Todos por defecto).
+  const TIPOS_PO = [['', 'Todos'], ['poster', 'Pósters'], ['banner', 'Banners']];
   PY.vistas.posters = async ({ cont }) => {
     const c = PY.complejo(); const p = PY.puede();
     const st = { etapa: 'proximos', tipo: '', categoria: '', q: '', turno: 0 };
     PY.encabezado({ migas: PY.migasComplejo(), titulo: 'Pósters y banners', acciones: p.editar && c ? `<button type="button" class="btn secondary" id="poImp">${ic('upload')}Importar desde Excel</button><button type="button" class="btn py-cta" id="poNuevo">${ic('plus')}Ingreso</button>` : '' });
     cont.innerHTML = `<div class="py-rowbar" style="align-items:center"><div class="iv-etapas" role="group" aria-label="Sección">${ETAPAS.map(([k, l]) => `<button type="button" data-etapa="${k}" aria-pressed="${k === st.etapa}">${l} · <span data-n="${k}">0</span></button>`).join('')}</div>
-        <button type="button" class="py-filter" data-tipo="poster" aria-pressed="false">Pósters</button><button type="button" class="py-filter" data-tipo="banner" aria-pressed="false">Banners</button>
+        <div class="py-switch" role="group" aria-label="Tipo">${TIPOS_PO.map(([k, l]) => `<button type="button" data-tipo="${k}" aria-pressed="${k === st.tipo}">${l}<span class="n" data-nt="${k || 'todos'}">0</span></button>`).join('')}</div>
         <select id="poCat" aria-label="Categoría"><option value="">Categoría</option></select><div class="py-search sm">${ic('search')}<input type="search" id="poQ" placeholder="Buscar película" aria-label="Buscar película" autocomplete="off" /><span class="py-spin"></span></div></div><div id="poLista">${PY.esqueleto('grid', 12)}</div>`;
     function form(x) {
       const dlg = PY.dialogo({
@@ -119,6 +135,7 @@
       if (mio !== st.turno) return;
       st.data = d;
       for (const [k] of ETAPAS) cont.querySelector(`[data-n="${k}"]`).textContent = d.cuentas[k];
+      for (const k of ['todos', 'poster', 'banner']) cont.querySelector(`[data-nt="${k}"]`).textContent = d.tipos ? d.tipos[k] : 0;
       cont.querySelector('#poCat').innerHTML = `<option value="">Categoría</option>${d.categorias.map((x) => `<option ${x === st.categoria ? 'selected' : ''}>${h(x)}</option>`).join('')}`;
       const el = cont.querySelector('#poLista');
       const total = d.cuentas.proximos + d.cuentas.cartel + d.cuentas.pasados;
@@ -133,7 +150,7 @@
       el.querySelectorAll('.iv-poster').forEach((b) => b.addEventListener('click', () => { if (p.editar) form(d.items.find((x) => x.id === Number(b.dataset.id))); }));
     }
     cont.querySelectorAll('[data-etapa]').forEach((b) => b.addEventListener('click', () => { st.etapa = b.dataset.etapa; cont.querySelectorAll('[data-etapa]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); cargar(); }));
-    cont.querySelectorAll('[data-tipo]').forEach((b) => b.addEventListener('click', () => { st.tipo = st.tipo === b.dataset.tipo ? '' : b.dataset.tipo; cont.querySelectorAll('[data-tipo]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.tipo === st.tipo))); cargar(); }));
+    cont.querySelectorAll('[data-tipo]').forEach((b) => b.addEventListener('click', () => { st.tipo = b.dataset.tipo; cont.querySelectorAll('[data-tipo]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.tipo === st.tipo))); cargar(); }));
     cont.querySelector('#poCat').addEventListener('change', (e) => { st.categoria = e.target.value; cargar(); });
     cont.querySelector('#poQ').addEventListener('input', debounce((e) => { st.q = e.target.value.trim(); cargar(); }, 220));
     const bn = document.getElementById('poNuevo'); if (bn) bn.addEventListener('click', () => form(null));

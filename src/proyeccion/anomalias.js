@@ -56,9 +56,14 @@ function register(router) {
     const persistentes = todos.filter((a) => a.persistente && !a.persistente_de)
       .sort((x, y) => ((x.estado === 'resuelta') - (y.estado === 'resuelta')) || String(y.fecha).localeCompare(String(x.fecha)));
     const abiertas = (salaId) => persistentes.filter((a) => a.sala_id === salaId && a.estado !== 'resuelta').length;
+    // Contador de cada sala: lo registrado en el mes actual (hora de
+    // Argentina). "abiertas" = pendientes para el técnico (persistentes sin
+    // resolver), que se muestran aparte con un punto rojo.
+    const hoy = C.hoy(); const mes = hoy.slice(0, 7);
     res.json({
-      hoy: C.hoy(), salas: salas.map((s) => ({ id: Number(s.id), numero: Number(s.numero), nombre: s.nombre, registros: todos.filter((a) => a.sala_id === Number(s.id)).length, abiertas: abiertas(Number(s.id)) })),
-      registros: todos, persistentes, puede_borrar: BORRA.includes(user.role),
+      hoy, mes,
+      salas: salas.map((s) => ({ id: Number(s.id), numero: Number(s.numero), nombre: s.nombre, registros: todos.filter((a) => a.sala_id === Number(s.id)).length, este_mes: todos.filter((a) => a.sala_id === Number(s.id) && String(a.fecha).slice(0, 7) === mes).length, abiertas: abiertas(Number(s.id)) })),
+      registros: todos, persistentes, pendientes: persistentes.filter((a) => a.estado !== 'resuelta'), puede_borrar: BORRA.includes(user.role),
     });
   }));
 
@@ -104,8 +109,8 @@ function register(router) {
       if (!['abierta', 'esperando_tecnico', 'resuelta'].includes(b.estado)) fail('Estado inválido');
       sets.push('estado = ?'); params.push(b.estado);
       if (b.estado === 'resuelta') {
-        const comentario = C.textoLargo(b.resuelta_comentario, 800);
-        if (!comentario) fail('Escribí qué hizo el técnico para resolverla');
+        // El comentario es opcional: "Resuelta por el técnico" alcanza.
+        const comentario = C.textoLargo(b.resuelta_comentario, 800) || null;
         sets.push('resuelta_fecha = ?', 'resuelta_comentario = ?', 'resuelta_por = ?');
         params.push(C.fecha(b.resuelta_fecha || C.hoy(), 'Fecha de resolución', { futuro: false }), comentario, user.id);
       } else { sets.push('resuelta_fecha = NULL', 'resuelta_comentario = NULL', 'resuelta_por = NULL'); }
@@ -126,20 +131,24 @@ function register(router) {
     const q = req.query || {};
     const alcance = await C.exigirAlcance(user, q.sucursal_id);
     const hoy = C.hoy();
-    if (!alcance.ids.length) { res.json({ hoy, items: [], cuentas: { proximos: 0, cartel: 0, pasados: 0 }, categorias: [], puede_borrar: BORRA.includes(user.role) }); return; }
+    if (!alcance.ids.length) { res.json({ hoy, items: [], cuentas: { proximos: 0, cartel: 0, pasados: 0 }, tipos: { todos: 0, poster: 0, banner: 0 }, categorias: [], puede_borrar: BORRA.includes(user.role) }); return; }
     const rows = await db.all(`SELECT p.*, s.name AS sucursal FROM proy_posters p JOIN sucursales s ON s.id = p.sucursal_id WHERE p.sucursal_id IN (${C.marcas(alcance.ids.length)})`, alcance.ids);
     let items = rows.map((p) => ({ id: Number(p.id), sucursal_id: Number(p.sucursal_id), sucursal: p.sucursal, pelicula: p.pelicula, tipo: p.tipo, cantidad: p.cantidad, categoria: p.categoria, fecha_ingreso: p.fecha_ingreso, fecha_estreno: p.fecha_estreno, estado: p.estado, nota: p.nota, etapa: etapaPoster(p, hoy), etapa_manual: !!p.etapa, _n: p.pelicula_norm }));
     const categorias = [...new Set(items.map((i) => i.categoria).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
-    if (q.tipo === 'poster' || q.tipo === 'banner') items = items.filter((i) => i.tipo === q.tipo);
     if (q.categoria) items = items.filter((i) => i.categoria === q.categoria);
     const palabras = U.palabrasBusqueda(q.q || '');
     if (palabras.length) items = items.filter((i) => palabras.every((w) => i._n.includes(w)));
+    // Contador de "Todos · Pósters · Banners": en la sección elegida, con los
+    // demás filtros, sin el de tipo.
+    const enEtapa = ['proximos', 'cartel', 'pasados'].includes(q.etapa) ? items.filter((i) => i.etapa === q.etapa) : items;
+    const tipos = { todos: enEtapa.length, poster: enEtapa.filter((i) => i.tipo === 'poster').length, banner: enEtapa.filter((i) => i.tipo === 'banner').length };
+    if (q.tipo === 'poster' || q.tipo === 'banner') items = items.filter((i) => i.tipo === q.tipo);
     const cuentas = { proximos: 0, cartel: 0, pasados: 0 };
     for (const i of items) cuentas[i.etapa] += 1;
     if (['proximos', 'cartel', 'pasados'].includes(q.etapa)) items = items.filter((i) => i.etapa === q.etapa);
     items.sort((a, b) => (q.etapa === 'pasados' ? String(b.fecha_estreno || '').localeCompare(String(a.fecha_estreno || '')) : String(a.fecha_estreno || '9999').localeCompare(String(b.fecha_estreno || '9999'))) || a.pelicula.localeCompare(b.pelicula, 'es'));
     for (const i of items) delete i._n;
-    res.json({ hoy, items: items.slice(0, 600), total: items.length, cuentas, categorias, puede_borrar: BORRA.includes(user.role) });
+    res.json({ hoy, items: items.slice(0, 600), total: items.length, cuentas, tipos, categorias, puede_borrar: BORRA.includes(user.role) });
   }));
 
   function datosPoster(b, actual) {

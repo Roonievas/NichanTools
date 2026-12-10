@@ -74,6 +74,10 @@
       <input type="search" id="rCategoria" list="rCategoriaL" placeholder="Todas" />
       <datalist id="rCategoriaL"><option value="Golosinas"><option value="Bebidas"><option value="Descartables"><option value="Insumos"><option value="Comida"><option value="Combos"><option value="Pochoclo"></datalist>
     </div>
+    <div class="field" id="fTipoPoField" style="display:none;">
+      <span class="label" id="rTipoPoL">Tipo</span>
+      <div class="seg rep-tipo" role="group" aria-labelledby="rTipoPoL"><button type="button" data-tipopo="" aria-pressed="true">Todos <span data-ntpo="Todos"></span></button><button type="button" data-tipopo="poster" aria-pressed="false">Pósters <span data-ntpo="Pósters"></span></button><button type="button" data-tipopo="banner" aria-pressed="false">Banners <span data-ntpo="Banners"></span></button></div>
+    </div>
     <span class="hint field-hint-inline" id="proyHint" style="display:none;"></span>
     <div class="field" id="fNumeroField" style="display:none;">
       <label for="rNumero">Historial de un matafuego (N°)</label>
@@ -160,7 +164,7 @@ let currentModule = null;
 const MODULE_LABEL = {
   operaciones: 'Operaciones', mitablero: 'Mi Tablero', mantenimiento: 'Mantenimiento', objetivos: 'Objetivos',
   ctl_matafuegos: 'Matafuegos', ctl_handys: 'Handys', ctl_maquinarias: 'Maquinarias', ctl_luces: 'Luces de emergencia',
-  rutinas: 'Rutinas', ranking: 'Ranking',
+  rutinas: 'Rutinas', ranking: 'Ranking', novedades: 'Novedades',
   // Proyección R2: un reporte por área, agrupados en la pestaña "Proyección".
   proy_equipos: 'Equipos', proy_trailers: 'Trailers', proy_publicidades: 'Publicidades', proy_discos: 'Trailers por disco',
   proy_servidores: 'Contenido de servidores', proy_lamparas: 'Horas de lámparas', proy_limpieza: 'Limpieza',
@@ -191,6 +195,7 @@ const PROY_HINT = {
   inv_vencimientos: 'Fechas: cuándo se pasó el lote a desperdicio. Los lotes activos se muestran siempre.',
   inv_notas: 'Fechas: cuándo se escribió la nota.',
   inv_pedidos: 'Fechas: semanas del pedido (desde el lunes de la primera hasta la última). Vendido, pedido y recibido de cada proveedor.',
+  novedades: 'Fechas: día de publicación. Alcance: a cuántas personas iba dirigida; leída por y Entendido, de esas personas.',
   inv_cumplimiento: 'Fechas: semanas del pedido. Cuenta solo los pedidos que ya tienen una recepción cargada.',
 };
 // Reportes agrupados (Proyección e Inventario): comparten el selector de
@@ -201,9 +206,12 @@ const CON_CATEGORIA = ['inv_planillas', 'inv_stock', 'inv_transferencias', 'inv_
 let proyModules = [];
 let proyComplejo = 'all';
 let proyPicker = null;
-const MODULE_ORDER = ['operaciones', 'mitablero', 'objetivos', 'rutinas', 'ranking', 'proyeccion', 'mantenimiento', 'ctl_matafuegos', 'ctl_handys', 'ctl_maquinarias', 'ctl_luces'];
+const MODULE_ORDER = ['operaciones', 'mitablero', 'objetivos', 'rutinas', 'ranking', 'proyeccion', 'mantenimiento', 'ctl_matafuegos', 'ctl_handys', 'ctl_maquinarias', 'ctl_luces', 'novedades'];
 // Módulos que filtran por sucursal (Controles y, desde la Ronda 22, Rutinas).
-const SUCURSAL_MODULES = (m) => !!m && (m.startsWith('ctl_') || m === 'rutinas');
+const SUCURSAL_MODULES = (m) => !!m && (m.startsWith('ctl_') || m === 'rutinas' || m === 'novedades');
+// Novedades: además del complejo, búsqueda y categoría (las del muro).
+const CATEGORIAS_INV = document.getElementById('rCategoriaL').innerHTML;
+const CATEGORIAS_NOV = ['Vouchers y promos', 'Operaciones', 'RRHH', 'Capacitación', 'General'].map((c) => `<option value="${c}">`).join('');
 const STATUS_MODULES = ['operaciones', 'mitablero', 'mantenimiento'];
 
 (async () => {
@@ -250,7 +258,7 @@ const STATUS_MODULES = ['operaciones', 'mitablero', 'mantenimiento'];
       sucursalesLoaded = true;
     } catch { /* sin sucursales: el filtro queda en "Todas" */ }
   }
-  if (!sucursalesLoaded && modules.includes('rutinas')) {
+  if (!sucursalesLoaded && (modules.includes('rutinas') || modules.includes('novedades'))) {
     try {
       const list = await Api.sucursales();
       document.getElementById('rSucursal').innerHTML += list.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
@@ -277,12 +285,14 @@ function selectModule(mod) {
   });
   document.getElementById('proySubTabs').hidden = !isProy(mod);
   document.querySelectorAll('#proySubTabs [data-proy]').forEach((b) => { b.hidden = isInv(b.dataset.proy) !== isInv(mod); b.classList.toggle('active', b.dataset.proy === mod); b.setAttribute('aria-pressed', String(b.dataset.proy === mod)); });
-  document.getElementById('fCategoriaField').style.display = CON_CATEGORIA.includes(mod) ? '' : 'none';
+  document.getElementById('fCategoriaField').style.display = CON_CATEGORIA.includes(mod) || mod === 'novedades' ? '' : 'none';
+  document.getElementById('rCategoriaL').innerHTML = mod === 'novedades' ? CATEGORIAS_NOV : CATEGORIAS_INV;
   document.getElementById('fProveedorField').style.display = CON_PROVEEDOR.includes(mod) ? '' : 'none';
+  document.getElementById('fTipoPoField').style.display = mod === 'proy_posters' ? '' : 'none';
   document.getElementById('printTitle').textContent = isProy(mod) ? `${isInv(mod) ? 'Inventario' : 'Proyección'} · ${MODULE_LABEL[mod]}` : (MODULE_LABEL[mod] || '');
   document.getElementById('fComplejoField').style.display = isProy(mod) ? '' : 'none';
-  document.getElementById('fBuscarField').style.display = isProy(mod) ? '' : 'none';
-  document.getElementById('proyHint').style.display = isProy(mod) ? '' : 'none';
+  document.getElementById('fBuscarField').style.display = isProy(mod) || mod === 'novedades' ? '' : 'none';
+  document.getElementById('proyHint').style.display = isProy(mod) || mod === 'novedades' ? '' : 'none';
   document.getElementById('proyHint').textContent = PROY_HINT[mod] || '';
   document.getElementById('fSucursalField').style.display = SUCURSAL_MODULES(mod) ? '' : 'none';
   document.getElementById('rutinasHint').style.display = mod === 'rutinas' ? '' : 'none';
@@ -466,6 +476,11 @@ function currentFilters() {
     add('q', document.getElementById('rBuscar').value.trim());
     if (CON_CATEGORIA.includes(currentModule)) add('categoria', document.getElementById('rCategoria').value.trim());
     if (CON_PROVEEDOR.includes(currentModule)) add('proveedor', document.getElementById('rProveedor').value.trim());
+    if (currentModule === 'proy_posters') add('tipo', tipoPoster);
+  }
+  if (currentModule === 'novedades') {
+    add('q', document.getElementById('rBuscar').value.trim());
+    add('categoria', document.getElementById('rCategoria').value.trim());
   }
   return f;
 }
@@ -538,12 +553,25 @@ function renderSheet(name, header, rows, emptyText) {
   `;
 }
 
+// Pósters y banners: selector Todos · Pósters · Banners. Los contadores
+// salen de la hoja "Por tipo" del reporte (se completan al verlo).
+let tipoPoster = '';
+document.querySelectorAll('[data-tipopo]').forEach((b) => b.addEventListener('click', () => {
+  tipoPoster = b.dataset.tipopo;
+  document.querySelectorAll('[data-tipopo]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  if (document.getElementById('resultsSheets').innerHTML.trim()) runReport();
+}));
+function contadoresTipo(data) {
+  const hoja = currentModule === 'proy_posters' && data && data.sheets ? data.sheets.find((s) => s.name === 'Por tipo') : null;
+  document.querySelectorAll('[data-ntpo]').forEach((s) => { const r = hoja ? hoja.rows.find((x) => x[0] === s.dataset.ntpo) : null; s.textContent = r ? String(r[1]) : ''; });
+}
 async function runReport() {
   const wrap = document.getElementById('resultsSheets');
   document.getElementById('resultsEmpty').parentElement.style.display = 'none';
   wrap.innerHTML = '<div class="card-panel"><div class="loading-state">Armando el reporte…</div></div>';
   try {
     const data = await Api.reportData(currentFilters());
+    contadoresTipo(data);
     if (data.sheets) {
       // Objetivos: una pestaña por hoja (son varias y largas). El resto de los
       // reportes sigue mostrando sus hojas una debajo de la otra.

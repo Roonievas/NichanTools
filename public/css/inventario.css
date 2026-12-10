@@ -636,3 +636,20 @@ a.iv-kpi:hover { transform: translateY(-2px); box-shadow: var(--py-shadow-up); }
 @media (prefers-reduced-motion: reduce) { .tr-op, .tr-mov, .tr-item { transition: none !important; animation: none !important; transform: none !important; } .iv-movs summary::after { transition: none !important; } }
 @media print { .tr-filtros { display: none !important; } }
 .ct-filtros .py-search { flex: 1 1 300px; max-width: 380px; }
+
+/* ---------- Vencimientos: nivel "Próximo" (31 a 60 días) y días de aviso ---------- */
+.iv-venc-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.iv-vk.prox { background: #e4f1ff; border-color: #a9d0ff; color: #0b3f86; }
+.iv-vk.prox b { color: #0a4fb0; }
+.iv-lote.proximo { background: #eaf4ff; }
+.iv-prod.proximo { border-color: #a9d0ff; }
+@media (max-width: 1100px) and (min-width: 721px) { .iv-venc-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 720px) { .iv-venc-kpis { grid-template-columns: 1fr; } }
+.iv-dias { display: grid; gap: 8px; }
+.iv-dias-fila { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px 10px 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--panel); position: relative; overflow: hidden; }
+.iv-dias-fila::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; }
+.iv-dias-fila.prox::before { background: #3a8dff; } .iv-dias-fila.aten::before { background: #e8b30f; } .iv-dias-fila.crit::before { background: var(--py-bad-bar, #d43131); }
+.iv-dias-fila label { display: flex; flex-direction: column; gap: 1px; margin: 0; }
+.iv-dias-fila label small { color: var(--muted); font-size: var(--fs-xs); font-weight: 500; }
+.iv-dias-in { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-sm); }
+.iv-dias-in input { width: 84px; min-height: 44px; text-align: center; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }

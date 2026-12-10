@@ -1060,6 +1060,8 @@ const NAV_ICONS = {
   candy: '<path d="M5.5 9h13L17 21H7z"/><path d="M10 9l.5 12M14 9l-.5 12"/><path d="M6.5 9a2 2 0 0 1 1.8-3.2 2.4 2.4 0 0 1 3.7-1.6 2.4 2.4 0 0 1 3.7 1.6A2 2 0 0 1 17.5 9"/>',
   // Módulo Inventario: caja.
   box: '<path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/>',
+  // Novedades: megáfono.
+  news: '<path d="M4 10v4h3l8 4V6l-8 4z"/><path d="M18 9.5a3.5 3.5 0 0 1 0 5M7 14l1.5 5h2.5l-1.3-4.3"/>',
   chevron: '<path d="M9 6l6 6-6 6"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
 };
@@ -1070,6 +1072,9 @@ function navIcon(name, cls = 'sb-icon') {
 function navDefinition() {
   return [
     { label: 'Mi Tablero', icon: 'board', href: '/mi-tablero.html', roles: MI_TABLERO_ACCESS_ROLES },
+    // Novedades (muro de la intranet): todos entran; el globito cuenta las
+    // no leídas (y lo que el gerente tiene que decidir). Ver refreshNovBadge.
+    { label: 'Novedades', icon: 'news', href: '/novedades.html', roles: NOV_VIEW_ROLES, badgeId: 'novBadge' },
     { label: 'Operaciones', icon: 'ops', children: [
       { label: 'Tareas', href: '/board.html', roles: OPS_NAV_ROLES },
       { label: 'Rutinas', href: '/rutinas.html', roles: RUTINAS_NAV_ROLES },
@@ -1185,7 +1190,7 @@ function renderTopbar(user, activePage) {
     if (!g.children) {
       const active = isActive(g.href);
       return `<a class="sb-link${active ? ' active' : ''}" href="${g.href}"${active ? ' aria-current="page"' : ''}>
-        ${navIcon(g.icon)}<span>${escapeHtml(g.label)}</span>${g.badge ? '<span class="sb-count" id="notifBadge" style="display:none"></span>' : ''}
+        ${navIcon(g.icon)}<span>${escapeHtml(g.label)}</span>${g.badge ? '<span class="sb-count" id="notifBadge" style="display:none"></span>' : g.badgeId ? `<span class="sb-count" id="${g.badgeId}" style="display:none"></span>` : ''}
       </a>`;
     }
     const hasActive = g.children.some((c) => isActive(c.href));
@@ -1308,6 +1313,7 @@ function renderTopbar(user, activePage) {
   applyBrandLogo();
   refreshNotifBadge();
   refreshInvBadge();
+  refreshNovBadge();
 }
 
 // Sección reusable: evita disparar un recálculo en cada pixel de un resize.
@@ -1360,6 +1366,22 @@ async function refreshInvBadge() {
     badge.style.display = r.criticos > 0 ? 'inline-flex' : 'none';
     badge.setAttribute('aria-label', `${r.criticos} ${r.criticos === 1 ? 'lote crítico' : 'lotes críticos'}`);
     badge.title = 'Vencimientos críticos';
+  } catch { /* silencioso */ }
+}
+
+// Novedades: no leídas (más las que el gerente tiene que decidir si las ve
+// el Staff). Las páginas pueden llamarla de nuevo después de leer.
+async function refreshNovBadge() {
+  const badge = document.getElementById('novBadge');
+  if (!badge) return;
+  try {
+    const r = await api('/api/novedades/resumen?n=1');
+    const n = r.no_leidas + r.pendientes_decision;
+    badge.textContent = n > 9 ? '9+' : String(n);
+    badge.style.display = n > 0 ? 'inline-flex' : 'none';
+    const partes = [r.no_leidas ? `${r.no_leidas} sin leer` : '', r.pendientes_decision ? `${r.pendientes_decision} para decidir` : ''].filter(Boolean);
+    badge.setAttribute('aria-label', partes.join(' y ') || 'Nada nuevo');
+    badge.title = partes.join(' · ');
   } catch { /* silencioso */ }
 }
 

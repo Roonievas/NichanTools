@@ -3,11 +3,13 @@
 //
 // Cada DCP que ingresa al complejo, quién lo recibió y en qué salas y TMS
 // quedó cargado. El estado (Recibido, Cargando, Cargado, No se carga) lo
-// calcula el servidor. Los permisos también: acá solo se ocultan o
+// calcula el servidor. Cada sala o TMS cargado se suma solo al Contenido de
+// servidores; si ahí se confirma que se borró, la sala se ve "Borrado el …". Los permisos también: acá solo se ocultan o
 // deshabilitan los controles que el rol no puede usar.
 // ---------------------------------------------------------------------
 (() => {
   const { U, S, ic, h, chip } = PY;
+  const lista = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} y ${xs[xs.length - 1]}`);
   const ESTADO = {
     recibido: { t: 'Recibido', chip: 'info', icono: 'note', ayuda: 'Todavía sin cargar' },
     cargando: { t: 'Cargando', chip: 'warn', icono: 'clock', ayuda: 'Falta alguna sala' },
@@ -39,7 +41,7 @@
       try { us = await PY.get(`/dcp/usuarios?sucursal_id=${comp.id}`); } catch (e) { showToast(e.message, 'error'); return; }
       const actuales = new Map((item ? item.cargas : []).map((x) => [x.clave, x]));
       // Destinos del complejo, más los que el ingreso ya tenía (p. ej. una sala que después se desactivó).
-      const lista = [{ clave: 'tms', nombre: 'TMS' }, ...comp.salas.filter((s) => s.activa || actuales.has(`s${s.id}`)).map((s) => ({ clave: `s${s.id}`, nombre: s.nombre || `Sala ${s.numero}` }))];
+      const destinosF = [{ clave: 'tms', nombre: 'TMS' }, ...comp.salas.filter((s) => s.activa || actuales.has(`s${s.id}`)).map((s) => ({ clave: `s${s.id}`, nombre: s.nombre || `Sala ${s.numero}` }))];
       const recibio = item && item.recibido_por ? item.recibido_por : us.yo;
       const usuarios = us.usuarios.some((u) => u.id === recibio) || !item ? us.usuarios : [{ id: recibio, name: item.recibio || 'Usuario' }, ...us.usuarios];
       const seCarga = item ? item.se_carga : true;
@@ -51,8 +53,9 @@
             <div class="field"><label for="dfRecibe">Quién lo recibe</label><select id="dfRecibe">${usuarios.map((u) => `<option value="${u.id}" ${u.id === recibio ? 'selected' : ''}>${h(u.name)}</option>`).join('')}</select></div></div>
           <div class="field"><span class="label">¿Se carga?</span><div class="iv-mot" role="radiogroup" aria-label="¿Se carga?"><label><input type="radio" name="dfSe" value="1" ${seCarga ? 'checked' : ''} />Sí, se carga</label><label><input type="radio" name="dfSe" value="0" ${seCarga ? '' : 'checked'} />No se carga</label></div></div>
           <div id="dfDestinos" ${seCarga ? '' : 'hidden'}><div class="dcp-form-head"><span class="label" style="margin:0">Salas y TMS donde se carga</span><button type="button" class="py-link" id="dfTodas">Elegir todas</button></div>
-            <div class="dcp-form-dest">${lista.map((x) => { const a = actuales.get(x.clave); return `<div class="py-complejo-row dcp-fd"><label><input type="checkbox" data-clave="${x.clave}" ${a ? 'checked' : ''} />${h(x.nombre)}</label><label class="dcp-fd-fecha">Cargado el <input type="date" data-fecha="${x.clave}" max="${hoy}" value="${a && a.cargado_en ? h(String(a.cargado_en).slice(0, 10)) : ''}" ${a ? '' : 'disabled'} aria-label="Fecha de carga en ${h(x.nombre)}" /></label></div>`; }).join('')}</div>
-            <p class="note" style="margin:6px 0 0">Dejá la fecha vacía si todavía no se cargó en esa sala: después la tildás desde la tarjeta.</p></div>
+            <div class="dcp-form-dest">${destinosF.map((x) => { const a = actuales.get(x.clave); return `<div class="py-complejo-row dcp-fd"><label><input type="checkbox" data-clave="${x.clave}" ${a ? 'checked' : ''} />${h(x.nombre)}</label><label class="dcp-fd-fecha">Cargado el <input type="date" data-fecha="${x.clave}" max="${hoy}" value="${a && a.cargado_en ? h(String(a.cargado_en).slice(0, 10)) : ''}" ${a ? '' : 'disabled'} aria-label="Fecha de carga en ${h(x.nombre)}" /></label></div>`; }).join('')}</div>
+            <p class="note" style="margin:6px 0 0">Dejá la fecha vacía si todavía no se cargó en esa sala: después la tildás desde la tarjeta.</p>
+            <p class="dcp-auto">${ic('server')}<span>Cada sala con fecha de carga se suma sola a su Contenido de servidores. Si le sacás la fecha, se quita de ahí (si nadie lo autorizó ni lo editó).</span></p></div>
           <div class="field" style="margin-top:12px"><label for="dfNota">Nota (opcional)</label><input id="dfNota" maxlength="300" value="${item && item.nota ? h(item.nota) : ''}" placeholder="Llegó con KDM hasta el 20/12" autocomplete="off" /></div>`,
         acciones: `<button type="button" class="btn py-cta" data-ok>${ic('check')}${item ? 'Guardar cambios' : 'Registrar DCP'}</button>`,
       });
@@ -69,40 +72,83 @@
         if (!body.dcp.trim()) { dlg.error('Escribí el nombre o título del DCP.'); $('#dfDcp').focus(); return; }
         if (se && !body.cargas.length) { dlg.error('Elegí al menos una sala o el TMS, o marcá "No se carga".'); return; }
         try {
-          if (item) await PY.patch(`/dcp/${item.id}`, body); else await PY.post('/dcp', body);
-          dlg.cerrar(); showToast(item ? 'DCP actualizado' : 'DCP registrado', 'success'); await cargar();
+          const r = item ? await PY.patch(`/dcp/${item.id}`, body) : await PY.post('/dcp', body);
+          const sv = r.servidores || { sumados: [], quitados: [], avisos: [] };
+          dlg.cerrar();
+          showToast(`${item ? 'DCP actualizado' : 'DCP registrado'}${sv.sumados.length ? `. Sumado al Contenido de servidores de ${lista(sv.sumados)}` : ''}${sv.quitados.length ? `. Se quitó del de ${lista(sv.quitados)}` : ''}`, 'success', 6000);
+          if (sv.avisos.length) showToast(sv.avisos.join(' '), 'warning', 12000);
+          await cargar(item ? item.id : r.id);
         } catch (e) { dlg.error(e.message); }
       }));
     }
 
     // ---------- tildar una sala o el TMS ----------
+    // Cargar siempre suma el DCP al Contenido de servidores de esa sala (sin
+    // duplicados); destildar lo quita si entró desde acá y no se tocó.
     async function marcar(item, carga, cargado, extra = {}) {
       try {
         const r = await PY.put(`/dcp/${item.id}/cargas/${carga.clave}`, { cargado, ...extra });
-        showToast(cargado ? `${carga.nombre}: cargado${r.sumado ? ' y sumado al Contenido de servidores' : ''}` : `${carga.nombre} vuelve a pendiente`, 'success');
-        await cargar(item.id);
+        if (r.aviso) showToast(r.aviso, 'warning', 10000);
+        else showToast(cargado ? `${carga.nombre}: cargado${r.sumado ? ' y sumado al Contenido de servidores' : ''}` : `${carga.nombre} vuelve a pendiente${r.quitado ? ' y se quitó del Contenido de servidores' : ''}`, 'success');
+        await cargar(item.id, carga.clave);
       } catch (e) { showToast(e.message, 'error', 8000); }
     }
-    function tildar(item, carga) {
-      if (carga.cargado_en) {
-        confirmDialog({ title: `¿${carga.nombre} todavía no lo tiene?`, message: `"${item.dcp}" vuelve a quedar pendiente en ${carga.nombre}. No se quita del Contenido de servidores.`, confirmText: 'Pasar a pendiente' }).then((si) => { if (si) marcar(item, carga, false); });
-        return;
-      }
-      // Ya figura en el Contenido de servidores: un toque alcanza.
-      if (carga.en_servidor) { marcar(item, carga, true); return; }
+    function pedirFecha(item, carga, titulo, texto) {
       const dlg = PY.dialogo({
-        titulo: `Cargado en ${carga.nombre}`, sub: item.dcp,
-        cuerpo: `<div class="field"><label for="dtFecha">Fecha de carga</label><input type="date" id="dtFecha" max="${hoy}" value="${hoy}" /></div>
-          <label class="py-check dcp-sumar"><input type="checkbox" id="dtSumar" checked /><span><b>Sumarlo al Contenido de servidores</b><small>Queda en la lista de ${h(carga.nombre)} de la vista Servidores, sin cargarlo dos veces.</small></span></label>`,
+        titulo, sub: item.dcp,
+        cuerpo: `${texto ? `<p class="note" style="margin:0 0 10px">${texto}</p>` : ''}<div class="field"><label for="dtFecha">Fecha de carga</label><input type="date" id="dtFecha" max="${hoy}" value="${hoy}" /></div>
+          <p class="dcp-auto">${ic('server')}<span>Se suma solo al Contenido de servidores de ${h(carga.nombre)}.</span></p>`,
         acciones: `<button type="button" class="btn py-cta" data-ok>${ic('check')}Marcar cargado</button>`,
       });
       dlg.el.querySelector('[data-ok]').addEventListener('click', (ev) => PY.ocupado(ev.currentTarget, async () => {
-        const extra = { fecha: dlg.el.querySelector('#dtFecha').value || hoy, sumar_contenido: dlg.el.querySelector('#dtSumar').checked };
-        dlg.cerrar(); await marcar(item, carga, true, extra);
+        const fecha = dlg.el.querySelector('#dtFecha').value || hoy;
+        dlg.cerrar(); await marcar(item, carga, true, { fecha });
+      }));
+    }
+    function tildar(item, carga) {
+      if (carga.estado_carga === 'borrado') {
+        pedirFecha(item, carga, `¿Se volvió a cargar en ${carga.nombre}?`, `Se borró de ${h(carga.nombre)} el ${h(PY.fecha(carga.borrado_en))} (confirmado en Contenido de servidores).`);
+        return;
+      }
+      if (carga.cargado_en) {
+        confirmDialog({ title: `¿${carga.nombre} todavía no lo tiene?`, message: `"${item.dcp}" vuelve a quedar pendiente en ${carga.nombre}.\n\nSi entró al Contenido de servidores desde Carga de DCP y nadie lo autorizó ni lo editó, se quita de ahí también. Si no, queda como está y te avisamos.`, confirmText: 'Pasar a pendiente' }).then((si) => { if (si) marcar(item, carga, false); });
+        return;
+      }
+      pedirFecha(item, carga, `Cargado en ${carga.nombre}`, '');
+    }
+    // Sumar salas (o el TMS) que no estaban elegidas, cada una con su fecha.
+    function sumarSalas(item) {
+      const comp = complejoDe(item); if (!comp) return;
+      const ya = new Set(item.cargas.map((x) => x.clave));
+      const faltan = [{ clave: 'tms', nombre: 'TMS' }, ...comp.salas.filter((s) => s.activa).map((s) => ({ clave: `s${s.id}`, nombre: s.nombre || `Sala ${s.numero}` }))].filter((x) => !ya.has(x.clave));
+      if (!faltan.length) { showToast('Ya están elegidas todas las salas y el TMS.', 'info'); return; }
+      const dlg = PY.dialogo({
+        titulo: 'Cargar en otras salas', sub: item.dcp,
+        cuerpo: `<div class="dcp-form-dest">${faltan.map((x) => `<div class="py-complejo-row dcp-fd"><label><input type="checkbox" data-mas="${x.clave}" />${h(x.nombre)}</label><label class="dcp-fd-fecha">Cargado el <input type="date" data-mas-f="${x.clave}" max="${hoy}" value="${hoy}" disabled aria-label="Fecha de carga en ${h(x.nombre)}" /></label></div>`).join('')}</div>
+          <p class="dcp-auto">${ic('server')}<span>Cada sala que tildes se suma sola a su Contenido de servidores.</span></p>`,
+        acciones: `<button type="button" class="btn py-cta" data-ok>${ic('check')}Marcar cargado</button>`,
+      });
+      dlg.el.querySelectorAll('[data-mas]').forEach((cb) => cb.addEventListener('change', () => { dlg.el.querySelector(`[data-mas-f="${cb.dataset.mas}"]`).disabled = !cb.checked; }));
+      dlg.el.querySelector('[data-ok]').addEventListener('click', (ev) => PY.ocupado(ev.currentTarget, async () => {
+        const elegidas = [...dlg.el.querySelectorAll('[data-mas]:checked')].map((cb) => ({ clave: cb.dataset.mas, nombre: faltan.find((x) => x.clave === cb.dataset.mas).nombre, fecha: dlg.el.querySelector(`[data-mas-f="${cb.dataset.mas}"]`).value || hoy }));
+        if (!elegidas.length) { dlg.error('Tildá al menos una sala.'); return; }
+        try {
+          for (const x of elegidas) await PY.put(`/dcp/${item.id}/cargas/${x.clave}`, { cargado: true, fecha: x.fecha });
+          dlg.cerrar(); showToast(`${lista(elegidas.map((x) => x.nombre))}: cargado y sumado al Contenido de servidores`, 'success'); await cargar(item.id);
+        } catch (e) { dlg.error(e.message); await cargar(item.id); }
       }));
     }
 
     // ---------- lista ----------
+    const ESTADO_CARGA = { cargado: 'Cargado', pendiente: 'Pendiente', borrado: 'Borrado del servidor' };
+    function chipCarga(x) {
+      const est = x.estado_carga || (x.cargado_en ? 'cargado' : 'pendiente');
+      const f = x.cargado_en ? PY.fecha(String(x.cargado_en).slice(0, 10)) : '';
+      const titulo = est === 'borrado' ? `Cargado el ${f}. Borrado del servidor el ${PY.fecha(x.borrado_en)}` : est === 'cargado' ? `Cargado el ${f}${x.cargado_por ? ` por ${x.cargado_por}` : ''}` : 'Pendiente: tocá cuando esté cargado';
+      const icono = est === 'cargado' ? ic('check') : est === 'borrado' ? ic('trash') : '';
+      const pie = est === 'borrado' ? `Borrado el ${PY.fecha(x.borrado_en)}` : est === 'cargado' ? f : '';
+      return `<button type="button" class="dcp-dest ${est}" data-clave="${x.clave}" aria-pressed="${est === 'cargado'}" ${d.puede.editar ? '' : 'disabled'} title="${h(titulo)}"><i aria-hidden="true">${icono}</i><span>${h(x.nombre)}</span>${pie ? `<small>${h(pie)}</small>` : ''}<span class="py-sr">: ${ESTADO_CARGA[est]}</span></button>`;
+    }
     function tarjeta(i) {
       const e = ESTADO[i.estado]; const hechas = i.cargas.filter((x) => x.cargado_en).length;
       const puedeEditar = d.puede.editar;
@@ -110,7 +156,7 @@
         <header><span class="dcp-fecha">${ic('calendar')}${h(PY.fecha(i.fecha_ingreso))}</span>${chip(e.chip, e.t, e.icono)}</header>
         <h3>${h(i.dcp)}</h3>
         <p class="dcp-meta">${d.todos ? `<b>${h(i.complejo)}</b> · ` : ''}${i.numero_copia ? `Copia ${h(i.numero_copia)} · ` : ''}${i.recibio ? `lo recibió ${h(i.recibio.split(' ')[0])}` : 'sin dato de quién lo recibió'}</p>
-        ${i.se_carga ? `<div class="dcp-dests" role="group" aria-label="Salas y TMS">${i.cargas.map((x) => `<button type="button" class="dcp-dest" data-clave="${x.clave}" aria-pressed="${!!x.cargado_en}" ${puedeEditar ? '' : 'disabled'} title="${x.cargado_en ? `Cargado el ${h(PY.fecha(String(x.cargado_en).slice(0, 10)))}${x.cargado_por ? ` por ${h(x.cargado_por)}` : ''}` : 'Pendiente: tocá cuando esté cargado'}"><i aria-hidden="true">${x.cargado_en ? ic('check') : ''}</i><span>${h(x.nombre)}</span>${x.cargado_en ? `<small>${h(PY.fecha(String(x.cargado_en).slice(0, 10)))}</small>` : ''}</button>`).join('')}</div>
+        ${i.se_carga ? `<div class="dcp-dests" role="group" aria-label="Salas y TMS">${i.cargas.map(chipCarga).join('')}${puedeEditar && complejoDe(i) ? `<button type="button" class="dcp-dest mas" data-mas title="Cargar en otra sala o en el TMS"><i aria-hidden="true">${ic('plus')}</i><span>Otra sala</span></button>` : ''}</div>
           <div class="dcp-prog">${PY.barra(i.cargas.length ? (hechas / i.cargas.length) * 100 : 0, i.estado === 'cargado' ? '' : 'blue')}<span>${hechas} de ${i.cargas.length}</span></div>`
           : `<p class="dcp-nocarga">${ic('minus')}Se recibió y no se carga en ninguna sala.</p>`}
         ${i.nota ? `<p class="dcp-nota">${h(i.nota)}</p>` : ''}
@@ -121,7 +167,7 @@
       cont.querySelector('#dcEstados').innerHTML = Object.entries(ESTADO).map(([k, e]) => `<button type="button" class="dcp-estado ${k}" data-estado="${k}" aria-pressed="${st.estado === k}"><span>${ic(e.icono)}${e.t}</span><b>${d.cuentas[k]}</b><em>${e.ayuda}</em></button>`).join('');
       cont.querySelectorAll('[data-estado]').forEach((b) => b.addEventListener('click', () => { st.estado = st.estado === b.dataset.estado ? '' : b.dataset.estado; PY.url({ estado: st.estado }); cargar(); }));
     }
-    async function cargar(resaltar) {
+    async function cargar(resaltar, clave) {
       const qs = new URLSearchParams({ sucursal_id: S.sid });
       for (const k of ['estado', 'destino', 'q', 'from', 'to']) if (st[k]) qs.set(k, st[k]);
       d = await PY.get(`/dcp?${qs}`);
@@ -136,16 +182,20 @@
         return;
       }
       el.innerHTML = `<div class="dcp-grid">${d.items.map(tarjeta).join('')}</div>${d.hay_mas ? '<p class="note" style="margin-top:10px">Hay más DCP que los que se muestran: afiná la búsqueda o el rango de fechas.</p>' : ''}${!c ? '<p class="note" style="margin-top:10px">Para registrar un DCP, elegí un complejo arriba.</p>' : ''}`;
-      if (resaltar) { const t = el.querySelector(`[data-id="${resaltar}"]`); if (t) t.classList.add('py-saved'); }
+      if (resaltar) {
+        const t = el.querySelector(`[data-id="${resaltar}"]`);
+        if (t) { t.classList.add('py-saved'); const ch = clave && t.querySelector(`.dcp-dest[data-clave="${clave}"]`); if (ch) ch.classList.add('recien'); }
+      }
     }
     el.addEventListener('click', async (ev) => {
       const card = ev.target.closest('.dcp-card'); if (!card || !d) return;
       const item = d.items.find((x) => x.id === Number(card.dataset.id)); if (!item) return;
       const dest = ev.target.closest('.dcp-dest');
+      if (dest && dest.hasAttribute('data-mas')) { sumarSalas(item); return; }
       if (dest) { tildar(item, item.cargas.find((x) => x.clave === dest.dataset.clave)); return; }
       if (ev.target.closest('[data-editar]')) { formulario(item); return; }
       if (ev.target.closest('[data-borrar]')) {
-        if (!(await confirmDialog({ title: `¿Borrar "${item.dcp}"?`, message: 'Se borra el registro del ingreso y en qué salas estaba tildado. No cambia el Contenido de servidores.', confirmText: 'Borrar', danger: true }))) return;
+        if (!(await confirmDialog({ title: `¿Borrar "${item.dcp}"?`, message: 'Se borra el registro del ingreso y en qué salas estaba tildado. No cambia el Contenido de servidores: lo que ya está ahí sigue estando.', confirmText: 'Borrar', danger: true }))) return;
         try { await PY.del(`/dcp/${item.id}`); showToast('DCP borrado', 'success'); await cargar(); } catch (e) { showToast(e.message, 'error', 8000); }
       }
     });

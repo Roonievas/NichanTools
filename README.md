@@ -12,6 +12,17 @@ instalado. Guarda los datos en SQLite (un archivo) por defecto, y también
 puede usar una base PostgreSQL gratuita (Supabase) si querés que los datos
 persistan sí o sí en un hosting gratuito.
 
+## Novedades y ajustes de Servidores, DCP, Vencimientos, Anomalías y Pósters (diciembre 2026, Fase 3)
+
+Detalle, pruebas y limitaciones en `INFORME_NOVEDADES.md`.
+
+- **Novedades:** muro de la intranet con fotos, categorías, complejos y público (Gerentes · Supervisores · Staff); fijadas, vencimiento y Archivo; Staff "a decisión del gerente"; comentarios en hilo, "Leído por X de Y", "👍 Entendido", globito en el menú, tarjeta "Últimas novedades" en el Inicio y reporte.
+- **Servidores:** "También en: Sala 4 · TMS", filtro "Está en 2 o más lugares", resumen al autorizar y pestaña "Por película".
+- **Carga de DCP:** siempre suma al servidor; "+ Otra sala"; destildar saca lo que entró desde acá; chips cargado / pendiente / borrado.
+- **Vencimientos:** nivel Próximo (31–60 días), aviso único por lote y "Días de aviso" configurables.
+- **Anomalías:** contador del mes por sala, panel "Pendientes para el técnico". **Pósters:** Todos · Pósters · Banners.
+- Pruebas: `bash tests/novedades/run.sh` (puerto 3996).
+
 ## Transferencias, productos desde Excel y Carga de DCP (diciembre 2026)
 
 Detalle, pruebas y limitaciones en `INFORME_TRANSFERENCIAS_DCP.md` y, para la corrección de productos (sin sección Catálogo), en `INFORME_PRODUCTOS_EXCEL.md`.
@@ -22,7 +33,7 @@ Detalle, pruebas y limitaciones en `INFORME_TRANSFERENCIAS_DCP.md` y, para la co
 - **Mover productos:** el producto deja una planilla y pasa a otra con toda su cantidad, con historial en las dos (distinto de Transferir, que pasa una parte).
 - **Importador de Excel:** encuentra la fila de encabezado, ignora filas y columnas vacías y los totales, muestra ejemplos en cada columna y la vista previa completa.
 - **Vencimientos:** importar desde Excel con solo producto (o código) y fecha; lo no reconocido se elige a mano y queda recordado.
-- **Proyección → Carga de DCP:** cada DCP que ingresa, quién lo recibió y en qué salas y TMS está cargado; al tildar una sala ofrece sumarlo al Contenido de servidores. Reporte por fechas y complejo.
+- **Proyección → Carga de DCP:** cada DCP que ingresa, quién lo recibió y en qué salas y TMS está cargado; al tildar una sala se suma al Contenido de servidores (desde la Fase 3, siempre). Reporte por fechas y complejo.
 - Pruebas: `bash tests/transferencias-dcp/run.sh`.
 
 ## Ajustes de diciembre 2026, segunda tanda

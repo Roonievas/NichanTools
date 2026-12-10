@@ -196,17 +196,18 @@ const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
   const l15 = await lote(mogul.id, 15, 24); const l16 = await lote(mogul.id, 16, 60); const l30 = await lote(agua.id, 30, 48); const l31 = await lote(agua.id, 31, 48); const l0 = await lote(tapas.id, 0, 5); const lv = await lote(vasos.id, -3, 12);
   let lotes = (await inv.get(I + `/lotes?sucursal_id=${AV.id}`)).body;
   const L = (id) => lotes.lotes.find((x) => x.id === id);
-  check('15 días o menos: Crítico; 16 a 30: Atención; más de 30: sin apuro', L(l15).estado === 'critico' && L(l0).estado === 'critico' && L(l16).estado === 'atencion' && L(l30).estado === 'atencion' && L(l31).estado === 'ok', [L(l15).estado, L(l16).estado, L(l30).estado, L(l31).estado]);
+  check('15 días o menos: Crítico; 16 a 30: Atención; 31 a 60: Próximo (Fase 3)', L(l15).estado === 'critico' && L(l0).estado === 'critico' && L(l16).estado === 'atencion' && L(l30).estado === 'atencion' && L(l31).estado === 'proximo', [L(l15).estado, L(l16).estado, L(l30).estado, L(l31).estado]);
   check('ya vencido: estado "vencido"', L(lv).estado === 'vencido' && L(lv).dias === -3);
   check('un producto puede tener varios lotes, ordenados por fecha', lotes.lotes.filter((x) => x.producto === 'Mogul 100 gr').length === 2 && lotes.lotes.map((x) => x.fecha_venc).join() === [...lotes.lotes.map((x) => x.fecha_venc)].sort().join());
-  check('KPIs: críticos, atención y sin apuro', lotes.kpis.criticos === 2 && lotes.kpis.vencidos === 1 && lotes.kpis.atencion === 2 && lotes.kpis.ok === 2, lotes.kpis);
+  check('KPIs: críticos, atención, próximos y sin apuro', lotes.kpis.criticos === 2 && lotes.kpis.vencidos === 1 && lotes.kpis.atencion === 2 && lotes.kpis.proximos === 2 && lotes.kpis.ok === 0, lotes.kpis);
   check('no se puede pasar a desperdicio un lote que todavía no venció (409)', (await inv.post(I + `/lotes/${l15}/desperdicio`, {})).status === 409);
   const pasa = await inv.post(I + `/lotes/${lv}/desperdicio`, {});
   desp = (await inv.get(I + `/desperdicios?sucursal_id=${AV.id}`)).body;
   lotes = (await inv.get(I + `/lotes?sucursal_id=${AV.id}`)).body;
   check('"Pasar a desperdicio": crea el registro con motivo Vencido y cierra el lote', pasa.status === 200 && desp.items.some((i) => i.id === pasa.body.desperdicio_id && i.motivo === 'Vencido' && i.cantidad === 12 && i.producto_texto === 'Vasos 21 oz') && !lotes.lotes.some((x) => x.id === lv) && lotes.pasados_a_desperdicio.length === 1 && (await inv.post(I + `/lotes/${lv}/desperdicio`, {})).status === 409);
   check('el globito del menú cuenta los críticos y vencidos del complejo', (await inv.get(I + '/menu')).body.criticos === 2 && (await invR20.get(I + '/menu')).body.criticos === 0);
-  const notifs = async (u) => ((await u.get('/api/notifications')).body || []).filter((n) => n.category === 'inventario');
+  // El aviso de "Próximo" (Fase 3) es aparte: uno por lote, se prueba en tests/novedades.
+  const notifs = async (u) => ((await u.get('/api/notifications')).body || []).filter((n) => n.category === 'inventario' && !/en los próximos \d+ días/.test(n.title));
   await inv.get(I + `/inicio?sucursal_id=${AV.id}`); await inv.get(I + `/inicio?sucursal_id=${AV.id}`); await sup.get(I + `/inicio?sucursal_id=${AV.id}`);
   const nInv = await notifs(inv);
   check('notificación diaria de vencimientos: una sola por día, a los roles con acceso del complejo', nInv.length === 1 && /Vencimientos/.test(nInv[0].title) && nInv[0].link_url === `/inventario.html?vista=vencimientos&complejo=${AV.id}` && (await notifs(sup)).length === 1 && (await notifs(ger)).length === 1, nInv.map((n) => n.title));
@@ -254,7 +255,7 @@ const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
   check('guarda fecha, hora, qué pasó, cómo se solucionó y quién lo anotó (el usuario logueado)', r1.hora === '21:35' && r1.anotado_por === proy.user.name && r1.persistente === false && /procesador/.test(r1.como_se_soluciono));
   check('las persistentes van en un panel aparte, una por problema, con las veces que ocurrió', an.persistentes.length === 2 && an.persistentes.find((p) => p.id === a2.body.id).veces === 2 && an.persistentes.find((p) => p.id === a2.body.id).estado === 'abierta', an.persistentes);
   check('se puede marcar "esperando al técnico"', (await proy.patch(P + `/anomalias/${a2.body.id}`, { estado: 'esperando_tecnico' })).status === 200);
-  check('"Resuelta por el técnico" pide comentario (400 sin él) y guarda fecha y quién la cerró', (await proy.patch(P + `/anomalias/${a4.body.id}`, { estado: 'resuelta' })).status === 400 && (await proy.patch(P + `/anomalias/${a4.body.id}`, { estado: 'resuelta', resuelta_comentario: 'El técnico cambió el cable.' })).status === 200);
+  check('"Resuelta por el técnico" guarda el comentario (opcional desde la Fase 3), la fecha y quién la cerró', (await proy.patch(P + `/anomalias/${a4.body.id}`, { estado: 'resuelta', resuelta_comentario: 'El técnico cambió el cable.' })).status === 200);
   an = (await proy.get(P + `/anomalias?sucursal_id=${AV.id}`)).body;
   const res4 = an.persistentes.find((p) => p.id === a4.body.id);
   check('la resuelta queda cerrada, con comentario y fecha, y deja de contar como abierta', res4.estado === 'resuelta' && res4.resuelta_fecha === HOY && res4.resolvio === proy.user.name && an.salas.find((s) => s.numero === 2).abiertas === 0);

@@ -412,6 +412,9 @@ async function init() {
   // Inventario: transferencias, productos por planilla y catálogo.
   // Proyección: Carga de DCP. Ver src/schema_transferencias_dcp.js.
   await require('./schema_transferencias_dcp').run(isPg);
+  // Ronda Novedades: días de aviso de vencimientos (inv_config) y la
+  // sección Novedades (muro de la intranet). Ver src/schema_novedades.js.
+  await require('./schema_novedades').run(isPg);
   // El orden fijo de sucursales se recalcula al final también: en una base
   // nueva, seed.js crea las sucursales DESPUÉS de la primera llamada a
   // migrateSucursalDisplayOrder, y quedaban todas con 999 hasta el

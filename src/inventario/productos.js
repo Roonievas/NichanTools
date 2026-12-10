@@ -383,6 +383,7 @@ function register(router) {
     const entrada = Array.isArray(b.filas) ? b.filas.slice(0, 8000) : [];
     if (!entrada.length) fail('No hay filas para importar');
     const hoy = C.hoy();
+    const cfgVenc = await B.configVenc();
     const prods = await db.all('SELECT id, nombre, nombre_norm, codigo_externo, unidad FROM inv_productos WHERE activo = 1 AND vinculado_a IS NULL ORDER BY nombre_norm');
     const porId = new Map(prods.map((p) => [Number(p.id), p]));
     const porCodigo = new Map(prods.filter((p) => p.codigo_externo).map((p) => [String(p.codigo_externo), p]));
@@ -437,7 +438,7 @@ function register(router) {
       if (vistos.has(k)) { f.estado = 'igual'; f.detalle = 'Mismo producto y fecha repetidos en el archivo: no se duplica'; filas.push(f); continue; }
       vistos.add(k);
       if (modo === 'sumar' && cargados.has(k)) { f.estado = 'igual'; f.detalle = 'Ese lote ya estaba cargado con la misma fecha: no se duplica'; filas.push(f); continue; }
-      const est = B.estadoLote(venc, hoy);
+      const est = B.estadoLote(venc, hoy, cfgVenc);
       f.estado_lote = est.estado;
       f.aviso = est.estado === 'vencido';
       f.detalle = `${U.fmtNumero(f.cantidad)} ${p.unidad} · vence el ${diaLargo(venc)}${f.lote ? ` · lote ${f.lote}` : ''}${como ? ` · ${como}${f.original ? ` ("${f.original}")` : ''}` : ''}${est.estado === 'vencido' ? ` · YA VENCIDO (${est.texto.toLowerCase()})` : est.estado === 'critico' ? ' · crítico (15 días o menos)' : est.estado === 'atencion' ? ' · atención (30 días o menos)' : ''}`;

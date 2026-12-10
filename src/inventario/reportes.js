@@ -127,10 +127,15 @@ async function desperdicios(user, f) {
 }
 
 // Vencimientos: lotes activos por estado y vencidos pasados a desperdicio.
-const ESTADO_LOTE = { vencido: 'Vencido', critico: 'Crítico (15 días o menos)', atencion: 'Atención (16 a 30 días)', ok: 'Sin apuro' };
+// Las etiquetas llevan los días configurados (de fábrica 15 / 30 / 60).
+const ESTADOS_ORDEN = ['vencido', 'critico', 'atencion', 'proximo', 'ok'];
+function etiquetasLote(c) {
+  return { vencido: 'Vencido', critico: `Crítico (${c.critico} días o menos)`, atencion: `Atención (${c.critico + 1} a ${c.atencion} días)`, proximo: `Próximo (${c.atencion + 1} a ${c.proximo} días)`, ok: `Sin apuro (más de ${c.proximo} días)` };
+}
 async function vencimientos(user, f) {
   const a = await alcance(user, f);
   if (!a.ids.length) return [hoja('Vencimientos', ['Aviso'], [], a.aviso || 'Sin complejos.')];
+  const ESTADO_LOTE = etiquetasLote(await B.configVenc());
   const lotes = await lotesActivos(a.ids);
   const filas = lotes.map((l) => [a.nombre(l.sucursal_id), l.producto, l.categoria, dia(l.fecha_venc), l.cantidad, l.unidad, ESTADO_LOTE[l.estado], l.dias, l.planilla || '', l.nota || '', l.lote || '']);
   const pasados = await db.all(
@@ -140,6 +145,7 @@ async function vencimientos(user, f) {
   return [
     hoja('Lotes', ['Complejo', 'Producto', 'Categoría', 'Vence', 'Cantidad', 'Unidad', 'Estado', 'Días que faltan', 'Planilla', 'Nota', 'Lote'], buscar(porCat(filas, f, 2), f.q), 'No hay lotes cargados para estos filtros.'),
     hoja('Vencidos pasados a desperdicio', ['Complejo', 'Producto', 'Categoría', 'Vencía', 'Cantidad', 'Unidad', 'Pasado el', 'Quién'], buscar(porCat(pas, f, 2), f.q), 'No hay lotes pasados a desperdicio en ese período.'),
+    hoja('Por estado', ['Estado', 'Lotes', 'Productos'], ESTADOS_ORDEN.map((e) => { const ls = buscar(porCat(filas, f, 2), f.q).filter((r) => r[6] === ESTADO_LOTE[e]); return [ESTADO_LOTE[e], ls.length, new Set(ls.map((r) => `${r[0]}|${r[1]}`)).size]; }), 'Sin lotes.'),
   ];
 }
 

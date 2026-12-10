@@ -149,7 +149,7 @@
     const c = INV.complejo();
     const st = { estado: '', cat: '' };
     INV.encabezado({ migas: `Inventario · ${c.name}`, titulo: 'Vencimientos', acciones: `<a class="btn secondary" id="vcPlantilla" href="/api/inventario/lotes/plantilla" download>${ic('list')}Descargar plantilla</a><button type="button" class="btn secondary" id="vcImp">${ic('upload')}Importar Excel</button><button type="button" class="btn py-cta" id="vcLote">${ic('plus')}Cargar lote</button>` });
-    cont.innerHTML = `<div class="iv-venc-kpis">${Array.from({ length: 3 }, () => '<div class="py-skel" style="height:96px"></div>').join('')}</div>${PY.esqueleto('grid', 6)}`;
+    cont.innerHTML = `<div class="iv-venc-kpis">${Array.from({ length: 4 }, () => '<div class="py-skel" style="height:96px"></div>').join('')}</div>${PY.esqueleto('grid', 6)}`;
     let d;
     async function cargarLote(pre) {
       const prods = (await INV.get('/productos')).items;
@@ -170,19 +170,21 @@
     function pintar() {
       const k = d.kpis;
       const visibles = d.lotes.filter((l) => (!st.estado || l.estado === st.estado || (st.estado === 'critico' && l.estado === 'vencido')) && (!st.cat || l.categoria === st.cat));
+      const dv = d.dias;
       const prods = new Map();
       for (const l of visibles) { if (!prods.has(l.producto_id)) prods.set(l.producto_id, []); prods.get(l.producto_id).push(l); }
-      const peso = { vencido: 0, critico: 1, atencion: 2, ok: 3 };
+      const peso = { vencido: 0, critico: 1, atencion: 2, proximo: 3, ok: 4 };
       const orden = [...prods.values()].sort((a, b) => (peso[a[0].estado] - peso[b[0].estado]) || a[0].fecha_venc.localeCompare(b[0].fecha_venc));
       const cats = [...new Set(d.lotes.map((l) => l.categoria))].sort((a, b) => a.localeCompare(b, 'es'));
       cont.innerHTML = `<div class="iv-venc-kpis" role="group" aria-label="Filtrar por estado">
-          <button type="button" class="iv-vk crit" data-e="critico" aria-pressed="${st.estado === 'critico'}"><span>${ic('alert')}Crítico · 15 días o menos</span><b>${k.criticos + k.vencidos} ${k.criticos + k.vencidos === 1 ? 'lote' : 'lotes'}</b><em>${k.vencidos ? `${k.vencidos} ya ${k.vencidos === 1 ? 'venció' : 'vencieron'} · ` : ''}Vender con prioridad</em></button>
-          <button type="button" class="iv-vk aten" data-e="atencion" aria-pressed="${st.estado === 'atencion'}"><span>${ic('triangle')}Atención · 16 a 30 días</span><b>${k.atencion} ${k.atencion === 1 ? 'lote' : 'lotes'}</b><em>Empezar a rotar</em></button>
-          <button type="button" class="iv-vk ok" data-e="ok" aria-pressed="${st.estado === 'ok'}"><span>${ic('check')}Sin apuro · más de 30 días</span><b>${k.ok} ${k.ok === 1 ? 'lote' : 'lotes'}</b><em>${k.productos_ok} ${k.productos_ok === 1 ? 'producto' : 'productos'}</em></button></div>
+          <button type="button" class="iv-vk crit" data-e="critico" aria-pressed="${st.estado === 'critico'}"><span>${ic('alert')}Crítico · ${dv.critico} días o menos</span><b>${k.criticos + k.vencidos} ${k.criticos + k.vencidos === 1 ? 'lote' : 'lotes'}</b><em>${k.vencidos ? `${k.vencidos} ya ${k.vencidos === 1 ? 'venció' : 'vencieron'} · ` : ''}Vender con prioridad</em></button>
+          <button type="button" class="iv-vk aten" data-e="atencion" aria-pressed="${st.estado === 'atencion'}"><span>${ic('triangle')}Atención · ${dv.critico + 1} a ${dv.atencion} días</span><b>${k.atencion} ${k.atencion === 1 ? 'lote' : 'lotes'}</b><em>Empezar a rotar</em></button>
+          <button type="button" class="iv-vk prox" data-e="proximo" aria-pressed="${st.estado === 'proximo'}"><span>${ic('calendar')}Próximo · ${dv.atencion + 1} a ${dv.proximo} días</span><b>${k.proximos} ${k.proximos === 1 ? 'lote' : 'lotes'}</b><em>Planificar promos y pedidos</em></button>
+          <button type="button" class="iv-vk ok" data-e="ok" aria-pressed="${st.estado === 'ok'}"><span>${ic('check')}Sin apuro · más de ${dv.proximo} días</span><b>${k.ok} ${k.ok === 1 ? 'lote' : 'lotes'}</b><em>${k.productos_ok} ${k.productos_ok === 1 ? 'producto' : 'productos'}</em></button></div>
         ${cats.length > 1 ? `<div class="py-filters"><button type="button" class="py-filter" data-cat="" aria-pressed="${!st.cat}">Todas</button>${cats.map((x) => `<button type="button" class="py-filter" data-cat="${h(x)}" aria-pressed="${st.cat === x}">${h(x)}</button>`).join('')}</div>` : ''}
-        ${!d.lotes.length ? PY.vacio({ icono: 'calendar', titulo: `Todavía no hay lotes cargados en ${c.name}`, texto: 'Cargá cada lote con su fecha de vencimiento, o importá todos juntos desde un Excel: la app avisa 30 y 15 días antes.', accion: { id: 'lote', texto: 'Cargar lote' } })
+        ${!d.lotes.length ? PY.vacio({ icono: 'calendar', titulo: `Todavía no hay lotes cargados en ${c.name}`, texto: `Cargá cada lote con su fecha de vencimiento, o importá todos juntos desde un Excel: la app avisa ${dv.proximo}, ${dv.atencion} y ${dv.critico} días antes.`, accion: { id: 'lote', texto: 'Cargar lote' } })
           : (orden.length ? `<div class="iv-lotes">${orden.map((ls) => `<section class="py-card iv-prod ${ls[0].estado}"><header><h2>${h(ls[0].producto)}</h2><span>${num(ls.reduce((t, l) => t + l.cantidad, 0))} ${h(ls[0].unidad)}</span></header>${ls.map((l) => `
-            <div class="iv-lote ${l.estado}"><time datetime="${l.fecha_venc}">${U.fechaCorta(l.fecha_venc).replace(/^(\d+)\/(\d+)$/, '$1/$2')}/${l.fecha_venc.slice(0, 4)}</time><span>${num(l.cantidad)} ${h(l.unidad)}${l.lote ? ` · lote ${h(l.lote)}` : ''}${l.planilla ? ` · ${h(l.planilla)}` : ''}</span>${l.estado === 'vencido' ? chip('solid-bad', l.texto, 'alert') : l.estado === 'critico' ? chip('solid-bad', l.texto, 'alert') : l.estado === 'atencion' ? chip('warn', l.texto, 'triangle') : chip('ok', l.texto, 'check')}
+            <div class="iv-lote ${l.estado}"><time datetime="${l.fecha_venc}">${U.fechaCorta(l.fecha_venc).replace(/^(\d+)\/(\d+)$/, '$1/$2')}/${l.fecha_venc.slice(0, 4)}</time><span>${num(l.cantidad)} ${h(l.unidad)}${l.lote ? ` · lote ${h(l.lote)}` : ''}${l.planilla ? ` · ${h(l.planilla)}` : ''}</span>${l.estado === 'vencido' ? chip('solid-bad', l.texto, 'alert') : l.estado === 'critico' ? chip('solid-bad', l.texto, 'alert') : l.estado === 'atencion' ? chip('warn', l.texto, 'triangle') : l.estado === 'proximo' ? chip('info', l.texto, 'calendar') : chip('ok', l.texto, 'check')}
               <div class="iv-lote-acc">${l.estado === 'vencido' ? `<button type="button" class="btn small py-red" data-desp="${l.id}">${ic('trash')}Pasar a desperdicio</button>` : ''}<button type="button" class="btn secondary small" data-agot="${l.id}">Ya no queda</button></div></div>`).join('')}</section>`).join('')}</div>`
             : PY.vacio({ icono: 'search', titulo: 'Ningún lote con ese filtro', texto: 'Probá con otro estado o categoría.' }))}
         ${d.pasados_a_desperdicio.length ? `<p class="note" style="margin-top:16px">Vencidos pasados a desperdicio: ${d.pasados_a_desperdicio.slice(0, 5).map((p) => `${h(p.producto)} (${num(p.cantidad)})`).join(', ')}${d.pasados_a_desperdicio.length > 5 ? '…' : ''}</p>` : ''}`;
@@ -198,7 +200,34 @@
         try { await INV.patch(`/lotes/${b.dataset.agot}`, { agotado: true }); showToast('Lote cerrado', 'success'); cargar(); } catch (e) { showToast(e.message, 'error'); }
       }));
     }
-    async function cargar() { d = await INV.get(`/lotes?sucursal_id=${c.id}`); pintar(); }
+    async function cargar() {
+      d = await INV.get(`/lotes?sucursal_id=${c.id}`);
+      const acc = document.getElementById('vcPlantilla');
+      if (d.puede_configurar && acc && !document.getElementById('vcDias')) {
+        acc.insertAdjacentHTML('beforebegin', `<button type="button" class="btn ghost" id="vcDias" title="Cambiar los días de cada nivel">${ic('gear')}Días de aviso</button>`);
+        document.getElementById('vcDias').addEventListener('click', configurarDias);
+      }
+      pintar();
+    }
+    // Días de cada nivel, para todos los complejos.
+    function configurarDias() {
+      const dv = d.dias;
+      const fila = (k, nombre, clase, ayuda) => `<div class="iv-dias-fila ${clase}"><label for="vd_${k}"><b>${nombre}</b><small>${ayuda}</small></label><div class="iv-dias-in"><input id="vd_${k}" type="number" inputmode="numeric" min="1" max="365" step="1" value="${dv[k]}" /><span>días</span></div></div>`;
+      const dlg = PY.dialogo({
+        titulo: 'Días de aviso de vencimientos', sub: 'Valen para todos los complejos. Cada nivel empieza cuando faltan esos días o menos.',
+        cuerpo: `<div class="iv-dias">${fila('proximo', 'Próximo', 'prox', 'Se avisa una vez por lote al entrar')}${fila('atencion', 'Atención', 'aten', 'Empezar a rotar')}${fila('critico', 'Crítico', 'crit', 'Aviso diario hasta resolverlo')}</div>
+          <p class="note" id="vdPrev" aria-live="polite" style="margin:10px 0 0"></p>`,
+        acciones: '<button type="button" class="btn ghost" id="vdFab">Volver a 60 / 30 / 15</button><span class="spacer"></span><button type="button" class="btn py-cta" data-ok>Guardar</button>',
+      });
+      const $ = (s) => dlg.el.querySelector(s);
+      const leer = () => ({ proximo: Number($('#vd_proximo').value), atencion: Number($('#vd_atencion').value), critico: Number($('#vd_critico').value) });
+      const prev = () => { const v = leer(); const ok = v.critico > 0 && v.critico < v.atencion && v.atencion < v.proximo; $('#vdPrev').textContent = ok ? `Crítico: ${v.critico} días o menos · Atención: ${v.critico + 1} a ${v.atencion} · Próximo: ${v.atencion + 1} a ${v.proximo}.` : 'Tienen que ir de menor a mayor: Crítico < Atención < Próximo.'; };
+      dlg.el.querySelectorAll('input').forEach((i) => i.addEventListener('input', prev)); prev();
+      $('#vdFab').addEventListener('click', () => { $('#vd_proximo').value = 60; $('#vd_atencion').value = 30; $('#vd_critico').value = 15; prev(); });
+      $('[data-ok]').addEventListener('click', (ev) => PY.ocupado(ev.currentTarget, async () => {
+        try { await api('/api/inventario/config/vencimientos', { method: 'PUT', body: JSON.stringify(leer()) }); dlg.cerrar(); showToast('Días de aviso guardados', 'success'); await cargar(); } catch (e) { dlg.error(e.message); }
+      }));
+    }
     document.getElementById('vcLote').addEventListener('click', () => cargarLote());
     document.getElementById('vcImp').addEventListener('click', () => INV.importarVencimientos(cargar));
     const pedido = new URLSearchParams(location.search).get('estado'); if (pedido) st.estado = pedido;

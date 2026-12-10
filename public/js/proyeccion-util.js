@@ -97,6 +97,20 @@
     return out;
   }
 
+  // Clave de "misma película" para comparar copias entre servidores:
+  // la base del nombre más el tipo, sin versión, idioma, imagen ni sufijos.
+  // ELGATO_FTR_S_ES y ELGATO_FTR-2_S_ES dan la misma clave. Los trailers
+  // conservan su número (Trailer 1 y Trailer 2 son contenidos distintos).
+  // Un texto libre sin tipo ("El Gato") cuenta como película.
+  function claveTitulo(nombre) {
+    const p = parseDcp(sinTildes(nombre));
+    if (!p.base) return '';
+    const base = p.base.replace(/[^A-Z0-9]/g, '');
+    if (!base) return '';
+    const tipo = p.tipo || 'FTR';
+    return base + '|' + tipo + ((tipo === 'TLR' || tipo === 'TSR') && p.numero ? '-' + p.numero : '');
+  }
+
   // Título sugerido cuando se carga una lista sin títulos: no se puede
   // adivinar el nombre real de la película a partir de la sigla, así que se
   // deja la sigla más el tipo ("NOCHEESTR – Trailer 2") para corregir después.
@@ -268,7 +282,7 @@
 
   return {
     nombreServidor,
-    sinTildes, normBusqueda, palabrasBusqueda, normDcp, parseDcp, tituloSugerido, formatoLabel, TIPOS,
+    sinTildes, normBusqueda, palabrasBusqueda, normDcp, parseDcp, claveTitulo, tituloSugerido, formatoLabel, TIPOS,
     parseDuracion, fmtDuracion, parseNumeroAR, fmtNumero,
     esFecha, diasEntre, sumarDias, sumarMeses, fechaCorta,
     estadoPublicidad, avancePublicidad, estadoLampara, LAMPARA_LABEL, esNec, cantidadLamparas,
