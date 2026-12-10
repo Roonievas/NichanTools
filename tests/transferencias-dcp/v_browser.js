@@ -1,6 +1,6 @@
 // Pruebas en el navegador (Chrome sin ventana, por CDP) de Transferencias,
-// Productos por planilla, Catálogo, importación de Vencimientos
-// y Carga de DCP. Corre después de v_api.js, sobre la misma base de prueba.
+// Importar Excel (Planillas), Asignar y Mover productos, importación de
+// Vencimientos y Carga de DCP. Corre después de v_api.js, sobre la misma base de prueba.
 // Los Excel y las capturas que genera quedan en salida/ (fuera de git).
 // Uso: BASE=... OUT_DIR=... node v_browser.js
 const fs = require('node:fs');
@@ -8,7 +8,8 @@ const path = require('node:path');
 const REPO = path.resolve(__dirname, '../..');
 const { open, wait } = require('../inventario/cdp');
 const { login, BASE } = require('../inventario/client');
-const { buildXlsxBuffer } = require(path.join(REPO, 'src/xlsx-writer'));
+const { put } = require('../inventario/productos');
+const { armarXls, armarXlsx, libroProductos } = require('./excel-armar');
 const OUT = path.resolve(process.env.OUT_DIR || path.join(__dirname, 'salida'));
 const CAP = path.join(OUT, 'capturas'); const TMP = path.join(OUT, 'archivos');
 fs.mkdirSync(CAP, { recursive: true }); fs.mkdirSync(TMP, { recursive: true });
@@ -26,12 +27,18 @@ const I = '/api/inventario'; const P = '/api/proyeccion';
   const meta = (await adm.get(I + '/meta')).body;
   const R20 = meta.complejos.find((c) => c.name === 'Ruta 20'); const AV = meta.complejos.find((c) => c.name === 'Alto Verde');
   const pl = (n) => R20.planillas.find((p) => p.nombre === n).id;
-  const DEP = pl('Depósito'); const CARR = pl('Candy arriba'); const CABA = pl('Candy abajo'); const G2 = pl('Gaveta 2'); const G3 = pl('Gaveta 3'); const G4 = pl('Gaveta 4');
+  const DEP = pl('Depósito'); const CARR = pl('Candy arriba'); const CABA = pl('Candy abajo'); const G1 = pl('Gaveta 1'); const G2 = pl('Gaveta 2'); const G3 = pl('Gaveta 3'); const G4 = pl('Gaveta 4');
   const datos = async () => (await adm.get(`${I}/transferencias/datos?sucursal_id=${R20.id}`)).body;
   const stock = async (planilla, pid) => { const d = await datos(); return d.planillas.find((p) => p.id === planilla).stock[pid]; };
   let d0 = await datos();
   const prod = (codigo) => d0.productos.find((p) => p.codigo === codigo);
   const BALDE = prod('1001'); const VASOS = prod('1002'); const COCA = prod('1004');
+  // Punto de partida (v_api.js dejó los productos repartidos de otra forma):
+  // Vasos también en Candy arriba, Coca en Depósito y los baldes en cajas de 50.
+  await adm.post(`${I}/planillas/${CARR}/asignacion/agregar`, { producto_ids: [VASOS.id] });
+  await adm.post(`${I}/planillas/${CARR}/mover`, { hacia_planilla_id: DEP, producto_ids: [COCA.id] });
+  await put(ger, `${I}/pedidos/productos/${BALDE.id}`, { unidad_compra: 'caja', factor_compra: 50 });
+  d0 = await datos();
 
   const b = await open({ profileDir: path.join(OUT, 'perfil-chrome'), port: 9348 });
   // Texto en una sola línea (los chips parten el innerText en renglones).
@@ -61,28 +68,30 @@ const I = '/api/inventario'; const P = '/api/proyeccion';
     }
     check('ninguna pantalla de Inventario ofrece "Agregar producto" (Inicio, planillas, Stock, Desperdicios, Vencimientos)', !sinAgregar.length, sinAgregar);
     await ir(`?complejo=${R20.id}`);
-    check('Inicio (Gerente): botón "Importar catálogo (Excel)" y acceso al Catálogo', /Importar catálogo \(Excel\)/.test(await txt('#ivImpCat')) && (await existe('a[href*="vista=catalogo"]')));
+    check('Inicio (Gerente): botones "Asignar productos" e "Importar Excel"; ya no hay nada de "Catálogo"', /Asignar productos/.test(await txt('#ivAsignar')) && /Importar Excel/.test(await txt('#ivImp')) && !(await existe('a[href*="vista=catalogo"]')) && !/cat[aá]logo/i.test(await cuerpo()));
     const menu = await b.eval('[...document.querySelectorAll("a")].map((a) => a.getAttribute("href") || "")');
-    check('menú lateral: Movimientos y Catálogo en Inventario, Carga de DCP en Proyección', menu.includes('/inventario.html?vista=movimientos') && menu.includes('/inventario.html?vista=catalogo') && menu.includes('/proyeccion.html?vista=dcp'));
+    check('menú lateral: Movimientos en Inventario (sin Catálogo) y Carga de DCP en Proyección', menu.includes('/inventario.html?vista=movimientos') && !menu.some((x) => /catalogo/.test(x)) && menu.includes('/proyeccion.html?vista=dcp'));
+    await ir(`?vista=catalogo&complejo=${R20.id}`);
+    check('la dirección vieja de Catálogo ya no abre esa sección', !/cat[aá]logo/i.test(await txt('#ivRoot')) && !(await existe('#ctImp')), (await txt('#ivRoot')).slice(0, 120));
     await ir(`?vista=stock&complejo=${R20.id}`);
     check('Stock general: botón "Transferir"', /Transferir/.test(await txt('#stTr')));
     await ir(`?vista=vencimientos&complejo=${R20.id}`);
     check('Vencimientos: "Importar Excel" y "Descargar plantilla"', (await existe('#vcImp')) && (await b.eval('document.querySelector("#vcPlantilla").getAttribute("href")')) === '/api/inventario/lotes/plantilla');
     await b.cookie(BASE, invR20.cookie);
     await ir(`?complejo=${R20.id}`);
-    check('Staff de inventario: no ve "Importar catálogo (Excel)"', !(await existe('#ivImpCat')));
+    check('Staff de inventario: asigna productos pero no ve "Importar Excel"', (await existe('#ivAsignar')) && !(await existe('#ivImp')));
 
     // -----------------------------------------------------------------
     titulo('Transferir desde una planilla');
     await b.cookie(BASE, ger.cookie);
     await ir(`?complejo=${R20.id}&planilla=${DEP}`);
-    check('la planilla tiene "Transferir" y "Productos de esta planilla", y muestra el código', (await existe('#plTr')) && (await existe('#plProd')) && /1001/.test(await txt('.py-table tbody')));
+    check('la planilla tiene "Transferir", "Asignar productos" y "Mover productos", y muestra el código', (await existe('#plTr')) && /Asignar productos/.test(await txt('#plProd')) && /Mover productos/.test(await txt('#plMover')) && /1001/.test(await txt('.py-table tbody')));
     await b.click('#plTr'); await b.waitFor('document.querySelector("#trQ")'); await wait(300);
     check('el panel abre con "Desde" precargada (Depósito) y "Hacia" sin esa planilla', (await b.eval('document.querySelector("#trDesde").value')) === String(DEP) && !(await b.eval(`[...document.querySelector("#trHacia").options].some((o) => o.value === "${DEP}")`)) && (await b.eval('document.querySelector(".py-modal [data-ok]").disabled')));
     await b.setValue('#trQ', '1002', { change: false }); await wait(200);
     check('el buscador encuentra por código y muestra "Hay N"', (await cuenta('#trRes .tr-op')) === 1 && /Vasos 32 oz/.test(await txt('#trRes')) && new RegExp(`Hay ${VASOS ? d0.planillas.find((p) => p.id === DEP).stock[VASOS.id] : ''}`).test(await txt('#trRes')), await txt('#trRes'));
     await b.click(`[data-add="${VASOS.id}"]`); await wait(200);
-    const hayVasos = d0.planillas.find((p) => p.id === DEP).stock[VASOS.id]; const enCandyVasos = d0.planillas.find((p) => p.id === CARR).stock[VASOS.id];
+    const hayVasos = d0.planillas.find((p) => p.id === DEP).stock[VASOS.id]; const enCandyVasos = d0.planillas.find((p) => p.id === CARR).stock[VASOS.id] || 0;
     const fila = (pid) => `.tr-item[data-pid="${pid}"]`;
     check('el renglón dice cuánto hay en el origen', new RegExp(`Hay ${hayVasos}`).test(await txt(fila(VASOS.id))), await txt(fila(VASOS.id)));
     await b.setValue(`${fila(VASOS.id)} .iv-num`, '99999', { change: false });
@@ -144,59 +153,103 @@ const I = '/api/inventario'; const P = '/api/proyeccion';
     check('al guardar, la foto conserva "Ingresó +50", el ingreso vuelve a 0 y el stock pasa a ser lo contado', /Ingresó \+50/.test(await txt(`.iv-row[data-pid="${BALDE.id}"]`)) && !(await existe(`.iv-row[data-pid="${BALDE.id}"] .iv-ing.prox`)) && (await stock(CABA, BALDE.id)) === 30, await txt(`.iv-row[data-pid="${BALDE.id}"]`));
 
     // -----------------------------------------------------------------
-    titulo('Productos de esta planilla');
-    await ir(`?complejo=${R20.id}&planilla=${DEP}`);
-    await b.click('#plProd'); await b.waitFor('document.querySelector("#asQ")'); await wait(300);
-    const asig0 = (await adm.get(`${I}/planillas/${DEP}/asignacion`)).body;
-    check('modal con el catálogo de un lado y lo asignado del otro, con contador', (await txt('#asN')) === `${asig0.asignados.length} productos` && (await cuenta('#asLista .as-row')) === asig0.catalogo.length && (await cuenta('#asOrden .as-sel')) === asig0.asignados.length, await txt('#asN'));
-    check('cada producto muestra su código en gris y chips de las otras planillas donde está', /1001/.test(await txt('#asLista .as-row .iv-cod')) && /Candy arriba/.test(await txt('#asLista .as-row .as-chips')));
-    await b.setValue('#asQ', '1003', { change: false });
-    check('buscador por código', (await cuenta('#asLista .as-row')) === 1 && /Gomitas/.test(await txt('#asLista')));
+    titulo('Asignar productos');
+    const asignacion = async () => (await adm.get(`${I}/asignacion?sucursal_id=${R20.id}`)).body;
+    const enPl = (a, planilla) => a.planillas.find((p) => p.id === planilla).productos;
+    const marcar = (sel) => b.click(sel);
+    await ir(`?complejo=${R20.id}`);
+    await b.click('#ivAsignar'); await b.waitFor('document.querySelector("#asQ")'); await wait(300);
+    let as0 = await asignacion();
+    const anchoModal = await b.eval('Math.round(document.querySelector(".py-modal .modal").getBoundingClientRect().width)');
+    check('modal grande, sin la palabra "Catálogo"', anchoModal >= 900 && /Asignar productos/.test(await txt('.py-modal h2, .py-modal h3')) && !/cat[aá]logo/i.test(await txt('.py-modal')), anchoModal);
+    check('abre en "Sin asignar" cuando queda alguno, con su contador', (await b.eval('document.querySelector("[data-filtro=sin]").getAttribute("aria-pressed")')) === 'true' && as0.sin_asignar >= 1 && (await cuenta('#asLista .as-row')) === as0.sin_asignar && (await txt('#asNSin')) === String(as0.sin_asignar), [as0.sin_asignar, await cuenta('#asLista .as-row')]);
+    await b.click('[data-filtro="todos"]'); await wait(200);
+    check('"Todos": cada fila con casilla, descripción, código en gris y chips de las planillas donde ya está', (await cuenta('#asLista .as-row')) === as0.productos.length && (await cuenta('#asLista .as-row input[type=checkbox]')) === as0.productos.length && /^1001$/.test(await b.eval(`document.querySelector('#asLista input[data-id="${BALDE.id}"]').closest('.as-row').querySelector('.iv-cod').innerText.trim()`)) && /Depósito/.test(await b.eval(`document.querySelector('#asLista input[data-id="${BALDE.id}"]').closest('.as-row').querySelector('.as-chips').innerText`)), await cuenta('#asLista .as-row'));
+    await b.setValue('#asQ', '1003', { change: false }); await wait(150);
+    const porCodigo = (await cuenta('#asLista .as-row')) === 1 && /Gomitas/.test(await txt('#asLista'));
+    await b.setValue('#asQ', 'vasos 32', { change: false }); await wait(150);
+    check('buscador por código y por descripción', porCodigo && (await cuenta('#asLista .as-row')) === 1 && /Vasos 32 oz/.test(await txt('#asLista')));
     await b.setValue('#asQ', '', { change: false });
-    await elegir('#asCat', 'Bebidas');
-    check('filtro por categoría', (await cuenta('#asLista .as-row')) === asig0.catalogo.filter((p) => p.categoria === 'Bebidas').length);
-    await elegir('#asCat', '');
-    await b.click('#asSolo'); await wait(200);
-    const sinAsignar = asig0.catalogo.filter((p) => !asig0.asignados.some((a) => a.id === p.id));
-    check('"Mostrar solo no asignados"', (await cuenta('#asLista .as-row')) === sinAsignar.length && sinAsignar.length >= 1, await cuenta('#asLista .as-row'));
-    await b.click('#asTodos'); await wait(300);
-    check('"Asignar todos los filtrados" suma los que faltaban y avisa que falta guardar', (await txt('#asN')) === `${asig0.catalogo.length} productos` && /con cambios sin guardar/.test(await txt('#asPie')), await txt('#asPie'));
-    await b.click('#asSolo'); await wait(200);
-    // Orden con el teclado y arrastrando con el puntero.
+    await elegir('#asDe', G1); await wait(200);
+    check('filtro "De una planilla": solo los de Gaveta 1', (await cuenta('#asLista .as-row')) === enPl(as0, G1).length && enPl(as0, G1).length >= 2, await cuenta('#asLista .as-row'));
+    // Tildar varios -> elegir la planilla de destino -> "Agregar a Gaveta 3".
+    await elegir('#asPl', G3); await wait(200);
+    check('sin nada tildado el botón dice "Agregar a Gaveta 3" y está apagado', /Agregar a Gaveta 3/.test(await txt('#asAgregar')) && (await b.eval('document.querySelector("#asAgregar").disabled')) && /Gaveta 3 todavía no tiene productos/.test(await txt('#asOrden')));
+    const GOM = as0.productos.find((p) => p.codigo === '1003');
+    await marcar(`#asLista input[data-id="${VASOS.id}"]`); await marcar(`#asLista input[data-id="${GOM.id}"]`); await wait(150);
+    check('al tildar dos: "2 seleccionados" y se habilita', (await txt('#asNSel')) === '2 seleccionados' && !(await b.eval('document.querySelector("#asAgregar").disabled')), await txt('#asNSel'));
+    await foto('pc-asignar', { full: false });
+    await b.click('#asAgregar'); await b.waitFor('document.querySelector(".iv-okmark")'); await sinOk(); await wait(300);
+    let as1 = await asignacion();
+    check('quedan en Gaveta 3 (en 0) y siguen en Gaveta 1: un producto puede estar en varias planillas', enPl(as1, G3).map((x) => x.id).sort().join() === [VASOS.id, GOM.id].sort().join() && enPl(as1, G3).every((x) => x.cantidad === 0) && enPl(as1, G1).some((x) => x.id === GOM.id) && (await stock(G1, GOM.id)) === 12, enPl(as1, G3));
+    check('se guarda en el momento: el pie lo confirma y la fila queda marcada como ya asignada', /2 productos agregados a Gaveta 3/.test(await txt('#asPie')) && (await b.eval(`document.querySelector('#asLista input[data-id="${GOM.id}"]').disabled`)) && /Gaveta 3/.test(await txt('#asLista .as-chip.esta')) && (await txt('#asN')) === '2 productos', await txt('#asPie'));
+    // "Todos" los que quedan sin asignar.
+    await b.click('[data-filtro="sin"]'); await wait(200);
+    await marcar('#asTodos'); await wait(150);
+    const tildados = await cuenta('#asLista input:checked');
+    await b.click('#asAgregar'); await b.waitFor('document.querySelector(".iv-okmark")'); await sinOk(); await wait(300);
+    as1 = await asignacion();
+    check('casilla "Todos" + Agregar: no queda ninguno sin asignar y lo dice', tildados === as0.sin_asignar && as1.sin_asignar === 0 && /No queda ninguno sin asignar/.test(await txt('#asLista')), [tildados, as1.sin_asignar]);
+    // "En esta planilla": orden (se guarda solo) y quitar.
+    await elegir('#asPl', DEP); await wait(300);
     const orden = () => b.eval('[...document.querySelectorAll("#asOrden .as-sel")].map((x) => Number(x.dataset.id))');
     const o1 = await orden();
-    await b.eval('(() => { const m = document.querySelector("#asOrden .as-mango"); m.focus(); m.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); })()'); await wait(200);
+    check('a la derecha, "En Depósito" con sus productos y cuánto hay de cada uno', (await txt('#asTit')) === 'En Depósito' && o1.join() === enPl(as1, DEP).map((x) => x.id).join() && o1.length >= 3 && /Hay \d/.test(await txt('#asOrden')), o1);
+    await b.eval('(() => { const m = document.querySelector("#asOrden .as-mango"); m.focus(); m.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); })()'); await wait(700);
     const o2 = await orden();
-    check('orden con el teclado: flecha abajo baja el producto un lugar', o2[0] === o1[1] && o2[1] === o1[0], o2);
+    check('orden con el teclado: flecha abajo baja el producto un lugar y queda guardado', o2[0] === o1[1] && o2[1] === o1[0] && enPl(await asignacion(), DEP).map((x) => x.id).join() === o2.join() && /Orden guardado/.test(await txt('#asPie')), o2);
     const r = await b.eval('(() => { const f = document.querySelectorAll("#asOrden .as-sel"); const a = f[0].querySelector(".as-mango").getBoundingClientRect(); const z = f[f.length - 1].getBoundingClientRect(); return { x: a.left + a.width / 2, y: a.top + a.height / 2, y2: z.bottom - 4 }; })()');
     await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: r.x, y: r.y, button: 'left', clickCount: 1 });
     for (let i = 1; i <= 6; i += 1) { await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: r.x, y: r.y + ((r.y2 - r.y) * i) / 6, button: 'left', buttons: 1 }); await wait(40); }
-    await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: r.x, y: r.y2, button: 'left', clickCount: 1 }); await wait(300);
+    await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: r.x, y: r.y2, button: 'left', clickCount: 1 }); await wait(700);
     const o3 = await orden();
-    check('orden arrastrando: el primero queda último', o3[o3.length - 1] === o2[0] && o3.length === o2.length, o3);
-    await foto('pc-asignar', { full: false });
-    check('pie fijo "N productos · Guardar"', new RegExp(`${asig0.catalogo.length} productos`).test(await txt('.py-modal .modal-actions')) && /Guardar/.test(await txt('.py-modal [data-ok]')));
-    await b.click('.py-modal [data-ok]'); await b.waitFor('document.querySelector(".iv-okmark")'); await sinOk(); await wait(400);
-    const asig1 = (await adm.get(`${I}/planillas/${DEP}/asignacion`)).body;
-    check('guarda la asignación y el orden', JSON.stringify(asig1.asignados.map((a) => a.id)) === JSON.stringify(o3), asig1.asignados.map((a) => a.id));
-    check('la planilla muestra solo los asignados, en ese orden', JSON.stringify(await b.eval('[...document.querySelectorAll(".py-table tbody tr")].map((x) => Number(x.dataset.pid))')) === JSON.stringify(o3));
-    // Quitar un producto con stock
-    await b.click('#plProd'); await b.waitFor('document.querySelector("#asQ")'); await wait(300);
-    await b.click(`#asOrden [data-quitar="${VASOS.id}"]`); await wait(200);
-    await b.click('.py-modal [data-ok]'); await b.waitFor('document.querySelector(".as-constock")');
-    check('quitar un producto con stock: pide confirmación y sugiere transferirlo', /Vasos 32 oz todavía tiene/.test(await txt('.as-constock')) && (await existe('#asTransferir')) && (await existe('#asQuitar')), await txt('.as-constock'));
+    check('orden arrastrando: el primero queda último y se guarda', o3[o3.length - 1] === o2[0] && o3.length === o2.length && enPl(await asignacion(), DEP).map((x) => x.id).join() === o3.join(), o3);
+    await b.click(`#asOrden [data-quitar="${VASOS.id}"]`); await b.waitFor('document.querySelector(".as-constock")');
+    check('quitar un producto con stock: confirma y sugiere moverlo', /Vasos 32 oz todavía tiene/.test(await txt('.as-constock')) && (await existe('#asMover')) && (await existe('#asVolver')) && (await existe('#asQuitar')), await txt('.as-constock'));
     await foto('pc-asignar-con-stock', { full: false });
     await b.click('#asVolver'); await wait(200);
-    check('"Dejarlo en la planilla" lo vuelve a la lista y no se perdió el stock', (await cuenta('#asOrden .as-sel')) === o3.length && (await stock(DEP, VASOS.id)) === hayVasos - 40);
-    await cerrarDialogo();
-    // Copiar de otra planilla (Gaveta 3 está vacía)
-    await ir(`?complejo=${R20.id}&planilla=${G3}`);
-    check('planilla sin productos: estado vacío con "Elegir productos"', /todavía no tiene productos/.test(await txt('.py-empty')) && /Elegir productos/.test(await txt('.py-empty .btn')));
+    check('"Dejarlo en Depósito": no se quitó ni se perdió el stock', !(await existe('.as-constock')) && (await cuenta('#asOrden .as-sel')) === o3.length && (await stock(DEP, VASOS.id)) === hayVasos - 40);
+    await elegir('#asPl', G3); await wait(300);
+    await b.click(`#asOrden [data-quitar="${GOM.id}"]`); await wait(700);
+    check('quitar uno sin stock: sale directo y sigue en sus otras planillas', !enPl(await asignacion(), G3).some((x) => x.id === GOM.id) && enPl(await asignacion(), G3).some((x) => x.id === VASOS.id) && /ya no está en Gaveta 3/.test(await txt('#asPie')) && (await stock(G1, GOM.id)) === 12, [enPl(await asignacion(), G3), VASOS.id, await stock(G1, GOM.id)]);
+    await cerrarDialogo(); await wait(500);
+    await ir(`?complejo=${R20.id}&planilla=${DEP}`);
+    check('la planilla muestra los asignados, en el orden elegido', JSON.stringify(await b.eval('[...document.querySelectorAll(".py-table tbody tr")].map((x) => Number(x.dataset.pid))')) === JSON.stringify(o3));
+    await ir(`?complejo=${R20.id}&planilla=${G4}`);
+    check('planilla sin productos: estado vacío con "Asignar productos"', /todavía no tiene productos/.test(await txt('.py-empty')) && /Asignar productos/.test(await txt('.py-empty .btn')));
     await b.click('.py-empty [data-accion="add"]'); await b.waitFor('document.querySelector("#asQ")'); await wait(300);
-    await elegir('#asCopiar', DEP); await wait(300);
-    check('"Copiar productos de otra planilla" trae los de Depósito', (await txt('#asN')) === `${o3.length} productos`, await txt('#asN'));
-    await b.click('.py-modal [data-ok]'); await b.waitFor('document.querySelector(".iv-okmark")'); await sinOk(); await wait(400);
-    check('Gaveta 3 queda con esos productos en 0 (no se copia el stock)', (await cuenta('.py-table tbody tr')) === o3.length && (await stock(G3, VASOS.id)) === 0);
+    check('desde una planilla abre con esa planilla elegida', (await b.eval('document.querySelector("#asPl").value')) === String(G4) && (await txt('#asTit')) === 'En Gaveta 4');
+    await cerrarDialogo();
+
+    // -----------------------------------------------------------------
+    titulo('Mover productos');
+    await ir(`?complejo=${R20.id}&planilla=${DEP}`);
+    const cocaDep = await stock(DEP, COCA.id);
+    await b.click('#plMover'); await b.waitFor('document.querySelector("#mvHacia")'); await wait(300);
+    check('ayuda corta que lo diferencia de Transferir, origen fijo y botón apagado', /toda su cantidad/.test(await txt('.mv-ayuda')) && /Transferir/.test(await txt('.mv-ayuda')) && (await b.eval('document.querySelector("#mvDesde").value')) === 'Depósito' && (await b.eval('document.querySelector(".py-modal [data-ok]").disabled')) && (await cuenta('#mvLista .as-row')) === o3.length, await txt('.mv-ayuda'));
+    await b.setValue('#mvQ', '1004', { change: false }); await wait(150);
+    await marcar(`#mvLista input[data-id="${COCA.id}"]`); await wait(150);
+    check('con productos tildados pide el destino', /Elegí hacia dónde van/.test(await txt('#mvResumen')) && (await b.eval('document.querySelector(".py-modal [data-ok]").disabled')), await txt('#mvResumen'));
+    await elegir('#mvHacia', G4); await wait(200);
+    check('antes de confirmar dice qué va a pasar', /Mover 1 producto a Gaveta 4/.test(await txt('.py-modal [data-ok]')) && new RegExp(`Deja de estar en Depósito y pasa a Gaveta 4, con ${cocaDep} unidades`).test(await txt('#mvResumen')), await txt('#mvResumen'));
+    await foto('pc-mover', { full: false });
+    await b.click('.py-modal [data-ok]'); await b.waitFor('document.querySelector(".iv-okmark")');
+    check('al mover aparece el check animado', /1 producto movido a Gaveta 4/.test(await txt('.iv-okmark')));
+    await sinOk(); await wait(500);
+    const as2 = await asignacion();
+    check('deja de estar en Depósito y pasa a Gaveta 4 con su cantidad', !enPl(as2, DEP).some((x) => x.id === COCA.id) && enPl(as2, G4).some((x) => x.id === COCA.id && x.cantidad === cocaDep) && !(await existe(`.py-table tbody tr[data-pid="${COCA.id}"]`)), enPl(as2, G4));
+    const hMov = await txt('.iv-hist ol');
+    check('historial del origen: "Movido a Gaveta 4 · quién · cuándo"', new RegExp(`−${cocaDep} Coca 500\\s*movido a Gaveta 4 · Prueba · hoy \\d\\d:\\d\\d`).test(hMov), hMov.slice(0, 200));
+    await ir(`?complejo=${R20.id}&planilla=${G4}`);
+    check('historial del destino: "Movido desde Depósito"', new RegExp(`\\+${cocaDep} Coca 500\\s*movido desde Depósito`).test(await txt('.iv-hist ol')) && (await txt(`.py-table tbody tr[data-pid="${COCA.id}"] .iv-total`)) === String(cocaDep), (await txt('.iv-hist ol')).slice(0, 200));
+    // Desde "quitar con stock" se llega a Mover con el producto ya tildado.
+    await ir(`?complejo=${R20.id}&planilla=${DEP}`);
+    await b.click('#plProd'); await b.waitFor('document.querySelector("#asQ")'); await wait(300);
+    await b.click(`#asOrden [data-quitar="${VASOS.id}"]`); await b.waitFor('document.querySelector("#asMover")');
+    await b.click('#asMover'); await b.waitFor('document.querySelector("#mvHacia")'); await wait(300);
+    check('"Mover a otra planilla" abre Mover con ese producto ya tildado', (await cuenta('#mvLista input:checked')) === 1 && (await b.eval(`document.querySelector('#mvLista input[data-id="${VASOS.id}"]').checked`)));
+    await cerrarDialogo();
+    check('…y si se cancela no cambia nada', (await stock(DEP, VASOS.id)) === hayVasos - 40);
     const st = (await adm.get(`${I}/stock?sucursal_id=${R20.id}`)).body;
     const filaVasos = st.filas.find((f) => /Vasos 32 oz/.test(f.nombre));
     const d1 = await datos();
@@ -224,79 +277,102 @@ const I = '/api/inventario'; const P = '/api/proyeccion';
     check('Staff de inventario: ve los movimientos y puede transferir, pero no anular', (await cuenta('.tr-mov')) > 0 && (await cuenta('[data-anular]')) === 0 && (await existe('#mvNueva')));
 
     // -----------------------------------------------------------------
-    titulo('Catálogo e importación del Excel del catálogo');
-    await ir(`?vista=catalogo&complejo=${R20.id}`);
-    check('Staff de inventario: ve el catálogo sin botones de importar, reactivar ni vincular', (await cuenta('.iv-vk')) === 3 && !(await existe('#ctImp')) && (await cuenta('[data-vincular], [data-reactivar]')) === 0);
+    titulo('Importar Excel desde Planillas');
     await b.cookie(BASE, ger.cookie);
-    await ir(`?vista=catalogo&complejo=${R20.id}`);
-    const cat0 = (await adm.get(`${I}/catalogo?sucursal_id=${R20.id}`)).body;
-    check('tres grupos: activos con código, sin código e inactivos', (await txt('.iv-vk.ok b')) === String(cat0.resumen.activos) && (await txt('.iv-vk.aten b')) === String(cat0.resumen.sin_codigo) && (await txt('.iv-vk.inac b')) === String(cat0.resumen.inactivos));
-    await b.click('[data-ver="sin_codigo"]'); await wait(300);
-    check('pantalla para vincular los productos sin código', (await cuenta('[data-vincular]')) === cat0.resumen.sin_codigo && /Tapas/.test(await txt('.ct-tabla')) && /Vinculá cada uno/.test(await txt('.py-notice')));
-    await b.click('[data-vincular]'); await b.waitFor('document.querySelector("#vnQ")');
-    await b.setValue('#vnQ', '1003', { change: false }); await wait(200);
-    check('vincular: se busca el producto del Excel por nombre o código', (await cuenta('#vnRes .vn-op')) === 1 && /Gomitas/.test(await txt('#vnRes')) && (await b.eval('document.querySelector(".py-modal [data-ok]").disabled')));
-    await b.click('#vnRes input[name="vnDest"]'); await wait(200);
-    check('al elegir uno se habilita "Vincular"', !(await b.eval('document.querySelector(".py-modal [data-ok]").disabled')));
-    await foto('pc-vincular', { full: false });
-    await cerrarDialogo();
-    // Importar: 1001 igual, 1002 cambia el nombre, 1009 nuevo, una fila sin código (error); 1003 y 1004 no vienen.
-    const xc = path.join(TMP, 'catalogo-productos.xlsx');
-    fs.writeFileSync(xc, buildXlsxBuffer([{ name: 'Productos', rows: [['Código', 'Descripción', 'Rubro'], ['1001', 'BALDE POCHOCLO 85OZ', 'Pochoclo'], ['1002', 'Vasos 32 oz XL', 'Descartables'], ['1009', 'Nachos con queso', 'Comida'], ['', 'Fila sin código', 'Comida']] }]));
-    await b.click('[data-ver="activos"]'); await wait(200);
-    await subir('#ctImp', xc);
-    await b.waitFor('document.querySelector("#im_codigo")');
-    check('reusa el asistente y reconoce las columnas (código, descripción, rubro)', (await b.eval('document.querySelector("#im_codigo").selectedOptions[0].text')) === 'Código' && (await b.eval('document.querySelector("#im_producto").selectedOptions[0].text')) === 'Descripción' && (await b.eval('document.querySelector("#im_categoria").selectedOptions[0].text')) === 'Rubro');
-    await b.click('#imSig'); await b.waitFor('document.querySelector(".py-prev tr.nueva, .py-prev tr.error")'); await wait(300);
-    const clases = await b.eval('(() => { const o = {}; document.querySelectorAll(".py-prev tbody tr").forEach((t) => { const k = t.className.trim(); o[k] = (o[k] || 0) + 1; }); return o; })()');
-    check('vista previa: nuevo (verde), actualiza (azul), inactivo (gris), error (rojo) y sin cambios', clases.nueva === 1 && clases.actualiza === 1 && clases.inactiva === 2 && clases.error === 1 && clases.igual === 1, clases);
-    const fondo = (c) => b.eval(`getComputedStyle(document.querySelector('.py-prev tr.${c} td')).backgroundColor`);
-    check('cada estado tiene su color', new Set([await fondo('nueva'), await fondo('actualiza'), await fondo('inactiva'), await fondo('error')]).size === 4);
-    check('el botón dice cuántos cambios se aplican', /Aplicar 4 cambios/.test(await txt('#imSig')), await txt('#imSig'));
-    await foto('pc-catalogo-vista-previa', { full: false });
-    const stockAntes = JSON.stringify((await datos()).planillas.map((p) => p.stock));
+    await ir(`?complejo=${R20.id}`);
+    // Como el Excel real: 3 filas de título, una en blanco, Código / Descripción / Conteo,
+    // 163 filas (160 productos nuevos, uno igual, uno con otra descripción y uno sin código) y el total.
+    const libro = libroProductos(160);
+    const hojaX = libro.hojas[1].filas;
+    hojaX.splice(5, 0, [1001, 'BALDE POCHOCLO 85OZ', 5], [1002, 'Vasos 32 oz XL', 7], ['', 'Fila sin código', 1]);
+    const xc = path.join(TMP, 'conteo-ruta20.xls');
+    fs.writeFileSync(xc, armarXls(libro.hojas));
+    const sel = (id) => b.eval(`document.querySelector(${JSON.stringify(id)}).selectedOptions[0].text`);
+    const antesImp = await asignacion();
+    const stockAntes = JSON.stringify((await datos()).planillas.map((p) => [p.id, p.stock]));
+    await subir('#ivImp', xc);
+    await b.waitFor('document.querySelector("#im_codigo")'); await wait(200);
+    check('encuentra el encabezado debajo de los títulos y lo muestra: "Encabezado en la fila 5"', /Encabezado en la fila/.test(await txt('.im-enc')) && /^5 · Código · Descripción · Conteo$/.test(await sel('#imEnc')) && (await cuenta('#imEnc option')) === 30, await sel('#imEnc'));
+    check('cada selector muestra el nombre real de la columna y un ejemplo', (await sel('#im_codigo')) === 'Código — ej.: 1001' && (await sel('#im_descripcion')) === 'Descripción — ej.: BALDE POCHOCLO 85OZ' && (await sel('#im_conteo')) === 'Conteo — ej.: 5', [await sel('#im_codigo'), await sel('#im_descripcion'), await sel('#im_conteo')]);
+    check('solo ofrece las columnas que tienen algo (3)', (await cuenta('#im_codigo option')) === 4);
+    const muestra = await b.eval('(() => { const e = document.querySelector(".im-muestra"); const f = [...e.querySelectorAll("tbody tr")]; return { n: f.length, primera: f[0].innerText.replace(/\\s+/g, " ").trim(), alto: getComputedStyle(e).overflowY, ancho: getComputedStyle(e).overflowX }; })()');
+    check('tabla del paso de columnas: las primeras 10 filas de datos (no los títulos), con scroll', muestra.n === 10 && muestra.primera === '6 1001 BALDE POCHOCLO 85OZ 5' && /auto|scroll/.test(muestra.alto) && /auto|scroll/.test(muestra.ancho) && /Primeras 10 de 163 filas/.test(await txt('.im-cuenta')), muestra);
+    check('ignora las filas vacías y el total del final, y lo avisa', (await txt('#imTotal')) === '163 filas' && /se ignora 1 fila de totales o pie al final/.test(await txt('.im-cuenta')), await txt('.im-cuenta'));
+    await elegir('#imEnc', 0); await wait(300);
+    const sinMapa = (await b.eval('document.querySelector("#im_codigo").value')) === '';
+    await elegir('#imEnc', 3); await wait(300);
+    check('si se elige otra fila como encabezado se vuelve a detectar todo', sinMapa && (await sel('#im_codigo')) === 'Código — ej.: 1001' && (await txt('#imTotal')) === '163 filas');
+    check('el Conteo se ignora salvo que se tilde "Usar Conteo como cantidad en la planilla"', !(await b.eval('document.querySelector("#imUsar").checked')) && (await b.eval('document.querySelector("#imConteoMas").hidden')) && /el Conteo se ignora/.test(await txt('#imConteoNota')), await txt('.im-conteo'));
+    await foto('pc-importar-columnas', { full: false });
+    await b.click('#imSig'); await b.waitFor('document.querySelector(".im-todas tbody tr")'); await wait(300);
+    const clases = await b.eval('(() => { const o = {}; document.querySelectorAll(".im-todas tbody tr").forEach((t) => { const k = t.className.trim(); o[k] = (o[k] || 0) + 1; }); return o; })()');
+    const todas = await b.eval('(() => { const e = document.querySelector(".im-todas"); const f = e.querySelectorAll("tbody tr"); return { n: f.length, desliza: e.scrollHeight > e.clientHeight + 50, primera: f[0].cells[0].innerText, ultima: f[f.length - 1].cells[0].innerText }; })()');
+    check('vista previa: todas las filas (163), con scroll, contador y el número de fila del Excel', todas.n === 163 && todas.desliza && (await txt('#imFilas')) === '163 filas' && todas.primera === '6' && todas.ultima === '168', todas);
+    check('cada fila con su estado: 160 nuevos, 1 actualiza la descripción, 1 sin cambios y 1 con error', clases.nueva === 160 && clases.actualiza === 1 && clases.igual === 1 && clases.error === 1, clases);
+    const fondo = (c) => b.eval(`getComputedStyle(document.querySelector('.im-todas tr.${c} td')).backgroundColor`);
+    check('cada estado tiene su color', new Set([await fondo('nueva'), await fondo('actualiza'), await fondo('error')]).size === 3);
+    check('el botón dice cuántos productos se importan', /Importar 162 productos/.test(await txt('#imSig')), await txt('#imSig'));
+    await foto('pc-importar-vista-previa', { full: false });
+    await b.click('#imSig'); await b.waitFor('/Importación lista/.test(document.querySelector("#imCuerpo").innerText)'); await wait(300);
+    check('al terminar: "Se importaron 162 productos (160 nuevos)… Ahora asignalos a sus planillas"', /^Se importaron 162 productos \(160 nuevos\)\. 1 fila con error no se importó\. Ahora asignalos a sus planillas\.$/.test(await txt('#imListo')), await txt('#imListo'));
+    check('…con un botón para asignarlos', /Asignar productos \(160 sin asignar\)/.test(await txt('#imFinal')), await txt('#imFinal'));
+    await foto('pc-importar-listo', { full: false });
+    const despImp = await asignacion();
+    check('crea los nuevos sin planilla y actualiza la descripción del que ya estaba', despImp.productos.length === antesImp.productos.length + 160 && despImp.sin_asignar === antesImp.sin_asignar + 160 && despImp.productos.find((p) => p.codigo === '1002').nombre === 'Vasos 32 oz XL' && despImp.productos.some((p) => p.codigo === '3259' && p.nombre === libro.productos[159][1] && !p.planillas.length), [despImp.productos.length, despImp.sin_asignar]);
+    check('no tocó el stock ni las asignaciones (aunque el Excel traía Conteo)', JSON.stringify((await datos()).planillas.map((p) => [p.id, p.stock])) === stockAntes && JSON.stringify(despImp.planillas.map((p) => p.productos)) === JSON.stringify(antesImp.planillas.map((p) => p.productos)));
+    check('recuerda el mapeo de columnas para la próxima vez', ((await ger.get(`${I}/importar/mapeo?sucursal_id=${R20.id}&tipo=productos`)).body.mapeo || {}).codigo === 'Código');
+    await b.click('#imFinal'); await b.waitFor('document.querySelector("#asQ")'); await wait(300);
+    check('el botón abre "Asignar productos" filtrado en "Sin asignar"', (await b.eval('document.querySelector("[data-filtro=sin]").getAttribute("aria-pressed")')) === 'true' && (await cuenta('#asLista .as-row')) === 160 && (await txt('#asNSin')) === '160', await cuenta('#asLista .as-row'));
+    await foto('pc-asignar-sin-asignar', { full: false });
+    await cerrarDialogo(); await wait(300);
+    check('Inicio no ofrece ninguna otra forma de dar de alta productos', !/Agregar producto|Producto nuevo/.test(await txt('#ivRoot')));
+    // Opción "Usar Conteo como cantidad en la planilla".
+    const xq = path.join(TMP, 'conteo-gaveta3.xlsx');
+    fs.writeFileSync(xq, armarXlsx([{ nombre: 'Hoja1', filas: [['Código', 'Descripción', 'Conteo'], [1002, 'Vasos 32 oz XL', 20], [3100, libro.productos[0][1], 33]] }]));
+    const AGUA = despImp.productos.find((p) => p.codigo === '3100');
+    const vasosDep = await stock(DEP, VASOS.id);
+    await subir('#ivImp', xq);
+    await b.waitFor('document.querySelector("#im_codigo")'); await wait(200);
+    await b.click('#imUsar'); await wait(150);
+    check('al tildarla pide la planilla y si reemplaza o suma', !(await b.eval('document.querySelector("#imConteoMas").hidden')) && (await cuenta('#imPl option')) >= 5 && (await b.eval('document.querySelector("[name=imCModo]:checked").value')) === 'reemplazar' && !(await b.eval(`[...document.querySelector("#imPl").options].some((o) => o.value === "${CARR}")`)), await txt('.im-conteo'));
+    await elegir('#imPl', G3);
+    await foto('pc-importar-conteo', { full: false });
+    await b.click('#imSig'); await b.waitFor('document.querySelector(".im-todas tbody tr")'); await wait(300);
+    check('la vista previa muestra el antes → después de esa planilla', /Gaveta 3: 0 → 20/.test(await txt('.im-todas')) && /se agrega con 33/.test(await txt('.im-todas')), await txt('.im-todas tbody'));
     await b.click('#imSig'); await b.waitFor('/Importación lista/.test(document.querySelector("#imCuerpo").innerText)'); await wait(300);
     await b.click('#imSig'); await wait(700);
-    const cat1 = (await adm.get(`${I}/catalogo?sucursal_id=${R20.id}`)).body;
-    const p1002 = cat1.items.find((p) => p.codigo === '1002'); const p1004 = cat1.items.find((p) => p.codigo === '1004');
-    check('al confirmar: crea el nuevo, actualiza el nombre y deja inactivos los que no vinieron', cat1.items.some((p) => p.codigo === '1009' && p.activo) && p1002.nombre === 'Vasos 32 oz XL' && !p1004.activo && cat1.resumen.inactivos === 2, cat1.resumen);
-    const dDespues = await datos();
-    check('no tocó el stock de los productos que siguen activos', dDespues.planillas.find((p) => p.id === DEP).stock[VASOS.id] === hayVasos - 40 && dDespues.planillas.find((p) => p.id === DEP).stock[BALDE.id] === JSON.parse(stockAntes)[d1.planillas.findIndex((p) => p.id === DEP)][BALDE.id]);
-    check('recuerda el mapeo de columnas para la próxima vez', ((await ger.get(`${I}/importar/mapeo?sucursal_id=${R20.id}&tipo=catalogo`)).body.mapeo || {}).codigo === 'Código');
-    await b.click('[data-ver="inactivos"]'); await wait(300);
-    check('los inactivos se pueden reactivar', (await cuenta('[data-reactivar]')) === 2);
-    await b.click(`tr[data-id="${p1004.id}"] [data-reactivar]`); await wait(900);
-    const cat2 = (await adm.get(`${I}/catalogo?sucursal_id=${R20.id}`)).body;
-    check('reactivar vuelve el producto a activo, con su stock', cat2.items.find((p) => p.codigo === '1004').activo && cat2.resumen.inactivos === 1 && (await stock(DEP, COCA.id)) === dDespues.planillas.find((p) => p.id === DEP).stock[COCA.id] || (await stock(DEP, COCA.id)) >= 0, cat2.resumen);
-    await foto('pc-catalogo');
+    check('el Conteo queda como cantidad solo en Gaveta 3 (el resto del stock no cambia)', (await stock(G3, VASOS.id)) === 20 && (await stock(G3, AGUA.id)) === 33 && (await stock(DEP, VASOS.id)) === vasosDep, [await stock(G3, VASOS.id), await stock(G3, AGUA.id)]);
 
     // -----------------------------------------------------------------
     titulo('Vencimientos: importar Excel');
     await ir(`?vista=vencimientos&complejo=${R20.id}`);
     const lotes0 = (await adm.get(`${I}/lotes?sucursal_id=${R20.id}`)).body.lotes.length;
     const xv = path.join(TMP, 'vencimientos.xlsx');
-    fs.writeFileSync(xv, buildXlsxBuffer([{ name: 'Lotes', rows: [['Código', 'Producto', 'Fecha de vencimiento', 'Cantidad', 'Lote', 'Nota'], ['1001', '', '25/03/2027', 24, 'NAV-A1', 'Estante 2'], ['9999', 'Producto raro', '2027-04-01', 10, 'NAV-B2', ''], ['1002', '', '01/11/2026', 5, 'NAV-C3', ''], ['1001', '', 'mañana', 3, 'NAV-D4', '']] }]));
+    fs.writeFileSync(xv, armarXlsx([{ nombre: 'Lotes', filas: [['Vencimientos Ruta 20'], [], ['Producto', 'Código', 'Fecha de vencimiento', 'Cantidad'],
+      ['', 1001, { fecha: '2028-03-25' }, 24], ['Producto raro', '', '2028-04-01', 10], ['  vasos 32OZ xl ', '', '02/11/2026', ''], ['BALDE POCHOCLO 85OZ', '', 'mañana', 3], ['cocá 500', '', '15/06/2028', 6]] }]));
     await subir('#vcImp', xv);
-    await b.waitFor('document.querySelector("#im_vencimiento")');
-    check('paso de columnas: reconoce el encabezado y ofrece "Sumar lotes nuevos" o "Reemplazar…"', (await b.eval('document.querySelector("#im_codigo").selectedOptions[0].text')) === 'Código' && (await b.eval('document.querySelector("#im_vencimiento").selectedOptions[0].text')) === 'Fecha de vencimiento' && (await b.eval('[...document.querySelectorAll("[name=imModo]")].map((r) => r.value + (r.checked ? "*" : "")).join(",")')) === 'sumar*,reemplazar' && /Reemplazar los lotes cargados de estos productos/.test(await txt('.iv-modo')));
-    await b.click('#imSig'); await b.waitFor('document.querySelector(".py-prev tbody tr")'); await wait(300);
-    check('vista previa: reconoce por código, marca el no reconocido, el vencido y la fecha inválida', (await cuenta('.py-prev tr.nueva')) === 2 && (await cuenta('.py-prev tr.sin_producto')) === 1 && (await cuenta('.py-prev tr.aviso')) === 1 && (await cuenta('.py-prev tr.error')) === 1 && /Importar 2 lotes/.test(await txt('#imSig')), await txt('.py-chips'));
+    await b.waitFor('document.querySelector("#im_vencimiento")'); await wait(200);
+    const etiq = await b.eval('[...document.querySelectorAll(".iv-map label")].map((l) => l.innerText.trim())');
+    check('paso de columnas: encabezado en la fila 3, Producto, Código (opcional), Fecha (obligatoria) y Cantidad (opcional)', /^3 · /.test(await sel('#imEnc')) && etiq.join('|') === 'Producto|Código|Fecha de vencimiento *|Cantidad' && (await sel('#im_producto')) === 'Producto — ej.: Producto raro' && (await sel('#im_vencimiento')) === 'Fecha de vencimiento — ej.: 2028-03-25' && /Sumar lotes nuevos/.test(await txt('.iv-modo')), [etiq, await sel('#im_vencimiento')]);
+    await b.click('#imSig'); await b.waitFor('document.querySelector(".im-todas tbody tr")'); await wait(300);
+    const estados = await b.eval('[...document.querySelectorAll(".im-todas tbody tr")].map((t) => t.cells[2].innerText.trim())');
+    check('vista previa de todas las filas con su estado: OK, sin reconocer y fecha inválida', estados.join('|') === 'OK|Sin reconocer|OK|Fecha inválida|OK' && (await txt('#imFilas')) === '5 filas' && (await cuenta('.im-todas tr.aviso')) === 1 && /Importar 3 vencimientos/.test(await txt('#imSig')), [estados, await txt('#imSig')]);
+    check('empareja por código y por nombre sin importar mayúsculas, acentos ni espacios; sin cantidad carga 1', /BALDE POCHOCLO 85OZ/.test(await txt('.im-todas tbody tr:nth-child(1)')) && /Vasos 32 oz XL/.test(await txt('.im-todas tbody tr:nth-child(3)')) && /(^| )1 /.test(await txt('.im-todas tbody tr:nth-child(3) td:nth-child(4)')) && /Coca 500/.test(await txt('.im-todas tbody tr:nth-child(5)')), await txt('.im-todas tbody tr:nth-child(3)'));
     await foto('pc-vencimientos-vista-previa', { full: false });
-    await b.setValue('.im-asoc', 'Vasos 32 oz XL · 1002'); await wait(900);
-    check('lo no reconocido se asocia a mano y pasa a importarse', (await cuenta('.py-prev tr.sin_producto')) === 0 && (await cuenta('.py-prev tr.nueva')) === 3 && /Importar 3 lotes/.test(await txt('#imSig')), await txt('#imSig'));
+    await b.setValue('.im-asoc', 'Gomitas Mogul · 1003'); await wait(900);
+    check('lo no reconocido se elige a mano y pasa a importarse', (await cuenta('.im-todas tr.sin_producto')) === 0 && (await cuenta('.im-todas tr.nueva')) === 4 && /Importar 4 vencimientos/.test(await txt('#imSig')), await txt('#imSig'));
     await b.click('#imSig'); await b.waitFor('/Importación lista/.test(document.querySelector("#imCuerpo").innerText)'); await wait(300);
     await b.click('#imSig'); await wait(900);
     const lotes1 = (await adm.get(`${I}/lotes?sucursal_id=${R20.id}`)).body;
-    check('quedan cargados 3 lotes nuevos, con su número de lote', lotes1.lotes.length === lotes0 + 3 && lotes1.lotes.some((l) => l.lote === 'NAV-A1') && lotes1.lotes.some((l) => l.lote === 'NAV-B2' && l.codigo === '1002'), lotes1.lotes.length);
-    check('la pantalla recalcula colores y muestra el lote', /lote NAV-A1/.test(await txt('.iv-lotes')) && (await cuenta('.iv-lote.vencido')) >= 1, (await txt('.iv-venc-kpis')).slice(0, 120));
+    check('quedan cargados 4 vencimientos nuevos; el que no traía cantidad, con 1', lotes1.lotes.length === lotes0 + 4 && lotes1.lotes.some((l) => l.producto === 'Vasos 32 oz XL' && l.cantidad === 1 && l.fecha_venc === '2026-11-02') && lotes1.lotes.some((l) => l.producto === 'Gomitas Mogul' && l.fecha_venc === '2028-04-01' && l.cantidad === 10) && lotes1.lotes.some((l) => l.producto === 'BALDE POCHOCLO 85OZ' && l.fecha_venc === '2028-03-25' && l.cantidad === 24), lotes1.lotes.length);
+    check('la pantalla recalcula los colores', /Vasos 32 oz XL/.test(await txt('.iv-lotes')) && (await cuenta('.iv-lote.vencido')) >= 1, (await txt('.iv-venc-kpis')).slice(0, 120));
     await foto('pc-vencimientos');
-    // Volver a importar el mismo archivo: no duplica.
+    // Volver a importar el mismo archivo: no duplica y recuerda la elección hecha a mano.
     await subir('#vcImp', xv); await b.waitFor('document.querySelector("#im_vencimiento")');
-    await b.click('#imSig'); await b.waitFor('document.querySelector(".py-prev tbody tr")'); await wait(300);
-    check('mismo lote y fecha no se duplican', (await cuenta('.py-prev tr.igual')) === 2 && (await cuenta('.py-prev tr.nueva')) === 0, await txt('.py-chips'));
+    await b.click('#imSig'); await b.waitFor('document.querySelector(".im-todas tbody tr")'); await wait(300);
+    check('la elección a mano queda recordada y lo ya cargado no se duplica', (await cuenta('.im-todas tr.igual')) === 4 && (await cuenta('.im-todas tr.nueva')) === 0 && (await cuenta('.im-todas tr.sin_producto')) === 0 && /Gomitas Mogul/.test(await txt('.im-todas tbody tr:nth-child(2)')), await txt('.py-chips'));
     await cerrarDialogo();
 
-    // -----------------------------------------------------------------
     titulo('Proyección: Carga de DCP');
     await b.cookie(BASE, proy.cookie);
     const pIr = async (q) => { await b.go(`${BASE}/proyeccion.html${q}`); await wait(600); };
@@ -401,14 +477,31 @@ const I = '/api/inventario'; const P = '/api/proyeccion';
     if (await desborde()) anchos.push('transferir ' + await desborde());
     await foto('movil-transferir', { full: false });
     await cerrarDialogo();
+    const caja = () => b.eval('(() => { const m = document.querySelector(".py-modal .modal"); const r = m.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), sobra: m.scrollWidth - m.clientWidth }; })()');
     await b.click('#plProd'); await b.waitFor('document.querySelector("#asQ")'); await wait(300);
     const visibles = () => b.eval('({ cat: !!document.querySelector(".as-cat").offsetParent, sel: !!document.querySelector(".as-sel-col").offsetParent })');
-    const v1 = await visibles(); await foto('movil-asignar', { full: false });
+    const v1 = await visibles(); const cAs = await caja(); await foto('movil-asignar', { full: false });
+    const dedo = await b.eval('({ fila: Math.round(document.querySelector("#asLista .as-row").getBoundingClientRect().height), boton: Math.round(document.querySelector("#asAgregar").getBoundingClientRect().height), visible: document.querySelector("#asAgregar").getBoundingClientRect().bottom <= innerHeight })');
     await b.click('[data-tab="sel"]'); await wait(200); const v2 = await visibles(); await foto('movil-asignar-orden', { full: false });
-    check('Productos de la planilla: hoja completa con pestañas Catálogo / En la planilla', v1.cat && !v1.sel && !v2.cat && v2.sel && (await b.eval('Math.round(document.querySelector(".py-modal .modal").getBoundingClientRect().width)')) === 390, { v1, v2 });
+    check('Asignar productos: pantalla completa con pestañas "Productos" / "En esta planilla"', v1.cat && !v1.sel && !v2.cat && v2.sel && cAs.w === 390 && cAs.h >= 800 && cAs.sobra <= 0, { v1, v2, cAs });
+    check('…con filas y botón cómodos para el dedo (44 px o más) y "Agregar" siempre a la vista', dedo.fila >= 44 && dedo.boton >= 44 && dedo.visible, dedo);
     if (await desborde()) anchos.push('asignar ' + await desborde());
     await cerrarDialogo();
-    for (const [n, q] of [['candy', `?complejo=${R20.id}&planilla=${CARR}`], ['movimientos', `?vista=movimientos&complejo=${R20.id}`], ['catalogo', `?vista=catalogo&complejo=${R20.id}`], ['vencimientos', `?vista=vencimientos&complejo=${R20.id}`]]) {
+    await b.click('#plMover'); await b.waitFor('document.querySelector("#mvHacia")'); await wait(300);
+    const cMv = await caja(); await foto('movil-mover', { full: false });
+    check('Mover productos ocupa toda la pantalla, sin desbordes', cMv.w === 390 && cMv.h >= 800 && cMv.sobra <= 0, cMv);
+    if (await desborde()) anchos.push('mover ' + await desborde());
+    await cerrarDialogo();
+    await ir(`?complejo=${R20.id}`); if (await desborde()) anchos.push('inicio ' + await desborde()); await foto('movil-inicio');
+    await subir('#ivImp', xc);
+    await b.waitFor('document.querySelector("#im_codigo")'); await wait(300);
+    const cIm = await caja(); await foto('movil-importar-columnas', { full: false });
+    await b.click('#imSig'); await b.waitFor('document.querySelector(".im-todas tbody tr")'); await wait(300);
+    const cIm2 = await caja(); await foto('movil-importar-vista-previa', { full: false });
+    check('Importar Excel en el celular: pantalla completa, las tablas se deslizan adentro y el botón queda al pie', cIm.w === 390 && cIm.sobra <= 0 && cIm2.sobra <= 0 && (await cuenta('.im-todas tbody tr')) === 163 && (await b.eval('document.querySelector("#imSig").getBoundingClientRect().bottom <= innerHeight')), { cIm, cIm2 });
+    if (await desborde()) anchos.push('importar ' + await desborde());
+    await cerrarDialogo();
+    for (const [n, q] of [['candy', `?complejo=${R20.id}&planilla=${CARR}`], ['movimientos', `?vista=movimientos&complejo=${R20.id}`], ['vencimientos', `?vista=vencimientos&complejo=${R20.id}`]]) {
       await ir(q); if (await desborde()) anchos.push(`${n} ${await desborde()}`); await foto(`movil-${n}`);
     }
     await pIr(`?vista=dcp&complejo=${AV.id}`); if (await desborde()) anchos.push('dcp ' + await desborde()); await foto('movil-dcp');

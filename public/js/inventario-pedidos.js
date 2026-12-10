@@ -204,7 +204,7 @@
         mapaRecordado: st.lista.mapeo_ventas || {},
         etiquetas: { nueva: 'Sin reconocer', actualiza: 'Reconocido' }, textos: { nuevas: 'sin reconocer', actualizan: 'reconocidos' },
         textoListo: (r) => `${r.reconocidos} productos con su vendido cargado.${r.pendientes ? ` ${r.pendientes} sin reconocer: asocialos para que entren en el pedido.` : ''}`,
-        leer: async (data, nombre) => (await INV.post('/importar/leer', { data, nombre })).filas,
+        leer: (data, nombre) => INV.post('/importar/leer', { data, nombre }),
         enviar: (filas, modo, confirmar, mapeo) => {
           if (!filas.some((f) => String(f.producto).trim() || String(f.codigo).trim())) throw new Error('Elegí qué columna es el producto o el código.');
           return INV.post('/ventas/importar', { sucursal_id: c.id, semana: st.semana, filas, confirmar, mapeo });
@@ -279,7 +279,7 @@
           ${mios.length ? `<div class="table-scroll"><table class="py-table cards pd-unid"><thead><tr><th>Producto</th><th>Se pide por</th><th>Unidades por caja</th><th>Rinde para la venta</th><th>Código</th><th></th></tr></thead><tbody>${mios.map(fila).join('')}</tbody></table></div><p class="hint">Unidades por caja: cuántas unidades de stock trae lo que se pide (nachos, caja = 22). Rinde para la venta: solo si se vende distinto de como se cuenta. Si se pide por unidad, poné 1.</p>` : '<p class="note">Todavía no tiene productos. Buscá uno arriba y sumalo.</p>'}`;
         box.querySelector('#unSumar').addEventListener('click', async () => {
           const t = box.querySelector('#unBuscar').value.trim(); const p = prods.find((x) => U.normBusqueda(x.nombre) === U.normBusqueda(t));
-          if (!p) { dlg.error(t ? `No encuentro "${t}". Elegilo de la lista: los productos nuevos entran con el Excel del catálogo (Inventario → Catálogo).` : 'Escribí el producto que querés sumar.'); return; }
+          if (!p) { dlg.error(t ? `No encuentro "${t}". Elegilo de la lista: los productos nuevos se cargan desde Planillas → Importar Excel.` : 'Escribí el producto que querés sumar.'); return; }
           try { leerU(); await INV.put(`/pedidos/productos/${p.id}`, { proveedor_id: pv.id }); p.proveedor_id = pv.id; dlg.error(''); pintarU(); } catch (e) { dlg.error(e.message); }
         });
         box.querySelectorAll('[data-quitar]').forEach((b) => b.addEventListener('click', async () => { const p = prods.find((x) => x.id === Number(b.closest('tr').dataset.pid)); try { leerU(); await INV.put(`/pedidos/productos/${p.id}`, { proveedor_id: null }); p.proveedor_id = null; pintarU(); } catch (e) { dlg.error(e.message); } }));

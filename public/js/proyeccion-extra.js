@@ -141,7 +141,7 @@
     if (bi) bi.addEventListener('click', () => Importador.abrir({
       titulo: 'Importar pósters y banners', sub: `${c.name}. La planilla de próximos estrenos o de estrenos pasados.`, conModo: true,
       campos: [{ id: 'pelicula', label: 'Película', obligatorio: true, alias: ['titulo', 'film', 'nombre', 'estreno'] }, { id: 'tipo', label: 'Tipo (póster o banner)', alias: ['tipo', 'formato', 'material'] }, { id: 'cantidad', label: 'Cantidad', alias: ['cant', 'unidades'] }, { id: 'categoria', label: 'Categoría', alias: ['genero', 'rubro'] }, { id: 'fecha_ingreso', label: 'Fecha de ingreso', alias: ['ingreso', 'recibido', 'llego'] }, { id: 'fecha_estreno', label: 'Fecha de estreno', alias: ['estreno', 'fechaestreno', 'lanzamiento'] }, { id: 'estado', label: 'Estado', alias: ['estado', 'situacion'] }, { id: 'nota', label: 'Nota', alias: ['observaciones', 'obs', 'comentario'] }],
-      leer: async (data, nombre) => (await PY.post('/posters/leer', { data, nombre })).filas,
+      leer: (data, nombre) => PY.post('/posters/leer', { data, nombre }),
       enviar: (filas, modo, confirmar) => PY.post('/posters/importar', { sucursal_id: c.id, modo, filas, confirmar }),
       alTerminar: cargar,
     }));

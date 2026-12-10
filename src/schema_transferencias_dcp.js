@@ -39,6 +39,18 @@ async function createTables(isPg) {
       PRIMARY KEY (planilla_id, producto_id)
     );
 
+    -- Importar vencimientos: asociaciones hechas a mano (texto del Excel ->
+    -- producto), recordadas por complejo.
+    CREATE TABLE IF NOT EXISTS inv_lote_alias (
+      id ${idType},
+      sucursal_id ${sucRef},
+      clave TEXT NOT NULL,
+      producto_id INTEGER NOT NULL REFERENCES inv_productos(id) ON DELETE CASCADE,
+      created_by ${userRef},
+      created_at ${ts} DEFAULT ${now}
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS inv_lote_alias_uidx ON inv_lote_alias(sucursal_id, clave);
+
     -- Transferencias. Una anulación es otra transferencia en sentido
     -- inverso (anula_id apunta a la original, que queda con anulada_por_id).
     CREATE TABLE IF NOT EXISTS inv_transferencias (

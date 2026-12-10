@@ -1,5 +1,7 @@
 # Informe — Transferencias, productos por planilla, catálogo, vencimientos por Excel y Carga de DCP
 
+> **Corregido después:** la sección "Catálogo", el "Importar catálogo (Excel)", el panel "Productos de esta planilla" y la importación de vencimientos cambiaron. Lo vigente está en `INFORME_PRODUCTOS_EXCEL.md` (puntos 2, 3 y 4 de este informe). `src/inventario/catalogo.js` fue reemplazado por `src/inventario/productos.js`.
+
 Cinco pedidos sobre lo que ya existía en Inventario y Proyección. No se rehízo ninguna pantalla: se agregó lo pedido y se quitó "Agregar producto".
 
 **Estado:** todo en `main`, **sin commitear**. No se borró ninguna tabla, columna ni fila.

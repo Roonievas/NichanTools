@@ -2,20 +2,21 @@
 // Módulo Inventario: base de las pantallas, Inicio y Planillas.
 //
 // Una página (inventario.html) con vistas según ?vista=: inicio, planilla
-// (con ?planilla=ID), stock, movimientos, desperdicios, vencimientos, notas
-// y catálogo. Reutiliza
+// (con ?planilla=ID), stock, movimientos, desperdicios, vencimientos y
+// notas. Reutiliza
 // las piezas de interfaz de Proyección (PY: íconos, chips, diálogos, vacíos)
 // y el asistente de importación. Las demás vistas están en
-// inventario-otros.js; Transferir, Productos de la planilla, Movimientos y
-// Catálogo, en inventario-transferencias.js. Los productos ya no se crean
-// a mano: entran con el Excel del catálogo. Los permisos los aplica el servidor.
+// inventario-otros.js; Transferir, Asignar productos, Mover productos,
+// Movimientos e Importar Excel, en inventario-transferencias.js. Los
+// productos no se crean a mano: entran con "Importar Excel", en Planillas.
+// Los permisos los aplica el servidor.
 // ---------------------------------------------------------------------
 const INV = (() => {
   const U = ProyUtil;
   const { ic, h, chip } = PY;
   const S = { user: null, meta: null, sid: null, vista: 'inicio' };
   const vistas = {};
-  const VISTAS = ['inicio', 'planilla', 'stock', 'movimientos', 'desperdicios', 'pedidos', 'vencimientos', 'notas', 'catalogo'];
+  const VISTAS = ['inicio', 'planilla', 'stock', 'movimientos', 'desperdicios', 'pedidos', 'vencimientos', 'notas'];
   const A = '/api/inventario';
   const get = (r) => api(A + r);
   const send = (method, r, body) => api(A + r, { method, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -97,15 +98,15 @@ const INV = (() => {
     enhanceAccessibility(cont);
   }
 
-  // Importar cantidades a una planilla. Los productos tienen que estar en el
-  // catálogo (se importa de un Excel): acá no se crean.
+  // Importar cantidades a una planilla. Los productos tienen que existir
+  // (se cargan con "Importar Excel", en Planillas): acá no se crean.
   function importar(planilla, alTerminar) {
     const c = complejo();
     Importador.abrir({
       titulo: planilla ? `Importar a ${planilla.nombre}` : 'Importar productos', sub: `${c.name}. Excel exportado del otro sistema, o un CSV.`,
       conModo: !!planilla && planilla.tipo === 'persistente',
       campos: [{ id: 'producto', label: 'Producto', obligatorio: true, alias: ['nombre', 'descripcion', 'articulo', 'insumo', 'item'] }, { id: 'cantidad', label: 'Cantidad', alias: ['stock', 'cant', 'existencia', 'unidades'] }, { id: 'categoria', label: 'Categoría', alias: ['rubro', 'familia', 'grupo', 'linea'] }, { id: 'codigo', label: 'Código', alias: ['cod', 'sku', 'codigoexterno', 'id'] }, { id: 'proveedor', label: 'Proveedor', alias: ['prov', 'marca'] }, { id: 'unidad_compra', label: 'Se pide por', alias: ['unidadcompra', 'presentacion', 'bulto'] }, { id: 'factor_compra', label: 'Unidades por caja', alias: ['unidadesporcaja', 'uxb', 'porcaja', 'factor'] }, { id: 'factor_venta', label: 'Rinde para la venta', alias: ['rinde', 'factorventa'] }, { id: 'vencimiento', label: 'Vencimiento', alias: ['vence', 'fechavencimiento', 'venc', 'vto'] }],
-      leer: async (data, nombre) => (await post('/importar/leer', { data, nombre })).filas,
+      leer: (data, nombre) => post('/importar/leer', { data, nombre }),
       enviar: (filas, modo, confirmar) => post('/importar', { sucursal_id: c.id, planilla_id: planilla ? planilla.id : null, modo, filas, confirmar }),
       alTerminar: async () => { await recargarMeta(); if (alTerminar) alTerminar(); },
     });
@@ -118,8 +119,9 @@ const INV = (() => {
   vistas.inicio = async ({ cont }) => {
     const c = complejo();
     const largo = new Intl.DateTimeFormat('es-AR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date());
-    encabezado({ migas: largo.charAt(0).toUpperCase() + largo.slice(1), titulo: 'Inventario', acciones: S.meta.puede.catalogo ? `<a class="btn secondary" href="/inventario.html?vista=catalogo&complejo=${c.id}">${ic('list')}Catálogo</a><button type="button" class="btn py-cta" id="ivImpCat">${ic('upload')}Importar catálogo (Excel)</button>` : '' });
-    const bic = document.getElementById('ivImpCat'); if (bic) bic.addEventListener('click', () => INV.importarCatalogo(render));
+    encabezado({ migas: largo.charAt(0).toUpperCase() + largo.slice(1), titulo: 'Inventario', acciones: `<button type="button" class="btn secondary" id="ivAsignar">${ic('list')}Asignar productos</button>${S.meta.puede.importar_productos ? `<button type="button" class="btn py-cta" id="ivImp">${ic('upload')}Importar Excel</button>` : ''}` });
+    const bia = document.getElementById('ivAsignar'); if (bia) bia.addEventListener('click', () => INV.asignar({ alTerminar: render }));
+    const bic = document.getElementById('ivImp'); if (bic) bic.addEventListener('click', () => INV.importarExcel(render));
     cont.innerHTML = `<div class="iv-kpis">${Array.from({ length: 4 }, () => '<div class="py-skel" style="height:104px"></div>').join('')}</div>${PY.esqueleto('grid', 8)}`;
     const d = await get(`/inicio?sucursal_id=${c.id}`);
     const k = d.kpis;
@@ -211,7 +213,7 @@ const INV = (() => {
   function liTransf(x) {
     const d = Math.round(((x.despues || 0) - (x.antes || 0)) * 1000) / 1000;
     const m = String(x.motivo || 'Transferencia').trim();
-    return `<li class="iv-li-tr"><span class="iv-ava tr ${d < 0 ? 'menos' : 'mas'}">${ic('swap')}</span><span><b class="iv-delta ${d < 0 ? 'menos' : 'mas'}">${d < 0 ? '−' : '+'}${num(Math.abs(d))}</b> ${h(x.producto || '')}<small>${h(m.charAt(0).toLowerCase() + m.slice(1))} · ${h((x.por || 'Alguien').split(' ')[0])} · ${h(cuando(x.created_at))}</small></span></li>`;
+    return `<li class="iv-li-tr"><span class="iv-ava tr ${d < 0 ? 'menos' : 'mas'}">${ic('swap')}</span><span>${d ? `<b class="iv-delta ${d < 0 ? 'menos' : 'mas'}">${d < 0 ? '−' : '+'}${num(Math.abs(d))}</b> ` : ''}${h(x.producto || '')}<small>${h(m.charAt(0).toLowerCase() + m.slice(1))} · ${h((x.por || 'Alguien').split(' ')[0])} · ${h(cuando(x.created_at))}</small></span></li>`;
   }
   const buscable = (i) => h(U.normBusqueda(`${i.nombre} ${i.codigo || ''}`));
   const codigoHtml = (i) => (i.codigo ? `<span class="iv-cod" title="Código">${h(i.codigo)}</span>` : '');
@@ -232,18 +234,19 @@ const INV = (() => {
     if (movil()) document.getElementById('ivRoot').classList.add('iv-movil');
     encabezado({
       migas: `Inventario · ${c.name}`, tituloHtml: `${h(movil() ? `Conteo de ${meta.nombre}` : `Planilla de ${meta.nombre}`)}<span class="iv-tipo">Diaria</span>`,
-      acciones: `<label class="btn secondary" style="gap:8px;cursor:pointer">Ver planilla del día <input type="date" id="plFecha" value="${d.fecha}" max="${d.hoy}" style="border:0;background:none;font:inherit;min-height:0;padding:0" aria-label="Ver planilla del día" /></label>${editable ? `<button type="button" class="btn secondary" id="plImp">${ic('upload')}Importar desde Excel</button><button type="button" class="btn secondary" id="plProd">${ic('list')}Productos de esta planilla</button><button type="button" class="btn py-cta" id="plTr">${ic('swap')}Transferir</button>` : ''}`,
+      acciones: `<label class="btn secondary" style="gap:8px;cursor:pointer">Ver planilla del día <input type="date" id="plFecha" value="${d.fecha}" max="${d.hoy}" style="border:0;background:none;font:inherit;min-height:0;padding:0" aria-label="Ver planilla del día" /></label>${editable ? `<button type="button" class="btn secondary" id="plImp">${ic('upload')}Importar desde Excel</button><button type="button" class="btn secondary" id="plProd">${ic('list')}Asignar productos</button>${d.items.length ? `<button type="button" class="btn secondary" id="plMover">${ic('swap')}Mover productos</button>` : ''}<button type="button" class="btn py-cta" id="plTr">${ic('swap')}Transferir</button>` : ''}`,
     });
     document.getElementById('plFecha').addEventListener('change', (e) => ir('planilla', { planilla: meta.id, ...(e.target.value && e.target.value !== d.hoy ? { fecha: e.target.value } : {}) }));
     const recargar = () => diaria(cont, c, meta, fechaPedida);
     const bi = document.getElementById('plImp'); if (bi) bi.addEventListener('click', () => importar(meta, recargar));
-    const ba = document.getElementById('plProd'); if (ba) ba.addEventListener('click', () => INV.asignar(meta, recargar));
+    const ba = document.getElementById('plProd'); if (ba) ba.addEventListener('click', () => INV.asignar({ planilla: meta, alTerminar: recargar }));
+    const bm = document.getElementById('plMover'); if (bm) bm.addEventListener('click', () => INV.mover({ planilla: meta, alTerminar: recargar }));
     const bt = document.getElementById('plTr'); if (bt) bt.addEventListener('click', () => INV.transferir({ desde: meta.id, alTerminar: recargar }));
     if (!d.items.length) {
       cont.innerHTML = tabs(c, meta.id) + (editable
-        ? PY.vacio({ icono: 'list', titulo: `${meta.nombre} todavía no tiene productos`, texto: 'Elegí del catálogo qué productos se cuentan acá todos los días.', accion: { id: 'add', texto: 'Elegir productos', icono: 'list' } })
+        ? PY.vacio({ icono: 'list', titulo: `${meta.nombre} todavía no tiene productos`, texto: 'Elegí qué productos se cuentan acá todos los días. Quedan fijos: no hay que volver a elegirlos.', accion: { id: 'add', texto: 'Asignar productos', icono: 'list' } })
         : PY.vacio({ icono: 'calendar', titulo: `No hay un conteo guardado el ${fecha(d.fecha)}`, texto: 'Elegí otro día en "Ver planilla del día".' }));
-      const b = cont.querySelector('[data-accion="add"]'); if (b) b.addEventListener('click', () => INV.asignar(meta, recargar));
+      const b = cont.querySelector('[data-accion="add"]'); if (b) b.addEventListener('click', () => INV.asignar({ planilla: meta, alTerminar: recargar }));
       return;
     }
     // Borrador: si quedó un conteo a medias en este dispositivo, se recupera.
@@ -318,11 +321,11 @@ const INV = (() => {
         migas: `Inventario · ${c.name}`, tituloHtml: `${h(meta.nombre)}<span class="iv-tipo pers">Se mantiene</span>`,
         acciones: st.edit
           ? `<button type="button" class="btn secondary" id="plCancelar">Cancelar</button><button type="button" class="btn py-cta" id="plGuardar">${ic('check')}Guardar cambios</button>`
-          : `<button type="button" class="btn secondary" id="plImp">${ic('upload')}Importar desde Excel</button><button type="button" class="btn secondary" id="plProd">${ic('list')}Productos de esta planilla</button>${d.items.length ? `<button type="button" class="btn secondary" id="plTr">${ic('swap')}Transferir</button>` : ''}${d.items.length ? `<button type="button" class="btn py-cta" id="plEditar">${ic('edit')}Editar</button>` : ''}`,
+          : `<button type="button" class="btn secondary" id="plImp">${ic('upload')}Importar desde Excel</button><button type="button" class="btn secondary" id="plProd">${ic('list')}Asignar productos</button>${d.items.length ? `<button type="button" class="btn secondary" id="plMover">${ic('swap')}Mover productos</button><button type="button" class="btn secondary" id="plTr">${ic('swap')}Transferir</button>` : ''}${d.items.length ? `<button type="button" class="btn py-cta" id="plEditar">${ic('edit')}Editar</button>` : ''}`,
       });
       if (!d.items.length) {
-        cont.innerHTML = tabs(c, meta.id) + PY.vacio({ icono: 'list', titulo: `${meta.nombre} todavía no tiene productos`, texto: 'Elegí del catálogo qué productos se guardan acá. Lo que cargues se mantiene de un día para el otro.', accion: { id: 'add', texto: 'Elegir productos', icono: 'list' } });
-        cont.querySelector('[data-accion="add"]').addEventListener('click', () => INV.asignar(meta, recargar));
+        cont.innerHTML = tabs(c, meta.id) + PY.vacio({ icono: 'list', titulo: `${meta.nombre} todavía no tiene productos`, texto: 'Elegí qué productos se guardan acá. Lo que cargues se mantiene de un día para el otro.', accion: { id: 'add', texto: 'Asignar productos', icono: 'list' } });
+        cont.querySelector('[data-accion="add"]').addEventListener('click', () => INV.asignar({ planilla: meta, alTerminar: recargar }));
       } else {
         cont.innerHTML = `${tabs(c, meta.id)}
           ${st.edit ? `<p class="iv-edit-note">${ic('edit')}<span>Modo edición: cambiá solo lo que se sacó o entró. Cada cambio queda registrado; podés anotar el motivo.</span></p>` : `<p class="note" style="margin:-4px 0 14px">${d.ultima_edicion ? `Última edición: ${cuando(d.ultima_edicion.created_at)}${d.ultima_edicion.por ? ` por ${h(d.ultima_edicion.por)}` : ''} · ` : ''}Lo guardado aparece igual mañana.</p>`}
@@ -336,7 +339,8 @@ const INV = (() => {
       }
       const on = (sel, fn) => { const b = document.getElementById(sel); if (b) b.addEventListener('click', fn); };
       on('plImp', () => importar(meta, recargar));
-      on('plProd', () => INV.asignar(meta, recargar));
+      on('plProd', () => INV.asignar({ planilla: meta, alTerminar: recargar }));
+      on('plMover', () => INV.mover({ planilla: meta, alTerminar: recargar }));
       on('plTr', () => INV.transferir({ desde: meta.id, alTerminar: recargar }));
       on('plEditar', () => { st.edit = true; pintar(); const p = cont.querySelector('.iv-num'); if (p) { p.focus(); p.select(); } });
       on('plCancelar', () => { try { localStorage.removeItem(CLAVE(meta.id, 'edit')); } catch { /* nada */ } st.edit = false; st.valores.clear(); st.motivos.clear(); pintar(); });

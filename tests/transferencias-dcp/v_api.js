@@ -1,6 +1,6 @@
-// Pruebas de la API: transferencias entre planillas, productos por
-// planilla, catálogo, importación de vencimientos y Carga de
-// DCP. Contra un servidor de prueba (base SQLite nueva preparada con
+// Pruebas de la API: transferencias entre planillas, importar productos
+// desde Excel, asignar y mover productos, importación de vencimientos y
+// Carga de DCP. Contra un servidor de prueba (base SQLite nueva preparada con
 // ../inventario/setup-db.js + legacy.js).
 // Uso: BASE=http://localhost:PUERTO node v_api.js
 const path = require('node:path');
@@ -43,8 +43,9 @@ async function bajar(u, ruta) {
   const item = (d, nombre) => d.items.find((i) => i.nombre === nombre);
   const stock = async () => (await adm.get(`${I}/stock?sucursal_id=${R20.id}`)).body;
   const enStock = (s, nombre, p) => { const f = s.filas.find((x) => x.nombre === nombre); return f ? (p ? f.por[`p${p.id}`] : f.total) : undefined; };
-  const catalogo = async () => (await adm.get(`${I}/catalogo?sucursal_id=${R20.id}`)).body;
-  const prod = async (nombre) => (await catalogo()).items.find((p) => p.nombre === nombre);
+  const asignacion = async (u = adm) => (await u.get(`${I}/asignacion?sucursal_id=${R20.id}`)).body;
+  const productos = async () => (await asignacion()).productos;
+  const prod = async (nombre) => (await productos()).find((p) => p.nombre === nombre);
 
   // -------------------------------------------------------------------
   titulo('1. Migración: lo que ya estaba en cada planilla queda asignado');
@@ -56,90 +57,87 @@ async function bajar(u, ruta) {
   check('Stock general: baldes 1.200 en Depósito + 100 en Candy arriba = 1.300', enStock(s0, 'Baldes') === 1300 && enStock(s0, 'Baldes', DEP) === 1200 && enStock(s0, 'Baldes', CAR) === 100, [enStock(s0, 'Baldes')]);
 
   // -------------------------------------------------------------------
-  titulo('2. Productos solo desde el Excel del catálogo');
+  titulo('2. Importar Excel desde Planillas (Código / Descripción / Conteo)');
   const crear = await adm.post(I + '/productos', { nombre: 'Producto a mano', categoria: 'Insumos' });
-  check('ya no se crean productos a mano: POST /productos responde 410 y no crea nada', crear.status === 410 && !(await prod('Producto a mano')), crear.status);
+  check('no se crean productos a mano: POST /productos responde 410 y no crea nada', crear.status === 410 && !(await prod('Producto a mano')), crear.status);
+  check('la vista Catálogo ya no existe: sus rutas responden 404', (await adm.get(`${I}/catalogo?sucursal_id=${R20.id}`)).status === 404 && (await adm.post(`${I}/catalogo/importar`, { filas: [] })).status === 404 && (await adm.post(`${I}/catalogo/1/vincular`, {})).status === 404 && (await adm.post(`${I}/catalogo/1/reactivar`, {})).status === 404);
   const V1 = [
-    { codigo: '1001', producto: 'BALDE POCHOCLO 85 OZ', categoria: 'Descartables', unidad: 'un.', unidad_compra: 'caja', factor_compra: 50 },
-    { codigo: 1002, producto: 'Vasos 32 oz', categoria: 'Descartables' },
-    { codigo: '1003', producto: 'Gomitas Mogul', categoria: 'Golosinas' },
-    { codigo: '1004', producto: 'Coca 500', categoria: 'Bebidas' },
-    { codigo: '', producto: 'Fila sin código' },
-    { codigo: '1003', producto: 'Código repetido' },
-    { codigo: '1005', producto: '' },
+    { codigo: '1001', descripcion: 'Baldes', conteo: 999 },
+    { codigo: 1002, descripcion: 'Vasos 32 oz', conteo: 5 },
+    { codigo: '1003', descripcion: 'Gomitas Mogul', conteo: 191 },
+    { codigo: '1004', descripcion: 'Coca 500' },
+    { codigo: '', descripcion: 'Fila sin código' },
+    { codigo: '1003', descripcion: 'Código repetido' },
+    { codigo: '1005', descripcion: '' },
   ];
-  const imp = (u, filas, extra = {}) => u.post(I + '/catalogo/importar', { sucursal_id: R20.id, filas, ...extra });
-  check('importar el catálogo: Staff de inventario 403; Staff de Operaciones 403; Supervisor, Gerente, Directora y Admin pueden',
-    (await imp(invR20, V1)).status === 403 && (await imp(inv, V1)).status === 403 && (await imp(staff, V1)).status === 403 && (await sup.post(I + '/catalogo/importar', { filas: V1 })).status === 200 && (await imp(ger, V1)).status === 200 && (await imp(await login('t_directora_operaciones'), V1)).status === 200);
+  const imp = (u, filas, extra = {}) => u.post(I + '/productos/importar', { sucursal_id: R20.id, filas, ...extra });
+  check('importar: Staff de inventario 403; Staff de Operaciones 403; Supervisor, Gerente, Directora y Admin pueden',
+    (await imp(invR20, V1)).status === 403 && (await imp(inv, V1)).status === 403 && (await imp(staff, V1)).status === 403 && (await sup.post(I + '/productos/importar', { sucursal_id: AV.id, filas: V1 })).status === 200 && (await imp(ger, V1)).status === 200 && (await imp(await login('t_directora_operaciones'), V1)).status === 200 && (await imp(adm, V1)).status === 200);
   const prev = (await imp(ger, V1)).body;
-  check('vista previa: 3 nuevos, 1 que se actualiza, 3 con error y ninguno inactivo', prev.vistaPrevia === true && prev.resumen.nuevas === 3 && prev.resumen.actualizan === 1 && prev.resumen.errores === 3 && prev.resumen.inactivas === 0, prev.resumen);
+  check('vista previa: 2 nuevos, 2 que se actualizan y 3 con error', prev.vistaPrevia === true && prev.resumen.nuevas === 2 && prev.resumen.actualizan === 2 && prev.resumen.errores === 3 && prev.resumen.total === 4, prev.resumen);
   const fila = (r, n) => r.filas.find((f) => f.n === n);
   check('los errores dicen qué pasa: falta el código, código repetido, falta la descripción', /Falta el código/.test(fila(prev, 5).detalle) && /repetido/.test(fila(prev, 6).detalle) && /Falta la descripción/.test(fila(prev, 7).detalle), [fila(prev, 5).detalle, fila(prev, 6).detalle, fila(prev, 7).detalle]);
-  check('"Vasos 32 oz" ya existía sin código: se le pone el código en vez de duplicarlo', fila(prev, 2).estado === 'actualiza' && /conserva su stock/.test(fila(prev, 2).detalle), fila(prev, 2));
-  check('"BALDE POCHOCLO 85 OZ" avisa que se parece a "Baldes" (sin código)', fila(prev, 1).estado === 'nueva' && /se parece a "Baldes"/.test(fila(prev, 1).detalle), fila(prev, 1).detalle);
-  check('la vista previa no cambia nada', (await catalogo()).items.length === 3);
-  const conf = await imp(ger, V1, { confirmar: true, mapeo: { codigo: 'Cod. Art.', producto: 'Descripción', categoria: 'Rubro' } });
-  let cat = await catalogo();
-  check('al confirmar: 3 productos nuevos con su código; quedan 2 sin código (Baldes y Tapas)', conf.status === 200 && cat.items.length === 6 && cat.resumen.activos === 4 && cat.resumen.sin_codigo === 2 && cat.items.find((p) => p.codigo === '1003').nombre === 'Gomitas Mogul', cat.resumen);
-  check('"Vasos 32 oz" tomó el código 1002 y conserva su stock (500 en Depósito, 60 en Gaveta 1)', cat.items.find((p) => p.nombre === 'Vasos 32 oz').codigo === '1002' && item(await planilla(DEP), 'Vasos 32 oz').cantidad === 500 && item(await planilla(G1), 'Vasos 32 oz').cantidad === 60);
-  check('el mapeo de columnas queda recordado para la próxima vez', (await ger.get(`${I}/importar/mapeo?sucursal_id=${R20.id}&tipo=catalogo`)).body.mapeo.codigo === 'Cod. Art.' && cat.mapeo.producto === 'Descripción', cat.mapeo);
-  const baldeV = cat.items.find((p) => p.codigo === '1001');
-  // Segunda importación: cambia un nombre y una categoría, y ya no viene el 1003.
-  const V2 = [{ codigo: '1001', producto: 'BALDE POCHOCLO 85OZ', categoria: 'Pochoclo' }, { codigo: '1002', producto: 'Vasos 32 oz', categoria: 'Descartables' }, { codigo: '1004', producto: 'Coca 500', categoria: 'Bebidas' }];
+  check('"Baldes" y "Vasos 32 oz" ya existían sin código: se les pone el código en vez de duplicarlos', fila(prev, 1).estado === 'actualiza' && fila(prev, 2).estado === 'actualiza' && /conserva su stock/.test(fila(prev, 2).detalle), fila(prev, 2));
+  check('un código nuevo crea el producto, todavía sin planilla', fila(prev, 3).estado === 'nueva' && /sin asignar/.test(fila(prev, 3).detalle), fila(prev, 3));
+  check('la vista previa no cambia nada', (await productos()).length === 3);
+  const conf = await imp(ger, V1, { confirmar: true, mapeo: { codigo: 'Código', descripcion: 'Descripción', conteo: 'Conteo' } });
+  let cat = await productos();
+  check('al confirmar quedan 5 productos; los 2 nuevos, sin asignar', conf.status === 200 && cat.length === 5 && conf.body.sin_asignar === 2 && cat.find((p) => p.codigo === '1003').nombre === 'Gomitas Mogul' && cat.find((p) => p.codigo === '1003').planillas.length === 0 && cat.find((p) => p.codigo === '1004').planillas.length === 0, [conf.status, conf.body.sin_asignar, cat.length]);
+  check('el Conteo se ignora por defecto: no se toca el stock (Baldes 1.200 y Vasos 500 en Depósito, 60 en Gaveta 1)', item(await planilla(DEP), 'Baldes').cantidad === 1200 && item(await planilla(DEP), 'Vasos 32 oz').cantidad === 500 && item(await planilla(G1), 'Vasos 32 oz').cantidad === 60 && (await planilla(G1)).items.length === 1);
+  check('"Baldes" tomó el código 1001 y "Vasos 32 oz" el 1002 (mismos productos, con sus planillas)', cat.find((p) => p.nombre === 'Baldes').codigo === '1001' && cat.find((p) => p.nombre === 'Vasos 32 oz').codigo === '1002' && cat.find((p) => p.nombre === 'Vasos 32 oz').planillas.length === 3);
+  check('el mapeo de columnas queda recordado para la próxima vez', (await ger.get(`${I}/importar/mapeo?sucursal_id=${R20.id}&tipo=productos`)).body.mapeo.descripcion === 'Descripción');
+  // Segunda importación: cambia una descripción y ya no viene el 1003.
+  const V2 = [{ codigo: '1001', descripcion: 'BALDE POCHOCLO 85OZ' }, { codigo: '1002', descripcion: 'Vasos 32 oz' }, { codigo: '1004', descripcion: 'Coca 500' }];
   const prev2 = (await imp(ger, V2)).body;
-  check('segunda importación: 1 actualizado (nombre y categoría), 2 sin cambios y 1 que pasa a inactivo', prev2.resumen.actualizan === 1 && prev2.resumen.iguales === 2 && prev2.resumen.inactivas === 1 && prev2.resumen.nuevas === 0 && prev2.filas.some((f) => f.estado === 'inactiva' && f.producto === 'Gomitas Mogul'), prev2.resumen);
+  check('segunda importación: 1 actualizado (cambió la descripción) y 2 sin cambios', prev2.resumen.actualizan === 1 && prev2.resumen.iguales === 2 && prev2.resumen.nuevas === 0 && /descripción: "Baldes"/.test(fila(prev2, 1).detalle), prev2.resumen);
+  const idBaldes = cat.find((p) => p.codigo === '1001').id;
   await imp(ger, V2, { confirmar: true });
-  cat = await catalogo();
-  const gom = cat.items.find((p) => p.codigo === '1003');
-  check('el código existente se actualiza (mismo producto, nombre y categoría nuevos) y el que no vino queda inactivo, sin borrarse', cat.items.find((p) => p.codigo === '1001').id === baldeV.id && cat.items.find((p) => p.codigo === '1001').nombre === 'BALDE POCHOCLO 85OZ' && cat.items.find((p) => p.codigo === '1001').categoria === 'Pochoclo' && gom && gom.activo === false && cat.resumen.inactivos === 1, cat.resumen);
-  check('los productos sin código no se desactivan al importar', cat.items.find((p) => p.nombre === 'Baldes').activo === true && cat.items.find((p) => p.nombre === 'Tapas').activo === true);
-  check('un inactivo no aparece para elegir, y solo Supervisor para arriba lo reactiva', !(await adm.get(I + '/productos')).body.items.some((p) => p.nombre === 'Gomitas Mogul') && (await invR20.post(`${I}/catalogo/${gom.id}/reactivar`)).status === 403 && (await ger.post(`${I}/catalogo/${gom.id}/reactivar`)).status === 200 && (await prod('Gomitas Mogul')).activo === true);
-  const malo = await imp(ger, [{ codigo: '', producto: 'x' }, { codigo: '', producto: 'y' }], { confirmar: true });
-  check('un archivo sin ninguna fila válida no cambia nada (no deja el catálogo inactivo)', malo.status === 400 && (await catalogo()).resumen.activos === 4, [malo.status, (await catalogo()).resumen]);
-  const V3 = [...V2, { codigo: '1003', producto: 'Gomitas Mogul', categoria: 'Golosinas' }, { codigo: '2001', producto: 'Coca 500' }];
-  const prev3 = (await imp(ger, V3)).body;
-  check('dos códigos con el mismo nombre: la fila queda con error', prev3.resumen.errores === 1 && /misma descripción|ya lo usa/.test(prev3.filas.find((f) => f.codigo === '2001').detalle), prev3.filas.find((f) => f.codigo === '2001'));
-
-  titulo('2b. Vincular productos sin código');
-  cat = await catalogo();
-  const baldes = cat.items.find((p) => p.nombre === 'Baldes'); const tapas = cat.items.find((p) => p.nombre === 'Tapas');
-  check('para "Baldes" se sugiere el producto del Excel que se le parece', (baldes.sugerencias || []).some((s) => s.codigo === '1001'), baldes.sugerencias);
-  check('vincular: Staff de inventario 403', (await invR20.post(`${I}/catalogo/${baldes.id}/vincular`, { destino_id: baldeV.id })).status === 403);
-  const vin = await ger.post(`${I}/catalogo/${baldes.id}/vincular`, { destino_id: baldeV.id });
-  cat = await catalogo();
-  const unido = cat.items.find((p) => p.id === baldes.id);
-  check('al vincular, el producto que ya existía toma el código y el nombre del catálogo', vin.status === 200 && unido.codigo === '1001' && unido.nombre === 'BALDE POCHOCLO 85OZ' && unido.categoria === 'Pochoclo', unido);
-  check('…y conserva su stock e historial (1.200 en Depósito, conteo de ayer en Candy arriba)', item(await planilla(DEP), 'BALDE POCHOCLO 85OZ').cantidad === 1200 && item(await planilla(CAR), 'BALDE POCHOCLO 85OZ').anterior === 100);
-  check('el duplicado no queda en el catálogo (no se duplica el código) y no se puede vincular dos veces', !cat.items.some((p) => p.id === baldeV.id) && cat.items.filter((p) => p.codigo === '1001').length === 1 && (await ger.post(`${I}/catalogo/${baldes.id}/vincular`, { destino_id: baldeV.id })).status === 409);
-  check('volver a importar el catálogo actualiza ese mismo producto (no crea otro)', (await imp(ger, V3.slice(0, 4))).body.resumen.nuevas === 0);
+  cat = await productos();
+  check('el código que ya existe actualiza la descripción del mismo producto', cat.find((p) => p.codigo === '1001').id === idBaldes && cat.find((p) => p.codigo === '1001').nombre === 'BALDE POCHOCLO 85OZ');
+  check('lo que no viene en el Excel no se toca: "Gomitas Mogul" sigue activo y "Tapas" (sin código) también', cat.length === 5 && cat.some((p) => p.codigo === '1003') && cat.some((p) => p.nombre === 'Tapas' && !p.codigo));
+  check('…y nunca se toca el stock ni las asignaciones (1.200 en Depósito, conteo de ayer en Candy arriba)', item(await planilla(DEP), 'BALDE POCHOCLO 85OZ').cantidad === 1200 && item(await planilla(CAR), 'BALDE POCHOCLO 85OZ').anterior === 100);
+  const malo = await imp(ger, [{ codigo: '', descripcion: 'x' }, { codigo: '', descripcion: 'y' }], { confirmar: true });
+  check('un archivo sin ninguna fila válida no cambia nada (400)', malo.status === 400 && (await productos()).length === 5, malo.status);
+  const prev3 = (await imp(ger, [...V2, { codigo: '2001', descripcion: 'Coca 500' }])).body;
+  check('dos códigos con la misma descripción: la fila queda con error', prev3.resumen.errores === 1 && /descripción/.test(prev3.filas.find((f) => f.codigo === '2001').detalle), prev3.filas.find((f) => f.codigo === '2001'));
+  check('el Conteo de una planilla diaria no se carga desde el Excel (400)', (await imp(ger, V2, { planilla_id: CAR.id })).status === 400 && (await imp(adm, V2, { planilla_id: pl(AV, 'Cocina').id })).status === 400);
   const BALDE = 'BALDE POCHOCLO 85OZ';
-  const coca = cat.items.find((p) => p.codigo === '1004'); const vasos = cat.items.find((p) => p.codigo === '1002');
+  const baldes = cat.find((p) => p.codigo === '1001'); const tapas = cat.find((p) => p.nombre === 'Tapas'); const gom = cat.find((p) => p.codigo === '1003');
+  const coca = cat.find((p) => p.codigo === '1004'); const vasos = cat.find((p) => p.codigo === '1002');
   check('el código no se puede repetir al editar un producto a mano', (await adm.patch(`${I}/productos/${tapas.id}`, { codigo_externo: '1004' })).status === 409);
 
   // -------------------------------------------------------------------
-  titulo('3. Productos por planilla (asignación)');
-  let asg = (await invR20.get(`${I}/planillas/${DEP.id}/asignacion`)).body;
-  check('el panel trae el catálogo activo con su código y en qué planillas está cada producto', asg.catalogo.length === 5 && asg.catalogo.find((p) => p.id === vasos.id).codigo === '1002' && asg.catalogo.find((p) => p.id === vasos.id).planillas.length === 3 && asg.asignados.length === 3 && asg.asignados.find((a) => a.id === baldes.id).cantidad === 1200, { cat: asg.catalogo.length, asig: asg.asignados });
+  titulo('3. Asignar productos a las planillas');
+  let asg = await asignacion(invR20);
+  check('la pantalla trae todos los productos con su código y en qué planillas está cada uno', asg.productos.length === 5 && asg.productos.find((p) => p.id === vasos.id).codigo === '1002' && asg.productos.find((p) => p.id === vasos.id).planillas.length === 3 && asg.sin_asignar === 2, { n: asg.productos.length, sin: asg.sin_asignar });
+  check('…y lo que tiene cada planilla, en su orden y con su cantidad', asg.planillas.find((p) => p.id === DEP.id).productos.length === 3 && asg.planillas.find((p) => p.id === DEP.id).productos.find((a) => a.id === baldes.id).cantidad === 1200 && asg.planillas.find((p) => p.id === CAB.id).productos.length === 0, asg.planillas.map((p) => [p.nombre, p.productos.length]));
+  check('"importar" solo para Supervisor en adelante', asg.puede.importar === false && (await asignacion(ger)).puede.importar === true);
+  const agregar = (u, p, ids) => u.post(`${I}/planillas/${p.id}/asignacion/agregar`, { producto_ids: ids });
+  const a1 = await agregar(invR20, DEP, [coca.id, gom.id, vasos.id]);
+  dep = await planilla(DEP);
+  check('se tildan varios y se agregan a la planilla elegida (los que ya estaban no se duplican)', a1.status === 200 && a1.body.agregados === 2 && a1.body.ya_estaban === 1 && dep.items.length === 5 && item(dep, 'Coca 500').cantidad === 0, a1.body);
+  check('lo asignado queda fijo: la planilla los muestra, con su código, sin volver a elegirlos', item(await planilla(DEP), 'Coca 500').codigo === '1004' && (await asignacion(invR20)).sin_asignar === 0);
+  const a2 = await agregar(invR20, CAB, [baldes.id]);
+  asg = await asignacion(invR20);
+  check('un producto puede estar en más de una planilla (baldes en Depósito, Candy arriba y Candy abajo)', a2.status === 200 && asg.productos.find((p) => p.id === baldes.id).planillas.length === 3 && (await planilla(CAB)).items.length === 1);
   const guardarAsg = (u, p, ids, extra = {}) => put(u, `${I}/planillas/${p.id}/asignacion`, { producto_ids: ids, ...extra });
   const g1 = await guardarAsg(invR20, DEP, [coca.id, baldes.id, vasos.id, tapas.id, gom.id]);
   dep = await planilla(DEP);
-  check('se asignan productos nuevos y se guarda el orden en que se cuentan', g1.status === 200 && g1.body.agregados === 2 && dep.items.map((i) => i.producto_id).join() === [coca.id, baldes.id, vasos.id, tapas.id, gom.id].join() && item(dep, 'Coca 500').cantidad === 0, dep.items.map((i) => i.nombre));
-  check('la planilla muestra el código de cada producto', item(dep, 'Coca 500').codigo === '1004');
+  check('"En esta planilla": se guarda el orden de conteo', g1.status === 200 && g1.body.agregados === 0 && dep.items.map((i) => i.producto_id).join() === [coca.id, baldes.id, vasos.id, tapas.id, gom.id].join(), dep.items.map((i) => i.nombre));
   const g2 = await guardarAsg(invR20, DEP, [coca.id, baldes.id, vasos.id, gom.id]);
   check('quitar un producto con stock pide confirmación (409 con el producto y su cantidad) y no quita nada', g2.status === 409 && g2.body.con_stock[0].nombre === 'Tapas' && g2.body.con_stock[0].cantidad === 80 && (await planilla(DEP)).items.length === 5, g2.body);
   const g3 = await guardarAsg(invR20, DEP, [coca.id, baldes.id, vasos.id, gom.id], { confirmar: true });
   dep = await planilla(DEP);
   check('con la confirmación se quita y queda en el historial de la planilla', g3.status === 200 && g3.body.quitados === 1 && dep.items.length === 4 && dep.cambios.some((c) => c.tipo === 'baja' && c.producto === 'Tapas' && c.antes === 80), dep.cambios.slice(0, 3));
   check('el Stock general sigue sumando todas las planillas (vasos: 500 + 60 + 40 del último conteo)', enStock(await stock(), 'Vasos 32 oz') === 600, enStock(await stock(), 'Vasos 32 oz'));
-  check('permisos: otro complejo 403, Staff de Operaciones 403, un producto inactivo o inexistente 400', (await inv.get(`${I}/planillas/${DEP.id}/asignacion`)).status === 403 && (await guardarAsg(inv, DEP, [coca.id])).status === 403 && (await staff.get(`${I}/planillas/${DEP.id}/asignacion`)).status === 403 && (await guardarAsg(invR20, DEP, [coca.id, 999999])).status === 400);
-  await guardarAsg(invR20, CAB, [baldes.id]);
+  check('permisos: otro complejo 403, Staff de Operaciones 403, un producto inactivo o inexistente 400, sin productos 400', (await inv.get(`${I}/asignacion?sucursal_id=${R20.id}`)).status === 403 && (await agregar(inv, DEP, [coca.id])).status === 403 && (await guardarAsg(inv, DEP, [coca.id])).status === 403 && (await staff.get(`${I}/asignacion?sucursal_id=${R20.id}`)).status === 403 && (await agregar(invR20, DEP, [999999])).status === 400 && (await guardarAsg(invR20, DEP, [coca.id, 999999])).status === 400 && (await agregar(invR20, DEP, [])).status === 400);
   check('una planilla solo muestra sus productos asignados', (await planilla(CAB)).items.length === 1 && (await planilla(G1)).items.length === 1);
 
   // -------------------------------------------------------------------
   titulo('4. Transferencias entre planillas');
   const tr = (u, desde, hacia, items, extra = {}) => u.post(I + '/transferencias', { desde_planilla_id: desde.id, hacia_planilla_id: hacia.id, items, ...extra });
   const datos = (await invR20.get(`${I}/transferencias/datos?sucursal_id=${R20.id}`)).body;
-  check('datos para transferir: cada planilla con lo disponible de sus productos (Candy = último conteo)', datos.planillas.find((p) => p.id === DEP.id).stock[baldes.id] === 1200 && datos.planillas.find((p) => p.id === CAR.id).stock[baldes.id] === 100 && datos.productos.find((p) => p.id === baldes.id).codigo === '1001' && datos.productos.find((p) => p.id === baldes.id).caja.n === 50, datos.planillas.map((p) => [p.nombre, p.stock]));
+  check('datos para transferir: cada planilla con lo disponible de sus productos (Candy = último conteo)', datos.planillas.find((p) => p.id === DEP.id).stock[baldes.id] === 1200 && datos.planillas.find((p) => p.id === CAR.id).stock[baldes.id] === 100 && datos.productos.find((p) => p.id === baldes.id).codigo === '1001', datos.planillas.map((p) => [p.nombre, p.stock]));
   const antes = await stock();
   const t1 = await tr(invR20, DEP, CAR, [{ producto_id: baldes.id, cantidad: 240 }], { nota: 'Para el fin de semana' });
   dep = await planilla(DEP); car = await planilla(CAR);
@@ -216,13 +214,55 @@ async function bajar(u, ruta) {
   const fb = cont.find((r) => r[hc.indexOf('Producto')] === BALDE && Number(r[hc.indexOf('Cantidad')]) === 140);
   check('Reportes → Planillas → Conteos diarios trae las columnas "Ingresó" y "Salida"', hc.includes('Ingresó') && hc.includes('Salida') && fb && Number(fb[hc.indexOf('Ingresó')]) === 240 && Number(fb[hc.indexOf('Salida')]) === 200, [hc, fb]);
   check('Staff de Operaciones no ve el reporte', (await staff.get('/api/reports/data?module=inv_transferencias')).status === 403);
-  const noVacio = await ger.post(`${I}/catalogo/${tapas.id}/vincular`, { destino_id: coca.id });
-  check('no se vincula con un producto del Excel que ya tiene stock o movimientos (409)', noVacio.status === 409, noVacio.body);
+  // -------------------------------------------------------------------
+  titulo('4e. Mover productos (cambian de planilla)');
+  const mover = (u, desde, hacia, ids) => u.post(`${I}/planillas/${desde.id}/mover`, { hacia_planilla_id: hacia.id, producto_ids: ids });
+  const totalAntes = { baldes: enStock(await stock(), BALDE), vasos: enStock(await stock(), 'Vasos 32 oz'), coca: enStock(await stock(), 'Coca 500') };
+  const depB = item(await planilla(DEP), BALDE).cantidad; const g1B = item(await planilla(G1), BALDE).cantidad;
+  const mv1 = await mover(invR20, G1, DEP, [baldes.id]);
+  let g1p = await planilla(G1); dep = await planilla(DEP);
+  check('mover baldes de Gaveta 1 a Depósito: dejan de estar en Gaveta 1', mv1.status === 200 && mv1.body.movidos === 1 && mv1.body.unidades === g1B && !item(g1p, BALDE), [mv1.status, mv1.body]);
+  check('…y el destino, que ya los tenía, suma la cantidad (resta en origen, suma en destino)', item(dep, BALDE).cantidad === depB + g1B && enStock(await stock(), BALDE) === totalAntes.baldes, [depB, g1B, item(dep, BALDE).cantidad]);
+  check('queda en el historial de las dos planillas ("Movido a Depósito" / "Movido desde Gaveta 1")', g1p.cambios.some((c) => c.tipo === 'transferencia' && c.motivo === 'Movido a Depósito' && c.antes === g1B && c.despues === 0 && c.por === invR20.user.name) && dep.cambios.some((c) => c.tipo === 'transferencia' && c.motivo === 'Movido desde Gaveta 1' && c.despues === depB + g1B), [g1p.cambios[0], dep.cambios[0]]);
+  const cocaDep = item(dep, 'Coca 500').cantidad;
+  const mv2 = await mover(invR20, DEP, G1, [coca.id, gom.id]);
+  g1p = await planilla(G1); dep = await planilla(DEP);
+  check('varios a la vez, a una planilla que no los tenía: pasan con su cantidad (también el que está en 0)', mv2.status === 200 && mv2.body.movidos === 2 && mv2.body.unidades === cocaDep && item(g1p, 'Coca 500').cantidad === cocaDep && item(g1p, 'Gomitas Mogul').cantidad === 0 && !item(dep, 'Coca 500') && !item(dep, 'Gomitas Mogul'), [mv2.body, g1p.items.map((i) => [i.nombre, i.cantidad])]);
+  check('el que no tenía cantidad también queda en el historial de las dos', g1p.cambios.some((c) => c.producto === 'Gomitas Mogul' && c.motivo === 'Movido desde Depósito') && dep.cambios.some((c) => c.producto === 'Gomitas Mogul' && c.motivo === 'Movido a Gaveta 1'));
+  check('en la pantalla de asignación el producto ahora figura solo en la planilla de destino', (await asignacion(invR20)).productos.find((p) => p.id === gom.id).planillas.join() === String(G1.id));
+  // Desde una planilla diaria: lo disponible es el último conteo + lo que ingresó.
+  const vasosCar = (await invR20.get(`${I}/transferencias/datos?sucursal_id=${R20.id}`)).body.planillas.find((p) => p.id === CAR.id).stock[vasos.id];
+  const vasosG1 = item(g1p, 'Vasos 32 oz').cantidad;
+  const mv3 = await mover(invR20, CAR, G1, [vasos.id]);
+  car = await planilla(CAR); s = await stock();
+  check('desde Candy (diaria): sale con lo disponible y deja de contarse ahí', mv3.status === 200 && mv3.body.unidades === vasosCar && !item(car, 'Vasos 32 oz') && item(await planilla(G1), 'Vasos 32 oz').cantidad === vasosG1 + vasosCar, [vasosCar, mv3.body]);
+  check('…sin duplicar stock: Candy arriba queda en 0 de ese producto y el total no cambia', !enStock(s, 'Vasos 32 oz', CAR) && enStock(s, 'Vasos 32 oz') === totalAntes.vasos, [enStock(s, 'Vasos 32 oz', CAR), enStock(s, 'Vasos 32 oz'), totalAntes.vasos]);
+  const mv4 = await mover(invR20, G1, CAR, [coca.id]);
+  car = await planilla(CAR);
+  check('hacia Candy (diaria): entra como "Ingresó" para el próximo conteo', mv4.status === 200 && item(car, 'Coca 500').ingreso_proximo === cocaDep && !item(await planilla(G1), 'Coca 500') && enStock(await stock(), 'Coca 500') === totalAntes.coca, item(car, 'Coca 500'));
+  check('validaciones: misma planilla 400, otro complejo 400, sin productos 400, producto que no está en el origen 409',
+    (await mover(invR20, DEP, DEP, [baldes.id])).status === 400 && (await mover(adm, DEP, pl(AV, 'Cocina'), [baldes.id])).status === 400 && (await mover(invR20, DEP, G1, [])).status === 400 && (await mover(invR20, DEP, G1, [coca.id])).status === 409);
+  check('permisos: Staff de inventario de otro complejo 403, Staff de Operaciones y Proyeccionista 403', (await mover(inv, DEP, G1, [baldes.id])).status === 403 && (await mover(staff, DEP, G1, [baldes.id])).status === 403 && (await mover(proy, DEP, G1, [baldes.id])).status === 403);
+  mov = (await invR20.get(`${I}/transferencias?sucursal_id=${R20.id}`)).body;
+  check('también queda en Movimientos, con la nota "Mover productos"', mov.items.filter((t) => /^Mover productos/.test(t.nota || '')).length === 4 && mov.items.find((t) => t.id === mv1.body.transferencia_id).desde.id === G1.id, mov.items.slice(0, 4).map((t) => t.nota));
+
+  titulo('4f. Importar Excel: usar el Conteo como cantidad de una planilla');
+  const VC = [{ codigo: '1002', descripcion: 'Vasos 32 oz', conteo: 75 }, { codigo: '1003', descripcion: 'Gomitas Mogul', conteo: '12' }, { codigo: '1004', descripcion: 'Coca 500', conteo: '' }, { codigo: '1001', descripcion: BALDE, conteo: 'muchos' }, { codigo: '3001', descripcion: 'AGUA MINERAL', conteo: 191 }];
+  const vg1 = item(await planilla(G1), 'Vasos 32 oz').cantidad;
+  const pc = (await imp(ger, VC, { planilla_id: G1.id, modo: 'reemplazar' })).body;
+  check('vista previa con planilla: muestra antes → después, lo que se agrega y el conteo que no es un número', pc.planilla.nombre === 'Gaveta 1' && new RegExp(`Gaveta 1: ${vg1} → 75`).test(fila(pc, 1).detalle) && /Gaveta 1: 0 → 12/.test(fila(pc, 2).detalle) && fila(pc, 3).estado === 'igual' && fila(pc, 4).estado === 'error' && /no es un número/.test(fila(pc, 4).detalle) && fila(pc, 5).estado === 'nueva' && /se agrega con 191/.test(fila(pc, 5).detalle) && pc.resumen.con_cantidad === 3, pc.filas.map((f) => [f.estado, f.detalle]));
+  const cc = await imp(ger, VC, { planilla_id: G1.id, modo: 'reemplazar', confirmar: true });
+  g1p = await planilla(G1);
+  check('"reemplazar": la planilla queda con el Conteo del Excel y el producto nuevo se agrega a esa planilla', cc.status === 200 && item(g1p, 'Vasos 32 oz').cantidad === 75 && item(g1p, 'Gomitas Mogul').cantidad === 12 && item(g1p, 'AGUA MINERAL').cantidad === 191 && item(g1p, 'AGUA MINERAL').codigo === '3001', g1p.items.map((i) => [i.nombre, i.cantidad]));
+  check('…queda en el historial como importación y no toca las demás planillas', g1p.cambios.some((c) => c.tipo === 'importacion' && c.producto === 'Vasos 32 oz' && c.antes === vg1 && c.despues === 75) && item(await planilla(DEP), 'Vasos 32 oz').cantidad === 405);
+  const cs = await imp(ger, [{ codigo: '3001', descripcion: 'AGUA MINERAL', conteo: 9 }], { planilla_id: G1.id, modo: 'sumar', confirmar: true });
+  check('"sumar": suma el Conteo a lo que había (191 + 9 = 200)', cs.status === 200 && item(await planilla(G1), 'AGUA MINERAL').cantidad === 200);
+  check('sin planilla elegida el mismo Excel no cambia ninguna cantidad', (await imp(ger, [{ codigo: '3001', descripcion: 'AGUA MINERAL', conteo: 1 }], { confirmar: true })).status === 200 && item(await planilla(G1), 'AGUA MINERAL').cantidad === 200);
 
   // -------------------------------------------------------------------
   titulo('5. Vencimientos: importar desde Excel');
   const pla = await bajar(invR20, `${I}/lotes/plantilla`);
-  check('"Descargar plantilla": Excel con las columnas esperadas', pla.status === 200 && /spreadsheetml/.test(pla.tipo) && (pla.hojas[0].rows[0] || []).join('|') === 'Código|Producto|Fecha de vencimiento|Cantidad|Lote|Nota', pla.hojas[0] && pla.hojas[0].rows[0]);
+  check('"Descargar plantilla": Excel con las columnas esperadas', pla.status === 200 && /spreadsheetml/.test(pla.tipo) && (pla.hojas[0].rows[0] || []).join('|') === 'Producto|Código|Fecha de vencimiento|Cantidad', pla.hojas[0] && pla.hojas[0].rows[0]);
   const impV = (u, filas, extra = {}) => u.post(I + '/lotes/importar', { sucursal_id: R20.id, filas, ...extra });
   const serial = Math.round(Date.parse(U.sumarDias(HOY, -10) + 'T00:00:00Z') / 86400000) + 25569; // fecha de Excel, hace 10 días
   const L1 = [
@@ -233,34 +273,44 @@ async function bajar(u, ruta) {
     { codigo: '1001', vencimiento: '31/02/2099', cantidad: 1 },
     { codigo: '1001', vencimiento: '15/01/2099', cantidad: 24, lote: 'L1' },
     { codigo: '1002', vencimiento: U.sumarDias(HOY, 10), cantidad: '' },
-    { producto: 'Vasos 32 oz', vencimiento: U.sumarDias(HOY, 10), cantidad: 8 },
+    { producto: '  vasos 32OZ ', vencimiento: U.sumarDias(HOY, 12), cantidad: 8 },
+    { codigo: '1004', producto: 'Vasos 32 oz', vencimiento: '10/10/2099', cantidad: 2 },
   ];
   const pv = (await impV(invR20, L1)).body;
-  check('vista previa: 4 lotes nuevos, 1 sin reconocer, 2 con error y 1 repetido', pv.vistaPrevia === true && pv.resumen.nuevas === 4 && pv.resumen.sin_producto === 1 && pv.resumen.errores === 2 && pv.resumen.iguales === 1, pv.resumen);
-  check('acepta dd/mm/aaaa, aaaa-mm-dd y fecha de Excel; marca la fecha inválida y la ya vencida', fila(pv, 1).estado === 'nueva' && fila(pv, 2).estado === 'nueva' && fila(pv, 3).estado === 'nueva' && fila(pv, 3).aviso === true && /YA VENCIDO/.test(fila(pv, 3).detalle) && fila(pv, 5).estado === 'error' && /no es una fecha/.test(fila(pv, 5).detalle) && pv.resumen.vencidos === 1, [fila(pv, 3), fila(pv, 5)]);
-  check('empareja por código (y por nombre si no hay código); lo que no reconoce queda para asociar a mano', fila(pv, 1).producto === BALDE && fila(pv, 8).producto === 'Vasos 32 oz' && fila(pv, 4).estado === 'sin_producto' && fila(pv, 7).estado === 'error', [fila(pv, 4), fila(pv, 8)]);
+  check('vista previa de todas las filas: 6 OK, 1 sin reconocer, 1 con fecha inválida y 1 repetida', pv.vistaPrevia === true && pv.filas.length === 9 && pv.resumen.nuevas === 6 && pv.resumen.sin_producto === 1 && pv.resumen.errores === 1 && pv.resumen.fechas_invalidas === 1 && pv.resumen.iguales === 1, pv.resumen);
+  check('solo hacen falta el producto (o el código) y la fecha: sin cantidad se carga 1', fila(pv, 7).estado === 'nueva' && new RegExp('^1 ').test(fila(pv, 7).detalle), fila(pv, 7));
+  check('el producto se empareja sin importar mayúsculas, acentos ni espacios ("  vasos 32OZ " = Vasos 32 oz)', fila(pv, 8).estado === 'nueva' && fila(pv, 8).producto === 'Vasos 32 oz', fila(pv, 8));
+  check('si viene el código, manda sobre el nombre', fila(pv, 9).producto === 'Coca 500', fila(pv, 9));
+  check('sin producto ni código, o sin fecha: error', (await impV(invR20, [{ vencimiento: '01/01/2099' }, { producto: 'Coca 500' }])).body.resumen.errores === 2);
+  check('acepta dd/mm/aaaa, aaaa-mm-dd y fecha de Excel; marca la fecha inválida y la ya vencida', fila(pv, 1).estado === 'nueva' && fila(pv, 2).estado === 'nueva' && fila(pv, 3).estado === 'nueva' && fila(pv, 3).aviso === true && /YA VENCIDO/.test(fila(pv, 3).detalle) && fila(pv, 5).estado === 'error' && /^Fecha inválida/.test(fila(pv, 5).detalle) && pv.resumen.vencidos === 1, [fila(pv, 3), fila(pv, 5)]);
+  check('lo que no reconoce queda para elegir a mano', fila(pv, 1).producto === BALDE && fila(pv, 4).estado === 'sin_producto' && /elegí cuál es/.test(fila(pv, 4).detalle), fila(pv, 4));
+  const parec = (await impV(invR20, [{ producto: 'Gomitas', vencimiento: '01/01/2099' }, { producto: 'Vasos', vencimiento: '01/01/2099' }])).body;
+  check('si no coincide exacto pero se parece a uno, lo sugiere sin elegirlo solo', parec.resumen.sin_producto === 2 && /Gomitas Mogul/.test(fila(parec, 1).detalle) && /Vasos 32 oz/.test(fila(parec, 2).detalle), parec.filas.map((x) => x.detalle));
   const pv2 = (await impV(invR20, L1, { asociaciones: { 4: gom.id } })).body;
-  check('al asociar a mano la fila sin reconocer pasa a importarse', pv2.resumen.nuevas === 5 && pv2.resumen.sin_producto === 0 && fila(pv2, 4).producto === 'Gomitas Mogul');
+  check('al asociar a mano la fila sin reconocer pasa a importarse', pv2.resumen.nuevas === 7 && pv2.resumen.sin_producto === 0 && fila(pv2, 4).producto === 'Gomitas Mogul');
   const lotes = async () => (await invR20.get(`${I}/lotes?sucursal_id=${R20.id}`)).body;
   check('la vista previa no carga nada', (await lotes()).lotes.length === 0);
   const notifAntes = (await ger.get('/api/notifications')).body;
   const cf = await impV(invR20, L1, { confirmar: true, asociaciones: { 4: gom.id }, mapeo: { codigo: 'Código', vencimiento: 'Vto', cantidad: 'Cant.' } });
   let lo = await lotes();
-  check('al confirmar se cargan los 5 lotes, con su lote y su nota', cf.status === 200 && lo.lotes.length === 5 && lo.lotes.some((l) => l.producto === BALDE && l.lote === 'L1' && l.nota === 'Estante 2' && l.cantidad === 24 && l.fecha_venc === '2099-01-15'), lo.lotes.map((l) => [l.producto, l.fecha_venc, l.lote]));
-  check('se recalculan los colores: 1 vencido, 1 crítico (vence en 10 días) y 3 sin apuro', lo.kpis.vencidos === 1 && lo.kpis.criticos === 1 && lo.kpis.ok === 3, lo.kpis);
+  check('al confirmar se cargan los 7 vencimientos (con lote y nota si vinieron)', cf.status === 200 && lo.lotes.length === 7 && lo.lotes.some((l) => l.producto === 'Vasos 32 oz' && l.cantidad === 1) && lo.lotes.some((l) => l.producto === BALDE && l.lote === 'L1' && l.nota === 'Estante 2' && l.cantidad === 24 && l.fecha_venc === '2099-01-15'), lo.lotes.map((l) => [l.producto, l.fecha_venc, l.lote]));
+  check('se recalculan los colores: 1 vencido, 2 críticos (vencen en 10 y 12 días) y 4 sin apuro', lo.kpis.vencidos === 1 && lo.kpis.criticos === 2 && lo.kpis.ok === 4, lo.kpis);
+  const rec = (await impV(invR20, [{ producto: 'PRODUCTO  Desconocido', vencimiento: '05/05/2099' }, { codigo: '9999', vencimiento: '06/05/2099' }])).body;
+  check('la asociación hecha a mano queda recordada: la próxima vez ese texto ya se reconoce', fila(rec, 1).estado === 'nueva' && fila(rec, 1).producto === 'Gomitas Mogul' && /asociado antes/.test(fila(rec, 1).detalle) && fila(rec, 2).estado === 'sin_producto', rec.filas.map((x) => [x.estado, x.detalle]));
+  check('…por complejo (en otro complejo no se arrastra)', (await adm.post(I + '/lotes/importar', { sucursal_id: AV.id, filas: [{ producto: 'Producto desconocido', vencimiento: '05/05/2099' }] })).body.resumen.sin_producto === 1);
   const notifDesp = (await ger.get('/api/notifications')).body;
   const cuentaN = (x) => (Array.isArray(x) ? x : (x.items || x.notifications || [])).filter((n) => /Vencimientos/.test(n.title || '')).length;
   check('…y los avisos: llega una notificación de vencimientos al equipo del complejo', cf.body.avisos === 1 && cuentaN(notifDesp) === cuentaN(notifAntes) + 1, [cf.body.avisos, cuentaN(notifAntes), cuentaN(notifDesp)]);
   check('el mapeo de columnas queda recordado', (await invR20.get(`${I}/importar/mapeo?sucursal_id=${R20.id}&tipo=vencimientos`)).body.mapeo.vencimiento === 'Vto');
   const rep2 = await impV(invR20, L1.slice(0, 3), { confirmar: true });
-  check('"Sumar lotes nuevos": mismo lote y fecha repetidos no se duplican', rep2.status === 400 && (await impV(invR20, L1.slice(0, 3))).body.resumen.iguales === 3 && (await lotes()).lotes.length === 5, rep2.body);
+  check('"Sumar lotes nuevos": mismo lote y fecha repetidos no se duplican', rep2.status === 400 && (await impV(invR20, L1.slice(0, 3))).body.resumen.iguales === 3 && (await lotes()).lotes.length === 7, rep2.body);
   const sumar = await impV(invR20, [{ codigo: '1001', vencimiento: '20/03/2099', cantidad: 10, lote: 'L2' }], { confirmar: true });
   check('"Sumar lotes nuevos" agrega sin tocar los que estaban', sumar.status === 200 && (await lotes()).lotes.filter((l) => l.producto === BALDE).length === 2);
   const prevR = (await impV(invR20, [{ codigo: '1001', vencimiento: '01/06/2099', cantidad: 50, lote: 'L3' }], { modo: 'reemplazar' })).body;
   const reem = await impV(invR20, [{ codigo: '1001', vencimiento: '01/06/2099', cantidad: 50, lote: 'L3' }], { modo: 'reemplazar', confirmar: true });
   lo = await lotes();
   check('"Reemplazar los lotes cargados de estos productos": avisa cuántos reemplaza y deja solo el nuevo de ese producto', prevR.resumen.reemplazan === 2 && reem.status === 200 && lo.lotes.filter((l) => l.producto === BALDE).length === 1 && lo.lotes.find((l) => l.producto === BALDE).lote === 'L3', lo.lotes.map((l) => [l.producto, l.lote]));
-  check('…sin tocar los lotes de los demás productos', lo.lotes.filter((l) => l.producto === 'Coca 500').length === 2 && lo.lotes.length === 5);
+  check('…sin tocar los lotes de los demás productos', lo.lotes.filter((l) => l.producto === 'Coca 500').length === 3 && lo.lotes.length === 7);
   check('permisos: otro complejo 403, Staff de Operaciones 403', (await impV(inv, L1)).status === 403 && (await impV(staff, L1)).status === 403 && (await staff.get(`${I}/lotes/plantilla`)).status === 403);
   const repV = await bajar(invR20, `/api/reports/export?module=inv_vencimientos&sucursal_id=${R20.id}`);
   check('el reporte de Vencimientos incluye el lote', (hoja(repV, 'Lotes')[0] || []).includes('Lote') && hoja(repV, 'Lotes').some((r) => r.includes('L3')));
@@ -318,6 +368,40 @@ async function bajar(u, ruta) {
   const filaA = hd.find((r) => r[1] === DCP1);
   check('Reportes → Proyección → Carga de DCP: copia, quién recibió y en qué salas se cargó', repD.status === 200 && hd.length === 3 && filaA && String(filaA[2]) === '12' && filaA[4] === proy.user.name && filaA[6] === 'Cargando' && filaA[7] === 'TMS, Sala 1' && filaA[8] === 'Sala 2' && hoja(repD, 'Cargas por sala').length === 6, [filaA, hoja(repD, 'Cargas por sala').length]);
   check('el reporte filtra por fechas y respeta el complejo; Staff de Operaciones no lo ve', (await proy.get(`/api/reports/data?module=proy_dcp&sucursal_id=${pAV.id}&to=${U.sumarDias(HOY, -1)}`)).body.sheets[0].rows.length === 0 && (await proy.get(`/api/reports/data?module=proy_dcp&sucursal_id=${pAV.id}&from=${HOY}`)).body.sheets[0].rows.length === 2 && (await proy.get(`/api/reports/data?module=proy_dcp&sucursal_id=${pAG.id}`)).body.sheets[0].rows.length === 0 && (await staff.get('/api/reports/data?module=proy_dcp')).status === 403);
+  // -------------------------------------------------------------------
+  titulo('7. Lectores de Excel del servidor (.xls viejo y .xlsx) y fila de encabezado');
+  const fsx = require('node:fs');
+  const { armarXls, armarXlsx, libroProductos } = require('./excel-armar');
+  // El asistente del navegador: se carga su código para probar la detección del encabezado.
+  global.ProyUtil = U;
+  const Importador = new Function(`${fsx.readFileSync(path.join(REPO, 'public/js/importador.js'), 'utf8')}; return Importador;`)();
+  const CAMPOS = [{ id: 'codigo', label: 'Código', obligatorio: true, alias: ['cod', 'sku'] }, { id: 'descripcion', label: 'Descripción', obligatorio: true, alias: ['nombre', 'producto'] }, { id: 'conteo', label: 'Conteo', alias: ['cantidad', 'stock'] }];
+  const leerSrv = async (u, buf, nombre) => u.post(I + '/importar/leer', { data: buf.toString('base64'), nombre });
+  const libro = libroProductos(160);
+  for (const [ext, armar] of [['xls', armarXls], ['xlsx', armarXlsx]]) {
+    const r = await leerSrv(ger, armar(libro.hojas), `conteo.${ext}`);
+    const f = (r.body || {}).filas || []; const n = (r.body || {}).numeros || [];
+    check(`.${ext}: usa la primera hoja con datos (la primera del libro está vacía)`, r.status === 200 && r.body.hoja === 'folha', [r.status, r.body && r.body.hoja]);
+    check(`.${ext}: lee todas las filas (3 de título + encabezado + 160 productos + total = 165)`, f.length === 165 && r.body.total === 165 && libro.productos.every((p, i) => JSON.stringify(f[4 + i]) === JSON.stringify(p)), f.length);
+    check(`.${ext}: saltea las filas vacías y conserva el número real de cada fila (encabezado en la 5, total en la 167)`, n[3] === 5 && n[4] === 6 && n[164] === 167 && JSON.stringify(f[3]) === '["Código","Descripción","Conteo"]', [n[3], n[164]]);
+    check(`.${ext}: el asistente encuentra el encabezado debajo de los títulos (fila 5)`, n[Importador.detectarEncabezado(f, CAMPOS)] === 5, Importador.detectarEncabezado(f, CAMPOS));
+    const fechas = await leerSrv(ger, armar([{ nombre: 'Lotes', filas: [['Producto', 'Fecha de vencimiento', 'Cantidad'], ['Coca 500', { fecha: '2027-03-25' }, 4], ['Vasos 32 oz', { fecha: '2027-12-31', formato: 'propio' }, 2.5], ['Gomitas Mogul', '01/02/2027', null]] }]), `lotes.${ext}`);
+    check(`.${ext}: las celdas con formato de fecha (el de Excel y uno propio) salen AAAA-MM-DD; el texto queda como está`, JSON.stringify(fechas.body.filas.slice(1)) === '[["Coca 500","2027-03-25",4],["Vasos 32 oz","2027-12-31",2.5],["Gomitas Mogul","01/02/2027"]]', fechas.body.filas);
+  }
+  // Muchas filas, con textos que no entran en un solo registro del .xls (CONTINUE) y con ñ y caracteres fuera de Latin-1.
+  const grande = libroProductos(1200);
+  grande.hojas[1].filas[5][1] = 'ÑANDÚ – café “especial” 500 ㎖';
+  const rg = await leerSrv(ger, armarXls(grande.hojas), 'grande.xls');
+  check('.xls de 1.200 productos: no se pierde ninguna fila ni se rompen los textos', rg.status === 200 && rg.body.filas.length === 1205 && rg.body.filas[4][1] === 'ÑANDÚ – café “especial” 500 ㎖' && rg.body.filas[1203][1] === grande.productos[1199][1] && rg.body.numeros[1204] === 1207, [rg.status, rg.body && rg.body.filas && rg.body.filas.length]);
+  const muestra = path.join(REPO, 'docs/concesiones/muestras/contagem_estoque_-_2026-10-29T144317.895.xls');
+  if (fsx.existsSync(muestra)) {
+    const rm = await leerSrv(ger, fsx.readFileSync(muestra), 'conteo-real.xls');
+    const fm = rm.body.filas || [];
+    const em = Importador.detectarEncabezado(fm, CAMPOS);
+    check('.xls real exportado por el sistema (muestra de Concesiones): títulos arriba, encabezado Código / Descripción / Conteo en la fila 4 y todas las filas', rm.status === 200 && fm.length === 47 && em === 3 && fm[3].slice(0, 3).join('|') === 'Código|Descripción|Conteo' && fm[4][1] === 'AGUA MINERAL' && fm[46][1] === 'SALADIX', [fm.length, em]);
+  }
+  check('lo que no es un Excel se rechaza con un mensaje claro', (await leerSrv(ger, Buffer.from('hola'), 'x.xlsx')).status === 400);
+  check('leer el archivo exige sesión con acceso a Inventario', (await leerSrv(proy, armarXlsx(libro.hojas), 'conteo.xlsx')).status === 403);
 
   console.log(`\nRESULTADO API: ${ok} pasan, ${bad} fallan`);
   process.exit(bad ? 1 : 0);

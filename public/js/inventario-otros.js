@@ -153,7 +153,7 @@
     let d;
     async function cargarLote(pre) {
       const prods = (await INV.get('/productos')).items;
-      if (!prods.length) { showToast('Todavía no hay productos en el catálogo: se cargan importando el Excel.', 'info'); return; }
+      if (!prods.length) { showToast('Todavía no hay productos: se cargan con "Importar Excel", en Planillas.', 'info'); return; }
       const dlg = PY.dialogo({
         titulo: 'Cargar lote', sub: 'Un producto puede tener varios lotes con distinta fecha de vencimiento.',
         cuerpo: `<div class="field"><label for="vlProd">Producto</label><select id="vlProd">${prods.map((p) => `<option value="${p.id}" ${pre === p.id ? 'selected' : ''}>${h(p.nombre)}</option>`).join('')}</select></div>

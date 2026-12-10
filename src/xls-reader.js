@@ -287,7 +287,7 @@ function readGlobals(wb) {
   return g;
 }
 
-function readSheetCells(wb, g, pos) {
+function readSheetCells(wb, g, pos, opts = {}) {
   const recs = readRecords(wb, pos);
   if (!recs.length || recs[0].type !== R.BOF) throw new Error('El .xls está dañado (hoja sin inicio)');
   const cells = new Map(); // "fila,col" -> valor
@@ -300,7 +300,15 @@ function readSheetCells(wb, g, pos) {
   };
   // Número con formato de fecha en un libro de sistema 1904: se lleva al
   // sistema 1900 (el que entiende L.toISO).
-  const numberAt = (ixfe, v) => (g.date1904 && g.isDateXf(ixfe) ? v + 1462 : v);
+  // Con opts.dates (importadores de la app), las celdas con formato de fecha
+  // salen como texto AAAA-MM-DD en lugar del número de serie.
+  const numberAt = (ixfe, v) => {
+    if (!g.isDateXf(ixfe)) return v;
+    const serie = g.date1904 ? v + 1462 : v;
+    if (!opts.dates) return serie;
+    const d = new Date(Math.round((Math.floor(serie) - 25569) * 86400000));
+    return Number.isNaN(d.getTime()) || serie < 1 ? serie : d.toISOString().slice(0, 10);
+  };
   let pendingFormula = null; // celda FORMULA esperando su registro STRING
 
   for (let k = 1; k < recs.length; k++) {
@@ -377,6 +385,7 @@ function readSheetCells(wb, g, pos) {
   }
   const rows = [];
   if (r1 < 0) return rows;
+  if (opts.origen) { opts.origen.fila = r0; opts.origen.columna = c0; }
   for (let r = r0; r <= r1; r++) {
     const row = [];
     for (let c = c0; c <= c1; c++) {
@@ -389,8 +398,10 @@ function readSheetCells(wb, g, pos) {
 }
 
 // Lee un .xls (Buffer). Devuelve { sheetNames, rows } de la primera hoja de
-// cálculo (o de la hoja indicada por nombre).
-function readXls(buf, { sheet = null } = {}) {
+// cálculo (o de la hoja indicada por nombre). Con dates: true, las fechas
+// salen como AAAA-MM-DD. firstRow / firstCol: dónde empieza la matriz en
+// la hoja (base 0).
+function readXls(buf, { sheet = null, dates = false } = {}) {
   const cfb = readCfb(buf);
   const wb = cfb.stream('Workbook') || cfb.stream('Book');
   if (!wb) throw new Error('El .xls no tiene libro (flujo Workbook)');
@@ -399,7 +410,9 @@ function readXls(buf, { sheet = null } = {}) {
   if (!worksheets.length) throw new Error('El .xls no tiene hojas de cálculo');
   const target = sheet ? worksheets.find((s) => s.name === sheet) : worksheets[0];
   if (!target) throw new Error(`No existe la hoja "${sheet}"`);
-  return { sheetNames: worksheets.map((s) => s.name), rows: readSheetCells(wb, g, target.pos) };
+  const origen = { fila: 0, columna: 0 };
+  const rows = readSheetCells(wb, g, target.pos, { dates, origen });
+  return { sheetNames: worksheets.map((s) => s.name), rows, firstRow: origen.fila, firstCol: origen.columna };
 }
 
 module.exports = { readXls, isXls };

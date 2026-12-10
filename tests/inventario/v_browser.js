@@ -111,12 +111,13 @@ const I = '/api/inventario';
 
     // -----------------------------------------------------------------
     titulo('Productos de la planilla e importar desde Excel');
-    check('ya no hay "Agregar producto": la planilla ofrece "Productos de esta planilla" y "Transferir"', !/Agregar producto/.test(await txt('#ivHead')) && (await cuenta('#plProd')) === 1 && (await cuenta('#plTr')) === 1);
+    check('ya no hay "Agregar producto": la planilla ofrece "Asignar productos" y "Transferir"', !/Agregar producto/.test(await txt('#ivHead')) && (await cuenta('#plProd')) === 1 && (await cuenta('#plTr')) === 1);
     await b.click('#plProd');
     await b.waitFor('document.querySelector(".py-modal #asQ")');
-    check('el panel muestra el catálogo y lo ya asignado a la planilla', (await cuenta('#asLista .as-row')) >= 4 && (await cuenta('#asOrden .as-sel')) >= 1 && /productos?/.test(await txt('#asN')));
+    await b.click('.py-modal [data-filtro="todos"]');
+    check('el panel muestra los productos importados y lo ya asignado a la planilla', (await cuenta('#asLista .as-row')) >= 4 && (await cuenta('#asOrden .as-sel')) >= 1 && /productos?/.test(await txt('#asN')));
     await b.click('.py-modal [data-cerrar]');
-    // El Excel de una planilla carga cantidades: el producto tiene que estar en el catálogo.
+    // El Excel de una planilla carga cantidades: el producto tiene que estar importado.
     await alta(sup, inv, { nombre: 'Servilletas', categoria: 'Descartables' });
     await alta(sup, inv, { nombre: 'Bolsas; chicas', categoria: 'Descartables' });
     const xlsx = path.join(TMP, 'insumos.xlsx');
@@ -124,7 +125,7 @@ const I = '/api/inventario';
     await subir('#plImp', xlsx);
     await b.waitFor('document.querySelector(".iv-map")');
     const mapa = await b.eval('Object.fromEntries([...document.querySelectorAll("[data-campo]")].map((s) => [s.dataset.campo, s.selectedOptions[0].textContent]))');
-    check('paso 2: las columnas se autodetectan por el encabezado', mapa.producto === 'Artículo' && mapa.cantidad === 'Stock' && mapa.categoria === 'Rubro' && mapa.codigo === 'Cod' && mapa.vencimiento === 'Vence', mapa);
+    check('paso 2: las columnas se autodetectan por el encabezado', mapa.producto === 'Artículo — ej.: Tapas 32 oz' && mapa.cantidad === 'Stock — ej.: 6' && mapa.categoria === 'Rubro — ej.: Descartables' && mapa.codigo === 'Cod — ej.: A-1' && mapa.vencimiento === 'Vence', mapa);
     await b.click('[name="imModo"][value="sumar"]');
     await b.click('#imSig');
     await b.waitFor('document.querySelector(".py-prev tr.nueva")');

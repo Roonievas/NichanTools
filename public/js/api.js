@@ -1089,7 +1089,6 @@ function navDefinition() {
       { label: 'Pedidos', href: '/inventario.html?vista=pedidos', roles: INV_ROLES },
       { label: 'Vencimientos', href: '/inventario.html?vista=vencimientos', roles: INV_ROLES },
       { label: 'Notas del equipo', href: '/inventario.html?vista=notas', roles: INV_ROLES },
-      { label: 'Catálogo', href: '/inventario.html?vista=catalogo', roles: INV_ROLES },
     ] },
     // Módulo Proyección (docs/proyeccion/): una página con sus vistas según
     // ?vista= (mismo mecanismo que Concesiones).

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Pruebas de Transferencias entre planillas, Productos por planilla, Catálogo
-# del catálogo, importación de Vencimientos y Carga de DCP, sobre una base
+# Pruebas de Transferencias entre planillas, Importar Excel (Planillas), Asignar y
+# Mover productos, importación de Vencimientos y Carga de DCP, sobre una base
 # SQLite de prueba NUEVA. No toca data/cine.db ni Postgres.
 # Uso: bash tests/transferencias-dcp/run.sh        (SOLO_API=1 para saltear el navegador)
 set -u

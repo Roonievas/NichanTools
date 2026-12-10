@@ -220,13 +220,27 @@ const ROLES_AVISO = {
 };
 
 // ---------- Excel subido (base64) ----------
-function leerExcel(body) {
-  const { readReportAoa } = require('../concesiones-lectura');
+function bufferExcel(body) {
   const data = body && typeof body.data === 'string' ? body.data.replace(/^data:[^,]*,/, '') : '';
   if (!data) fail('Falta el archivo');
   const buf = Buffer.from(data, 'base64');
   if (!buf.length) fail('El archivo está vacío');
   if (buf.length > 12 * 1024 * 1024) fail('El archivo es demasiado grande (máximo 12 MB)');
+  return buf;
+}
+// Para los asistentes de importación: la primera hoja con datos, todas sus
+// filas (con el número real de cada una) y las fechas como AAAA-MM-DD.
+// Devuelve { hoja, filas, numeros, total }. Ver src/excel-import.js.
+function leerExcelFilas(body, max = 8000) {
+  const buf = bufferExcel(body);
+  let r = null;
+  try { r = require('../excel-import').leerParaImportar(buf, max); } catch (e) { fail(`No se pudo leer el archivo: ${e.message}`); }
+  if (!r.filas.length) fail('El archivo no tiene filas con datos');
+  return r;
+}
+function leerExcel(body) {
+  const { readReportAoa } = require('../concesiones-lectura');
+  const buf = bufferExcel(body);
   try {
     return readReportAoa(buf).aoa;
   } catch (e) {
@@ -249,5 +263,5 @@ module.exports = {
   texto, textoLargo, entero, numero, fecha, marcas,
   esGlobal, sucursalesPermitidas, exigirSucursal, exigirAlcance, complejo, configGeneral,
   registrar, destinatarios, notificar, ROLES_AVISO,
-  leerExcel, claveEncabezado, celdaTexto,
+  leerExcel, leerExcelFilas, claveEncabezado, celdaTexto,
 };

@@ -78,19 +78,19 @@ const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
   check('se puede agregar otro sector; con nombre repetido da 409', sector.status === 200 && (await inv.post(I + '/planillas', { sucursal_id: AV.id, clase: 'sector', nombre: 'heladera' })).status === 409);
 
   // -------------------------------------------------------------------
-  titulo('3. Productos: entran con el catálogo y se asignan a las planillas');
+  titulo('3. Productos: entran con "Importar Excel" y se asignan a las planillas');
   const candy = pl(AV, 'Candy'); const gav2 = pl(AV, 'Gaveta 2'); const proyP = pl(AV, 'Proyección'); const gav1 = pl(AV, 'Gaveta 1');
   const mk = async (nombre, categoria, planillas, extra = {}) => (await alta(sup, inv, { nombre, categoria, planilla_ids: planillas, ...extra })).body;
   const tapas = await mk('Tapas 32 oz', 'Descartables', [candy.id, gav2.id, proyP.id]);
   const vasos = await mk('Vasos 21 oz', 'Descartables', [candy.id, gav2.id, proyP.id]);
   const mogul = await mk('Mogul 100 gr', 'Golosinas', [candy.id, gav2.id]);
   const agua = await mk('Agua mineral PET 500', 'Bebidas', [candy.id], { minimo: 100 });
-  check('el producto entra por el catálogo y se asigna a las planillas elegidas', tapas.creado === true && tapas.sumadas === 3 && agua.sumadas === 1, tapas);
+  check('el producto entra por el Excel y se asigna a las planillas elegidas', tapas.creado === true && tapas.sumadas === 3 && agua.sumadas === 1, tapas);
   const dup = await inv.post(I + '/productos', { nombre: '  TAPAS 32 OZ ', categoria: 'Otros', planilla_ids: [gav1.id] });
   check('ya no se crean productos a mano: POST /productos responde 410', dup.status === 410, dup.status);
   const usar = await asignar(inv, gav1.id, tapas.id); const usar2 = await asignar(inv, gav2.id, tapas.id);
   check('un producto que ya existe se asigna a otra planilla sin duplicarlo', usar.status === 200 && usar.body.agregados === 1 && usar2.body.agregados === 0 && (await inv.get(I + '/productos?q=tapas')).body.items.length === 1, usar.body);
-  check('no se puede asignar a una planilla de otro complejo (403); el Staff de inventario no importa el catálogo (403)', (await asignar(inv, pl(R20, 'Depósito').id, tapas.id)).status === 403 && (await inv.post(I + '/catalogo/importar', { sucursal_id: AV.id, filas: [{ codigo: 'Z1', producto: 'Otro' }], confirmar: true })).status === 403);
+  check('no se puede asignar a una planilla de otro complejo (403); el Staff de inventario no importa productos (403)', (await asignar(inv, pl(R20, 'Depósito').id, tapas.id)).status === 403 && (await inv.post(I + '/productos/importar', { sucursal_id: AV.id, filas: [{ codigo: 'Z1', descripcion: 'Otro' }], confirmar: true })).status === 403);
   check('el buscador de productos ignora tildes y mayúsculas', (await inv.get(I + '/productos?q=MINERÁL')).body.items.length === 1);
 
   // -------------------------------------------------------------------
@@ -323,7 +323,7 @@ const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
   // -------------------------------------------------------------------
   titulo('15. Auditoría');
   const acc = (await db.all("SELECT DISTINCT action FROM audit_log WHERE action LIKE 'inv_%' OR action LIKE 'proy_anomalia%' OR action LIKE 'proy_poster%'")).map((r) => r.action);
-  check('quedan registradas las acciones de Inventario, Anomalías y Pósters', ['inv_conteo_guardar', 'inv_conteo_corregir', 'inv_planilla_guardar', 'inv_catalogo_importar', 'inv_planilla_productos', 'inv_importar', 'inv_desperdicio_crear', 'inv_desperdicio_borrar', 'inv_lote_crear', 'inv_lote_a_desperdicio', 'inv_nota_crear', 'inv_nota_borrar', 'proy_anomalia_crear', 'proy_anomalia_resolver', 'proy_anomalia_borrar', 'proy_poster_crear', 'proy_poster_importar', 'proy_poster_borrar'].every((a) => acc.includes(a)), acc);
+  check('quedan registradas las acciones de Inventario, Anomalías y Pósters', ['inv_conteo_guardar', 'inv_conteo_corregir', 'inv_planilla_guardar', 'inv_productos_importar', 'inv_planilla_productos', 'inv_importar', 'inv_desperdicio_crear', 'inv_desperdicio_borrar', 'inv_lote_crear', 'inv_lote_a_desperdicio', 'inv_nota_crear', 'inv_nota_borrar', 'proy_anomalia_crear', 'proy_anomalia_resolver', 'proy_anomalia_borrar', 'proy_poster_crear', 'proy_poster_importar', 'proy_poster_borrar'].every((a) => acc.includes(a)), acc);
 
   console.log(`\nRESULTADO API Inventario: ${ok} pasan, ${bad} fallan`);
   process.exit(bad ? 1 : 0);

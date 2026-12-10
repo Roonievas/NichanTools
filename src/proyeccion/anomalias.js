@@ -187,11 +187,8 @@ function register(router) {
 
   // Importar desde Excel (mismo asistente que Inventario).
   router.post('/api/proyeccion/posters/leer', ruta(EDIT, async (req, res) => {
-    const aoa = C.leerExcel(req.body || {});
-    const filas = aoa.filter((r) => (r || []).some((c) => c !== null && c !== undefined && String(c).trim() !== '')).slice(0, 3001)
-      .map((r) => (r || []).map((c) => (c === null || c === undefined ? '' : (typeof c === 'number' ? c : String(c).trim()))));
-    if (!filas.length) fail('El archivo no tiene filas con datos');
-    res.json({ filas });
+    const r = C.leerExcelFilas(req.body || {}, 3030);
+    res.json({ filas: r.filas, numeros: r.numeros, hoja: r.hoja, total: r.total });
   }));
   router.post('/api/proyeccion/posters/importar', ruta(EDIT, async (req, res, user) => {
     const b = req.body || {};

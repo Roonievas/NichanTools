@@ -12,14 +12,16 @@ instalado. Guarda los datos en SQLite (un archivo) por defecto, y también
 puede usar una base PostgreSQL gratuita (Supabase) si querés que los datos
 persistan sí o sí en un hosting gratuito.
 
-## Transferencias, catálogo y Carga de DCP (diciembre 2026)
+## Transferencias, productos desde Excel y Carga de DCP (diciembre 2026)
 
-Detalle, pruebas y limitaciones en `INFORME_TRANSFERENCIAS_DCP.md`.
+Detalle, pruebas y limitaciones en `INFORME_TRANSFERENCIAS_DCP.md` y, para la corrección de productos (sin sección Catálogo), en `INFORME_PRODUCTOS_EXCEL.md`.
 
 - **Transferir entre planillas:** botón en cada planilla y en Stock. Varios productos, buscador por nombre o código, "Hay / Quedan / pasan a", cajas + sueltas. En Candy no toca el conteo: se acumula en "Ingresó" y se calcula la "Salida". Anular genera el movimiento inverso. Vista **Movimientos** y reporte de Transferencias.
-- **Productos de esta planilla:** cada planilla muestra solo lo asignado, en el orden elegido (arrastrable). Se puede copiar de otra planilla.
-- **Productos solo desde el Excel del catálogo:** ya no hay "Agregar producto". "Importar catálogo (Excel)" crea, actualiza o deja inactivo según el código. Vista **Catálogo** para reactivar y para vincular los productos que quedaron sin código.
-- **Vencimientos:** importar lotes desde Excel (sumar o reemplazar), con plantilla descargable.
+- **Importar Excel (Planillas):** único lugar de alta de productos. El Excel trae Código / Descripción / Conteo (con títulos arriba); el código es la clave: crea los nuevos (sin asignar) y actualiza la descripción de los que ya están. No toca stock ni asignaciones; el Conteo solo se usa si se elige una planilla.
+- **Asignar productos:** desde Planillas o desde cada planilla. Se tildan productos y se agregan a una planilla; cada planilla muestra solo lo asignado, en el orden elegido (arrastrable).
+- **Mover productos:** el producto deja una planilla y pasa a otra con toda su cantidad, con historial en las dos (distinto de Transferir, que pasa una parte).
+- **Importador de Excel:** encuentra la fila de encabezado, ignora filas y columnas vacías y los totales, muestra ejemplos en cada columna y la vista previa completa.
+- **Vencimientos:** importar desde Excel con solo producto (o código) y fecha; lo no reconocido se elige a mano y queda recordado.
 - **Proyección → Carga de DCP:** cada DCP que ingresa, quién lo recibió y en qué salas y TMS está cargado; al tildar una sala ofrece sumarlo al Contenido de servidores. Reporte por fechas y complejo.
 - Pruebas: `bash tests/transferencias-dcp/run.sh`.
 

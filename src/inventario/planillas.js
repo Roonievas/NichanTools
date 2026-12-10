@@ -71,7 +71,7 @@ function register(router) {
       hoy: C.hoy(),
       complejos: propias.map((s) => ({ id: Number(s.id), name: s.name, planillas: planillas.filter((p) => Number(p.sucursal_id) === Number(s.id)).map((p) => ({ id: Number(p.id), nombre: p.nombre, tipo: p.tipo, clase: p.clase, activa: Number(p.activa) === 1 })) })),
       categorias: [...new Set([...B.CATEGORIAS, ...cats])], unidades: B.UNIDADES, motivos: B.MOTIVOS,
-      puede: { global: C.esGlobal(user), gestionar: B.roles.INV_MANAGE_ROLES.includes(user.role), catalogo: B.roles.INV_MANAGE_ROLES.includes(user.role), anular_transferencia: B.roles.INV_MANAGE_ROLES.includes(user.role) },
+      puede: { global: C.esGlobal(user), gestionar: B.roles.INV_MANAGE_ROLES.includes(user.role), importar_productos: B.roles.INV_MANAGE_ROLES.includes(user.role), anular_transferencia: B.roles.INV_MANAGE_ROLES.includes(user.role) },
     });
   }));
 
@@ -192,7 +192,7 @@ function register(router) {
     const hoy = C.hoy();
     if (b.fecha && String(b.fecha).slice(0, 10) !== hoy) fail('Solo se puede guardar o corregir el conteo de hoy. Las planillas de otros días son de solo lectura.');
     const productos = await productosDePlanilla(p.id);
-    if (!productos.length) fail('La planilla no tiene productos. Elegí sus productos en "Productos de esta planilla" antes de contar.');
+    if (!productos.length) fail('La planilla no tiene productos. Elegilos en "Asignar productos" antes de contar.');
     const validos = new Set(productos.map((x) => Number(x.id)));
     const nuevas = new Map();
     for (const it of Array.isArray(b.items) ? b.items : []) {
@@ -297,12 +297,12 @@ function register(router) {
     res.json({ items: rows.map((r) => ({ ...r, id: Number(r.id), minimo: r.minimo == null ? null : Number(r.minimo) })) });
   }));
 
-  // Los productos entran solo importando el catálogo (para
-  // trabajar siempre con sus códigos): ya no se crean a mano. Qué productos
-  // lleva cada planilla se elige en "Productos de esta planilla"
-  // (src/inventario/catalogo.js).
+  // Los productos entran solo importando el Excel desde Planillas (para
+  // trabajar siempre con sus códigos): no se crean a mano. Qué productos
+  // lleva cada planilla se elige en "Asignar productos"
+  // (src/inventario/productos.js).
   router.post('/api/inventario/productos', ruta(async () => {
-    fail('Los productos se cargan importando el catálogo. Para sumar uno a una planilla, usá "Productos de esta planilla".', 410);
+    fail('Los productos se cargan con "Importar Excel", en Planillas. Para sumar uno a una planilla, usá "Asignar productos".', 410);
   }));
 
   router.patch('/api/inventario/productos/:id', ruta(async (req, res, user) => {
@@ -323,13 +323,12 @@ function register(router) {
 
   // ---------------- Importar desde Excel ----------------
   // Paso 1 (solo .xlsx / .xls): el archivo se lee en memoria con el lector
-  // propio de la app y se devuelven sus filas. No se guarda en disco.
+  // propio de la app y se devuelven todas las filas de la primera hoja con
+  // datos, con su número de fila. No se guarda en disco. La fila de
+  // encabezado la busca el asistente (puede haber títulos arriba).
   router.post('/api/inventario/importar/leer', ruta(async (req, res) => {
-    const aoa = C.leerExcel(req.body || {});
-    const filas = aoa.filter((r) => (r || []).some((c) => c !== null && c !== undefined && String(c).trim() !== '')).slice(0, 3001)
-      .map((r) => (r || []).map((c) => (c === null || c === undefined ? '' : (typeof c === 'number' ? c : String(c).trim()))));
-    if (!filas.length) fail('El archivo no tiene filas con datos');
-    res.json({ filas });
+    const r = C.leerExcelFilas(req.body || {}, 8030);
+    res.json({ filas: r.filas, numeros: r.numeros, hoja: r.hoja, total: r.total });
   }));
 
   // Pasos 3 y 4: vista previa (sin "confirmar") y carga. Recibe las filas ya
@@ -388,15 +387,15 @@ function register(router) {
       if (ex) {
         f.producto_id = Number(ex.id); f.producto = ex.nombre;
         const enPlanilla = actuales.has(Number(ex.id));
-        // "Nueva" = el producto del catálogo todavía no estaba en esta planilla.
+        // "Nueva" = el producto todavía no estaba en esta planilla.
         f.estado = planilla && !enPlanilla ? 'nueva' : 'actualiza';
-        if (!planilla) f.detalle = 'Ya existe en el catálogo';
+        if (!planilla) f.detalle = 'Ya existe';
         else if (planilla.tipo === 'diaria') f.detalle = enPlanilla ? 'Ya está en la planilla' : 'Se suma a la planilla';
         else if (f.cantidad === null) f.detalle = enPlanilla ? 'Ya está en la planilla (sin cantidad)' : 'Se suma a la planilla en 0';
         else { const antes = actuales.get(Number(ex.id)) || 0; const despues = modo === 'sumar' ? antes + f.cantidad : f.cantidad; f.detalle = `${U.fmtNumero(antes)} → ${U.fmtNumero(despues)}`; }
       } else {
-        // Los productos entran solo por el catálogo.
-        f.estado = 'error'; f.detalle = 'No está en el catálogo: importá primero el catálogo'; filas.push(f); continue;
+        // Los productos entran solo con "Importar Excel", en Planillas.
+        f.estado = 'error'; f.detalle = 'Ese producto no existe: importalo primero desde Planillas → Importar Excel'; filas.push(f); continue;
       }
       if (f.vencimiento) f.detalle += ` · lote que vence el ${U.fechaCorta(f.vencimiento, hoy)}`;
       if (f.unidades.factor_compra) f.detalle += ` · ${U.fmtNumero(f.unidades.factor_compra)} por ${f.unidades.unidad_compra || 'caja'}`;

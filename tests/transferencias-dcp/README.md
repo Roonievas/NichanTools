@@ -1,6 +1,6 @@
-# Pruebas — Transferencias, productos por planilla, catálogo, vencimientos por Excel y Carga de DCP
+# Pruebas — Transferencias, Importar Excel, Asignar y Mover productos, vencimientos por Excel y Carga de DCP
 
-Detalle del pedido y resultados en `INFORME_TRANSFERENCIAS_DCP.md`.
+Detalle del pedido y resultados en `INFORME_TRANSFERENCIAS_DCP.md` e `INFORME_PRODUCTOS_EXCEL.md`.
 
 ## Cómo correrlas
 
@@ -18,8 +18,9 @@ SOLO_API=1 bash tests/transferencias-dcp/run.sh # solo API
 
 ## Archivos
 
-- `v_api.js`: migración, catálogo, vincular, asignación por planilla, transferencias (Candy: Ingresó y Salida), anular, reportes, importación de vencimientos y Carga de DCP, con sus permisos.
-- `v_browser.js`: las pantallas nuevas (Transferir, Productos de la planilla, Movimientos, Catálogo, importar vencimientos, Carga de DCP y Reportes).
+- `v_api.js`: migración, Importar Excel (Código / Descripción / Conteo), asignar, mover, transferencias (Candy: Ingresó y Salida), anular, reportes, importación de vencimientos, Carga de DCP y lectores de Excel del servidor (.xls viejo y .xlsx), con sus permisos.
+- `v_browser.js`: las pantallas (Inicio sin Catálogo, Importar Excel con un .xls de 160 productos y títulos arriba, Asignar productos, Mover productos, Transferir, Movimientos, importar vencimientos, Carga de DCP y Reportes), en PC y celular.
+- `excel-armar.js`: arma en memoria un .xls (BIFF8) y un .xlsx como los que exporta el sistema (títulos arriba, hoja vacía adelante, fechas con formato). No se guardan Excel en el repositorio.
 - `legacy.js`: prepara la base "de antes".
 
-Las demás suites crean productos con `tests/inventario/productos.js` (importa el catálogo y asigna a la planilla), porque "Agregar producto" ya no existe.
+Las demás suites crean productos con `tests/inventario/productos.js` (los importa como lo hace "Importar Excel" y los asigna a la planilla), porque "Agregar producto" ya no existe.

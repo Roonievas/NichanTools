@@ -97,7 +97,7 @@ const HISTORIAL = [
   ['inv_planilla_items', 'actualizado_por', 'inventario'],
   ['inv_conteos', 'guardado_por', 'inventario'], ['inv_conteos', 'corregido_por', 'inventario'],
   ['inv_cambios', 'created_by', 'inventario'],
-  ['inv_planilla_productos', 'created_by', 'inventario'], ['inv_transferencias', 'usuario_id', 'inventario'], ['inv_transferencias', 'anulada_por', 'inventario'],
+  ['inv_planilla_productos', 'created_by', 'inventario'], ['inv_transferencias', 'usuario_id', 'inventario'], ['inv_transferencias', 'anulada_por', 'inventario'], ['inv_lote_alias', 'created_by', 'inventario'],
   ['inv_proveedores', 'created_by', 'inventario'], ['inv_proveedores', 'updated_by', 'inventario'], ['inv_ventas', 'created_by', 'inventario'], ['inv_ventas_alias', 'created_by', 'inventario'], ['inv_ventas_pendientes', 'created_by', 'inventario'], ['inv_import_mapeos', 'updated_by', 'inventario'],
   ['inv_pedidos', 'enviado_por', 'inventario'], ['inv_pedidos', 'recibido_por', 'inventario'], ['inv_pedidos', 'created_by', 'inventario'], ['inv_pedidos', 'updated_by', 'inventario'], ['inv_pedido_historial', 'created_by', 'inventario'],
   ['inv_lotes', 'created_by', 'inventario'], ['inv_lotes', 'updated_by', 'inventario'], ['inv_lotes', 'cerrado_por', 'inventario'],
